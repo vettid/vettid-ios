@@ -3252,6 +3252,83 @@
         }
       }
     },
+    "approvals_run_folder_read_only": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder: %@ · Read only"
+          }
+        }
+      }
+    },
+    "approvals_run_folder_can_change": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder: %@ · Can change files"
+          }
+        }
+      }
+    },
+    "approvals_run_warn_member_folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This runs in a folder of yours. The agent can change what is in it, and the program runs what it finds there."
+          }
+        }
+      }
+    },
+    "approvals_run_copied_in": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copied in, read only:"
+          }
+        }
+      }
+    },
+    "approvals_run_input": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · %2$@"
+          }
+        }
+      }
+    },
+    "approvals_run_copied_back": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copied back to %@ when it ends:"
+          }
+        }
+      }
+    },
+    "approvals_run_warn_member_files": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files saved to %@ are new copies; nothing there is overwritten. A file that held the secret is changed before it is copied back."
+          }
+        }
+      }
+    },
     "approvals_way_approved": {
       "extractionState": "manual",
       "localizations": {

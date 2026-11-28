@@ -441,6 +441,17 @@ import VettIDDataTesting
         #expect(plain.state.canApprove() && plain.state.cwdCheck == nil && fake.cwdReads == reads)
     }
 
+    /// AA9: a run in a member folder is judged by the approval's own `folders.cwd`, not by a read of the settings.
+    @Test func aMemberFolderRunIsShownWithoutASettingsRead() async {
+        var run = Self.run(flags: [.memberFolder], cwd: "/home/me/work")
+        run.cwdEntry = RunFolder(path: "/home/me/work", write: false)
+        fake.listed = [Self.held(.itemRun(run))]
+        let reads = fake.cwdReads
+        let m = await model()
+        #expect(m.state.heldShow == .run(run, item: "GitHub", field: "Token"))
+        #expect(m.state.cwdCheck == nil && m.state.canApprove() && fake.cwdReads == reads, "no settings read")
+    }
+
     /// The rule holds only for the agent and the item it was read for.
     @Test func aCwdRuleReadForAnotherAgentOrItemIsNotTheRunsRule() async {
         fake.listed = [Self.held(.itemRun(Self.run(cwd: "/home/me")))]

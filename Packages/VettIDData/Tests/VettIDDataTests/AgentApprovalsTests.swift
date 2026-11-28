@@ -191,8 +191,6 @@ private func itemProxy(_ h: HeldApproval) throws -> ItemProxy {
             ("member_files alone", run(top: #","flags":["member_files"]"#)),
             ("previous_* without program_changed", run(top: #","previous_sha256":"\#(sha2)","previous_path":"/x""#)),
             ("previous_sha256 alone", run(top: #","previous_sha256":"\#(sha2)""#)),
-            ("member_folder (AA9 not built)", run(top: #","flags":["member_folder"],"folders":{"cwd":{"path":"/home","write":false}}"#)),
-            ("member_files (AA9 not built)", run({ $0.replacingOccurrences(of: #""how":"env""#, with: #""inputs":[{"path":"/a"}],"how":"env""#) }, top: #","flags":["member_files"],"folders":{}"#)),
             ("folders without a flag", run(top: #","folders":{}"#)),
             ("inputs without member_files", run { $0.replacingOccurrences(of: #""how":"env""#, with: #""inputs":[],"how":"env""#) }),
             ("output without member_files", run { $0.replacingOccurrences(of: #""how":"env""#, with: #""output":{"names":["a"]},"how":"env""#) }),
@@ -204,7 +202,7 @@ private func itemProxy(_ h: HeldApproval) throws -> ItemProxy {
             ("no body object", held(#"[1]"#)),
         ]
         for (why, h) in cases { #expect(h == .unshown, Comment(rawValue: why)) }
-        #expect(cases.count > 40)
+        #expect(cases.count > 38)
     }
 
     @Test func aProxyIsShownOnlyFromItsNote() throws {

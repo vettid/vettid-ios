@@ -14,6 +14,11 @@ public enum WayKey {
             parts += r.argv.map { "argv:\($0)" }
             parts += r.env.flatMap { ["env:\($0.name)", $0.value] }
             parts += r.flags.map { "flag:\($0.rawValue)" }.sorted()
+            // AA9: the folder entry, the inputs and the output.
+            parts += ["cwd_entry", r.cwdEntry?.path, r.cwdEntry.map { String($0.write) }]
+            parts += r.inputs.flatMap { ["input", $0.path, String($0.size)] }
+            parts += ["output", r.output?.folder, r.output?.entry.path, r.output.map { String($0.entry.write) }]
+            parts += (r.output?.names ?? []).map { "output_name:\($0)" }
         case .proxy(let p, let item, let field):
             parts = ["proxy", item, field, p.itemID, p.fieldID, p.host, p.header, p.prefix, String(p.seconds), p.replaces]
         default:

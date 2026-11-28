@@ -95,8 +95,14 @@ enum WayRows {
             }
             rows.append(WayRow(id: "arg_\(i)", parts: parts))
         }
-        add("cwd", .heading(ApprovalsStrings.runRunsIn),
-            r.cwd.map { .box($0, tag: "agent_way_cwd") } ?? .line(ApprovalsStrings.runNewFolder, tag: "agent_way_new_folder"))
+        var cwd: [WayPart] = [
+            .heading(ApprovalsStrings.runRunsIn),
+            r.cwd.map { .box($0, tag: "agent_way_cwd") } ?? .line(ApprovalsStrings.runNewFolder, tag: "agent_way_new_folder"),
+        ]
+        // AA9: the matched entry, from the approval's `folders.cwd`.
+        if let e = r.cwdEntry { cwd.append(.line(folderLine(e), tag: "agent_way_folder")) }
+        rows.append(WayRow(id: "cwd", parts: cwd))
+        rows += filesRows(r)
         add("how", .heading(ApprovalsStrings.runSecretGiven), .line(how(r), tag: "agent_way_how"))
         add("env", .heading(ApprovalsStrings.runOtherVariables))
         if r.env.isEmpty { add("no_env", .line(ApprovalsStrings.runNone, tag: "agent_way_no_env")) }
@@ -140,7 +146,35 @@ enum WayRows {
             }
         }
         if ProgramAdvice.runsCommands(r.program) { out.append(Warning(text: ApprovalsStrings.runRunsCommands)) }
+        // AA9: a run in a member folder; files copied back (its warning names the output folder).
+        if r.flags.contains(.memberFolder) { out.append(Warning(text: ApprovalsStrings.runWarnMemberFolder)) }
+        if let o = r.output { out.append(Warning(text: ApprovalsStrings.runWarnMemberFiles(inline(o.folder)))) }
         return out
+    }
+
+    /// "Folder: <path> · Read only" or "· Can change files" (AA9), the entry's path by the string rule's inline form.
+    static func folderLine(_ e: RunFolder) -> String {
+        e.write ? ApprovalsStrings.runFolderCanChange(inline(e.path)) : ApprovalsStrings.runFolderReadOnly(inline(e.path))
+    }
+
+    /// AA9's files, from the approval: "Copied in, read only:" and each input's name (escaped as an argument is), size and the
+    /// folder it comes from; "Copied back to <folder> when it ends:" with the output folder's entry and the names.
+    private static func filesRows(_ r: ItemRun) -> [WayRow] {
+        var rows: [WayRow] = []
+        if !r.inputs.isEmpty { rows.append(WayRow(id: "copied_in", parts: [.heading(ApprovalsStrings.runCopiedIn)])) }
+        for (i, f) in r.inputs.enumerated() {
+            rows.append(WayRow(id: "input_\(i)", parts: [
+                .line(ApprovalsStrings.runInput(inline(f.name), sizeText(f.size)), tag: "agent_way_input_\(i)"),
+                .box(f.folder, tag: "agent_way_input_folder_\(i)"),
+            ]))
+        }
+        if let o = r.output {
+            rows.append(WayRow(id: "copied_back", parts: [
+                .heading(ApprovalsStrings.runCopiedBack(inline(o.folder))), .line(folderLine(o.entry), tag: "agent_way_output_entry"),
+            ]))
+            for (i, n) in o.names.enumerated() { rows.append(WayRow(id: "output_\(i)", parts: [.box(n, tag: "agent_way_output_\(i)")])) }
+        }
+        return rows
     }
 
     /// "<N> arguments, <M> variables, <size> in all" (`argv` after the first; the bytes of all of `argv` and `env`).

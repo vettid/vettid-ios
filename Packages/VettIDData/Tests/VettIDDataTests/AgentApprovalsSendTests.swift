@@ -48,6 +48,20 @@ extension AgentApprovalsFlowTests {
         #expect(ops.calls == ["approvalDecide:h1:true", "approvalDecide:h2:true"] && asked == ["A:i1", "A:i1", "A:i1"], "no cwd: not asked")
     }
 
+    /// AA9: a run in a member folder is judged by the approval's own `folders.cwd`, with no settings read.
+    @Test func aMemberFolderRunNeedsNoSettingsRead() async throws {
+        var asked: [String] = []
+        let m = manager(read: { agent, item in
+            asked.append("\(agent):\(item)")
+            return try Self.settings(folders: true, agent: agent, item: item)
+        })
+        let body = withCwd.replacingOccurrences(of: "/home/me", with: "/home/me/work")
+        m.onEvent(event(held("h1", body, top: #","flags":["member_folder"],"folders":{"cwd":{"path":"/home/me/work","write":false}}"#)))
+        #expect(try request(m, "h1").held?.approvable == true)
+        _ = try await approve(m, "h1")
+        #expect(ops.calls == ["approvalDecide:h1:true"] && asked.isEmpty, "no settings read")
+    }
+
     @Test func aCwdIsNotAllowedByAnotherAgentsOrAnotherItemsSettingsOrAFailedRead() async throws {
         let reads: [(String, @MainActor (String, String) async throws -> ItemWaysRead?)] = [
             ("foreign", { a, i in try Self.settings(folders: false, agent: a, item: i, foreign: true) }),
