@@ -8,7 +8,7 @@ import VettIDDataTesting
 // swiftlint:disable line_length
 
 /// ANDROID-PLAN 0.1.137 AA7: the item's page, its draft, its confirmations and its saves. Mirrors vettid-android
-/// `ItemWaysViewModelTest` (without AA9's folders).
+/// `ItemWaysViewModelTest` (AA9's folders in ``ItemWaysViewModelFolderTests``).
 @MainActor
 @Suite struct ItemWaysViewModelTests {
     let repo = FakeItemWays()

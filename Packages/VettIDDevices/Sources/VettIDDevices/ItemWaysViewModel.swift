@@ -5,7 +5,7 @@ import VettIDData
 /// The item's page (ANDROID-PLAN 0.1.137 AA7): one `item_ways`, edited in a draft and saved with **Save**. Nothing is sent while the
 /// member edits. A widening save asks for the credential password every time (the prompt); a narrowing one does not. The password
 /// lives only in the prompt's state, and is handed to the repository once. Work cut off by a lock or the app leaving is silent.
-/// Mirrors vettid-android `ItemWaysViewModel` (without AA9's folders).
+/// Mirrors vettid-android `ItemWaysViewModel`.
 @MainActor
 @Observable
 public final class ItemWaysViewModel {
@@ -356,6 +356,51 @@ public final class ItemWaysViewModel {
     public func removeVariable(_ name: String) {
         guard let i = local.openProgram else { return }
         editProgram(i) { p in p.env.removeAll { sameBytes($0, name) } }
+    }
+
+    // MARK: Folders (AA9)
+
+    // Shown only when the vault's answer carried `run.folders` (a new run binding learns it from the answer).
+
+    public func setFolderInput(_ v: String) {
+        local.folderInput = v
+        local.folderProblem = nil
+    }
+
+    /// Adds the typed folder, read only (AA9 "Read only first"); a widening, so Save asks for the password.
+    public func addFolder() {
+        guard let folders = local.draft?.run?.folders else { return }
+        let path = local.folderInput
+        if let problem = RunFolders.addProblem(folders, path) {
+            local.folderProblem = problem
+            return
+        }
+        editFolders { $0.append(RunFolder(path: path, write: false)) }
+        local.folderInput = ""
+        local.folderProblem = nil
+    }
+
+    public func openFolder(_ index: Int) {
+        guard local.draft?.run?.folders?[safe: index] != nil else { return }
+        local.openFolder = index
+    }
+
+    public func closeFolder() { local.openFolder = nil }
+
+    /// Turning write on is a widening (the password at Save), off a narrowing.
+    public func setFolderWrite(_ index: Int, _ write: Bool) {
+        editFolders { if $0.indices.contains(index) { $0[index].write = write } }
+    }
+
+    public func removeFolder(_ index: Int) {
+        editFolders { if $0.indices.contains(index) { $0.remove(at: index) } }
+        local.openFolder = nil
+    }
+
+    /// Changes the draft's `run.folders`, when it has them.
+    private func editFolders(_ change: (inout [RunFolder]) -> Void) {
+        guard local.draft?.run?.folders != nil else { return }
+        edit { w in if var fs = w.run?.folders { change(&fs); w.run?.folders = fs } }
     }
 
     // MARK: The API settings

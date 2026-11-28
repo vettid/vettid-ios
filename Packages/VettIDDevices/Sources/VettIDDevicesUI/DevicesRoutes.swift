@@ -221,6 +221,12 @@ public struct ItemWaysRoute: View {
         a.onDismissPrompt = { m.dismissPrompt() }
         a.onNoticeShown = { m.noticeShown() }
         a.onCloseWindowNow = { m.closeWindowNow() }
+        a.onFolderInput = { m.setFolderInput($0) }
+        a.onAddFolder = { m.addFolder() }
+        a.onOpenFolder = { m.openFolder($0) }
+        a.onCloseFolder = { m.closeFolder() }
+        a.onFolderWrite = { m.setFolderWrite($0, $1) }
+        a.onRemoveFolder = { m.removeFolder($0) }
         return a
     }
 }

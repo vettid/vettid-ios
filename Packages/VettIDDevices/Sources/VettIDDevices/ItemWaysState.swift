@@ -37,7 +37,7 @@ func sameBytes(_ a: String, _ b: String) -> Bool { a.utf8.elementsEqual(b.utf8) 
 
 /// The item's page (ANDROID-PLAN 0.1.137 AA7). [read] is the vault's `item_ways` as last read, [draft] the member's edits (nil for a
 /// read-only page, which offers only to turn a whole way off). Nothing is sent while the member edits. Holds settings, programs,
-/// hosts and the vault's own text: nothing but the type is printed. Mirrors vettid-android `ItemWaysUiState` (without AA9's folders).
+/// hosts, folders and the vault's own text: nothing but the type is printed. Mirrors vettid-android `ItemWaysUiState`.
 public struct ItemWaysState: Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     public var agent: DeviceInfo?
     /// The devices list is read: an agent still missing is gone ("an agent"), not on its way.
@@ -69,6 +69,10 @@ public struct ItemWaysState: Sendable, CustomStringConvertible, CustomDebugStrin
     public var variableProblem: VariableProblem?
     public var hostInput = ""
     public var hostProblem: HostProblem?
+    /// The folder whose page is open (its index in the draft's `run.folders`), or nil (AA9).
+    public var openFolder: Int?
+    public var folderInput = ""
+    public var folderProblem: FolderProblem?
     /// "Add a host" was opened by turning the API switch on (`proxy` needs one host): its field takes focus.
     public var addingHost = false
     /// The fingerprint shown in full (all 64 digits), or nil.
@@ -100,7 +104,7 @@ public struct ItemWaysState: Sendable, CustomStringConvertible, CustomDebugStrin
     public var holdsChanges: Bool { dirty || editPending }
 
     /// The member holds anything a fresh start of the page would lose: input, an open program, a dialog or a sheet.
-    public var busy: Bool { holdsInput || openProgram != nil || confirm != nil || addingHost || fullPin != nil }
+    public var busy: Bool { holdsInput || openProgram != nil || openFolder != nil || confirm != nil || addingHost || fullPin != nil }
 
     /// A read-only page can send a turn-off: the answer read strictly, and for the agent asked about.
     public var canTurnOff: Bool { read?.strict != nil && read?.foreign == false }
@@ -125,7 +129,12 @@ public struct ItemWaysState: Sendable, CustomStringConvertible, CustomDebugStrin
     /// The screen holds input the member would lose by leaving (the shell's `holdsInput`).
     public var holdsInput: Bool {
         dirty || editPending || prompt != nil || !programInput.isEmpty || !variableInput.isEmpty || !hostInput.isEmpty
+            || !folderInput.isEmpty
     }
+
+    /// The run binding's folders as the page shows them (AA9): only when the vault's answer carried `run.folders` (a new run
+    /// binding has none until the answer), nil otherwise, and then the page has no folders section.
+    public var shownFolders: [RunFolder]? { draft?.run?.folders }
 
     /// The open program's recorded pin was taken out in the draft: "Fingerprint forgotten when you save".
     public func pinForgotten(_ p: RunProgram) -> Bool {
@@ -185,6 +194,7 @@ public struct ItemWaysState: Sendable, CustomStringConvertible, CustomDebugStrin
             s.addingHost = false
             s.confirm = nil
             s.fullPin = nil
+            s.openFolder = nil
         } else if !force, keep || busy || !ItemWaysRules.identical(draft, before) {
             // Kept, on the read it was made from: its save meets the vault's `conflict`, with no prompt.
             s.notIncluded = false
@@ -200,6 +210,7 @@ public struct ItemWaysState: Sendable, CustomStringConvertible, CustomDebugStrin
             s.addingHost = false
             s.confirm = nil
             s.fullPin = nil
+            s.openFolder = nil
         }
         return s
     }

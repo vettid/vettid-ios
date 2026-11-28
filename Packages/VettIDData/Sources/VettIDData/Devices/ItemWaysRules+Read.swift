@@ -86,8 +86,8 @@ extension ItemWaysRules {
     }
 
     /// The settings when the app understands all of them (AA7 "Fail closed"), else ``Unreadable``: an unknown member at any
-    /// level, a way the app does not know, `run` or `proxy` present without its way or the reverse, a malformed value, and (a
-    /// version without AA9) a non-empty `run.folders`.
+    /// level, a way the app does not know, `run` or `proxy` present without its way or the reverse, a malformed value (folders the
+    /// vault would refuse included).
     private static func parse(_ o: JsonObject) throws -> ItemWays {
         try only(o, topMembers)
         let agent = try o.string("agent_id")
@@ -140,9 +140,8 @@ extension ItemWaysRules {
             try only(f, folderMembers)
             return RunFolder(path: try f.string("path"), write: try boolMember(f["write"]))
         }
-        // A version without AA9 (ANDROID-PLAN 0.1.137 AA7 "Fail closed"): a folder it can't show is read only; an empty list is
-        // sent back as read.
-        try check(folders == nil || folders?.isEmpty == true)
+        // AA9: folders the vault would refuse (more than 16, one malformed, one equal to, under or above another) are read only.
+        try check(folders.map(RunFolders.valid) ?? true)
         return RunSettings(programs: programs, each: each, folders: folders)
     }
 

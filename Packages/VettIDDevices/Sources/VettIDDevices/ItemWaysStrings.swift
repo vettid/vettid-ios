@@ -3,7 +3,7 @@ import Foundation
 // swiftlint:disable line_length
 
 /// The texts of "How an agent may use an item" (ANDROID-PLAN 0.1.137 AA7; 0.1.138 for the refusal's fallback): every string of
-/// vettid-android `feature/devices` `strings_item_ways.xml` that AA7 uses (those of AA9's folders are not here, and not built),
+/// vettid-android `feature/devices` `strings_item_ways.xml` that AA7 uses (those of AA9's folders are in ``ItemWaysStrings+Folders``),
 /// word for word under the same names, in `Localizable.xcstrings`. Each is the plan's NEW text, approved by the owner on
 /// 2026-11-22 (GC #16443), or a draft of AGENT-PLAN §11, or marked "new (app)": a text the plan does not give and the owner has not
 /// approved. A changed text is the owner's to approve (``ItemWaysStringsTests``).
