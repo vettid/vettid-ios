@@ -41,6 +41,12 @@ public struct ItemWaysActions {
     public var onOpenAlarm: @MainActor () -> Void = {}
     public var onNoticeShown: @MainActor () -> Void = {}
     public var onCloseWindowNow: @MainActor () -> Void = {}
+    public var onFolderInput: @MainActor (String) -> Void = { _ in }
+    public var onAddFolder: @MainActor () -> Void = {}
+    public var onOpenFolder: @MainActor (Int) -> Void = { _ in }
+    public var onCloseFolder: @MainActor () -> Void = {}
+    public var onFolderWrite: @MainActor (Int, Bool) -> Void = { _, _ in }
+    public var onRemoveFolder: @MainActor (Int) -> Void = { _ in }
 
     public init() {}
 }
@@ -48,8 +54,8 @@ public struct ItemWaysActions {
 /// How long the page stays after `not_found` to a save before it goes back.
 private let notIncludedSeconds = 4.0
 
-/// How an agent may use an item (ANDROID-PLAN 0.1.137 AA7): the four ways, the run settings with each program's page, the API
-/// settings, and **Save**. A read-only page (settings this version can't show) offers only to turn a whole way off. The screen is
+/// How an agent may use an item (ANDROID-PLAN 0.1.137 AA7): the four ways, the run settings with each program's page, the run
+/// binding's folders with each folder's page (AA9), the API settings, and **Save**. A read-only page (settings this version can't show) offers only to turn a whole way off. The screen is
 /// kept out of screenshots (it holds the member's settings and the password prompt). Mirrors vettid-android `ItemWaysScreen`.
 public struct ItemWaysScreen: View {
     @Environment(\.vettIDColors) private var colors
@@ -75,8 +81,8 @@ public struct ItemWaysScreen: View {
             }
             .accessibilityIdentifier("item_ways_screen")
         }
-        // The swipe back from a program's page would drop the whole page and its draft: only the bar's Back closes the program.
-        .blocksBackGesture(state.openProgram != nil)
+        // The swipe back from a program's or a folder's page would drop the whole page and its draft: only the bar's Back closes it.
+        .blocksBackGesture(state.openProgram != nil || state.openFolder != nil)
         .holdsInput(state.holdsInput)
         .deviceToast(noticeText, bottom: Spacing.l, onShown: actions.onNoticeShown)
         // After a save's not_found the page says so, then goes back; an event's says so and stays.
@@ -92,11 +98,22 @@ public struct ItemWaysScreen: View {
         }
     }
 
-    /// Back from a program's page goes to the settings; from the settings, away.
-    private var back: @MainActor () -> Void {
+    private var back: @MainActor () -> Void { Self.back(state, actions) }
+
+    /// Back from a program's or a folder's page goes to the settings; from the settings, away. Internal for its test.
+    static func back(_ state: ItemWaysState, _ actions: ItemWaysActions) -> @MainActor () -> Void {
         let a = actions
         let onProgram = state.openProgram != nil
-        return { if onProgram { a.onCloseProgram() } else { a.onBack() } }
+        let onFolder = state.openFolder != nil
+        return {
+            if onProgram {
+                a.onCloseProgram()
+            } else if onFolder {
+                a.onCloseFolder()
+            } else {
+                a.onBack()
+            }
+        }
     }
 
     private var noticeText: String? {
@@ -143,6 +160,8 @@ public struct ItemWaysScreen: View {
                         EmptyView()
                     } else if let i = state.openProgram, let p = state.draft?.run?.programs[safe: i] {
                         ProgramPage(state: state, program: p, index: i, actions: actions)
+                    } else if let i = state.openFolder, let f = state.shownFolders?[safe: i] {
+                        FolderPage(state: state, folder: f, index: i, actions: actions)
                     } else {
                         WaysMainPage(state: state, actions: actions)
                     }

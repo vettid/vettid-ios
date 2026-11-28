@@ -41,6 +41,41 @@ import VettIDUI
         #"{"agent_id":"a1","item_id":"i1","version":3,"ways":["use","run","proxy","reveal"],"run":{"programs":[{"program":"git","sha256":"\#(sha)","path":"/usr/bin/git","env":["GH_HOST"]},{"program":"C:\\tools\\run.cmd","env":[]}],"each":false},"proxy":{"hosts":["api.example.com"],"header":"Authorization","prefix":"Bearer "}}"#
     }
 
+    private var withFolders: String {
+        #"{"agent_id":"a1","item_id":"i1","version":3,"ways":["use","run"],"run":{"programs":[{"program":"git","env":[]}],"each":true,"folders":[{"path":"/home/me/src","write":false},{"path":"/home/me/out","write":true}]}}"#
+    }
+
+    /// AA9: the folders card (each problem's text under the field, at 16 the limit's line), a folder's page.
+    @Test func theFoldersRender() {
+        let sixteen = (1...16).map { #"{"path":"/f\#($0)","write":false}"# }.joined(separator: ",")
+        let full = #"{"agent_id":"a1","item_id":"i1","version":3,"ways":["use","run"],"run":{"programs":[],"each":true,"folders":[\#(sixteen)]}}"#
+        var states = [state(withFolders), state(full), state(withFolders) { $0.openFolder = 0 }, state(withFolders) { $0.openFolder = 1 }]
+        states += FolderProblem.allCases.map { p in state(withFolders) { $0.folderInput = "/x"; $0.folderProblem = p } }
+        states.append(state(withFolders) { $0.saving = true })
+        states.append(state(withFolders) { $0.confirm = .runOff })
+        for s in states { #expect(height(screen(s)) > 0, "\(s)") }
+        // The folders take room under the programs; none without the vault's `run.folders`.
+        #expect(state(withFolders).shownFolders?.count == 2)
+        #expect(state(everything).shownFolders == nil)
+    }
+
+    /// Back on a folder's page closes the page, not the screen; on a program's page the program.
+    @Test func backClosesAFoldersPageFirst() {
+        var closedFolder = 0
+        var closedProgram = 0
+        var left = 0
+        var a = ItemWaysActions()
+        a.onCloseFolder = { closedFolder += 1 }
+        a.onCloseProgram = { closedProgram += 1 }
+        a.onBack = { left += 1 }
+        ItemWaysScreen.back(state(withFolders) { $0.openFolder = 1 }, a)()
+        #expect(closedFolder == 1 && closedProgram == 0 && left == 0)
+        ItemWaysScreen.back(state(everything) { $0.openProgram = 0 }, a)()
+        #expect(closedFolder == 1 && closedProgram == 1 && left == 0)
+        ItemWaysScreen.back(state(withFolders), a)()
+        #expect(closedFolder == 1 && closedProgram == 1 && left == 1)
+    }
+
     @Test func everyPageStateRenders() {
         var loading = ItemWaysState()
         loading.agent = Samples.agent

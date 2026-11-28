@@ -30,6 +30,7 @@ struct WaysMainPage: View {
             .accessibilityIdentifier("ways_card")
             if let d {
                 if d.run != nil { RunCard(state: state, draft: d, actions: actions) }
+                if let folders = state.shownFolders { FoldersCard(state: state, folders: folders, actions: actions) }
                 if d.proxy != nil { ProxyCard(state: state, draft: d, actions: actions) }
             }
         }

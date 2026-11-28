@@ -73,10 +73,8 @@ private func rules() -> ItemWays { ItemWays(agentID: "a1", itemID: "i1") }
             ("proxy without way", item(#""ways":["use"],"proxy":{"hosts":["a.example.com"],"header":"X"}"#)),
             ("unknown run member", item(#""ways":["use","run"],"run":{"programs":[],"each":true,"x":1}"#)),
             ("unknown program member", item(#""ways":["use","run"],"run":{"programs":[{"program":"git","x":1}],"each":true}"#)),
-            // Any folder is read only until AA9, so this row can't yet be told from the next one.
             ("unknown folder member", item(#""ways":["use","run"],"run":{"programs":[],"each":true,"folders":[{"path":"/a/b","write":false,"x":1}]}"#)),
             ("unknown proxy member", item(#""ways":["use","proxy"],"proxy":{"hosts":["a.example.com"],"header":"X","x":1}"#)),
-            ("folders (no AA9 yet)", item(#""ways":["use","run"],"run":{"programs":[],"each":true,"folders":[{"path":"/a/b","write":false}]}"#)),
             ("sha without path", item(#""ways":["use","run"],"run":{"programs":[{"program":"git","sha256":"\#(sha)"}],"each":true}"#)),
             ("capital sha", item(#""ways":["use","run"],"run":{"programs":[{"program":"git","sha256":"\#(sha.uppercased())","path":"/usr/bin/git"}],"each":true}"#)),
             ("63-digit sha", item(#""ways":["use","run"],"run":{"programs":[{"program":"git","sha256":"\#(sha.dropFirst())","path":"/usr/bin/git"}],"each":true}"#)),
@@ -107,9 +105,32 @@ private func rules() -> ItemWays { ItemWays(agentID: "a1", itemID: "i1") }
         }
     }
 
+    /// AA9: folders the vault would refuse make the page read only.
+    @Test func foldersTheVaultWouldRefuseAreReadOnly() {
+        let cases: [(String, String)] = [
+            ("folder without write", item(#""ways":["use","run"],"run":{"programs":[],"each":true,"folders":[{"path":"/a/b"}]}"#)),
+            ("string write", item(#""ways":["use","run"],"run":{"programs":[],"each":true,"folders":[{"path":"/a/b","write":"true"}]}"#)),
+            ("relative folder", item(#""ways":["use","run"],"run":{"programs":[],"each":true,"folders":[{"path":"a/b","write":false}]}"#)),
+            ("root folder", item(#""ways":["use","run"],"run":{"programs":[],"each":true,"folders":[{"path":"/","write":false}]}"#)),
+            ("drive root folder", item(#""ways":["use","run"],"run":{"programs":[],"each":true,"folders":[{"path":"C:\\","write":false}]}"#)),
+            ("dots folder", item(#""ways":["use","run"],"run":{"programs":[],"each":true,"folders":[{"path":"/a/...","write":false}]}"#)),
+            ("dot-dot folder", item(#""ways":["use","run"],"run":{"programs":[],"each":true,"folders":[{"path":"/a/../b","write":false}]}"#)),
+            ("trailing separator", item(#""ways":["use","run"],"run":{"programs":[],"each":true,"folders":[{"path":"/a/b/","write":false}]}"#)),
+            ("same folder by case", item(#""ways":["use","run"],"run":{"programs":[],"each":true,"folders":[{"path":"/a/Work","write":false},{"path":"/a/work","write":true}]}"#)),
+            ("nested folders", item(#""ways":["use","run"],"run":{"programs":[],"each":true,"folders":[{"path":"/a","write":false},{"path":"/a/b","write":false}]}"#)),
+            ("17 folders", item(#""ways":["use","run"],"run":{"programs":[],"each":true,"folders":[\#((1...17).map { "{\"path\":\"/f\($0)\",\"write\":false}" }.joined(separator: ","))]}"#)),
+        ]
+        for (name, json) in cases {
+            let r = ItemWaysRules.one(bytes(json))
+            #expect(r != nil, Comment(rawValue: name))
+            #expect(r?.readOnly == true, Comment(rawValue: "\(name) is editable"))
+            #expect(r?.answerHasFolders == true, Comment(rawValue: name))
+        }
+    }
+
     /// A read-only page turns a way off: the rest exactly as read, unknown members included; never `use`.
     @Test func aReadOnlyPageTurnsAWayOffAndSendsTheRestAsRead() throws {
-        let r = try #require(ItemWaysRules.one(bytes(item(#""version":2,"ways":["use","run","reveal"],"run":{"programs":[],"each":true,"folders":[{"path":"/a/b","write":true}]},"extra":{"k":1}"#))))
+        let r = try #require(ItemWaysRules.one(bytes(item(#""version":2,"ways":["use","run","reveal"],"run":{"programs":[],"each":true,"folders":[{"path":"/a/b","write":true},{"path":"/a/b/c","write":false}]},"extra":{"k":1}"#))))
         #expect(r.readOnly)
         let body = try obj(try #require(ItemWaysRules.withoutWay(r, "run")))
         #expect(body["ways"]?.raw == #"["use","reveal"]"#)
@@ -158,6 +179,18 @@ private func rules() -> ItemWays { ItemWays(agentID: "a1", itemID: "i1") }
         #expect(ItemWaysRules.widens(cur, with(RunFolder(path: "/a", write: true))))
         #expect(!ItemWaysRules.widens(cur, with()))
         #expect(!ItemWaysRules.widens(with(RunFolder(path: "/a", write: true)), cur))
+        // A path changed only in case is another folder to the vault (it compares exactly): adding it widens.
+        #expect(ItemWaysRules.widens(cur, with(RunFolder(path: "/A", write: false))))
+    }
+
+    /// AA9: folders the vault would accept are read, and sent back as read (path as typed, write).
+    @Test func wellFormedFoldersAreEditable() throws {
+        let r = try #require(ItemWaysRules.one(bytes(item(#""version":3,"ways":["use","run"],"run":{"programs":[],"each":true,"folders":[{"path":"/home/me/Work","write":false},{"path":"C:\\Users\\me","write":true}]}"#))))
+        #expect(!r.readOnly)
+        #expect(r.foldersKnown)
+        #expect(r.ways?.run?.folders == [RunFolder(path: "/home/me/Work", write: false), RunFolder(path: "C:\\Users\\me", write: true)])
+        let run = try obj(try #require(r.ways).setBody()).obj("run")
+        #expect(run["folders"]?.raw == #"[{"path":"/home/me/Work","write":false},{"path":"C:\\Users\\me","write":true}]"#)
     }
 
     @Test func aListThatDoesNotReadStrictlyIsReadOnlyThroughout() throws {

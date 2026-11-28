@@ -1,12 +1,13 @@
 import Foundation
 import Testing
+import VettIDData
 @testable import VettIDDevices
 
 // The table is long literal rows, one per text.
 // swiftlint:disable line_length
 
 /// The texts of ANDROID-PLAN 0.1.137 §4 "How an agent may use an item (AA7)" (and 0.1.138's fallback for a refusal) word for word,
-/// as vettid-android's `feature/devices` `strings_item_ways.xml` has them on `master` (AA9's folders are not built here). Each is
+/// as vettid-android's `feature/devices` `strings_item_ways.xml` has them on `master` (AA9's folders in ``folders``). Each is
 /// the plan's NEW text approved by the owner on 2026-11-22 (GC #16443), an AGENT-PLAN §11 draft, or marked new (app) and not yet
 /// approved; a changed text is the owner's to approve. Every row is a text's key, what its accessor gives with the arguments
 /// "Example" (a name) and 5 (a number), and the expected text.
@@ -126,20 +127,58 @@ import Testing
         Row("ways_window_open", ItemWaysStrings.waysWindowOpen(5), "VettID could not close the credential unlock window after saving these settings. It closes by itself once it has not been used for 5 minutes."),
     ]
 
-    static var keys: Set<String> { Set(table.map(\.key)) }
+    /// ANDROID-PLAN 0.1.138 AA9's texts (0.1.135; 0.1.137's heading; 0.1.138's dots-and-spaces text), word for word.
+    static let folders: [Row] = [
+        Row("ways_folders_title", ItemWaysStrings.waysFoldersTitle, "Folders for runs with this item"),
+        Row("ways_folders_body", ItemWaysStrings.waysFoldersBody, "The agent can run these programs only in the folders listed here, and can read and save files only in them. To run a program in a folder, you also have to share that folder on your computer with vettid-agent share; reading and saving files needs no sharing. A program run there can reach every folder shared with this computer's connector, not only the ones listed here: this list decides where it starts and where files are copied. Nothing is listed until you add a folder."),
+        Row("ways_folder_read_only", ItemWaysStrings.waysFolderReadOnly, "Read only"),
+        Row("ways_folder_can_change", ItemWaysStrings.waysFolderCanChange, "Can change files"),
+        Row("ways_add_folder", ItemWaysStrings.waysAddFolder, "Add a folder"),
+        Row("ways_folder_field", ItemWaysStrings.waysFolderField, "Folder path on your computer"),
+        Row("ways_folder_hint", ItemWaysStrings.waysFolderHint, "A full path, exactly as your computer shows it, capitals included, such as /home/you/project or C:\\Users\\you\\project. Pick the one folder the agent needs, not your whole home folder or a drive."),
+        Row("ways_folder_not_full", ItemWaysStrings.waysFolderNotFull, "Give a full path."),
+        Row("ways_folder_whole_drive", ItemWaysStrings.waysFolderWholeDrive, "Pick a folder, not a whole drive."),
+        Row("ways_folder_duplicate", ItemWaysStrings.waysFolderDuplicate, "This folder is already in the list."),
+        Row("ways_folder_too_many", ItemWaysStrings.waysFolderTooMany, "You can add at most 16 folders."),
+        Row("ways_folder_nested", ItemWaysStrings.waysFolderNested, "This folder is inside another folder in the list, or has one inside it. List only one of them."),
+        Row("ways_folder_dots", ItemWaysStrings.waysFolderDots, "A part of this path is only dots and spaces. Give the folder's real name."),
+        Row("ways_folder_write", ItemWaysStrings.waysFolderWrite, "Let the agent change files in this folder"),
+        Row("ways_folder_write_note", ItemWaysStrings.waysFolderWriteNote, "A program run here could change or delete files in this folder and everything below it. Turn this on only if the agent needs to save files here."),
+        Row("ways_folder_below", ItemWaysStrings.waysFolderBelow, "Also covers every folder inside it."),
+    ]
+
+    static var keys: Set<String> { Set((table + folders).map(\.key)) }
 
     @Test func everyTextIsWordForWord() {
         #expect(Self.table.count == 110)
         for row in Self.table { #expect(row.got == row.want, "\(row.key)") }
     }
 
-    /// The catalog holds the keys of these texts, and AA9's folders have none yet.
-    @Test func theCatalogHoldsTheseKeysAndNoFolders() throws {
+    @Test func theFoldersWordsAreThePlans() {
+        #expect(Self.folders.count == 16)
+        for row in Self.folders { #expect(row.got == row.want, "\(row.key)") }
+    }
+
+    /// Each folder the vault would refuse has its own text.
+    @Test func eachRefusedFolderHasItsText() {
+        let texts: [FolderProblem: String] = [
+            .notFullPath: "Give a full path.",
+            .wholeDrive: "Pick a folder, not a whole drive.",
+            .duplicate: "This folder is already in the list.",
+            .nested: "This folder is inside another folder in the list, or has one inside it. List only one of them.",
+            .tooMany: "You can add at most 16 folders.",
+            .dotsOnly: "A part of this path is only dots and spaces. Give the folder's real name.",
+        ]
+        #expect(texts.count == FolderProblem.allCases.count)
+        for (p, text) in texts { #expect(ItemWaysStrings.waysFolderProblem(p) == text, "\(p)") }
+    }
+
+    /// The catalog holds the keys of these texts, the folders' included, and no other.
+    @Test func theCatalogHoldsTheseKeys() throws {
         let doc = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: DeviceStringsTests.catalog)) as? [String: Any])
         let keys = Set(try #require((doc["strings"] as? [String: Any])?.keys))
         #expect(keys.filter { $0.hasPrefix("ways_") } == Self.keys)
-        #expect(!Self.keys.contains { $0.hasPrefix("ways_folder") })
-        #expect(Self.keys.count == Self.table.count)
+        #expect(Self.keys.count == Self.table.count + Self.folders.count)
     }
 
     /// "N minute(s)": the catalog has the singular and the plural.

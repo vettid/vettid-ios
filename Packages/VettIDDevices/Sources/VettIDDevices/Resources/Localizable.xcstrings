@@ -1245,6 +1245,17 @@
         }
       }
     },
+    "ways_add_folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add a folder"
+          }
+        }
+      }
+    },
     "ways_add_host": {
       "extractionState": "manual",
       "localizations": {
@@ -1428,6 +1439,171 @@
           "stringUnit": {
             "state": "translated",
             "value": "Stop asking before each run?"
+          }
+        }
+      }
+    },
+    "ways_folder_below": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Also covers every folder inside it."
+          }
+        }
+      }
+    },
+    "ways_folder_can_change": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can change files"
+          }
+        }
+      }
+    },
+    "ways_folder_dots": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A part of this path is only dots and spaces. Give the folder's real name."
+          }
+        }
+      }
+    },
+    "ways_folder_duplicate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This folder is already in the list."
+          }
+        }
+      }
+    },
+    "ways_folder_field": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder path on your computer"
+          }
+        }
+      }
+    },
+    "ways_folder_hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A full path, exactly as your computer shows it, capitals included, such as /home/you/project or C:\\Users\\you\\project. Pick the one folder the agent needs, not your whole home folder or a drive."
+          }
+        }
+      }
+    },
+    "ways_folder_nested": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This folder is inside another folder in the list, or has one inside it. List only one of them."
+          }
+        }
+      }
+    },
+    "ways_folder_not_full": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Give a full path."
+          }
+        }
+      }
+    },
+    "ways_folder_read_only": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read only"
+          }
+        }
+      }
+    },
+    "ways_folder_too_many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can add at most 16 folders."
+          }
+        }
+      }
+    },
+    "ways_folder_whole_drive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pick a folder, not a whole drive."
+          }
+        }
+      }
+    },
+    "ways_folder_write": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Let the agent change files in this folder"
+          }
+        }
+      }
+    },
+    "ways_folder_write_note": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A program run here could change or delete files in this folder and everything below it. Turn this on only if the agent needs to save files here."
+          }
+        }
+      }
+    },
+    "ways_folders_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent can run these programs only in the folders listed here, and can read and save files only in them. To run a program in a folder, you also have to share that folder on your computer with vettid-agent share; reading and saving files needs no sharing. A program run there can reach every folder shared with this computer's connector, not only the ones listed here: this list decides where it starts and where files are copied. Nothing is listed until you add a folder."
+          }
+        }
+      }
+    },
+    "ways_folders_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folders for runs with this item"
           }
         }
       }
