@@ -276,19 +276,19 @@ public final class MemberApiClient: Sendable {
     }
 
     /// ``enclave(release:)``, waiting while the release starts (503 `release_starting`, §11.10.5), for at most
-    /// ``maxStartTotal`` in all; then the last `release_starting` is thrown. Any other error, `503 vault_unavailable`
-    /// included, is thrown at once. [onStarting] hears each `release_starting` (its `retry_after` in seconds).
+    /// ``maxStartTotal`` in all, counted on the monotonic clock from the first request (the requests' own time included,
+    /// not only the waits between them); then the last `release_starting` is thrown. Any other error,
+    /// `503 vault_unavailable` included, is thrown at once. [onStarting] hears each `release_starting` (its `retry_after` in
+    /// seconds).
     public func enclaveWait(release: String? = nil, onStarting: (@Sendable (Int) -> Void)? = nil) async throws -> EnclaveInfo {
-        var waited: TimeInterval = 0
+        let began = uptime()
         while true {
             do {
                 return try await enclave(release: release)
             } catch let e as MemberApiError {
-                guard e.code == MemberApiError.releaseStarting, waited < Self.maxStartTotal else { throw e }
+                guard e.code == MemberApiError.releaseStarting, uptime() - began < Self.maxStartTotal else { throw e }
                 onStarting?(e.retryAfterSeconds)
-                let wait = min(Double(max(e.retryAfterSeconds, 1)), Self.maxStartWait)
-                try await sleep(wait)
-                waited += wait
+                try await sleep(min(Double(max(e.retryAfterSeconds, 1)), Self.maxStartWait))
             }
         }
     }

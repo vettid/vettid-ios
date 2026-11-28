@@ -269,9 +269,6 @@ final class Box<T: Sendable>: @unchecked Sendable {
         let e = try await a.enclaveWait { s in starts.value.append(s) }
         #expect(e.instanceID == "i-1" && e.descriptor == [1] && e.attestation == [2])
         #expect(starts.value == [30] && sleeps.value == [2])
-        server.handle { _ in .json(503, #"{"error":"release_starting","retry_after":1}"#) }
-        await #expect(throws: MemberApiError.self) { _ = try await a.enclaveWait() }
-        #expect(abs(sleeps.value.reduce(0, +) - 2 - MemberApiClient.maxStartTotal) < 0.001)
         let fresh = FakeHTTPServer()
         let paused = MemberApiClient(apiBase: fresh.baseURL, manifestURL: fresh.baseURL, transport: HTTPTransport(session: fresh.session, sleep: { _ in }), auth: .bearer("g"))
         fresh.enqueue(.json(503, #"{"error":"vault_unavailable","service":"paused","retry_after":120,"reason":"maintenance"}"#))
@@ -282,6 +279,43 @@ final class Box<T: Sendable>: @unchecked Sendable {
             #expect(e.servicePaused && e.retryAfterSeconds == 120)
         }
         #expect(fresh.requestCount == 1)
+    }
+
+    /// A client whose waits move [clock] on, and whose every request takes [perRequest] seconds of it, against a member API
+    /// that answers `release_starting` (retry_after [retryAfter]) every time.
+    func startingForever(clock: Box<TimeInterval>, perRequest: TimeInterval, retryAfter: Int) -> MemberApiClient {
+        server.handle { _ in
+            clock.value += perRequest
+            return .json(503, #"{"error":"release_starting","retry_after":\#(retryAfter)}"#)
+        }
+        return MemberApiClient(
+            apiBase: server.baseURL, manifestURL: server.baseURL, transport: HTTPTransport(session: server.session, sleep: { _ in }),
+            auth: appAuth(Box(Self.vid)), sleep: { clock.value += $0 }, uptime: { clock.value }
+        )
+    }
+
+    /// Fast answers: the waits of 2 s fill the 10 minutes, and the last `release_starting` is thrown.
+    @Test func releaseStartingIsWaitedForTenMinutes() async throws {
+        let clock = Box<TimeInterval>(5000)
+        let a = startingForever(clock: clock, perRequest: 0, retryAfter: 30)
+        do {
+            _ = try await a.enclaveWait()
+            Issue.record("not thrown")
+        } catch let e as MemberApiError {
+            #expect(e.code == MemberApiError.releaseStarting)
+        }
+        #expect(clock.value - 5000 == MemberApiClient.maxStartTotal, "waited 10 minutes, on a clock that did not start at 0")
+        #expect(server.requests.count == 301, "asked at 0, 2, … 600 s")
+    }
+
+    /// Slow answers count too: requests of 60 s each, 1 s apart, end the wait after 10 minutes of the clock, not after
+    /// 10 minutes of waits between them (600 requests, 10 hours).
+    @Test func slowReleaseStartingAnswersCountAgainstTheTenMinutes() async throws {
+        let clock = Box<TimeInterval>(0)
+        let a = startingForever(clock: clock, perRequest: 60, retryAfter: 1)
+        await #expect(throws: MemberApiError.self) { _ = try await a.enclaveWait() }
+        #expect(server.requests.count == 10, "answered at 60, 121, … 609 s: the tenth is past 10 minutes")
+        #expect(clock.value == 609)
     }
 
     @Test func retryAfterFromTheHeaderAndItsBounds() async throws {
