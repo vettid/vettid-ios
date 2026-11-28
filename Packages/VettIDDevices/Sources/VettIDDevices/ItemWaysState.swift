@@ -106,6 +106,9 @@ public struct ItemWaysState: Sendable, CustomStringConvertible, CustomDebugStrin
     /// The member holds anything a fresh start of the page would lose: input, an open program, a dialog or a sheet.
     public var busy: Bool { holdsInput || openProgram != nil || openFolder != nil || confirm != nil || addingHost || fullPin != nil }
 
+    /// A program's or a folder's page is open: the swipe back would drop the whole page and its draft, so only the bar's Back closes it.
+    public var blocksBack: Bool { openProgram != nil || openFolder != nil }
+
     /// A read-only page can send a turn-off: the answer read strictly, and for the agent asked about.
     public var canTurnOff: Bool { read?.strict != nil && read?.foreign == false }
 
