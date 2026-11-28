@@ -275,9 +275,9 @@ public final class MemberApiClient: Sendable {
         }
     }
 
-    /// ``enclave(release:)``, waiting while the release starts (503 `release_starting`, §11.10.5), for at most
-    /// ``maxStartTotal`` in all, counted on the monotonic clock from the first request (the requests' own time included,
-    /// not only the waits between them); then the last `release_starting` is thrown. Any other error,
+    /// ``enclave(release:)``, waiting while the release starts (503 `release_starting`, §11.10.5). It stops asking once
+    /// ``maxStartTotal`` has passed on the monotonic clock since the first request (the requests' own time counts, not only
+    /// the waits between them; a request sent before then is still answered), and the last `release_starting` is thrown. Any other error,
     /// `503 vault_unavailable` included, is thrown at once. [onStarting] hears each `release_starting` (its `retry_after` in
     /// seconds).
     public func enclaveWait(release: String? = nil, onStarting: (@Sendable (Int) -> Void)? = nil) async throws -> EnclaveInfo {
