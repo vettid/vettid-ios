@@ -21,6 +21,14 @@ public final class UnlockViewModel: UnlockActions {
     @ObservationIgnored private var notesTask: Task<Void, Never>?
     /// One second of a countdown (a virtual clock in the tests).
     @ObservationIgnored private let tick: @Sendable () async throws -> Void
+    /// The wall clock the owner check's times are judged against (a virtual one in the tests).
+    @ObservationIgnored let now: @Sendable () -> Date
+    /// A wait of the given length before the owner check's times are judged again (a virtual clock in the tests).
+    @ObservationIgnored let recheck: @Sendable (Duration) async throws -> Void
+    @ObservationIgnored let ownerRepo: (any OwnerCheckRepository)?
+    /// Whether the screen is shown (``setVisible(_:)``): only then are the times judged again as time passes.
+    @ObservationIgnored var visible = false
+    @ObservationIgnored var judging: Task<Void, Never>?
     @ObservationIgnored private let followers = TaskBag()
     @ObservationIgnored private let countdowns = TaskBag()
     @ObservationIgnored private var ticker: Task<Void, Never>?
@@ -54,7 +62,7 @@ public final class UnlockViewModel: UnlockActions {
         releaseNotes: (any ReleaseNotesRepository)? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
         tick: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(1)) },
-        recheck: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(15)) },
+        recheck: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         slowAfter: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(10)) },
         preflightDeadline: @escaping @Sendable () async throws -> Void = {
             try await Task.sleep(for: .seconds(UnlockViewModel.preflightDeadlineSeconds))
@@ -66,6 +74,9 @@ public final class UnlockViewModel: UnlockActions {
         self.account = account
         self.releaseNotes = releaseNotes
         self.tick = tick
+        self.now = now
+        self.recheck = recheck
+        ownerRepo = ownerCheck
         let hint = account.account?.emailHint
         state = UnlockState(email: hint?.isEmpty == false ? hint : nil, phoneSecret: vault.usesPhoneSecret)
         retryPreflight()
@@ -79,30 +90,16 @@ public final class UnlockViewModel: UnlockActions {
         followers.add(follow(self, read: { $0.vault.releaseUpdateHeld }, apply: { $0.state.updateHeld = $1 }))
         followers.add(follow(self, read: { $0.vault.unconfirmedMove }, apply: { $0.state.moveUnconfirmed = $1 }))
         if let ownerCheck {
+            // (vettid-android #460) One judgment for this follower, the loop and the tap: ``judged(_:at:)``. A change of
+            // the owner check starts the loop again (it stops when no time is ahead), once the screen is shown.
             followers.add(follow(
                 ownerCheck,
-                read: {
-                    OwnerCheckFlags(
-                        due: $0.ownerCheck?.gated(now()) == true, locked: $0.lockedByChecks, idle: $0.idleLockedNow(now())
-                    )
-                },
-                apply: { [weak self] _, f in self?.ownerCheck(due: f.due, lockedByChecks: f.locked, idleLocked: f.idle) }
-            ))
-            // The deadline passes by itself while the screen is open: the password is then asked for too.
-            followers.add(Task { @MainActor [weak self, weak ownerCheck] in
-                while !Task.isCancelled {
-                    do {
-                        try await recheck()
-                    } catch {
-                        return
-                    }
-                    guard let self, let repo = ownerCheck else { return }
-                    self.ownerCheck(
-                        due: repo.ownerCheck?.gated(now()) == true, lockedByChecks: repo.lockedByChecks,
-                        idleLocked: repo.idleLockedNow(now())
-                    )
+                read: { Self.judged($0, at: now()) },
+                apply: { [weak self] _, j in
+                    self?.ownerCheck(due: j.due, lockedByChecks: j.locked, idleLocked: j.idle)
+                    self?.startJudging()
                 }
-            })
+            ))
         }
     }
 
@@ -111,6 +108,7 @@ public final class UnlockViewModel: UnlockActions {
 
     deinit {
         deadlineTimer?.cancel()
+        judging?.cancel()
         followers.cancelAll()
         countdowns.cancelAll()
         notesTask?.cancel()
@@ -119,7 +117,9 @@ public final class UnlockViewModel: UnlockActions {
     /// The owner check's state, from its repository (the vault past its deadline, locked after ten checks, or (release L,
     /// §3.6.8) locked by itself because no check was passed in time: said here, with the unlock and the check on one screen).
     func ownerCheck(due: Bool, lockedByChecks: Bool, idleLocked: IdleLocked? = nil) {
-        state.checkDue = due || lockedByChecks || idleLocked != nil
+        let checkDue = due || lockedByChecks || idleLocked != nil
+        if state.checkDue && !checkDue { state.password = "" } // not kept for a check no longer due (§3.6.5)
+        state.checkDue = checkDue
         state.lockedByOwnerCheck = lockedByChecks
         state.idleLocked = idleLocked
     }
@@ -392,14 +392,17 @@ public final class UnlockViewModel: UnlockActions {
 
     // MARK: - One unlock
 
-    private enum Kind {
+    enum Kind {
         case unlock(cancelRecovery: Bool)
         case earlierSecret
     }
 
     private func attempt(_ kind: Kind) {
         let s = state
-        guard s.submitAllowed, !s.erasing else {
+        // Judged again at the tap (vettid-android #460): a check come due since the screen last judged is refused below.
+        let due = s.submitAllowed && !s.erasing ? dueAtTap(kind, s) : nil
+        if let j = due { ownerCheck(due: j.due, lockedByChecks: j.locked, idleLocked: j.idle) }
+        guard s.submitAllowed, !s.erasing, due == nil else {
             // Refused here: the PIN handed over for it does not stay in memory, unless it is the one kept for the cancel.
             if !s.recoveryPending || s.cancelPinNeeded { state.pin = "" }
             return
@@ -590,11 +593,4 @@ public final class UnlockViewModel: UnlockActions {
         countdowns.add(task)
         return task
     }
-}
-
-/// What the unlock screen follows of the owner check.
-private struct OwnerCheckFlags: Equatable, Sendable {
-    let due: Bool
-    let locked: Bool
-    let idle: IdleLocked?
 }
