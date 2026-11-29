@@ -4,9 +4,10 @@ import VettIDCrypto
 @testable import VettIDCalls
 @testable import VettIDVault
 
-/// A ringing incoming call that nobody answers ends as missed, in every layer (the machine, CallKit, the screen's state), both when
-/// the caller's `call.end` arrives and when this device's own ring limit passes (VAULT-MESSAGING §10.10 "Ringing": the callee only
-/// stops ringing at `exp`). The calls go through the controller, the signalling and CallKit's coordinator, as in the app.
+/// A ringing incoming call that nobody answers ends as missed, in the machine and in CallKit, both when the caller's `call.end`
+/// arrives and when this device's own ring limit passes. The limit is VAULT-MESSAGING §10.10 "Ringing" (an offer rings for `exp`
+/// minus its `ts`) plus a 3 s grace, as Android's. A missed end only reports, so the app's call screen closes at once
+/// (``CallsHost``). The calls go through the controller, the signaling and CallKit's coordinator, as in the app.
 extension CallsControllerTests {
     /// A controller wired to a coordinator, the vault locked until [unlocked] is called.
     func wired() -> RingingCall {
@@ -26,18 +27,19 @@ extension CallsControllerTests {
 
     func end(_ reason: String, _ id: String = callId) -> CallEvent { .ended(CallEnded(callId: id, reason: reason)) }
 
-    /// Missed, nothing sent, and CallKit told `unanswered`.
+    /// Missed, nothing sent, and CallKit told `unanswered`, once.
     func missedEverywhere(_ r: RingingCall) throws {
         guard case .ended(let e) = r.controller.state else { throw WrongState(state: r.controller.state) }
         #expect(e.reason == .missed)
         #expect(vault.gatewayFake.ended.isEmpty && !vault.gatewayFake.asked.contains { $0.hasPrefix("end(") })
         let uuid = r.kit.uuid
         #expect(uuid != nil && r.kit.events.contains(.ended(uuid ?? UUID(), .unanswered)), "\(r.kit.events)")
+        #expect(r.kit.events.filter { if case .ended = $0 { true } else { false } }.count == 1, "one CallKit end")
     }
 
     @Test func theCallersTimeoutEndsTheRingingCallAsMissed() async throws {
         let r = try await ringing(FakeMicrophone(.granted))
-        await clock.advance(by: 43_000)
+        await clock.advance(by: 43_000) // the caller's 45 s ring, ended a little early; before this phone's own limit (48 s)
         guard case .live(let l) = r.controller.state, l.phase == .incoming else { throw WrongState(state: r.controller.state) }
         vault.gatewayFake.send(end("timeout"))
         await settle()
@@ -46,9 +48,9 @@ extension CallsControllerTests {
 
     @Test func theOwnRingLimitEndsAnUnansweredCallAsMissedWithNoEndFromTheCaller() async throws {
         let r = try await ringing(FakeMicrophone(.granted))
-        await clock.advance(by: 47_000)
+        await clock.advance(by: 47_900)
         guard case .live(let l) = r.controller.state, l.phase == .incoming else { throw WrongState(state: r.controller.state) }
-        await clock.advance(by: 1_500)
+        await clock.advance(by: 200) // 48 s: the offer's 45 s and the 3 s grace
         await settle()
         try missedEverywhere(r)
     }
@@ -84,6 +86,13 @@ extension CallsControllerTests {
         await clock.advance(by: 500)
         #expect(r.controller.state == .idle)
         #expect(r.kit.uuid == nil, "CallKit never rang")
+        // The same way rings another call's offer: the first was dropped for its end, not for another reason.
+        let other = "01JB2Z6V9K3M4N5P6Q7R8S9T77"
+        vault.gatewayFake.incomingResult = { _ in try self.incoming(callId: other) }
+        vault.gatewayFake.send(offerEvent(other))
+        await clock.advance(by: 500)
+        guard case .live(let l) = r.controller.state, l.phase == .incoming else { throw WrongState(state: r.controller.state) }
+        #expect(r.kit.uuid != nil)
     }
 
     /// CallKit has not yet taken the report when the caller gives up: it is told again once it has, or the phone rings on.
@@ -94,8 +103,10 @@ extension CallsControllerTests {
         await unlock()
         vault.gatewayFake.send(offerEvent())
         await settle()
+        #expect(!r.kit.events.contains { if case .ended = $0 { true } else { false } }, "the report still pending")
         vault.gatewayFake.send(end("timeout"))
         await settle()
+        #expect(!r.kit.events.contains { if case .ended = $0 { true } else { false } }, "nothing told before the report is taken")
         gate.open()
         await settle()
         try missedEverywhere(r)
@@ -108,6 +119,5 @@ extension CallsControllerTests {
         vault.gatewayFake.send(end("timeout"))
         await settle()
         try missedEverywhere(r)
-        #expect(r.kit.events.filter { if case .ended = $0 { true } else { false } }.count == 1)
     }
 }
