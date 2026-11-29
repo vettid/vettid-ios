@@ -273,7 +273,7 @@ import VettIDUI
     /// Leaving while a code connects and its transfer cannot be read back drops nothing: it is waited for in the background.
     /// With none waiting the handshake is dropped; one that waits is not dropped either.
     @Test(arguments: [0, 1, 2])
-    func leavingWhileConnectingDropsOnlyWhenNoneWaits(case_: Int) async throws {
+    func leavingWhileConnectingDropsOnlyWhenNoneWaits(scenario: Int) async throws {
         let vault = FakeVaultRepository(.setup(.transferWaiting))
         let clock = VirtualTime()
         let hs = TestDeferred<String>()
@@ -282,13 +282,13 @@ import VettIDUI
         model.scan()
         model.scanned(try qr(clock))
         #expect(await eventually { model.state.step == .connecting && vault.calls.contains("transferIn") })
-        switch case_ {
+        switch scenario {
         case 0: vault.waitingTransferFailure = VaultFailure(.network)
         case 1: vault.waitingTransfer = .waiting(sas: "553190", startedAt: clock.now())
         default: break
         }
         TransferInRoute.leave(model, move: vault, movedIn: false, phase: vault.phase)
-        if case_ == 2 {
+        if scenario == 2 {
             #expect(await eventually { vault.calls.contains("abandonTransferIn") })
             #expect(!vault.calls.contains("waitForTransferInBackground"))
         } else {
@@ -327,8 +327,8 @@ import VettIDUI
         let window = host(TransferInContent(state: state, actions: spy))
         let alert = await alertShown(in: window)
         #expect(alert?.title == "Cancel the move?" && alert?.message == MoveStrings.cancelMoveBody)
-        #expect(alert?.actions.map(\.title) == ["Keep waiting", "Cancel the move"])
-        #expect(alert?.actions.map(\.style) == [.cancel, .destructive])
+        #expect(alert?.actions.map(\.title) == ["Cancel the move", "Keep waiting"])
+        #expect(alert?.actions.map(\.style) == [.destructive, .cancel])
         TransferInContent.answer(keepWaiting: true, spy)
         TransferInContent.answer(keepWaiting: false, spy)
         #expect(spy.calls == ["dismissCancel", "confirmCancel"])
