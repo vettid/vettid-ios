@@ -213,6 +213,7 @@ import VettIDDataTesting
         vm.confirmCancel()
         #expect(await eventually { vault.calls.contains("abandonTransferIn") })
         #expect(vm.back(), "Back is held while the abandon runs")
+        #expect(vm.state.step == .scan, "and the screen stays where it is")
         await vm.settle()
         #expect(!vault.calls.contains("transferIn"), "not before the abandon is done")
         gate.complete(())
