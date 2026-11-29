@@ -1432,10 +1432,12 @@ extension PairingManagerTests {
         await m.start()
         m.onEvent(pending())
         let finished = ReadCounter()
+        let waiters = time.sleeperCount
         let task = Task {
             await m.approve(sessionSeconds: 3600)
             finished.n = 1
         }
+        #expect(await eventually { time.sleeperCount > waiters }, "the id search waits on the clock")
         await time.advance(seconds: 3)
         #expect(finished.n == 0, "still searching")
         m.clear()
