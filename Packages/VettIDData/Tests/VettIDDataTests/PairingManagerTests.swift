@@ -509,15 +509,22 @@ final class FakePairingOps: PairingOps {
         #expect(m.state.unknownOutcome)
     }
 
-    @Test func aScreenThatLeavesWhileTheApprovalIsInFlightDoesNotStrandThePairing() async throws {
+    // A hang here must fail, not stall the run: the advance below waits for the id search's sleep to be registered.
+    @Test(.timeLimit(.minutes(1)))
+    func aScreenThatLeavesWhileTheApprovalIsInFlightDoesNotStrandThePairing() async throws {
         let ops = try ops()
         ops.onApprove = { throw URLError(.timedOut) }
         let m = manager(ops)
         await m.start()
         m.onEvent(pending())
+        let sleepersBefore = time.sleeperCount
         let screen = Task { await m.approve(sessionSeconds: 3600) }
         #expect(await eventually { ops.calls.contains("approve:p1:3600") })
         screen.cancel()
+        // The approval fails with no answer, and only then does the id search start its virtual sleep; an advance before that
+        // would find no sleeper, and the sleep that comes after it would never end. Wait for it (the code's own timer was
+        // registered before: count what is new).
+        #expect(await eventually { time.sleeperCount > sleepersBefore })
         await time.advance(seconds: 11)
         await screen.value
         #expect(!m.state.busy)

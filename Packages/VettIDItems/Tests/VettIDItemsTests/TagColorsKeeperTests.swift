@@ -23,13 +23,21 @@ import VettIDDataTesting
         let keeper = TagColorsKeeper(sharing: sharing, gated: { gated }, next: next, rereadDelay: .milliseconds(10))
         #expect(await eventually { sharing.calls.contains("refreshTagsQuietly") && sharing.calls.contains("assignColors") })
         #expect(await eventually { keeper.colors == ["home": "#ff0000", "travel": "#000001"] })
+        // The keeper's own write publishes the registry again, so it looks once more at what it stored: that is a second
+        // `assignColors` (it stores nothing). Wait for that event before gating; counting `assignColors` right after the
+        // colours appear races with it (under load the test resumed first, and the second call then counted as one made while
+        // gated, or colored the tag added below).
+        #expect(await eventually { sharing.calls.count { $0 == "assignColors" } >= 2 })
         // Held or due: a registry listed then gets no colours.
         gated = true
         let assigned = sharing.calls.count { $0 == "assignColors" }
         sharing.registry.tags.append(TagView(tag: "garden"))
         sharing.tags = nil
         #expect(await eventually { sharing.calls.count { $0 == "refreshTagsQuietly" } == 2 && sharing.tags != nil })
+        // The keeper sees the listed registry in a few hops of the main actor; let them run before checking that it did nothing.
+        for _ in 0..<200 { await Task.yield() }
         #expect(sharing.calls.count { $0 == "assignColors" } == assigned, "nothing stored while gated")
+        #expect(sharing.registry.tags.first { $0.tag == "garden" }?.color == nil)
         _ = keeper
     }
 
