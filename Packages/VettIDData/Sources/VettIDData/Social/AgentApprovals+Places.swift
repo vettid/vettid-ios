@@ -125,7 +125,13 @@ extension AgentApprovals {
     public static func flatName(_ n: String) -> Bool {
         (1...maxNameBytes).contains(n.utf8.count) && ItemWaysRules.showable(n)
             && !n.unicodeScalars.contains { $0 == "/" || $0 == "\\" || $0 == ":" } && n != "." && n != ".."
-            && !n.hasSuffix(".") && !n.hasSuffix(" ") && !reserved(n)
+            && !trailingDotOrSpace(n) && !reserved(n)
+    }
+
+    /// Whether [n]'s last scalar is a dot or a space, as the vault judges it (its last byte): never by Character, since a
+    /// Prepend character (U+0D4E, U+111C2) joins the dot or space after it into one grapheme that is neither.
+    private static func trailingDotOrSpace(_ n: String) -> Bool {
+        n.unicodeScalars.last == "." || n.unicodeScalars.last == " "
     }
 
     /// §10.11's reserved names, wider than Microsoft's: judged up to the first dot, trailing spaces dropped, upper-cased.

@@ -146,6 +146,24 @@ private func fileOf(_ path: String, _ size: Int = 1) -> String { #"[{"path":"\#(
         #expect(cases.count == 38)
     }
 
+    /// The trailing dot or space by the last scalar, as the vault judges a flat name, and the other names and entries the
+    /// vault refuses.
+    @Test func namesAndEntriesTheVaultRefusesFailClosed() throws {
+        let cases: [(String, HeldApproval)] = try [
+            // A Prepend character before the last dot or space makes one grapheme of them: judged by the last scalar.
+            ("an output name ending in a dot after U+0D4E", run(withFiles(output: #"{"folder":"/home/me/out","names":["r\u0D4E."]}"#), outFiles)),
+            ("an output name ending in a space after U+111C2", run(withFiles(output: #"{"folder":"/home/me/out","names":["r\uD804\uDDC2 "]}"#), outFiles)),
+            ("an output name ending in a space", run(withFiles(output: #"{"folder":"/home/me/out","names":["a "]}"#), outFiles)),
+            ("an output name with a control character", run(withFiles(output: #"{"folder":"/home/me/out","names":["a\u0007b"]}"#), outFiles)),
+            ("an input name ending in a dot", run(withFiles(fileOf("/home/me/a.")), inputsOnly)),
+            ("an input name ending in a dot after U+0D4E", run(withFiles(fileOf("/home/me/x\u{0D4E}.")), inputsOnly)),
+            ("an entry with a dots-only element", run(withCwd("/home/me/..."), #","flags":["member_folder"],"folders":{"cwd":{"path":"/home/me/...","write":false}}"#)),
+            ("a cwd that matches its entry only canonically", run(withCwd("/home/me/caf\u{00E9}"), #","flags":["member_folder"],"folders":{"cwd":{"path":"/home/me/cafe\u0301","write":false}}"#)),
+        ]
+        for (why, h) in cases { #expect(h == .unshown, Comment(rawValue: why)) }
+        #expect(cases.count == 8)
+    }
+
     /// §10.11's reserved names, judged up to the first dot, trailing spaces dropped, upper-cased rune by rune.
     @Test func reservedNames() {
         let sup1 = "\u{00B9}"
