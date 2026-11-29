@@ -517,14 +517,13 @@ final class FakePairingOps: PairingOps {
         let m = manager(ops)
         await m.start()
         m.onEvent(pending())
-        let sleepersBefore = time.sleeperCount
         let screen = Task { await m.approve(sessionSeconds: 3600) }
         #expect(await eventually { ops.calls.contains("approve:p1:3600") })
         screen.cancel()
-        // The approval fails with no answer, and only then does the id search start its virtual sleep; an advance before that
-        // would find no sleeper, and the sleep that comes after it would never end. Wait for it (the code's own timer was
-        // registered before: count what is new).
-        #expect(await eventually { time.sleeperCount > sleepersBefore })
+        // The approval fails with no answer, and only then does the id search start its poll's virtual sleep; an advance before
+        // that would find no sleeper, and the sleep that comes after it would never end. Wait for it: the only sleep due within a
+        // second (the pairing's own timers are minutes away).
+        #expect(await eventually { time.sleepers(dueWithinMs: 1000) > 0 })
         await time.advance(seconds: 11)
         await screen.value
         #expect(!m.state.busy)
@@ -1432,12 +1431,11 @@ extension PairingManagerTests {
         await m.start()
         m.onEvent(pending())
         let finished = ReadCounter()
-        let waiters = time.sleeperCount
         let task = Task {
             await m.approve(sessionSeconds: 3600)
             finished.n = 1
         }
-        #expect(await eventually { time.sleeperCount > waiters }, "the id search waits on the clock")
+        #expect(await eventually { time.sleepers(dueWithinMs: 1000) > 0 }, "the id search polls on the clock")
         await time.advance(seconds: 3)
         #expect(finished.n == 0, "still searching")
         m.clear()

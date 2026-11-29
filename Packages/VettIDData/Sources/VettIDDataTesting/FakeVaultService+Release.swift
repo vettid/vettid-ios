@@ -128,7 +128,8 @@ extension FakeVaultService {
         }
     }
 
-    /// Whether the message [id] was collected and acked: it is neither queued nor leased. (Not for a message never queued.)
+    /// Whether the message [id] was collected and acked: it is neither queued nor leased. (Not for a message never queued. Only
+    /// with leases on, ``leasesCollected``: without them a collected message leaves the mailbox before any ack.)
     public func hasLeftMailbox(_ id: String) -> Bool {
         locked { !queued.contains { $0.msgID == id } && !transfer.leased.contains { $0.message.msgID == id } }
     }

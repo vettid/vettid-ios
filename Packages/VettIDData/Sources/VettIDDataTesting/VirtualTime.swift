@@ -33,9 +33,13 @@ public final class VirtualTime {
     /// Milliseconds since the clock began.
     public var nowMs: Int64 { time.value }
 
-    /// How many sleeps are registered now and not yet woken or cancelled. A test that must advance time only once the code
-    /// under test is waiting on it reads this (before the action, then after) instead of guessing how many yields that takes.
-    public var sleeperCount: Int { sleepers.count }
+    /// How many sleeps are registered now and due within [ms] of the current time (a cancelled one counts until its removal
+    /// runs). A test that must advance time only once the code under test is waiting on a short sleep, such as a poll, waits for
+    /// this instead of guessing how many yields that takes; the window keeps out the long timers that are registered meanwhile.
+    public func sleepers(dueWithinMs ms: Int64) -> Int {
+        let limit = time.value + ms
+        return sleepers.count { $0.at <= limit }
+    }
 
     /// The date at the virtual time (what a view model's `now` returns).
     public var now: @Sendable () -> Date {
