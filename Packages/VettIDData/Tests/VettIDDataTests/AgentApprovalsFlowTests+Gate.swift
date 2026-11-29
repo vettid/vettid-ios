@@ -11,6 +11,36 @@ import VettIDDataTesting
 /// AA8: what is approved is the request the member was shown, judged again just before it is sent (VAULT-MESSAGING §6.8), and
 /// what that judgement compares.
 extension AgentApprovalsFlowTests {
+    /// AA9: each part of a run's folder entry, inputs and output counts in its comparison, by bytes.
+    @Test func everyPartOfARunsFoldersAndFilesCounts() {
+        let run = ItemRun(itemID: "i1", fieldID: "f1", program: "/usr/bin/git", sha256: sha, argv: ["git", "status"], cwd: "/w", how: .env, name: "T", env: [], flags: [.shell], previousSha256: nil, previousPath: nil, replaces: nil)
+        // AA9: each part of the folder entry, the inputs and the output.
+        var base = run
+        base.cwdEntry = RunFolder(path: "/w", write: false)
+        base.inputs = [RunInput(path: "/w/a", size: 1)]
+        base.output = RunOutput(folder: "/w/o", names: ["a"], entry: RunFolder(path: "/w", write: true))
+        let parts: [(String, (inout ItemRun) -> Void)] = [
+            ("entry path", { $0.cwdEntry = RunFolder(path: "/x", write: false) }), ("entry write", { $0.cwdEntry = RunFolder(path: "/w", write: true) }),
+            ("entry gone", { $0.cwdEntry = nil }), ("input size", { $0.inputs = [RunInput(path: "/w/a", size: 2)] }),
+            ("input path", { $0.inputs = [RunInput(path: "/w/b", size: 1)] }), ("inputs gone", { $0.inputs = [] }),
+            ("output folder", { $0.output?.folder = "/w/p" }), ("output names", { $0.output?.names = ["b"] }),
+            ("output entry path", { $0.output?.entry.path = "/v" }), ("output entry write", { $0.output?.entry.write = false }),
+            ("output gone", { $0.output = nil }),
+        ]
+        for (what, change) in parts {
+            var other = base
+            change(&other)
+            #expect(base != other, Comment(rawValue: what))
+        }
+        // By bytes: a canonically equivalent path is another one.
+        var nfd = base
+        nfd.inputs = [RunInput(path: "/w/cafe\u{0301}", size: 1)]
+        var nfc = base
+        nfc.inputs = [RunInput(path: "/w/caf\u{00E9}", size: 1)]
+        #expect(nfd != nfc)
+        #expect(base == base)
+    }
+
     /// The hand-written `==` of a run, a proxy and a device request: every member that matters changes the result.
     @Test func everyMemberCountsInTheComparisons() {
         let run = ItemRun(itemID: "i1", fieldID: "f1", program: "/usr/bin/git", sha256: sha, argv: ["git", "status"], cwd: "/w", how: .env, name: "T", env: [ItemRun.EnvEntry(name: "A", value: "b")], flags: [.shell], previousSha256: nil, previousPath: nil, replaces: nil)
@@ -21,6 +51,9 @@ extension AgentApprovalsFlowTests {
             ("env name", { $0.env = [ItemRun.EnvEntry(name: "B", value: "b")] }), ("env value", { $0.env = [ItemRun.EnvEntry(name: "A", value: "c")] }),
             ("env count", { $0.env = [] }), ("flags", { $0.flags = [] }), ("previousSha256", { $0.previousSha256 = "x" }),
             ("previousPath", { $0.previousPath = "/x" }), ("replaces", { $0.replaces = "h0" }),
+            ("cwdEntry path", { $0.cwdEntry = RunFolder(path: "/w", write: false) }),
+            ("inputs", { $0.inputs = [RunInput(path: "/w/a", size: 1)] }),
+            ("output", { $0.output = RunOutput(folder: "/w/o", names: ["a"], entry: RunFolder(path: "/w", write: true)) }),
         ]
         for (what, change) in runs {
             var other = run

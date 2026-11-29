@@ -52,6 +52,43 @@ import Testing
         #expect(WayKey.of(show(run(flags: [.programChanged], previous: (Self.sha, "/a")))) != WayKey.of(show(run(flags: [.programChanged], previous: (Self.sha, "/b")))))
     }
 
+    /// AA9: the gate's key follows the folder entry, the inputs and the output.
+    @Test func theKeyFollowsTheFoldersAndFiles() {
+        let work = RunFolder(path: "/home/me/work", write: false)
+        let out = RunFolder(path: "/home/me/out", write: true)
+        var r = run()
+        r.flags = [.memberFiles]
+        r.inputs = [RunInput(path: "/home/me/docs/report.pdf", size: 2_048)]
+        r.output = RunOutput(folder: "/home/me/out/run1", names: ["result.csv"], entry: out)
+        let base = WayKey.of(show(r))
+        let changes: [(String, (inout ItemRun) -> Void)] = [
+            ("input size", { $0.inputs = [RunInput(path: "/home/me/docs/report.pdf", size: 2_049)] }),
+            ("input path", { $0.inputs = [RunInput(path: "/home/me/docs/other.pdf", size: 2_048)] }),
+            ("output names", { $0.output?.names = ["result2.csv"] }),
+            ("output folder", { $0.output?.folder = "/home/me/out/run2" }),
+            ("output entry path", { $0.output?.entry.path = "/home/me" }),
+            ("output entry write", { $0.output?.entry.write = false }),
+            ("folder entry", { $0.cwdEntry = work }),
+            ("folder entry write", { $0.cwdEntry = RunFolder(path: "/home/me/work", write: true) }),
+        ]
+        for (what, change) in changes {
+            var other = r
+            change(&other)
+            #expect(base != WayKey.of(show(other)), Comment(rawValue: what))
+        }
+        // Only the folder entry's path.
+        var a = r
+        a.cwdEntry = work
+        var b = r
+        b.cwdEntry = RunFolder(path: "/home/me/other", write: false)
+        #expect(WayKey.of(show(a)) != WayKey.of(show(b)))
+        // Nothing else: the same parts give the same key; an empty list and no output differ from one, not from each other.
+        #expect(base == WayKey.of(show(r)))
+        r.inputs = []
+        r.output = nil
+        #expect(WayKey.of(show(r)) == WayKey.of(show(r)) && WayKey.of(show(r)) != base)
+    }
+
     @Test func theKeyFollowsTheProxyPrefixAndLength() {
         let p = ItemProxy(itemID: "i1", fieldID: "f1", host: "h.example.com", header: "Authorization", prefix: "Bearer ", seconds: 900, replaces: nil)
         func key(_ f: (inout ItemProxy) -> Void) -> String {

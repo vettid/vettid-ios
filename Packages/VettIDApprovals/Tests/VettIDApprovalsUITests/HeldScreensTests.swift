@@ -119,6 +119,27 @@ import VettIDApprovals
         #expect(height(AgentWayScreen(state: s, request: d, show: show, actions: DecisionActions(), now: Date(), expired: true)) > 0)
     }
 
+    /// AA9: a run in a member folder, one with files in and out, and one with both render on their own screen.
+    @Test func aRunWithAFolderAndFilesRenders() {
+        var folder = ItemRun(itemID: "i1", fieldID: "f1", program: "/x", sha256: sha, argv: ["/x"], cwd: "/home/me/work/src", how: .env, name: "T", env: [], flags: [.memberFolder], previousSha256: nil, previousPath: nil, replaces: nil)
+        folder.cwdEntry = RunFolder(path: "/home/me/work", write: true)
+        var files = folder
+        files.cwd = nil
+        files.cwdEntry = nil
+        files.flags = [.memberFiles]
+        files.inputs = [RunInput(path: "/home/me/docs/report.pdf", size: 2_458_000), RunInput(path: "/home/me/notes.txt", size: 900)]
+        files.output = RunOutput(folder: "/home/me/out/run1", names: ["summary.csv"], entry: RunFolder(path: "/home/me/out", write: true))
+        var both = files
+        both.flags = [.memberFolder, .memberFiles]
+        both.cwd = folder.cwd
+        both.cwdEntry = folder.cwdEntry
+        for r in [folder, files, both] {
+            let s = state(.itemRun(r))
+            #expect(s.canApprove() && s.cwdCheck == nil, "a member folder run needs no settings read")
+            #expect(height(ApprovalDetailScreen(state: s, actions: DecisionActions())) > 0)
+        }
+    }
+
     /// A run that expired and left the list says so on its own screen, not "Already decided" (AA8 "Refused or expired").
     @Test func anExpiredRunThatLeftTheListSaysSo() {
         var s = runState(argv: ["/usr/bin/git"])

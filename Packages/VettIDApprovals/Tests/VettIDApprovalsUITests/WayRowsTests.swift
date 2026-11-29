@@ -218,6 +218,11 @@ import VettIDApprovals
             (ApprovalsStrings.runArgumentsCount(1), "1 argument"), (ApprovalsStrings.runVariablesCount(1), "1 variable"),
             (ApprovalsStrings.waySeconds(1), "1 second"), (ApprovalsStrings.runSummary("a", "b", "c"), "a, b, c in all"),
             (ApprovalsStrings.runTitle("A", "B"), "A wants to run a program with B"), (ApprovalsStrings.proxyTitle("A", "B", "C", "D"), "A wants to use B with C for D."),
+            (ApprovalsStrings.runFolderReadOnly("P"), "Folder: P · Read only"), (ApprovalsStrings.runFolderCanChange("P"), "Folder: P · Can change files"),
+            (ApprovalsStrings.runWarnMemberFolder, "This runs in a folder of yours. The agent can change what is in it, and the program runs what it finds there."),
+            (ApprovalsStrings.runCopiedIn, "Copied in, read only:"), (ApprovalsStrings.runInput("N", "S"), "N · S"),
+            (ApprovalsStrings.runCopiedBack("F"), "Copied back to F when it ends:"),
+            (ApprovalsStrings.runWarnMemberFiles("F"), "Files saved to F are new copies; nothing there is overwritten. A file that held the secret is changed before it is copied back."),
             (ApprovalsStrings.proxySentAs("H", "P"), "Sent as: H: P••••••••"), (ApprovalsStrings.proxyEndsSooner("A"), "It may end sooner, when A's access ends."),
         ]
         for (got, want) in texts { #expect(got == want) }

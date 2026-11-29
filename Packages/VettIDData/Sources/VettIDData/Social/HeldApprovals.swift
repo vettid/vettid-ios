@@ -110,10 +110,16 @@ public struct ItemRun: Equatable, Sendable, CustomStringConvertible, CustomDebug
     public var previousSha256: String?
     public var previousPath: String?
     public var replaces: String?
+    /// AA9: the `folders.cwd` entry of a `member_folder` run, from the approval.
+    public var cwdEntry: RunFolder?
+    /// AA9: a `member_files` run's `inputs` and `output` (with `folders.output` as ``RunOutput/entry``), from the approval.
+    public var inputs: [RunInput] = []
+    public var output: RunOutput?
 
-    /// A `cwd`, here always without `member_folder`, which a vault that carries `run.folders` never sends: judged against the
-    /// item's settings before it may be approved (AA8; ``ItemWaysRules/runCwdAllowed(_:)``).
-    public var hasCwd: Bool { cwd != nil }
+    /// A `cwd` without `member_folder`, which a vault that carries `run.folders` never sends: judged against the item's settings
+    /// before it may be approved (AA8; ``ItemWaysRules/runCwdAllowed(_:)``). A `member_folder` run's folder is the approval's own
+    /// ``cwdEntry`` (AA9).
+    public var hasCwd: Bool { cwd != nil && cwdEntry == nil }
 
     public var description: String { "ItemRun" }
     public var debugDescription: String { "ItemRun" }
@@ -131,7 +137,69 @@ public struct ItemRun: Equatable, Sendable, CustomStringConvertible, CustomDebug
             && a.sha256.sameBytes(b.sha256) && a.argv.count == b.argv.count && zip(a.argv, b.argv).allSatisfy { $0.sameBytes($1) }
             && a.cwd.sameBytes(b.cwd) && a.how == b.how && a.name.sameBytes(b.name) && a.env == b.env && a.flags == b.flags
             && a.previousSha256.sameBytes(b.previousSha256) && a.previousPath.sameBytes(b.previousPath)
-            && a.replaces.sameBytes(b.replaces)
+            && a.replaces.sameBytes(b.replaces) && a.cwdEntry.sameEntry(b.cwdEntry) && a.inputs == b.inputs && a.output == b.output
+    }
+}
+
+extension Optional where Wrapped == RunFolder {
+    /// The same path bytes and the same `write`.
+    func sameEntry(_ other: RunFolder?) -> Bool {
+        switch (self, other) {
+        case (nil, nil): true
+        case let (a?, b?): a.path.sameBytes(b.path) && a.write == b.write
+        default: false
+        }
+    }
+}
+
+/// A file a run is handed (AA9, `body.inputs`): its path on the computer and its size; it is named by its last element.
+public struct RunInput: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public var path: String
+    public var size: Int
+
+    public init(path: String, size: Int) {
+        self.path = path
+        self.size = size
+    }
+
+    public var name: String { ItemWaysRules.lastElement(path) }
+
+    /// The folder it comes from: the path without its last element, a root keeping its separator (`/`, `C:\`).
+    public var folder: String {
+        let s = Array(path.unicodeScalars)
+        let dirCount = s.count - name.unicodeScalars.count - 1
+        guard dirCount >= 0 else { return path }
+        let dir = s[0..<dirCount]
+        var out = String.UnicodeScalarView()
+        out.append(contentsOf: dir.isEmpty || dir.last == ":" ? s[0...dirCount] : dir)
+        return String(out)
+    }
+
+    public var description: String { "RunInput" }
+    public var debugDescription: String { "RunInput" }
+
+    /// By bytes (see ``HeldApproval/==(_:_:)``).
+    public static func == (a: RunInput, b: RunInput) -> Bool { a.path.sameBytes(b.path) && a.size == b.size }
+}
+
+/// Where a run's files are copied back (AA9, `body.output`), with the matched entry (`folders.output`).
+public struct RunOutput: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public var folder: String
+    public var names: [String]
+    public var entry: RunFolder
+
+    public init(folder: String, names: [String], entry: RunFolder) {
+        self.folder = folder
+        self.names = names
+        self.entry = entry
+    }
+
+    public var description: String { "RunOutput" }
+    public var debugDescription: String { "RunOutput" }
+
+    /// By bytes (see ``HeldApproval/==(_:_:)``).
+    public static func == (a: RunOutput, b: RunOutput) -> Bool {
+        a.folder.sameBytes(b.folder) && Optional(a.names).sameBytes(b.names) && Optional(a.entry).sameEntry(b.entry)
     }
 }
 

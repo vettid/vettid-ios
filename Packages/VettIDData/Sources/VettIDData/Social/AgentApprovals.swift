@@ -26,11 +26,6 @@ public enum AgentApprovals {
     /// `proxy`'s members (0.92.0).
     private static let proxyNote = names("host", "header", "prefix")
 
-    /// The members only a run of AA9 (member folders and files) carries: until AA9 is built such a run is deny only.
-    private static let aa9Top = names("folders")
-    private static let aa9Body = names("inputs", "output")
-    private static let aa9Flags: Set<RunFlag> = [.memberFolder, .memberFiles]
-
     /// A run's program is unbound, unrecorded or changed: never two of these.
     private static let pinStates: Set<RunFlag> = [.unboundProgram, .programUnrecorded, .programChanged]
 
@@ -65,7 +60,6 @@ public enum AgentApprovals {
             guard let f = RunFlag.of(w) else { return .unshown }
             flags.insert(f)
         }
-        if aa9(flags, p, body) { return .unshown }
         // Flags that contradict: at most one of unbound, unrecorded and changed.
         if flags.filter({ pinStates.contains($0) }).count > 1 { return .unshown }
         let changed = flags.contains(.programChanged)
@@ -103,10 +97,11 @@ public enum AgentApprovals {
             prevPath = v
         }
         if changed != (prevSha != nil) || changed != (prevPath != nil) { return .unshown }
-        guard replacesOk(p) else { return .unshown }
+        guard replacesOk(p), let files = places(flags, p, body, cwd) else { return .unshown }
         return .itemRun(ItemRun(
             itemID: item, fieldID: field, program: program, sha256: sha, argv: argv, cwd: cwd, how: how, name: name, env: env,
-            flags: flags, previousSha256: prevSha, previousPath: prevPath, replaces: str(p, "replaces")
+            flags: flags, previousSha256: prevSha, previousPath: prevPath, replaces: str(p, "replaces"),
+            cwdEntry: files.cwdEntry, inputs: files.inputs, output: files.output
         ))
     }
 
@@ -162,12 +157,6 @@ public enum AgentApprovals {
         return names
     }
 
-    /// Until AA9 is built, a run with member folders or files is not shown.
-    private static func aa9(_ flags: Set<RunFlag>, _ p: JsonObject, _ body: JsonObject) -> Bool {
-        !flags.isDisjoint(with: aa9Flags) || p.members.contains { aa9Top.contains(Array($0.name.utf8)) }
-            || body.members.contains { aa9Body.contains(Array($0.name.utf8)) }
-    }
-
     private static func hex64(_ o: JsonObject, _ name: String) -> String? {
         guard let s = str(o, name) else { return nil }
         let b = Array(s.utf8)
@@ -184,7 +173,7 @@ public enum AgentApprovals {
         return n
     }
 
-    private static func str(_ o: JsonObject, _ name: String) -> String? { VaultJSON.string(o, name) }
+    static func str(_ o: JsonObject, _ name: String) -> String? { VaultJSON.string(o, name) }
 
     /// An array of strings, or nil for anything else.
     private static func strings(_ v: JsonValue?) -> [String]? {

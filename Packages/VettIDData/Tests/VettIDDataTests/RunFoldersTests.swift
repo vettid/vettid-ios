@@ -101,6 +101,36 @@ import Testing
         differ("a", "b")
     }
 
+    /// The vault's `TestFoldKeyPairs` (vettid-vault `features/itemspec/folders_test.go`), pair for pair: whole paths through the
+    /// folder key, the names' key, and the dotless and dotted i through the folders list.
+    @Test func theVaultsFoldKeyPairs() {
+        func win(_ a: String, _ b: String) -> String { a + bs + b }
+        func pathKey(_ p: String) -> [UInt8] { Array(RunFolders.key(p).joined(separator: "/").utf8) }
+        func name(_ n: String) -> [UInt8] { Array(RunFolders.elementKey(n).utf8) }
+        func list(_ a: String, _ b: String) -> [RunFolder] { [RunFolder(path: a, write: false), RunFolder(path: b, write: false)] }
+        var same: [(String, String)] = [
+            ("/a/caf" + cp(0xE9), "/a/cafe" + cp(0x301)), ("/a/J" + cp(0x30C), "/a/" + cp(0x1F0)),
+            ("/home/al/Work", "/home/al/work"), ("/a/" + cp(0x61, 0x3B9, 0x301), "/a/" + cp(0x61, 0x345, 0x301)),
+            ("/a/" + cp(0x17F), "/a/S"),
+            ("/a/" + cp(0x212A), "/a/k"), ("/a/x.", "/a/x"), ("/a/x ", "/a/x"), ("/a/b", "/a" + win("", "b")),
+            (win("C:", "x"), win("c:", "X")), (win("C:", "x"), "C:/x")
+        ]
+        // 0.93.2: the dotless i keys as I (the upper step); the dotted capital I stays I + U+0307, apart from i.
+        let dotless = cp(0x131), dotted = cp(0x130)
+        same += [("/a/" + dotless, "/a/I"), ("/a/" + dotless, "/a/i"), ("/a/" + dotted, "/a/i" + cp(0x307))]
+        for (a, b) in same { #expect(pathKey(a) == pathKey(b), Comment(rawValue: "\(a) and \(b): two keys")) }
+        let differ: [(String, String)] = [
+            ("/a/" + cp(0xDF), "/a/ss"), ("/a/work", "/a/work2"), ("/a/e", "/a/" + cp(0xE9)), ("/x", win("C:", "x")),
+            ("/a/" + dotted, "/a/i")
+        ]
+        for (a, b) in differ { #expect(pathKey(a) != pathKey(b), Comment(rawValue: "\(a) and \(b): one key")) }
+        #expect(name(cp(0x1F0) + ".txt") == name("J" + cp(0x30C) + ".TXT") && name("a.txt") != name("b.txt"))
+        #expect(name(dotless + ".txt") == name("I.TXT") && name(dotted + ".txt") != name("i.txt"))
+        // Through the list: /a/ı against /a/I (and /a/i) is refused, /a/İ against /a/i is two entries.
+        for other in ["/a/I", "/a/i"] { #expect(!RunFolders.valid(list(other, "/a/" + dotless)), Comment(rawValue: other)) }
+        #expect(RunFolders.valid(list("/a/" + dotted, "/a/i")))
+    }
+
     @Test func validListsAreTheVaultsToo() {
         #expect(RunFolders.valid([]))
         #expect(RunFolders.valid([RunFolder(path: "/a", write: false), RunFolder(path: "/b", write: true)]))

@@ -23,9 +23,9 @@ struct FoldersCard: View {
                 HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: Spacing.xs) {
                         ShownStringBox(f.path)
-                        Text(f.write ? Txt.waysFolderCanChange : Txt.waysFolderReadOnly)
+                        Text(ItemWaysFolderRow.writeLine(f))
                             .vettIDFont(.bodySmall)
-                            .foregroundStyle(f.write ? colors.error : colors.onSurfaceVariant)
+                            .foregroundStyle(ItemWaysFolderRow.isWarning(f) ? colors.error : colors.onSurfaceVariant)
                     }
                     .frame(maxWidth: .infinity, minHeight: Spacing.touchTarget, alignment: .leading)
                     .contentShape(Rectangle())
@@ -71,7 +71,8 @@ struct FolderPage: View {
             ShownStringBox(folder.path)
             Note(Txt.waysFolderBelow).accessibilityIdentifier("ways_folder_below")
             WaySwitch(
-                label: Txt.waysFolderWrite, checked: folder.write, enabled: !state.saving, id: "ways_folder_write",
+                label: Txt.waysFolderWrite, checked: ItemWaysFolderRow.writeChecked(folder), enabled: !state.saving,
+                id: "ways_folder_write",
                 onChange: { actions.onFolderWrite(index, $0) }
             )
             Note(Txt.waysFolderWriteNote)

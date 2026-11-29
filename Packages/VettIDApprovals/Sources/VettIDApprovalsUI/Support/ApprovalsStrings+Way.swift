@@ -1,8 +1,8 @@
 import Foundation
 
 // The texts of an agent's run and proxy held for approval (ANDROID-PLAN 0.1.137 AA8, 0.1.138), word for word as vettid-android's
-// `feature/approvals` `strings_agent_ways.xml` has them, under the same names (the overlay line and AA9's lines are not here: iOS
-// has no overlay to say, and the folders and files of a run are AA9's).
+// `feature/approvals` `strings_agent_ways.xml` has them, under the same names (the overlay line is not here: iOS has no overlay
+// to say). AA9's seven are the plan's, approved by the owner with it, word for word.
 extension ApprovalsStrings {
     static func runTitle(_ who: String, _ item: String) -> String {
         String(
@@ -223,6 +223,48 @@ extension ApprovalsStrings {
         String(
             localized: "approvals_run_runs_commands",
             defaultValue: "This program can run other commands given in its arguments. Read every argument.",
+            bundle: .module
+        )
+    }
+
+    static func runFolderReadOnly(_ path: String) -> String {
+        String(localized: "approvals_run_folder_read_only", defaultValue: "Folder: \(path) · Read only", bundle: .module)
+    }
+
+    static func runFolderCanChange(_ path: String) -> String {
+        String(localized: "approvals_run_folder_can_change", defaultValue: "Folder: \(path) · Can change files", bundle: .module)
+    }
+
+    static var runWarnMemberFolder: String {
+        String(
+            localized: "approvals_run_warn_member_folder",
+            defaultValue: """
+            This runs in a folder of yours. The agent can change what is in it, and the program runs what it finds there.
+            """,
+            bundle: .module
+        )
+    }
+
+    static var runCopiedIn: String {
+        String(localized: "approvals_run_copied_in", defaultValue: "Copied in, read only:", bundle: .module)
+    }
+
+    /// "<name> · <size>" (new (app): the plan's layout of it).
+    static func runInput(_ name: String, _ size: String) -> String {
+        String(localized: "approvals_run_input", defaultValue: "\(name) · \(size)", bundle: .module)
+    }
+
+    static func runCopiedBack(_ folder: String) -> String {
+        String(localized: "approvals_run_copied_back", defaultValue: "Copied back to \(folder) when it ends:", bundle: .module)
+    }
+
+    static func runWarnMemberFiles(_ folder: String) -> String {
+        String(
+            localized: "approvals_run_warn_member_files",
+            defaultValue: """
+            Files saved to \(folder) are new copies; nothing there is overwritten. \
+            A file that held the secret is changed before it is copied back.
+            """,
             bundle: .module
         )
     }

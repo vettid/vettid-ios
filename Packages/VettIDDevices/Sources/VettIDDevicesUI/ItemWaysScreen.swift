@@ -82,7 +82,7 @@ public struct ItemWaysScreen: View {
             .accessibilityIdentifier("item_ways_screen")
         }
         // The swipe back from a program's or a folder's page would drop the whole page and its draft: only the bar's Back closes it.
-        .blocksBackGesture(state.openProgram != nil || state.openFolder != nil)
+        .blocksBackGesture(state.blocksBack)
         .holdsInput(state.holdsInput)
         .deviceToast(noticeText, bottom: Spacing.l, onShown: actions.onNoticeShown)
         // After a save's not_found the page says so, then goes back; an event's says so and stays.
