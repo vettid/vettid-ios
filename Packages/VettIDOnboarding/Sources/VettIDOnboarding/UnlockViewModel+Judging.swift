@@ -13,6 +13,8 @@ extension UnlockViewModel {
     public func setVisible(_ shown: Bool) {
         guard shown != visible else { return }
         visible = shown
+        // Judged before the next frame is drawn, so a screen shown again never shows the PIN alone for a check now due.
+        if shown, let repo = ownerRepo { _ = judgeNow(repo) }
         startJudging()
     }
 

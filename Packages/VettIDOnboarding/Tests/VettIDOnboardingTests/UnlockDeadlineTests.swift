@@ -92,6 +92,34 @@ import VettIDDataTesting
         vm.setVisible(false)
     }
 
+    /// Shown again, the times are judged at once, before any task runs.
+    @Test func aReturnToTheScreenJudgesBeforeTheNextFrame() async {
+        vault.ownerCheck = okUntil(600)
+        let vm = unlock()
+        vm.setVisible(true)
+        await vm.settle()
+        vm.setVisible(false)
+        await time.advance(3_600, vm)
+        vm.setVisible(true)
+        #expect(vm.state.checkDue, "no settle: judged in setVisible itself")
+        vm.setVisible(false)
+    }
+
+    /// The loop ends once no time is ahead; a passed check's new deadline starts it again while the screen stays shown.
+    @Test func aNewDeadlineStartsTheLoopAgain() async {
+        vault.ownerCheck = okUntil(600)
+        let vm = unlock()
+        vm.setVisible(true)
+        await vm.settle()
+        await time.advance(600, vm)
+        #expect(vm.state.checkDue && time.waiting == 0, "past the deadline: nothing left to wait for")
+        vault.ownerCheck = okUntil(600 + 86_400)
+        await vm.settle()
+        #expect(!vm.state.checkDue)
+        #expect(time.waiting == 1 && time.delays.last == .seconds(15), "waiting for the new deadline in steps")
+        vm.setVisible(false)
+    }
+
     @Test func nothingTicksWhileTheScreenIsNotShown() async {
         vault.ownerCheck = okUntil(86_400)
         let vm = unlock()
