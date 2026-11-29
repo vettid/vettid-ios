@@ -15,6 +15,8 @@ public struct UnlockFlow: View {
     private let releaseNotes: (any ReleaseNotesRepository)?
     private let onOpenAccountSite: @MainActor () -> Void
     @State private var model: UnlockViewModel?
+    @State private var appeared = false
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.vettIDColors) private var colors
 
     public init(
@@ -43,8 +45,21 @@ public struct UnlockFlow: View {
             if model == nil {
                 model = UnlockViewModel(vault: vault, account: account, ownerCheck: ownerCheck, releaseNotes: releaseNotes)
             }
+            appeared = true
+            tellShown()
         }
+        .onDisappear {
+            appeared = false
+            tellShown()
+        }
+        .onChange(of: scenePhase) { tellShown() }
     }
+
+    /// Whether the screen counts as shown: on the screen, with the app active. The model judges the owner check's times
+    /// again while it is, and at each return to it (vettid-android `UnlockRoute`).
+    static func shown(appeared: Bool, phase: ScenePhase) -> Bool { appeared && phase == .active }
+
+    private func tellShown() { model?.setVisible(Self.shown(appeared: appeared, phase: scenePhase)) }
 }
 
 /// The unlock screen for [state] (stateless). The PIN is typed on the in-app keypad (IOS-PLAN §6.5): its digits stay in
