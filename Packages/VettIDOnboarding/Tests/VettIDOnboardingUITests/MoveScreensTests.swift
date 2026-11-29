@@ -174,8 +174,8 @@ import VettIDUI
 
     /// The screen going, whatever phase it is left in: a transfer whose code was shown is left to the background, never
     /// abandoned.
-    @Test(arguments: [(AppPhase.unreachable(.network), false), (AppPhase.setup(.transferWaiting), false)])
-    func theRouteReadsThePhaseItIsLeftIn(phase: AppPhase, abandons: Bool) async throws {
+    @Test(arguments: [AppPhase.unreachable(.network), AppPhase.setup(.transferWaiting)])
+    func theRouteReadsThePhaseItIsLeftIn(phase: AppPhase) async throws {
         let vault = FakeVaultRepository(.setup(.transferWaiting))
         let clock = VirtualTime()
         var window: UIWindow? = try await handshakeWindow(vault, clock, account: vault)
@@ -184,9 +184,9 @@ import VettIDUI
         window?.rootViewController = nil
         window?.isHidden = true
         window = nil
-        let abandoned = await eventually { vault.calls.contains("abandonTransferIn") }
-        #expect(abandoned == abandons, "\(phase)")
-        #expect(vault.calls.contains("waitForTransferInBackground") == !abandons, "\(phase)")
+        for _ in 0..<50 { await Task.yield() }
+        #expect(!vault.calls.contains("abandonTransferIn"), "\(phase)")
+        #expect(vault.calls.contains("waitForTransferInBackground"), "\(phase)")
     }
 
     /// (§11.14.10 rule 5) Leaving the screen from the end of the vault's 10 minutes abandons nothing: the manager waits for
@@ -268,6 +268,103 @@ import VettIDUI
         #expect(await eventually { vault.calls.contains("abandonTransferIn") })
         #expect(!vault.calls.contains("waitForTransferInBackground"))
         hs.fail(CancellationError())
+    }
+
+    /// Leaving while a code connects and its transfer cannot be read back drops nothing: it is waited for in the background.
+    /// With none waiting the handshake is dropped; one that waits is not dropped either.
+    @Test(arguments: [0, 1, 2])
+    func leavingWhileConnectingDropsOnlyWhenNoneWaits(case_: Int) async throws {
+        let vault = FakeVaultRepository(.setup(.transferWaiting))
+        let clock = VirtualTime()
+        let hs = TestDeferred<String>()
+        vault.transferHsResp = hs
+        let model = TransferInViewModel(move: vault, vault: vault, now: clock.now, sleep: clock.sleep)
+        model.scan()
+        model.scanned(try qr(clock))
+        #expect(await eventually { model.state.step == .connecting && vault.calls.contains("transferIn") })
+        switch case_ {
+        case 0: vault.waitingTransferFailure = VaultFailure(.network)
+        case 1: vault.waitingTransfer = .waiting(sas: "553190", startedAt: clock.now())
+        default: break
+        }
+        TransferInRoute.leave(model, move: vault, movedIn: false, phase: vault.phase)
+        if case_ == 2 {
+            #expect(await eventually { vault.calls.contains("abandonTransferIn") })
+            #expect(!vault.calls.contains("waitForTransferInBackground"))
+        } else {
+            #expect(await eventually { vault.calls.contains("waitForTransferInBackground") })
+            #expect(!vault.calls.contains("abandonTransferIn"))
+        }
+        hs.fail(CancellationError())
+    }
+
+    /// Leaving during a confirmed cancel's abandon starts no second abandon.
+    @Test func leavingDuringTheAbandonStartsNoSecondOne() async throws {
+        let vault = FakeVaultRepository(.setup(.vaultElsewhere))
+        let clock = VirtualTime()
+        let gate = TestDeferred<Void>()
+        vault.abandonGate = gate
+        let model = TransferInViewModel(move: vault, vault: vault, now: clock.now, sleep: clock.sleep)
+        model.scan()
+        model.scanned(try qr(clock))
+        await clock.runCurrent()
+        #expect(await eventually { model.state.step == .compare })
+        model.cancel()
+        model.confirmCancel()
+        #expect(await eventually { model.state.abandoning })
+        TransferInRoute.leave(model, move: vault, movedIn: false, phase: vault.phase)
+        for _ in 0..<50 { await Task.yield() }
+        #expect(vault.calls.filter { $0 == "abandonTransferIn" }.count == 1 && !vault.calls.contains("waitForTransferInBackground"))
+        gate.complete(())
+    }
+
+    /// "Cancel the move?" is shown as an alert with its texts and the two answers; each answer calls its own action.
+    @Test func theQuestionIsAnAlertWhoseAnswersCallTheirActions() async throws {
+        var state = TransferInState(step: .compare)
+        state.sas = "042817"
+        state.confirmCancel = true
+        let spy = AnswerSpy()
+        let window = host(TransferInContent(state: state, actions: spy))
+        let alert = await alertShown(in: window)
+        #expect(alert?.title == "Cancel the move?" && alert?.message == MoveStrings.cancelMoveBody)
+        #expect(alert?.actions.map(\.title) == ["Keep waiting", "Cancel the move"])
+        #expect(alert?.actions.map(\.style) == [.cancel, .destructive])
+        TransferInContent.answer(keepWaiting: true, spy)
+        TransferInContent.answer(keepWaiting: false, spy)
+        #expect(spy.calls == ["dismissCancel", "confirmCancel"])
+        window.isHidden = true
+    }
+
+    /// Without the question, no alert shows.
+    @Test func noAlertWithoutTheQuestion() async {
+        var state = TransferInState(step: .compare)
+        state.sas = "042817"
+        let window = host(TransferInContent(state: state))
+        #expect(await alertShown(in: window) == nil)
+        window.isHidden = true
+    }
+
+    private func alertShown(in window: UIWindow) async -> UIAlertController? {
+        for _ in 0..<100 {
+            if let alert = window.rootViewController?.presentedViewController as? UIAlertController { return alert }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return nil
+    }
+
+    @MainActor private final class AnswerSpy: TransferInActions {
+        var calls: [String] = []
+        func scan() {}
+        func paste() {}
+        func back() -> Bool { false }
+        func scanned(_ text: String) {}
+        func setInput(_ v: String) {}
+        func submitInput() {}
+        func cancel() {}
+        func confirmCancel() { calls.append("confirmCancel") }
+        func dismissCancel() { calls.append("dismissCancel") }
+        func again() {}
+        func finish() {}
     }
 
     @Test func onlyTheOnboardingsPhasesShowTheScreen() {

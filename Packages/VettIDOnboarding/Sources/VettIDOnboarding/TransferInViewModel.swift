@@ -36,6 +36,8 @@ public final class TransferInViewModel: TransferInActions {
     @ObservationIgnored private var pendingCloser: Task<Void, Never>?
     /// The step a different code waiting behind "Cancel the move?" came from (scan or paste), to start from there.
     @ObservationIgnored private var pendingFrom = TransferInStep.scan
+    /// A read of the transfer for Cancel while connecting is under way.
+    @ObservationIgnored private var cancelReading = false
 
     public init(
         move: any MoveRepository,
@@ -188,25 +190,44 @@ public final class TransferInViewModel: TransferInActions {
         begin(text)
     }
 
+    /// What reading the waiting transfer back gave: its answer (none included), or the failure of the read.
+    private typealias WaitingRead = Result<TransferInWaiting?, any Error>
+
+    private static func readWaiting(_ move: any MoveRepository) async -> WaitingRead {
+        do {
+            return .success(try await move.transferInWaiting())
+        } catch {
+            return .failure(error)
+        }
+    }
+
     /// A different valid code with a transfer stored: if one waits (its code shown) before minute 10, "Cancel the move?" opens
     /// first and the code starts only once the transfer is abandoned. From minute 10 the repository refuses it (busy text),
-    /// nothing dropped, as before. A transfer that cannot be read back is left to the repository (chosen; not in the spec).
+    /// nothing dropped. A transfer that cannot be read back is not known to be gone: it asks first as well (its start is
+    /// stored), and a code never starts unasked, since a new code drops a stored, unpaired transfer (``VaultManager``'s
+    /// `startTransferIn`).
     private func beginUnlessAnotherWaits(_ text: String) {
         state.busy = true
         work.launch { [weak self, move] in
-            let found: TransferInWaiting?
-            do {
-                found = try await move.transferInWaiting()
-            } catch {
-                found = nil
-            }
+            let read = await Self.readWaiting(move)
             guard let self else { return }
             state.busy = false
             guard state.step == .scan || state.step == .paste else { return } // left meanwhile
-            if case .waiting(_, let startedAt)? = found, !move.abandonClosed {
+            if move.abandonClosed {
+                begin(text) // refused by the repository with the busy text; nothing is dropped
+                return
+            }
+            switch read {
+            case .success(.waiting(_, let startedAt)?):
                 askBeforeAnotherCode(text, startedAt: startedAt)
-            } else {
-                begin(text)
+            case .success:
+                begin(text) // none waits
+            case .failure:
+                if let startedAt = move.transferStartedAt {
+                    askBeforeAnotherCode(text, startedAt: startedAt)
+                } else {
+                    state.error = .network // not known to be gone, and no start to count from: the code is left unused
+                }
             }
         }
     }
@@ -217,7 +238,14 @@ public final class TransferInViewModel: TransferInActions {
         state.pendingCode = text
         state.confirmCancel = true
         state.error = nil
+        closeQuestion(atMinuteTenOf: startedAt)
+    }
+
+    /// The open question closes by itself at minute 10 of the transfer started at [startedAt] (no abandon from then on): as
+    /// Keep waiting, nothing dropped.
+    private func closeQuestion(atMinuteTenOf startedAt: Date?) {
         pendingCloser?.cancel()
+        guard let startedAt else { return }
         let delay = startedAt.addingTimeInterval(Self.abandonWindow).timeIntervalSince(now())
         pendingCloser = Task { @MainActor [weak self, sleep] in
             do {
@@ -225,9 +253,15 @@ public final class TransferInViewModel: TransferInActions {
             } catch {
                 return
             }
-            guard let self, state.pendingCode != nil else { return }
-            dismissCancel()
+            self?.dismissCancel()
         }
+    }
+
+    /// The question is over (an ending, an answer, or minute 10): closed, with a different code held behind it forgotten.
+    private func endQuestion() {
+        pendingCloser?.cancel()
+        state.confirmCancel = false
+        state.pendingCode = nil
     }
 
     private func begin(_ text: String) {
@@ -325,6 +359,7 @@ public final class TransferInViewModel: TransferInActions {
         }
         guard !Task.isCancelled, let vm = w.model else { return }
         vm.ticker?.cancel()
+        vm.endQuestion()
         vm.state.relayBusy = false
         vm.state.step = .done
         vm.state.sas = nil
@@ -343,6 +378,7 @@ public final class TransferInViewModel: TransferInActions {
 
     private func approvalFailed(_ e: VaultFailure) {
         ticker?.cancel()
+        endQuestion()
         state.relayBusy = false
         state.sas = nil
         // (§6.7.1, decision of 2026-11-18) A transfer that cannot complete for want of a `user_guid` stopped on this phone.
@@ -375,6 +411,7 @@ public final class TransferInViewModel: TransferInActions {
 
     /// The transfer could not start: a bad code, no `hs.resp` within 60 s (§6.7.1 step 2), or another failure.
     private func connectFailed(_ from: TransferInStep, _ e: VaultFailure) {
+        endQuestion()
         state.busy = false
         if e.kind == .inviteInvalid || e.kind == .inviteExpired {
             state.step = from
@@ -439,11 +476,47 @@ public final class TransferInViewModel: TransferInActions {
     public func cancel() {
         // No abandon from the end of the vault's 10 minutes (§11.14.10 rule 5): the button is gone then.
         guard !closesNow, !state.abandoning, !state.confirmCancel else { return }
-        if state.step == .compare {
-            state.confirmCancel = true
-            return
+        switch state.step {
+        case .compare: state.confirmCancel = true
+        case .connecting: cancelConnecting()
+        default: drop()
         }
-        drop()
+    }
+
+    /// (The Android `cancelConnecting`) Cancel or Back while a code connects: a transfer that already waits, or that cannot be
+    /// read back, is never dropped unasked. It is read first: one waiting shows its code and asks (before minute 10), one that
+    /// cannot be read asks, and only when none waits is the connection dropped.
+    private func cancelConnecting() {
+        guard !cancelReading else { return }
+        cancelReading = true
+        work.launch { [weak self, move] in
+            let read = await Self.readWaiting(move)
+            guard let self else { return }
+            cancelReading = false
+            switch state.step {
+            case .compare: // reached its comparison meanwhile
+                if !closesNow { state.confirmCancel = true }
+            case .connecting:
+                switch read {
+                case .success(.waiting(let sas, let startedAt)?):
+                    state.step = .compare
+                    state.sas = sas
+                    state.deadline = startedAt.addingTimeInterval(Self.window)
+                    takeUp(sas: sas, startedAt: startedAt)
+                    if !move.abandonClosed {
+                        state.confirmCancel = true
+                        closeQuestion(atMinuteTenOf: startedAt)
+                    }
+                case .success:
+                    drop()
+                case .failure:
+                    guard !move.abandonClosed else { return }
+                    state.confirmCancel = true
+                    closeQuestion(atMinuteTenOf: move.transferStartedAt)
+                }
+            default: break
+            }
+        }
     }
 
     private func drop() {
@@ -458,26 +531,33 @@ public final class TransferInViewModel: TransferInActions {
         work.launch { [weak self] in await self?.abandon() }
     }
 
+    /// The app leaves the foreground (IOS-PLAN §6.3): the typed code is forgotten, and "Cancel the move?" closes as Keep waiting
+    /// (the different code held behind it is forgotten too).
+    public func forgetCode() {
+        setInput("")
+        dismissCancel()
+    }
+
     public func confirmCancel() {
         guard state.confirmCancel, !state.abandoning else { return }
         let next = state.pendingCode
-        pendingCloser?.cancel()
-        state.confirmCancel = false
-        state.pendingCode = nil
+        let step = state.step
+        endQuestion()
+        // An ending (or a move to another step) since the question was asked leaves nothing to cancel.
+        guard step == .compare || step == .connecting || (next != nil && step == pendingFrom) else { return }
         guard !move.abandonClosed else {
             // Minute 10 passed as the button was pressed: nothing is dropped, and the waiting or checking screen stays.
             if next != nil { work.launch { [weak self] in await self?.backToWaiting() } }
             return
         }
+        if next == nil, step == .connecting { return drop() }
         abandonThen(next)
     }
 
     public func dismissCancel() {
         guard state.confirmCancel else { return }
-        pendingCloser?.cancel()
         let waited = state.pendingCode != nil
-        state.confirmCancel = false
-        state.pendingCode = nil
+        endQuestion()
         if waited {
             state.input = ""
             work.launch { [weak self] in await self?.backToWaiting() }
@@ -493,26 +573,35 @@ public final class TransferInViewModel: TransferInActions {
         ticker?.cancel()
         state.busy = true
         state.abandoning = true
-        work.launch { [weak self, move, vault] in
-            var done = true
+        // Not the model's own work: the abandon is not cut short when the screen goes meanwhile (``TransferInRoute/leave``).
+        Task { @MainActor [weak self, move, vault] in
             do {
                 try await move.abandonTransferIn()
             } catch {
-                done = false
+                // Refused (minute 10) or failed: the read below says what is left.
             }
-            guard !Task.isCancelled, let self else { return }
-            let left: TransferInWaiting? = done ? ((try? await move.transferInWaiting()) ?? nil) : nil
-            state.abandoning = false
-            if done, left == nil, vault.movedIn {
-                // Approved while the abandon ran: the repository kept the paired transfer; the move goes on to its end.
-                state.step = .done
-                state.busy = false
-                state.sas = nil
-                state.phoneSecret = vault.usesPhoneSecret
-            } else if !done || left != nil {
-                await backToWaiting()
+            // Returning normally does not say it is gone (no session, or its drop could not be saved): the transfer is read
+            // back, and one that cannot be read is not known to be gone.
+            let read = await Self.readWaiting(move)
+            guard let self else {
+                // The screen went meanwhile: whatever is not known to be gone is waited for in the background.
+                if case .success(nil) = read {} else { move.waitForTransferInBackground() }
+                return
+            }
+            if case .success(nil) = read {
+                if vault.movedIn {
+                    // Approved while the abandon ran: the repository kept the paired transfer; the move goes on to its end.
+                    state.abandoning = false
+                    state.step = .done
+                    state.busy = false
+                    state.sas = nil
+                    state.phoneSecret = vault.usesPhoneSecret
+                } else {
+                    state.abandoning = false
+                    afterAbandon(next)
+                }
             } else {
-                afterAbandon(next)
+                apply(read)
             }
         }
     }
@@ -534,31 +623,40 @@ public final class TransferInViewModel: TransferInActions {
 
     /// The waiting transfer again (its code and countdown, or the checking screen from minute 10); the first step if none.
     private func backToWaiting() async {
-        let found: TransferInWaiting?
-        do {
-            found = try await move.transferInWaiting()
-        } catch {
-            found = nil
-        }
+        let read = await Self.readWaiting(move)
         guard !Task.isCancelled else { return }
+        apply(read)
+    }
+
+    /// The screen for what reading the waiting transfer gave, once its question or abandon is over. One that cannot be read is
+    /// not known to be gone: the background waits for it, and the screen keeps the code it showed (or says so), never the
+    /// first step.
+    private func apply(_ read: WaitingRead) {
         state.busy = false
         state.abandoning = false
-        state.confirmCancel = false
-        state.pendingCode = nil
-        switch found {
-        case .waiting(let sas, let startedAt)?:
+        endQuestion()
+        switch read {
+        case .success(.waiting(let sas, let startedAt)?):
             state.step = .compare
             state.sas = sas
             state.deadline = startedAt.addingTimeInterval(Self.window)
             takeUp(sas: sas, startedAt: startedAt)
-        case .stopped?:
+        case .success(.stopped?):
             state.step = .stopped
             state.sas = nil
             vault.acknowledgeTransferEnd()
-        case nil:
+        case .success:
             state.step = .intro
             state.sas = nil
             state.deadline = nil
+        case .failure:
+            move.waitForTransferInBackground()
+            if let sas = state.sas, let deadline = state.deadline {
+                state.step = .compare
+                takeUp(sas: sas, startedAt: deadline.addingTimeInterval(-Self.window))
+            } else {
+                state.error = .network
+            }
         }
     }
 

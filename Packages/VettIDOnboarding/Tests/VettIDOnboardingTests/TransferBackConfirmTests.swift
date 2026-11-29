@@ -289,4 +289,123 @@ import VettIDDataTesting
         vm.confirmCancel()
         #expect(await eventually { vm.state.step == .paste && vm.state.error == .network })
     }
+
+    // MARK: A transfer that cannot be read back is not known to be gone
+
+    /// A different code whose read-back of the waiting transfer fails asks first, and starts nothing unasked.
+    @Test func aDifferentCodeWithAFailedReadBackAsksFirst() async throws {
+        let (vm, _) = await scanScreen()
+        vault.waitingTransferFailure = VaultFailure(.network)
+        vm.scanned(try qr())
+        #expect(await eventually { vm.state.confirmCancel })
+        #expect(!vault.calls.contains("transferIn") && !vault.calls.contains("abandonTransferIn"))
+        vm.dismissCancel()
+        #expect(await eventually { vm.state.step == .compare })
+        #expect(!vault.calls.contains("transferIn") && !vault.calls.contains("abandonTransferIn"))
+    }
+
+    /// Cancel while a code connects, its transfer read back as waiting: the waiting transfer is shown with the question.
+    @Test func cancelWhileConnectingWithAWaitingTransferAsksFirst() async throws {
+        let hs = TestDeferred<String>()
+        vault.transferHsResp = hs
+        let vm = model()
+        await vm.settle()
+        vm.scan()
+        vm.scanned(try qr())
+        #expect(await eventually { vm.state.step == .connecting && vault.calls.contains("transferIn") })
+        _ = startWaiting()
+        vm.cancel()
+        #expect(await eventually { vm.state.step == .compare && vm.state.confirmCancel && vm.state.sas == "553190" })
+        #expect(!vault.calls.contains("abandonTransferIn"))
+        hs.fail(CancellationError())
+    }
+
+    /// Cancel or Back while a code connects, the transfer not readable: asks; Keep waiting abandons nothing, the confirm drops.
+    @Test(arguments: [true, false])
+    func cancelWhileConnectingUnreadAsksFirst(confirm: Bool) async throws {
+        let hs = TestDeferred<String>()
+        vault.transferHsResp = hs
+        let vm = model()
+        await vm.settle()
+        vm.scan()
+        vm.scanned(try qr())
+        #expect(await eventually { vm.state.step == .connecting && vault.calls.contains("transferIn") })
+        vault.waitingTransferFailure = VaultFailure(.network)
+        #expect(vm.back())
+        #expect(await eventually { vm.state.confirmCancel })
+        #expect(!vault.calls.contains("abandonTransferIn") && vm.state.step == .connecting)
+        if confirm {
+            vm.confirmCancel()
+            #expect(await eventually { vault.calls.contains("abandonTransferIn") && vm.state.step == .intro })
+        } else {
+            vm.dismissCancel()
+            await vm.settle()
+            #expect(!vault.calls.contains("abandonTransferIn") && vm.state.step == .connecting)
+        }
+        hs.fail(CancellationError())
+    }
+
+    /// With no transfer waiting, Cancel while connecting drops the connection as before.
+    @Test func cancelWhileConnectingWithNothingWaitingDrops() async throws {
+        let hs = TestDeferred<String>()
+        vault.transferHsResp = hs
+        let vm = model()
+        await vm.settle()
+        vm.scan()
+        vm.scanned(try qr())
+        #expect(await eventually { vm.state.step == .connecting && vault.calls.contains("transferIn") })
+        vm.cancel()
+        #expect(await eventually { vault.calls.contains("abandonTransferIn") && vm.state.step == .intro })
+        #expect(!vm.state.confirmCancel)
+        hs.fail(CancellationError())
+    }
+
+    /// A failed abandon followed by a failed read: not known to be gone. The background waits, and the screen keeps its code.
+    @Test(arguments: [true, false])
+    func anAbandonFollowedByAFailedReadIsNotKnownToBeGone(abandonFails: Bool) async {
+        let vm = await waitingScreen()
+        if abandonFails { vault.fail["abandonTransferIn"] = VaultFailure(.network) }
+        vm.cancel()
+        vault.waitingTransferFailure = VaultFailure(.network)
+        vm.confirmCancel()
+        #expect(await eventually { vault.calls.contains("abandonTransferIn") && !vm.state.abandoning })
+        #expect(vm.state.step == .compare && vm.state.sas == "553190", "\(vm.state.step)")
+        #expect(vault.calls.contains("waitForTransferInBackground"))
+    }
+
+    // MARK: Endings close the question
+
+    /// An approval, a rejection or a timeout that lands while the question is open ends the move: its screen, no abandon, and
+    /// Back works.
+    @Test(arguments: [0, 1, 2])
+    func anEndingClosesTheQuestion(ending: Int) async {
+        let vm = await waitingScreen()
+        vm.cancel()
+        #expect(vm.state.confirmCancel)
+        switch ending {
+        case 0: vault.transferApproval.complete()
+        case 1: vault.transferApproval.fail(FakeVaultRepository.failure(.rejected, code: "rejected"))
+        default: vault.transferApproval.fail(VaultFailure(.noResponse, code: VaultManager.codeTransferDeadline))
+        }
+        await clock.advance(seconds: 2)
+        let expected: TransferInStep = [.done, .rejected, .timedOut][ending]
+        #expect(await eventually { vm.state.step == expected && !vm.state.confirmCancel && vm.state.pendingCode == nil })
+        vm.confirmCancel()
+        await vm.settle()
+        #expect(vm.state.step == expected && !vault.calls.contains("abandonTransferIn"))
+        #expect(!vm.back(), "Back leaves the screen")
+    }
+
+    /// The app leaving the foreground forgets the code held behind the question: it counts as Keep waiting.
+    @Test func leavingTheForegroundIsKeepWaiting() async throws {
+        let (vm, _) = await scanScreen()
+        vm.paste()
+        vm.setInput(try qr())
+        vm.submitInput()
+        #expect(await eventually { vm.state.confirmCancel })
+        vm.forgetCode()
+        #expect(await eventually { vm.state.step == .compare })
+        #expect(vm.state.pendingCode == nil && vm.state.input.isEmpty && !vm.state.confirmCancel)
+        #expect(!vault.calls.contains("transferIn") && !vault.calls.contains("abandonTransferIn"))
+    }
 }

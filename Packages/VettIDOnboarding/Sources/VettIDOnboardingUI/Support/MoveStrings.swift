@@ -123,12 +123,12 @@ enum MoveStrings {
 
     /// (ANDROID-PLAN 0.1.141) "Cancel the move?": Back or Cancel while the old phone may already have approved.
     static var cancelMoveTitle: String {
-        String(localized: "transfer_in_cancel_move_title", defaultValue: "Cancel the move?", bundle: .module)
+        String(localized: "transfer_in_cancel_title", defaultValue: "Cancel the move?", bundle: .module)
     }
 
     static var cancelMoveBody: String {
         String(
-            localized: "transfer_in_cancel_move_body",
+            localized: "transfer_in_cancel_body",
             defaultValue: """
                 If you already approved the move on your old phone, don't cancel: your vault is moving to this phone, and \
                 canceling here loses it. Cancel only if you did not approve it.
@@ -138,11 +138,11 @@ enum MoveStrings {
     }
 
     static var cancelMoveKeep: String {
-        String(localized: "transfer_in_cancel_move_keep", defaultValue: "Keep waiting", bundle: .module)
+        String(localized: "transfer_in_keep_waiting", defaultValue: "Keep waiting", bundle: .module)
     }
 
     static var cancelMoveConfirm: String {
-        String(localized: "transfer_in_cancel_move_confirm", defaultValue: "Cancel the move", bundle: .module)
+        String(localized: "transfer_in_cancel_confirm", defaultValue: "Cancel the move", bundle: .module)
     }
 
     static var transferInRejectedTitle: String {

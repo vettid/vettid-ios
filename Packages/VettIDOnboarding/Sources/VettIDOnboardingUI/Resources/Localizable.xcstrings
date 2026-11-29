@@ -5343,7 +5343,7 @@
         }
       }
     },
-    "transfer_in_cancel_move_title": {
+    "transfer_in_cancel_title": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -5354,7 +5354,7 @@
         }
       }
     },
-    "transfer_in_cancel_move_body": {
+    "transfer_in_cancel_body": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -5365,7 +5365,7 @@
         }
       }
     },
-    "transfer_in_cancel_move_keep": {
+    "transfer_in_keep_waiting": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -5376,7 +5376,7 @@
         }
       }
     },
-    "transfer_in_cancel_move_confirm": {
+    "transfer_in_cancel_confirm": {
       "extractionState": "manual",
       "localizations": {
         "en": {

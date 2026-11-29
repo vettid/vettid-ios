@@ -52,9 +52,9 @@ public struct TransferInContent: View {
         Group { screen }
             .alert(MoveStrings.cancelMoveTitle, isPresented: confirming) {
                 // Explicit actions, not the binding's setter: the question closes by the state alone.
-                Button(MoveStrings.cancelMoveKeep, role: .cancel) { actions.dismissCancel() }
+                Button(MoveStrings.cancelMoveKeep, role: .cancel) { Self.answer(keepWaiting: true, actions) }
                     .accessibilityIdentifier("keep_waiting_button")
-                Button(MoveStrings.cancelMoveConfirm, role: .destructive) { actions.confirmCancel() }
+                Button(MoveStrings.cancelMoveConfirm, role: .destructive) { Self.answer(keepWaiting: false, actions) }
                     .accessibilityIdentifier("confirm_button")
             } message: {
                 Text(MoveStrings.cancelMoveBody)
@@ -62,6 +62,11 @@ public struct TransferInContent: View {
             .announcesStepChanges(of: state.step)
             // The comparison and the waits for the old phone run for minutes (up to 11); the screen stays on.
             .keepsScreenOn(state.step == .connecting || state.step == .compare)
+    }
+
+    /// The answers of "Cancel the move?": Keep waiting abandons nothing, Cancel the move abandons.
+    static func answer(keepWaiting: Bool, _ actions: any TransferInActions) {
+        if keepWaiting { actions.dismissCancel() } else { actions.confirmCancel() }
     }
 
     /// "Cancel the move?" while a transfer to this phone waits (ANDROID-PLAN 0.1.141, 0.1.142).
@@ -352,9 +357,11 @@ public struct TransferInRoute: View {
         .onDisappear { Self.leave(model, move: move, movedIn: vault.movedIn, phase: account?.phase ?? .signedOut) }
         // The pasted code is also forgotten when the app leaves the foreground and when the iPhone locks (IOS-PLAN §6.3;
         // chosen; vettid-android has no such rule).
-        .onChange(of: scenePhase) { _, now in if now == .background { model?.setInput("") } }
+        .onChange(of: scenePhase) { _, now in
+            if now == .background { model?.forgetCode() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
-            model?.setInput("")
+            model?.forgetCode()
         }
     }
 
@@ -379,11 +386,22 @@ public struct TransferInRoute: View {
             move.waitForTransferInBackground()
             return
         }
-        // The confirmed cancel's abandon was under way, or a handshake is: dropped from a task of its own, as the model is freed
-        // with the screen and takes its own work with it (best effort, as ``TransferOutViewModel/leave()`` rejects its code).
-        guard cancels(step) || model.state.abandoning else { return }
-        model.cancel()
-        Task { @MainActor in try? await move.abandonTransferIn() }
+        // A confirmed cancel's abandon is under way: it runs on, whatever the screen does (it waits in the background itself when
+        // it fails).
+        guard !model.state.abandoning, cancels(step) else { return }
+        // A handshake with no code shown: dropped only when none waits (read first: a transfer that waits, or cannot be read
+        // back, is waited for in the background instead, never dropped unasked). The model is freed with the screen and takes
+        // its own work with it, so this runs on a task of its own.
+        model.handOver()
+        Task { @MainActor in
+            do {
+                if try await move.transferInWaiting() == nil { try? await move.abandonTransferIn() } else {
+                    move.waitForTransferInBackground()
+                }
+            } catch {
+                move.waitForTransferInBackground()
+            }
+        }
     }
 
     /// The steps in which leaving drops the transfer (the handshake is under way, no code shown yet); once the code is shown
