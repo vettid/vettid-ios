@@ -148,7 +148,7 @@ The Attestation screen is at Settings → Security → Advanced security → **A
    - or **stop.** Attestation → **Stop using the test manifest**, and confirm **Stop using the test manifest?**. The
      published list is used again. A vault on the unpublished release can't be unlocked from this phone until VettID
      publishes a newer list. The phone has seen serial `<s>`, so a vault it opened in the canary opens again only
-     once a serial above `<s>` is published. See RUNBOOK "If the canary fails".
+     once a serial above `<s>` is published. For a canary that fails, see RUNBOOK "Publishing a manifest".
 
 ## 6. Done
 
