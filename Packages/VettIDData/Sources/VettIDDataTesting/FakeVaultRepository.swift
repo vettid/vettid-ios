@@ -211,6 +211,8 @@ public final class FakeVaultRepository: CustomStringConvertible {
     public var checkResults: [OwnerCheckOutcome] = []
     public var lastHoldOff: HoldOff?
     public var lastInterval: Int64?
+    /// The wall clock a passed check's next deadline is counted from; a test on a virtual clock sets it to that clock.
+    @ObservationIgnored public var clock: @Sendable () -> Date = { Date() }
     /// What ``clearAppData()`` answers.
     public var clearAppDataResult = true
 
@@ -398,7 +400,7 @@ extension FakeVaultRepository: OwnerCheckRepository {
     private func passed() -> OwnerCheckOutcome {
         if var v = ownerCheck {
             v.state = .ok
-            v.deadline = Date().addingTimeInterval(86_400)
+            v.deadline = clock().addingTimeInterval(86_400)
             v.failures = 0
             v.waiting = nil
             ownerCheck = v

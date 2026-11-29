@@ -1,0 +1,216 @@
+import Foundation
+import Testing
+import VettIDData
+import VettIDDataTesting
+@testable import VettIDOnboarding
+
+/// (vettid-android #460) The unlock screen judges the owner check's deadline and the idle lock's time again as time passes
+/// while it is shown, at each return to it, and at the tap: a check that comes due asks for the password too, and the tap
+/// that finds it newly due sends nothing. On a virtual clock long past. Mirrors vettid-android `UnlockDeadlineTest`.
+@MainActor
+@Suite struct UnlockDeadlineTests {
+    let vault = FakeVaultRepository(.locked)
+    let ticker = ManualTicker()
+    let time = UnlockWallClock()
+    let pin = "40281795"
+
+    func unlock() -> UnlockViewModel {
+        vault.clock = time.now
+        return UnlockViewModel(
+            vault: vault, account: vault, ownerCheck: vault, now: time.now, tick: ticker.tick, recheck: time.sleep
+        )
+    }
+
+    func okUntil(_ seconds: Double, idleLockAt: Double? = nil) -> OwnerCheckView {
+        OwnerCheckView(
+            state: .ok, deadline: UnlockWallClock.start.addingTimeInterval(seconds), intervalSeconds: 86_400, failures: 0,
+            hold: true, idleLockAt: idleLockAt.map { UnlockWallClock.start.addingTimeInterval($0) }
+        )
+    }
+
+    var sentAnUnlock: Bool { vault.calls.contains { $0.hasPrefix("unlock") } }
+
+    @Test func theStepIsFifteenSeconds() async {
+        #expect(UnlockViewModel.judgeStepSeconds == 15)
+        vault.ownerCheck = okUntil(3_600)
+        let vm = unlock()
+        vm.setVisible(true)
+        await vm.settle()
+        #expect(time.delays == [.seconds(15)], "a far deadline is waited for in steps")
+        vm.setVisible(false)
+    }
+
+    @Test func aNearDeadlineBoundsTheWait() async {
+        vault.ownerCheck = okUntil(5)
+        let vm = unlock()
+        vm.setVisible(true)
+        await vm.settle()
+        #expect(time.delays == [.seconds(5)])
+        vm.setVisible(false)
+    }
+
+    @Test func aDeadlinePassingWhileTheScreenIsShownAsksForThePassword() async {
+        vault.ownerCheck = okUntil(600)
+        let vm = unlock()
+        vm.setVisible(true)
+        await vm.settle()
+        #expect(!vm.state.checkDue)
+        await time.advance(599, vm)
+        #expect(!vm.state.checkDue, "not yet")
+        await time.advance(1, vm)
+        #expect(vm.state.checkDue, "the password with the PIN")
+        vm.setPin(pin)
+        #expect(!vm.state.submitAllowed, "the PIN alone no longer unlocks")
+        vm.setVisible(false)
+    }
+
+    /// A deadline passed in deep sleep (the clock moved, no wait ended): judged within one step once the phone wakes.
+    @Test func aDeadlinePassedInDeepSleepIsJudgedWithinAStep() async {
+        vault.ownerCheck = okUntil(3_600)
+        let vm = unlock()
+        vm.setVisible(true)
+        await vm.settle()
+        #expect(!vm.state.checkDue)
+        time.sleepThrough(3_600)
+        await time.advance(UnlockViewModel.judgeStepSeconds, vm)
+        #expect(vm.state.checkDue)
+        vm.setVisible(false)
+    }
+
+    /// Away from the screen nothing runs; coming back judges again at once.
+    @Test func aReturnToTheScreenJudgesAgain() async {
+        vault.ownerCheck = okUntil(600)
+        let vm = unlock()
+        vm.setVisible(true)
+        await vm.settle()
+        vm.setVisible(false)
+        await time.advance(3_600, vm)
+        #expect(!vm.state.checkDue, "not judged while away")
+        vm.setVisible(true)
+        await vm.settle()
+        #expect(vm.state.checkDue)
+        vm.setVisible(false)
+    }
+
+    @Test func nothingTicksWhileTheScreenIsNotShown() async {
+        vault.ownerCheck = okUntil(86_400)
+        let vm = unlock()
+        await time.advance(3_600, vm)
+        #expect(time.delays.isEmpty && time.waiting == 0, "never shown: no wait")
+        vm.setVisible(true)
+        await vm.settle()
+        #expect(time.waiting == 1)
+        vm.setVisible(false)
+        await vm.settle()
+        #expect(time.waiting == 0, "the wait ended with the screen")
+        let asked = time.delays.count
+        await time.advance(3_600, vm)
+        #expect(time.delays.count == asked && time.waiting == 0)
+    }
+
+    /// The idle lock's time passing says why the vault locked itself, as the deadline does.
+    @Test func anIdleLockTimePassingIsJudgedToo() async {
+        vault.ownerCheck = okUntil(86_400, idleLockAt: 120)
+        let vm = unlock()
+        vm.setVisible(true)
+        await vm.settle()
+        #expect(vm.state.idleLocked == nil && !vm.state.checkDue)
+        await time.advance(120 + UnlockViewModel.judgeStepSeconds, vm)
+        #expect(vm.state.idleLocked != nil)
+        #expect(vm.state.checkDue, "the password with the PIN")
+        vm.setVisible(false)
+    }
+
+    @Test func aTapBeforeTheDeadlineSendsThePinOnly() async {
+        vault.ownerCheck = okUntil(600)
+        let vm = unlock()
+        await vm.settle()
+        vm.setPin(pin)
+        await time.advance(599, vm)
+        vm.submit()
+        await vm.settle()
+        #expect(vault.calls.contains("unlock") && !vault.calls.contains("unlockWithCheck"))
+    }
+
+    /// A tap just past the deadline, before the screen judged again: the password is asked for, and nothing is sent.
+    @Test func aTapPastTheDeadlineAsksForThePasswordFirst() async {
+        vault.ownerCheck = okUntil(600)
+        let vm = unlock() // not shown: nothing judges again by itself
+        await vm.settle()
+        vm.setPin(pin)
+        #expect(vm.state.submitAllowed)
+        await time.advance(601, vm)
+        #expect(!vm.state.checkDue)
+        vm.submit()
+        await vm.settle()
+        #expect(vm.state.checkDue)
+        #expect(!sentAnUnlock, "nothing sent")
+        vm.setPassword("correct horse")
+        vm.submit()
+        await vm.settle()
+        #expect(vault.calls.contains("unlockWithCheck"), "now the unlock with the check")
+        #expect(vault.ownerCheck?.deadline == time.t.addingTimeInterval(86_400), "the next deadline counts from the clock")
+    }
+
+    /// The same at the tap with only the idle lock's time passed (the deadline still ahead): and the screen says why.
+    @Test func aTapPastTheIdleLockTimeAsksForThePasswordFirst() async {
+        vault.ownerCheck = okUntil(86_400, idleLockAt: 120)
+        let vm = unlock()
+        await vm.settle()
+        vm.setPin(pin)
+        await time.advance(120, vm)
+        vm.submit()
+        await vm.settle()
+        #expect(vm.state.checkDue && vm.state.idleLocked != nil, "why it locked")
+        #expect(!sentAnUnlock)
+    }
+
+    /// A lock by the checks that came after the screen last judged: the tap asks for the password first.
+    @Test func aTapAfterALockByTheChecksAsksForThePasswordFirst() async {
+        let vm = unlock()
+        await vm.settle()
+        vm.setPin(pin)
+        vault.lockedByOwnerCheck = true // not judged by the screen yet: no settle before the tap
+        vm.submit()
+        #expect(vm.state.checkDue && vm.state.lockedByOwnerCheck)
+        await vm.settle()
+        #expect(!sentAnUnlock)
+    }
+
+    /// (ANDROID-PLAN 0.1.95) A lock a read found, cause unknown: locked, but not "ten wrong checks", and no password asked.
+    @Test func aLockOfUnknownCauseAsksForThePinOnly() async {
+        vault.lockedByOwnerCheck = true
+        vault.lockCauseUnknown = true
+        let vm = unlock()
+        await vm.settle()
+        #expect(!vm.state.lockedByOwnerCheck && !vm.state.checkDue)
+    }
+
+    /// A second tap with no password after the ask: still nothing sent.
+    @Test func aSecondTapWithoutThePasswordSendsNothing() async {
+        vault.ownerCheck = okUntil(600)
+        let vm = unlock()
+        await vm.settle()
+        vm.setPin(pin)
+        await time.advance(600, vm)
+        vm.submit()
+        await vm.settle()
+        vm.submit()
+        await vm.settle()
+        #expect(!vm.state.submitAllowed)
+        #expect(!sentAnUnlock)
+    }
+
+    @Test func theNextJudgementIsTheEarlierTimeStillAhead() {
+        let now = UnlockWallClock.start
+        func at(_ s: Double) -> Date { now.addingTimeInterval(s) }
+        func view(_ d: Double, _ idle: Double? = nil) -> OwnerCheckView {
+            OwnerCheckView(state: .ok, deadline: at(d), idleLockAt: idle.map(at))
+        }
+        #expect(UnlockViewModel.nextJudgement(nil, after: now) == nil)
+        #expect(UnlockViewModel.nextJudgement(view(-1), after: now) == nil)
+        #expect(UnlockViewModel.nextJudgement(view(5, 9), after: now) == at(5))
+        #expect(UnlockViewModel.nextJudgement(view(-5, 9), after: now) == at(9))
+        #expect(UnlockViewModel.nextJudgement(view(0), after: now) == nil, "a deadline now is not ahead")
+    }
+}

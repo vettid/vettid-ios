@@ -355,9 +355,11 @@ import VettIDDataTesting
         clock.t = deadline.addingTimeInterval(-10)
         vault.ownerCheck = OwnerCheckView(state: .ok, deadline: deadline)
         let recheck = ManualTicker()
+        let wait = recheck.tick
         let vm = UnlockViewModel(
-            vault: vault, account: vault, ownerCheck: vault, now: { clock.t }, tick: ticker.tick, recheck: recheck.tick
+            vault: vault, account: vault, ownerCheck: vault, now: { clock.t }, tick: ticker.tick, recheck: { _ in try await wait() }
         )
+        vm.setVisible(true)
         await vm.settle()
         #expect(!vm.state.checkDue)
         clock.t = deadline.addingTimeInterval(1)
