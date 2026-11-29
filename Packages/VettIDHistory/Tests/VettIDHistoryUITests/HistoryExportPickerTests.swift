@@ -4,6 +4,7 @@ import Testing
 import UIKit
 import UniformTypeIdentifiers
 import VettIDData
+import VettIDDataTesting
 @testable import VettIDHistory
 @testable import VettIDHistoryUI
 
@@ -113,7 +114,7 @@ import VettIDData
         c.onFailed = { failed += 1 }
         c.root = root.appendingPathComponent("missing/deeper")
         c.update(file, host: UIViewController())
-        try await Task.sleep(for: .seconds(0.1))
+        _ = await eventually { failed == 1 }
         #expect(failed == 1 && c.temp == nil)
         // No window: the file was made, then goes when the presentation fails.
         let d = HistoryExportCoordinator()
@@ -121,7 +122,7 @@ import VettIDData
         d.onFailed = { failed += 1 }
         d.update(file, host: UIViewController())
         #expect(entries(root).count == 1)
-        try await Task.sleep(for: .seconds(0.1))
+        _ = await eventually { failed == 2 }
         #expect(entries(root).isEmpty && d.temp == nil && failed == 2)
     }
 
@@ -190,7 +191,7 @@ import VettIDData
         c.onAnswered = { answers.append($0) }
         // The test's presentation takes nothing, so the backstop fails it; the file is still offered meanwhile.
         c.update(file, host: controller)
-        try await Task.sleep(for: .seconds(0.1))
+        _ = await eventually { presented == 1 && failed == 1 }
         #expect(presented == 1 && failed == 1 && entries(root).isEmpty)
         c.update(file, host: controller)
         c.update(file, host: controller)
@@ -203,7 +204,7 @@ import VettIDData
             if let current = c.picker { c.documentPickerWasCancelled(current) }
         }
         c.update(file, host: controller)
-        try await Task.sleep(for: .seconds(0.1))
+        _ = await eventually { presented == 2 }
         #expect(presented == 2 && answers == [false] && entries(root).isEmpty)
         c.update(file, host: controller)
         try await Task.sleep(for: .seconds(0.1))
@@ -223,7 +224,7 @@ import VettIDData
         c.onAnswered = { answered.append($0) }
         c.update(file, host: UIViewController())
         #expect(entries(root).count == 1 && failed == 0)
-        try await Task.sleep(for: .seconds(0.1))
+        _ = await eventually { failed == 1 }
         #expect(entries(root).isEmpty && c.temp == nil && failed == 1 && answered.isEmpty)
     }
 
@@ -265,7 +266,7 @@ import VettIDData
         let controller = try #require(window.rootViewController)
         c.update(file, host: controller)
         #expect(entries(root).count == 1)
-        try await Task.sleep(for: .seconds(0.2))
+        _ = await eventually { failed == 1 }
         #expect(presenters.count == 1 && presenters.first === controller)
         #expect(entries(root).isEmpty && c.temp == nil && failed == 1 && answered.isEmpty)
     }
@@ -386,7 +387,7 @@ import VettIDData
         c.inBackground = { true }
         c.update(file, host: host)
         #expect(entries(root).isEmpty && c.picker == nil && c.temp == nil, "no file")
-        try await Task.sleep(for: .seconds(0.1))
+        _ = await eventually { closed == 1 }
         #expect(closed == 1 && failed == 0 && answers == 0 && presented == 0)
         // The offer is not taken up: the next one, in the foreground, opens normally.
         c.inBackground = { false }
@@ -394,7 +395,7 @@ import VettIDData
         #expect(entries(root).count == 1 && c.picker != nil)
         // Turned background before the presentation: the file goes, nothing is presented.
         c.inBackground = { true }
-        try await Task.sleep(for: .seconds(0.2))
+        _ = await eventually { closed == 2 }
         #expect(entries(root).isEmpty && presented == 0 && closed == 2 && failed == 0)
         c.leave()
     }

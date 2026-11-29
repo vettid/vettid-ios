@@ -41,7 +41,8 @@ import Testing
     }
 
     func until(_ condition: @escaping () -> Bool) async -> Bool {
-        for _ in 0..<500 {
+        // At most 20 s: a bound only delays a failure.
+        for _ in 0..<10_000 {
             if condition() { return true }
             try? await Task.sleep(nanoseconds: 2_000_000)
         }
@@ -74,7 +75,7 @@ import Testing
             order.add("plain")
             l.release()
         }
-        try? await Task.sleep(nanoseconds: 20_000_000)
+        #expect(await until { l.waiting == 2 }, "both queued")
         gate.open()
         #expect(await gaveUp.value == false)
         l.release()
@@ -91,20 +92,20 @@ import Testing
             order.add("a")
             l.release()
         }
-        try? await Task.sleep(nanoseconds: 20_000_000)
+        #expect(await until { l.waiting == 1 }, "a queued")
         let b = Task {
             if await l.acquire(within: 30, sleep: { try await Task.sleep(nanoseconds: UInt64($0 * 1e9)) }) {
                 order.add("b")
                 l.release()
             }
         }
-        try? await Task.sleep(nanoseconds: 20_000_000)
+        #expect(await until { l.waiting == 2 }, "b queued")
         let c = Task {
             await l.acquire()
             order.add("c")
             l.release()
         }
-        try? await Task.sleep(nanoseconds: 20_000_000)
+        #expect(await until { l.waiting == 3 }, "c queued")
         l.release()
         await a.value
         await b.value
@@ -135,7 +136,7 @@ import Testing
         await l.acquire()
         let started = Date()
         let waiter = Task { await l.acquire(within: 60, sleep: { try await Task.sleep(nanoseconds: UInt64($0 * 1e9)) }) }
-        try? await Task.sleep(nanoseconds: 50_000_000)
+        #expect(await until { l.waiting == 1 }, "queued")
         waiter.cancel()
         #expect(await waiter.value == false)
         // At once, not at its 60 s give-up: half of that leaves room for a loaded runner (CI took 5.6 s once).

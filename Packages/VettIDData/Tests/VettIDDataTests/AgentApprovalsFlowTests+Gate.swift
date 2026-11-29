@@ -101,7 +101,7 @@ extension AgentApprovalsFlowTests {
         m.onEvent(event(held("h1", use)))
         #expect(try request(m, "h1").receivedAt != shown.receivedAt && m.mismatched.isEmpty, "restamped, same content")
         let task = Task { try await m.approveDeviceRequest(shown, generation: m.forgetCount, stillShown: { true }) }
-        for _ in 0..<100 where !mark.reached { await Task.yield() }
+        _ = await eventually { mark.reached }
         clock.advance(2_000)
         m.onEvent(event(held("h1", use)))
         gate.complete(())
@@ -123,7 +123,7 @@ extension AgentApprovalsFlowTests {
         let shown = try request(m, "h1")
         let generation = m.forgetCount
         let task = Task { try await m.approveDeviceRequest(shown, generation: generation, stillShown: stillShown) }
-        for _ in 0..<100 where !mark.reached { await Task.yield() }
+        _ = await eventually { mark.reached }
         #expect(mark.reached)
         try change(m, mark)
         gate.complete(())
@@ -259,7 +259,7 @@ extension AgentApprovalsFlowTests {
         m.onEvent(event(held("h1", cwd)))
         let shown = try request(m, "h1")
         let task = Task { try await m.approveDeviceRequest(shown, generation: m.forgetCount, stillShown: { true }) }
-        for _ in 0..<100 where !mark.reached { await Task.yield() }
+        _ = await eventually { mark.reached }
         m.forgetOpenVault()
         gate.complete(())
         do {

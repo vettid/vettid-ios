@@ -118,7 +118,8 @@ final class FakeFeedOps: FeedOps {
         let gate = TestDeferred<Void>()
         ops.listGate = gate
         let read = Task { try await f.refresh() }
-        try await Task.sleep(for: .milliseconds(50))
+        // The read has asked (and waits at the gate) when its list call is recorded.
+        #expect(await eventually { !ops.calls.isEmpty })
         let item = ops.add("message.received", at: now)
         f.onEvent(event(item))
         ops.listGate = nil

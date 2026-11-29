@@ -47,7 +47,7 @@ extension UnlockViewModelTests {
     /// Until [condition] holds, polling every 10 ms for at most 10 s (a loaded runner included).
     @MainActor
     func until(_ condition: () -> Bool) async {
-        for _ in 0..<1000 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+        _ = await eventually { condition() }
     }
 
     /// A check that never answers: given up with "Try again" once its deadline ends, its call cancelled; the next check that

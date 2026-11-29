@@ -13,7 +13,7 @@ extension UnlockViewModelTests {
         await vm.settle()
         vm.setPin("40281795")
         vm.submit()
-        for _ in 0..<200 where !vm.state.slowUnlock { await Task.yield() }
+        _ = await eventually { vm.state.slowUnlock }
         #expect(vm.state.busy && vm.state.slowUnlock)
         vm.cancelUnlock()
         await vm.settle()
@@ -169,7 +169,7 @@ extension UnlockViewModelTests {
         await submit(vm)
         vault.unlockWait = { try await Task.sleep(for: .seconds(60)) }
         vm.cancelRecoveryAndUnlock()
-        for _ in 0..<200 where !vm.state.slowUnlock { await Task.yield() }
+        _ = await eventually { vm.state.slowUnlock }
         vm.cancelUnlock()
         await vm.settle()
         #expect(vm.state.cancelPinNeeded && vm.state.showsPin && !vm.state.cancelAllowed(pinTyped: 0))

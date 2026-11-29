@@ -20,7 +20,7 @@ import VettIDDataTesting
         vm.setPin("40281795"); vm.submitPin(); vm.setPinConfirm("40281795"); vm.submitPinConfirm()
         vm.setPassword(pw); vm.setPasswordConfirm(pw); vm.submitPassword()
         vm.submitBackup()
-        for _ in 0..<200 where !vm.state.slowWait { await Task.yield() }
+        _ = await eventually { vm.state.slowWait }
         #expect(vm.state.step == .progress && vm.state.busy && vm.state.slowWait)
         vm.cancelRun()
         await vm.settle()
@@ -39,7 +39,7 @@ import VettIDDataTesting
         vm.setPassword("correct horse battery")
         vm.review()
         vm.send()
-        for _ in 0..<200 where !vm.state.slowWait { await Task.yield() }
+        _ = await eventually { vm.state.slowWait }
         #expect(vm.state.step == .sending && vm.state.slowWait)
         vm.cancelSend()
         await vm.settle()
@@ -58,7 +58,7 @@ import VettIDDataTesting
         vm.setPassword("correct horse battery")
         vm.review()
         vm.send()
-        for _ in 0..<200 where !vm.state.slowWait { await Task.yield() }
+        _ = await eventually { vm.state.slowWait }
         vault.recoveryOpenedValue = true
         vm.cancelSend()
         await vm.settle()
@@ -114,11 +114,11 @@ import VettIDDataTesting
             vm.submitBackup()
         }
         fill()
-        for _ in 0..<200 where !vm.state.slowWait { await Task.yield() }
+        _ = await eventually { vm.state.slowWait }
         vm.cancelRun()
         #expect(vm.state.step == .pinCreate && !vm.state.busy)
         fill() // a second attempt while the first task still runs
-        for _ in 0..<500 where vm.state.step != .done { await Task.yield() }
+        _ = await eventually { vm.state.step == .done }
         #expect(vm.state.step == .done)
         stall.release() // the first task comes back late
         await vm.settle()
@@ -141,10 +141,10 @@ import VettIDDataTesting
             vm.send()
         }
         send()
-        for _ in 0..<200 where !vm.state.slowWait { await Task.yield() }
+        _ = await eventually { vm.state.slowWait }
         vm.cancelSend()
         send()
-        for _ in 0..<500 where vm.state.step != .done { await Task.yield() }
+        _ = await eventually { vm.state.step == .done }
         #expect(vm.state.step == .done)
         stall.release()
         await vm.settle()
@@ -160,12 +160,12 @@ import VettIDDataTesting
         await vm.settle()
         vm.setPin("40281795")
         vm.submit()
-        for _ in 0..<200 where !vm.state.slowUnlock { await Task.yield() }
+        _ = await eventually { vm.state.slowUnlock }
         vm.cancelUnlock()
         #expect(vm.state.pin.isEmpty && !vm.state.busy)
         vm.setPin("40281795")
         vm.submit()
-        for _ in 0..<500 where locked.phase != .unlocked { await Task.yield() }
+        _ = await eventually { locked.phase == .unlocked }
         #expect(locked.phase == .unlocked)
         stall.release()
         await vm.settle()

@@ -183,7 +183,7 @@ import VettIDDataTesting
         #expect(m.state.endFailure == .network)
         fake.sessionsRead(["other": now.addingTimeInterval(60)])
         fake.sessionEvent("other", expiresAt: nil)
-        for _ in 0..<20 { await Task.yield() }
+        _ = await eventually { m.state.endFailure == .network }
         #expect(m.state.endFailure == .network)
     }
 
@@ -192,7 +192,7 @@ import VettIDDataTesting
         let m = await model(["dev1": now.addingTimeInterval(1_800)])
         m.askEndAccess()
         fake.forgetOpenVault()
-        for _ in 0..<20 { await Task.yield() }
+        _ = await eventually { m.state.confirmEnd }
         #expect(m.state.confirmEnd)
     }
 
@@ -274,7 +274,7 @@ import VettIDDataTesting
         fake.sessionsAfterFailedEnd = ["dev1": end]
         m.endAccess()
         await m.settle()
-        for _ in 0..<20 { await Task.yield() }
+        _ = await eventually { m.state.endFailure == .network }
         #expect(m.state.endFailure == .network)
     }
 

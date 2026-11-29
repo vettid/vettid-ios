@@ -107,14 +107,14 @@ import VettIDDataTesting
         let m = ConversationViewModel(connectionID: "c1", messages: slow, connections: connections)
         await m.settle()
         m.setShown(true)
-        for _ in 0..<20 { await Task.yield() }
+        _ = await eventually { slow.started == 1 }
         #expect(slow.started == 1)
         slow.byConnection["c1", default: []].append(Samples.message("m2"))
         for _ in 0..<20 { await Task.yield() }
         m.setShown(true)
         #expect(slow.started == 1 && slow.maxConcurrent == 1)
         slow.release()
-        for _ in 0..<40 { await Task.yield() }
+        _ = await eventually { slow.started == 2 }
         #expect(slow.started == 2)
         slow.release()
         await m.settle()

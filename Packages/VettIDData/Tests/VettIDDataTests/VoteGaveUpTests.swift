@@ -349,7 +349,7 @@ struct VoteGaveUpTests: VotesTestCase {
         site.hold = { path in if path.hasSuffix("results.json.sig") { try? await gate.value() } }
         let runner = try #require(m.siteRunner)
         let checkAgain = Task { try await m.checkResults(key) }
-        for _ in 0..<200 where runner.inflight[key] == nil { await Task.yield() }
+        _ = await eventually { runner.inflight[key] != nil }
         #expect(runner.inflight[key] != nil)
         let daily = Task { try await runner.checkResults(key, quietly: true, due: true) }
         for _ in 0..<20 { await Task.yield() }

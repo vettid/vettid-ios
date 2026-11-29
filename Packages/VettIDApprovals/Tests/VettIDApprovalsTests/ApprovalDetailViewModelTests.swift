@@ -97,7 +97,7 @@ import VettIDDataTesting
         // The screen follows the list (``follow``) and keeps what it showed.
         try? await Task.sleep(for: .milliseconds(50))
         fake.listed = []
-        for _ in 0..<200 where !m.state.gone { try? await Task.sleep(for: .milliseconds(10)) }
+        _ = await eventually { m.state.gone }
         #expect(m.state.gone && !m.state.notHeld)
     }
 
@@ -134,7 +134,7 @@ import VettIDDataTesting
         fake.pendingListAnswered = true
         #expect(gone.state.gone && !gone.state.notHeld)
         fake.listed = [Samples.auth()]
-        for _ in 0..<200 where back.state.approval == nil { try? await Task.sleep(for: .milliseconds(10)) }
+        _ = await eventually { back.state.approval != nil }
         #expect(back.state.approval?.key == "auth:a1" && !back.state.gone && !back.state.notHeld && back.state.needs == .password)
     }
 

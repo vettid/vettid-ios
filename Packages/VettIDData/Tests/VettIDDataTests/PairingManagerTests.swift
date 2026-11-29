@@ -184,7 +184,14 @@ final class FakePairingOps: PairingOps {
 
     /// An approval whose id search runs on virtual time: the time moves on until it is done.
     func approve(_ m: PairingManager, _ seconds: Int? = 3600) async {
-        let t = Task { await m.approve(sessionSeconds: seconds) }
+        var finished = false
+        let t = Task { @MainActor in
+            await m.approve(sessionSeconds: seconds)
+            finished = true
+        }
+        // Time moves only once the id search has registered its poll's sleep (or the approval ended without one): an advance
+        // before that finds no sleeper, and the sleep registered after it would never end.
+        _ = await eventually { finished || time.sleepers(dueWithinMs: 1000) > 0 }
         await time.advance(seconds: 11)
         await t.value
     }
@@ -1047,6 +1054,7 @@ extension PairingManagerTests {
         await m.start()
         m.onEvent(pending())
         let task = Task { await m.approve(sessionSeconds: 3600) }
+        #expect(await eventually { time.sleepers(dueWithinMs: 1000) > 0 }, "the id search polls on the clock")
         await time.advance(seconds: 2)
         #expect(paired(m) != nil)
         // The member reads the end and starts again while the search still waits.
@@ -1066,6 +1074,7 @@ extension PairingManagerTests {
         await m.start()
         m.onEvent(pending())
         let first = Task { await m.approve(sessionSeconds: 3600) }
+        #expect(await eventually { time.sleepers(dueWithinMs: 1000) > 0 }, "the id search polls on the clock")
         await time.advance(seconds: 2)
         #expect(paired(m) != nil)
         m.clear()
@@ -1479,6 +1488,7 @@ extension PairingManagerTests {
         await m.start()
         m.onEvent(pending())
         let task = Task { await m.approve(sessionSeconds: 3600) }
+        #expect(await eventually { time.sleepers(dueWithinMs: 1000) > 0 }, "the id search polls on the clock")
         await time.advance(seconds: 20)
         await task.value
         #expect(polls.n == 40)
