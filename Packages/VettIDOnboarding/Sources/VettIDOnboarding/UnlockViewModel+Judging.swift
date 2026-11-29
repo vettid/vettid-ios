@@ -18,6 +18,15 @@ extension UnlockViewModel {
         startJudging()
     }
 
+    /// At an unlock tap ([kind]), with the screen's last judgment [s]: the judgment now when the check came due since
+    /// (the password first, nothing sent); nil otherwise. The earlier keys' send carries the PIN alone either way, so its tap
+    /// asks for nothing more.
+    func dueAtTap(_ kind: Kind, _ s: UnlockState) -> OwnerCheckFlags? {
+        guard case .unlock = kind, !s.checkDue, let repo = ownerRepo else { return nil }
+        let j = Self.judged(repo, at: now())
+        return j.due || j.locked || j.idle != nil ? j : nil
+    }
+
     /// (Re)starts the loop that judges again as time passes; ends it when the screen is not shown.
     func startJudging() {
         judging?.cancel()

@@ -173,6 +173,8 @@ import VettIDDataTesting
         await vm.settle()
         #expect(vm.state.checkDue)
         #expect(!sentAnUnlock, "nothing sent")
+        #expect(vm.state.pin.isEmpty, "the refused PIN does not stay in memory")
+        vm.setPin(pin)
         vm.setPassword("correct horse")
         vm.submit()
         await vm.settle()
@@ -223,10 +225,86 @@ import VettIDDataTesting
         await time.advance(600, vm)
         vm.submit()
         await vm.settle()
+        #expect(vm.state.pin.isEmpty, "the refused PIN does not stay in memory")
+        vm.setPin(pin)
         vm.submit()
         await vm.settle()
         #expect(!vm.state.submitAllowed)
         #expect(!sentAnUnlock)
+    }
+
+    /// A pending recovery: the PIN kept for its cancel. The check comes due before the cancel's tap: the password is asked
+    /// for, nothing is sent, and the kept PIN stays for the next tap.
+    @Test func aCancelTapPastTheCheckKeepsTheKeptPin() async {
+        vault.unlockResults = [.recoveryPending]
+        let vm = unlock()
+        await vm.settle()
+        vm.setPin(pin)
+        vm.submit()
+        await vm.settle()
+        #expect(vm.state.recoveryPending && !vm.state.cancelPinNeeded && vm.state.cancelAllowed)
+        let sent = vault.calls.count
+        vault.lockedByOwnerCheck = true // not judged by the screen yet
+        vm.cancelRecoveryAndUnlock()
+        await vm.settle()
+        #expect(vm.state.checkDue && vm.state.lockedByOwnerCheck)
+        #expect(vault.calls.count == sent, "nothing sent")
+        #expect(vm.state.pin == pin, "the kept PIN stays for the cancel")
+    }
+
+    /// The same with a PIN typed for the cancel: it goes, as any refused PIN.
+    @Test func aCancelTapPastTheCheckDropsATypedPin() async {
+        vault.unlockResults = [.recoveryPending]
+        let vm = unlock()
+        await vm.settle()
+        vm.setPin(pin)
+        vm.submit()
+        await vm.settle()
+        vm.setPin("")
+        vm.setPin("11112222")
+        #expect(vm.state.cancelPinNeeded && vm.state.cancelAllowed)
+        let sent = vault.calls.count
+        vault.lockedByOwnerCheck = true
+        vm.cancelRecoveryAndUnlock()
+        await vm.settle()
+        #expect(vm.state.checkDue)
+        #expect(vault.calls.count == sent, "nothing sent")
+        #expect(vm.state.pin.isEmpty, "the typed PIN does not stay in memory")
+    }
+
+    /// The earlier keys' send carries the PIN alone either way: a check due at its tap asks for nothing more.
+    @Test func theEarlierKeysTapIsNotJudgedAgain() async {
+        vault.ownerCheck = okUntil(600)
+        vault.earlierSecretOffered = true
+        vault.unlockResults = [.failed(.deviceSecret, code: "device_secret")]
+        let vm = unlock()
+        await vm.settle()
+        vm.setPin(pin)
+        vm.submit()
+        await vm.settle()
+        #expect(vm.state.keysGone && vm.state.earlierSecret)
+        await time.advance(601, vm)
+        vm.setPin(pin)
+        vm.submitEarlierSecret()
+        await vm.settle()
+        #expect(!vm.state.checkDue, "no password asked for")
+        #expect(vault.calls.contains("unlockWithEarlierSecret"), "sent")
+    }
+
+    /// A password typed for a check that is no longer due does not stay.
+    @Test func aCheckNoLongerDueDropsThePassword() async {
+        vault.ownerCheck = okUntil(600)
+        let vm = unlock()
+        await vm.settle()
+        await time.advance(601, vm)
+        vm.setPin(pin)
+        vm.submit()
+        await vm.settle()
+        #expect(vm.state.checkDue)
+        vm.setPassword("correct horse")
+        vault.ownerCheck = okUntil(601 + 86_400)
+        await vm.settle()
+        #expect(!vm.state.checkDue && vm.state.password.isEmpty)
     }
 
     @Test func theNextJudgementIsTheEarlierTimeStillAhead() {

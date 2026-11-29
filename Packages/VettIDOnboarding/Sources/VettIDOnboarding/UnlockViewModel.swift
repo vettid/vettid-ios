@@ -117,7 +117,9 @@ public final class UnlockViewModel: UnlockActions {
     /// The owner check's state, from its repository (the vault past its deadline, locked after ten checks, or (release L,
     /// §3.6.8) locked by itself because no check was passed in time: said here, with the unlock and the check on one screen).
     func ownerCheck(due: Bool, lockedByChecks: Bool, idleLocked: IdleLocked? = nil) {
-        state.checkDue = due || lockedByChecks || idleLocked != nil
+        let checkDue = due || lockedByChecks || idleLocked != nil
+        if state.checkDue && !checkDue { state.password = "" } // not kept for a check no longer due (§3.6.5)
+        state.checkDue = checkDue
         state.lockedByOwnerCheck = lockedByChecks
         state.idleLocked = idleLocked
     }
@@ -390,26 +392,20 @@ public final class UnlockViewModel: UnlockActions {
 
     // MARK: - One unlock
 
-    private enum Kind {
+    enum Kind {
         case unlock(cancelRecovery: Bool)
         case earlierSecret
     }
 
     private func attempt(_ kind: Kind) {
         let s = state
-        guard s.submitAllowed, !s.erasing else {
+        // Judged again at the tap (vettid-android #460): a check come due since the screen last judged is refused below.
+        let due = s.submitAllowed && !s.erasing ? dueAtTap(kind, s) : nil
+        if let j = due { ownerCheck(due: j.due, lockedByChecks: j.locked, idleLocked: j.idle) }
+        guard s.submitAllowed, !s.erasing, due == nil else {
             // Refused here: the PIN handed over for it does not stay in memory, unless it is the one kept for the cancel.
             if !s.recoveryPending || s.cancelPinNeeded { state.pin = "" }
             return
-        }
-        // Judged again at the tap: a check that came due since the screen last judged asks for the password first, and
-        // nothing is sent (the PIN stays for the next tap).
-        if !s.checkDue, let repo = ownerRepo {
-            let j = Self.judged(repo, at: now())
-            if j.due || j.locked || j.idle != nil {
-                ownerCheck(due: j.due, lockedByChecks: j.locked, idleLocked: j.idle)
-                return
-            }
         }
         state.busy = true
         state.slowUnlock = false
