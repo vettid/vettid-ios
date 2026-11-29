@@ -25,7 +25,7 @@ import VettIDDataTesting
         #expect(await eventually { keeper.colors == ["home": "#ff0000", "travel": "#000001"] })
         // The keeper's own write publishes the registry again, so it looks once more at what it stored: that is a second
         // `assignColors` (it stores nothing). Wait for that event before gating; counting `assignColors` right after the
-        // colours appear races with it (under load the test resumed first, and the second call then counted as one made while
+        // colors appear races with it (under load the test resumed first, and the second call then counted as one made while
         // gated, or colored the tag added below).
         #expect(await eventually { sharing.calls.count { $0 == "assignColors" } >= 2 })
         // Held or due: a registry listed then gets no colours.
