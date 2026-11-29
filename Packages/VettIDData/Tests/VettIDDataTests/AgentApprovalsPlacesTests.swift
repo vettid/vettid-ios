@@ -213,8 +213,8 @@ private func fileOf(_ path: String, _ size: Int = 1) -> String { #"[{"path":"\#(
         #expect(o1 != o2 && o1 == o3)
     }
 
-    /// The caps are inclusive: 16 inputs, 16 output names, exactly 64 MiB in all and exactly 16,384 bytes of input paths are
-    /// shown; one more of each is deny only.
+    /// The caps are inclusive: 16 inputs, 16 output names and exactly 64 MiB in all are shown; 64 MiB and a byte is deny only
+    /// (17 inputs and 17 names in ``aRunsFilesAndEntriesFailClosed()``, the input paths' cap in ``theInputPathsCapCountsBytes()``).
     @Test func theLimitsAreAcceptedExactly() throws {
         let sixteen = "[" + (1...16).map { #"{"path":"/home/me/f\#($0)","size":4194304}"# }.joined(separator: ",") + "]"
         let all = try itemRun(run(withFiles(sixteen), inputsOnly))
@@ -260,7 +260,8 @@ private func fileOf(_ path: String, _ size: Int = 1) -> String { #"[{"path":"\#(
         #expect(try run(withCwd("/home"), inFolder) == .unshown)
         #expect(try run(withFiles(output: #"{"folder":"/home/me","names":["a"]}"#), outFiles) == .unshown, "the output above its entry")
         #expect(try run(withFiles(output: #"{"folder":"/home/me/out/../../etc","names":["a"]}"#), outFiles) == .unshown, "a dot-dot")
-        #expect(try run(withFiles(output: #"{"folder":"home/me/out","names":["a"]}"#), outFiles) == .unshown, "not absolute")
+        #expect(try run(withFiles(output: #"{"folder":"/home/me/out/./x","names":["a"]}"#), outFiles) == .unshown, "a dot")
+        #expect(try run(withFiles(output: #"{"folder":"/home/me/out//x","names":["a"]}"#), outFiles) == .unshown, "an empty element")
     }
 
     @Test func nothingOfTheFilesIsPrinted() throws {
