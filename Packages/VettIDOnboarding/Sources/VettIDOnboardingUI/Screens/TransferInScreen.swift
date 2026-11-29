@@ -50,10 +50,22 @@ public struct TransferInContent: View {
 
     public var body: some View {
         Group { screen }
+            .alert(MoveStrings.cancelMoveTitle, isPresented: confirming) {
+                // Explicit actions, not the binding's setter: the question closes by the state alone.
+                Button(MoveStrings.cancelMoveKeep, role: .cancel) { actions.dismissCancel() }
+                    .accessibilityIdentifier("keep_waiting_button")
+                Button(MoveStrings.cancelMoveConfirm, role: .destructive) { actions.confirmCancel() }
+                    .accessibilityIdentifier("confirm_button")
+            } message: {
+                Text(MoveStrings.cancelMoveBody)
+            }
             .announcesStepChanges(of: state.step)
             // The comparison and the waits for the old phone run for minutes (up to 11); the screen stays on.
             .keepsScreenOn(state.step == .connecting || state.step == .compare)
     }
+
+    /// "Cancel the move?" while a transfer to this phone waits (ANDROID-PLAN 0.1.141, 0.1.142).
+    private var confirming: Binding<Bool> { Binding(get: { state.confirmCancel }, set: { _ in }) }
 
     @ViewBuilder private var screen: some View {
         switch state.step {
@@ -168,7 +180,10 @@ public struct TransferInContent: View {
             title: state.checking ? MoveStrings.transferInCheckingTitle : MoveStrings.transferInCompareTitle,
             message: state.checking ? nil : MoveStrings.transferInCompareBody, primaryLabel: nil,
             // No abandon from the end of the vault's 10 minutes (§11.14.10 rule 5): Back only leaves then.
-            secondaryLabel: state.closing ? nil : MoveStrings.transferInCancel, onPrimary: {}, onSecondary: actions.cancel
+            secondaryLabel: state.closing ? nil : MoveStrings.transferInCancel, onPrimary: {}, onSecondary: actions.cancel,
+            // Back asks "Cancel the move?" (the app has no edge swipe: its screens are not pushed); from minute 10 it does
+            // nothing, so it is not shown (chosen; not in the spec).
+            onBack: state.closing ? nil : back
         ) {
             VStack(alignment: .leading, spacing: Spacing.l) {
                 if state.checking {
@@ -351,25 +366,29 @@ public struct TransferInRoute: View {
     static func leave(_ model: TransferInViewModel?, move: any MoveRepository, movedIn: Bool, phase: AppPhase) {
         guard let model else { return }
         model.setInput("")
-        // From the end of the vault's 10 minutes the transfer is not abandoned (§11.14.10 rule 5): the manager waits for it
-        // in the background, and how it ended is told on the welcome screen. The same when the screen went with the
-        // onboarding (chosen; not in the spec): only the member's own leaving abandons. Not while a scan is connecting:
-        // its handshake is dropped as when the member leaves (IOS-PLAN 0.1.83).
-        let tookAway = !onboards(phase) && move.transferStartedAt != nil && model.state.step != .connecting
-        if !movedIn, model.closesNow || tookAway {
+        guard !movedIn else { return }
+        // (ANDROID-PLAN 0.1.141) A transfer whose code was shown (or a different code waiting behind "Cancel the move?") is
+        // never abandoned by leaving the screen: the manager waits for it in the background, as from minute 10 (§11.14.10
+        // rule 5), and how it ended is told on the welcome screen. The same when the screen went with the onboarding (chosen;
+        // not in the spec): only the member's own confirmed cancel abandons. Not while a scan is connecting: its handshake
+        // is dropped as when the member leaves (IOS-PLAN 0.1.83).
+        let step = model.state.step
+        let tookAway = !onboards(phase) && move.transferStartedAt != nil && step != .connecting
+        if !model.state.abandoning, step == .compare || model.state.pendingCode != nil || tookAway {
             model.handOver()
             move.waitForTransferInBackground()
             return
         }
-        guard cancels(model.state.step), !movedIn else { return }
+        // The confirmed cancel's abandon was under way, or a handshake is: dropped from a task of its own, as the model is freed
+        // with the screen and takes its own work with it (best effort, as ``TransferOutViewModel/leave()`` rejects its code).
+        guard cancels(step) || model.state.abandoning else { return }
         model.cancel()
-        // The model is freed with the screen and takes its own work with it: the handshake is dropped from a task of its own
-        // (best effort, as ``TransferOutViewModel/leave()`` rejects its code).
         Task { @MainActor in try? await move.abandonTransferIn() }
     }
 
-    /// The steps in which leaving cancels the transfer (the handshake is under way); after the approval nothing is cancelled.
-    static func cancels(_ step: TransferInStep) -> Bool { step == .connecting || step == .compare }
+    /// The steps in which leaving drops the transfer (the handshake is under way, no code shown yet); once the code is shown
+    /// it is handed to the background instead.
+    static func cancels(_ step: TransferInStep) -> Bool { step == .connecting }
 
     /// Whether [phase] shows the onboarding, where this screen is (the app's root shows another flow otherwise).
     static func onboards(_ phase: AppPhase) -> Bool {

@@ -15,6 +15,8 @@ public final class TransferInViewModel: TransferInActions {
     /// The one deadline: 11 minutes after the `hs.init` was started (VAULT-MESSAGING §11.14.10 rule 5; owner decision,
     /// 2026-10-23): the vault's 10 minutes (§6.7, 0.10.4) plus about a minute of grace.
     static let window: TimeInterval = 660
+    /// The vault's 10 minutes (VAULT-MESSAGING §11.14.10 rule 5): from the stored start on, no abandon and no new code.
+    static let abandonWindow: TimeInterval = 600
 
     public private(set) var state = TransferInState()
 
@@ -30,6 +32,10 @@ public final class TransferInViewModel: TransferInActions {
     /// Follows the end of a transfer waited for in the background (``TransferEndNotice/transferEnd``), from after the start.
     @ObservationIgnored private var ends: Task<Void, Never>?
     @ObservationIgnored private var followsEnds = false
+    /// Closes "Cancel the move?" for a different code at minute 10, when no abandon is offered any more.
+    @ObservationIgnored private var pendingCloser: Task<Void, Never>?
+    /// The step a different code waiting behind "Cancel the move?" came from (scan or paste), to start from there.
+    @ObservationIgnored private var pendingFrom = TransferInStep.scan
 
     public init(
         move: any MoveRepository,
@@ -50,6 +56,7 @@ public final class TransferInViewModel: TransferInActions {
         work.cancelAll()
         resumer?.cancel()
         ends?.cancel()
+        pendingCloser?.cancel()
         waiter?.cancel()
         ticker?.cancel()
     }
@@ -83,10 +90,16 @@ public final class TransferInViewModel: TransferInActions {
                 // Told here: not again on the welcome screen.
                 vault.acknowledgeTransferEnd()
             case .waiting(let sas, let startedAt):
-                vm.waiter = Task { @MainActor [weak vm, move, vault] in
-                    await Self.awaitApproval(Weak(vm), move, vault, sas: sas, deadline: startedAt.addingTimeInterval(Self.window))
-                }
+                vm.takeUp(sas: sas, startedAt: startedAt)
             }
+        }
+    }
+
+    /// The waiting transfer's comparison code and countdown (from its stored start) on the screen, and the wait for its approval.
+    private func takeUp(sas: String, startedAt: Date) {
+        waiter?.cancel()
+        waiter = Task { @MainActor [weak self, move, vault] in
+            await Self.awaitApproval(Weak(self), move, vault, sas: sas, deadline: startedAt.addingTimeInterval(Self.window))
         }
     }
 
@@ -118,6 +131,8 @@ public final class TransferInViewModel: TransferInActions {
 
     @discardableResult
     public func back() -> Bool {
+        // (ANDROID-PLAN 0.1.141) The question is open, or the abandon is on its way: Back stays.
+        if state.confirmCancel || state.abandoning { return true }
         switch state.step {
         case .scan, .paste:
             state.step = .intro
@@ -135,7 +150,8 @@ public final class TransferInViewModel: TransferInActions {
     }
 
     public func scanned(_ text: String) {
-        guard state.step == .scan, !state.busy else { return }
+        // A repeated camera frame while a code is checked, or while it waits behind "Cancel the move?".
+        guard state.step == .scan, !state.busy, !state.confirmCancel else { return }
         start(text)
     }
 
@@ -144,14 +160,16 @@ public final class TransferInViewModel: TransferInActions {
         state.inputProblem = nil
     }
 
-    public func submitInput() { start(state.input) }
+    public func submitInput() {
+        guard !state.busy, !state.confirmCancel else { return }
+        start(state.input)
+    }
 
     /// Checks the code locally first: nothing is fetched for a code of another kind or an expired one.
     private func start(_ text: String) {
         // The open transfer's own code goes to the repository whatever its expiry (VAULT-MESSAGING 0.88.4 §11.14.10 rule 5):
         // it gives the move back. It expires 10 minutes after the old phone made it, before the transfer ends.
         let sameCode = move.isOpenTransferCode(text)
-        let startedBefore = move.transferStartedAt
         let problem: FailureKind? = switch InviteLinks.parseTransfer(text, now: now()) {
         case .ok: nil
         case .expired: sameCode ? nil : .inviteExpired
@@ -161,6 +179,59 @@ public final class TransferInViewModel: TransferInActions {
             state.inputProblem = problem
             return
         }
+        // (ANDROID-PLAN 0.1.142) A different code while a transfer to this phone waits asks first; the open transfer's own
+        // code goes to the repository, which gives the move back, as before.
+        if !sameCode, move.transferStartedAt != nil {
+            beginUnlessAnotherWaits(text)
+            return
+        }
+        begin(text)
+    }
+
+    /// A different valid code with a transfer stored: if one waits (its code shown) before minute 10, "Cancel the move?" opens
+    /// first and the code starts only once the transfer is abandoned. From minute 10 the repository refuses it (busy text),
+    /// nothing dropped, as before. A transfer that cannot be read back is left to the repository (chosen; not in the spec).
+    private func beginUnlessAnotherWaits(_ text: String) {
+        state.busy = true
+        work.launch { [weak self, move] in
+            let found: TransferInWaiting?
+            do {
+                found = try await move.transferInWaiting()
+            } catch {
+                found = nil
+            }
+            guard let self else { return }
+            state.busy = false
+            guard state.step == .scan || state.step == .paste else { return } // left meanwhile
+            if case .waiting(_, let startedAt)? = found, !move.abandonClosed {
+                askBeforeAnotherCode(text, startedAt: startedAt)
+            } else {
+                begin(text)
+            }
+        }
+    }
+
+    /// "Cancel the move?" for [text], closed by itself at minute 10 (no abandon from then on).
+    private func askBeforeAnotherCode(_ text: String, startedAt: Date) {
+        pendingFrom = state.step
+        state.pendingCode = text
+        state.confirmCancel = true
+        state.error = nil
+        pendingCloser?.cancel()
+        let delay = startedAt.addingTimeInterval(Self.abandonWindow).timeIntervalSince(now())
+        pendingCloser = Task { @MainActor [weak self, sleep] in
+            do {
+                try await sleep(.seconds(max(delay, 0)))
+            } catch {
+                return
+            }
+            guard let self, state.pendingCode != nil else { return }
+            dismissCancel()
+        }
+    }
+
+    private func begin(_ text: String) {
+        let startedBefore = move.transferStartedAt
         let from = state.step
         state.step = .connecting
         state.busy = true
@@ -341,6 +412,8 @@ public final class TransferInViewModel: TransferInActions {
         // until the old phone can no longer approve (§11.14.10 rule 5).
         state.closing = move.abandonClosed
         state.checking = move.transferChecking
+        // A confirmation of the comparison's Cancel still open at minute 10 closes, nothing dropped.
+        if state.closing, state.pendingCode == nil { state.confirmCancel = false }
         return left > 0
     }
 
@@ -352,15 +425,28 @@ public final class TransferInViewModel: TransferInActions {
     /// The screen hands its wait to the background (``TransferInScreen/leave``): its own wait stops first, so that the two
     /// never wait at once; nothing is abandoned.
     public func handOver() {
+        pendingCloser?.cancel()
+        state.confirmCancel = false
+        state.pendingCode = nil
         resumer?.cancel()
         waiter?.cancel()
         waiter = nil
         ticker?.cancel()
     }
 
+    /// Cancel on the comparison, or Back there: before minute 10 it asks "Cancel the move?" first (ANDROID-PLAN 0.1.141); the
+    /// abandon is ``confirmCancel()``'s. While a code is connecting, nothing was shown or approved yet: it is dropped.
     public func cancel() {
         // No abandon from the end of the vault's 10 minutes (§11.14.10 rule 5): the button is gone then.
-        guard !closesNow else { return }
+        guard !closesNow, !state.abandoning, !state.confirmCancel else { return }
+        if state.step == .compare {
+            state.confirmCancel = true
+            return
+        }
+        drop()
+    }
+
+    private func drop() {
         waiter?.cancel()
         ticker?.cancel()
         state.step = .intro
@@ -370,6 +456,110 @@ public final class TransferInViewModel: TransferInActions {
         state.sas = nil
         state.deadline = nil
         work.launch { [weak self] in await self?.abandon() }
+    }
+
+    public func confirmCancel() {
+        guard state.confirmCancel, !state.abandoning else { return }
+        let next = state.pendingCode
+        pendingCloser?.cancel()
+        state.confirmCancel = false
+        state.pendingCode = nil
+        guard !move.abandonClosed else {
+            // Minute 10 passed as the button was pressed: nothing is dropped, and the waiting or checking screen stays.
+            if next != nil { work.launch { [weak self] in await self?.backToWaiting() } }
+            return
+        }
+        abandonThen(next)
+    }
+
+    public func dismissCancel() {
+        guard state.confirmCancel else { return }
+        pendingCloser?.cancel()
+        let waited = state.pendingCode != nil
+        state.confirmCancel = false
+        state.pendingCode = nil
+        if waited {
+            state.input = ""
+            work.launch { [weak self] in await self?.backToWaiting() }
+        }
+    }
+
+    /// (ANDROID-PLAN 0.1.141, 0.1.142) The confirmed cancel: the screen leaves the transfer only once its abandon is done.
+    /// One refused (minute 10 reached meanwhile) or that failed starts nothing and drops nothing: back to the waiting or
+    /// checking screen. An approval that landed meanwhile goes on to its end. [next] is the different code that waited: it
+    /// starts only after the abandon is done.
+    private func abandonThen(_ next: String?) {
+        waiter?.cancel()
+        ticker?.cancel()
+        state.busy = true
+        state.abandoning = true
+        work.launch { [weak self, move, vault] in
+            var done = true
+            do {
+                try await move.abandonTransferIn()
+            } catch {
+                done = false
+            }
+            guard !Task.isCancelled, let self else { return }
+            let left: TransferInWaiting? = done ? ((try? await move.transferInWaiting()) ?? nil) : nil
+            state.abandoning = false
+            if done, left == nil, vault.movedIn {
+                // Approved while the abandon ran: the repository kept the paired transfer; the move goes on to its end.
+                state.step = .done
+                state.busy = false
+                state.sas = nil
+                state.phoneSecret = vault.usesPhoneSecret
+            } else if !done || left != nil {
+                await backToWaiting()
+            } else {
+                afterAbandon(next)
+            }
+        }
+    }
+
+    /// The abandon is done: the first step, or the different code that waited, from the step it came from.
+    private func afterAbandon(_ next: String?) {
+        state.busy = false
+        state.checking = false
+        state.closing = false
+        state.sas = nil
+        state.deadline = nil
+        guard let next else {
+            state.step = .intro
+            return
+        }
+        state.step = pendingFrom
+        begin(next)
+    }
+
+    /// The waiting transfer again (its code and countdown, or the checking screen from minute 10); the first step if none.
+    private func backToWaiting() async {
+        let found: TransferInWaiting?
+        do {
+            found = try await move.transferInWaiting()
+        } catch {
+            found = nil
+        }
+        guard !Task.isCancelled else { return }
+        state.busy = false
+        state.abandoning = false
+        state.confirmCancel = false
+        state.pendingCode = nil
+        switch found {
+        case .waiting(let sas, let startedAt)?:
+            state.step = .compare
+            state.sas = sas
+            state.deadline = startedAt.addingTimeInterval(Self.window)
+            takeUp(sas: sas, startedAt: startedAt)
+        case .stopped?:
+            state.step = .stopped
+            state.sas = nil
+            vault.acknowledgeTransferEnd()
+        case nil:
+            state.step = .intro
+            state.sas = nil
+            state.deadline = nil
+        }
     }
 
     private func abandon() async {

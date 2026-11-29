@@ -31,6 +31,9 @@ import VettIDUI
         #expect(MoveStrings.onboardingMovedTitle == "Your vault is connected to this phone now" && MoveStrings.onboardingMovedGo == "Go to VettID")
         #expect(MoveStrings.moveBack == "Back" && MoveStrings.recoverNeedTitle == "You will need" && MoveStrings.recoverFailedTitle == "Something went wrong")
         #expect(OnboardingStrings.finishMoveTitle == "Finish the move")
+        #expect(MoveStrings.cancelMoveTitle == "Cancel the move?" && MoveStrings.cancelMoveKeep == "Keep waiting")
+        #expect(MoveStrings.cancelMoveConfirm == "Cancel the move")
+        #expect(MoveStrings.cancelMoveBody == "If you already approved the move on your old phone, don't cancel: your vault is moving to this phone, and canceling here loses it. Cancel only if you did not approve it.")
     }
 
     var transferSteps: [(String, TransferInState)] {
@@ -151,9 +154,9 @@ import VettIDUI
         window.isHidden = true
     }
 
-    /// Leaving the screen with a handshake under way cancels the transfer (nothing was approved, so nothing changes); the
-    /// pasted code is forgotten. After the transfer completed, nothing is cancelled.
-    @Test func theRouteCancelsTheHandshakeWhenItGoes() async throws {
+    /// (ANDROID-PLAN 0.1.141) Leaving the screen with the code shown abandons nothing: the wait goes to the background (the old
+    /// phone may have approved). After the transfer completed, nothing is handed over either.
+    @Test func theRouteHandsTheWaitToTheBackgroundWhenItGoes() async throws {
         for movedIn in [false, true] {
             let vault = FakeVaultRepository(.setup(.vaultElsewhere))
             vault.movedInFlag = movedIn
@@ -163,14 +166,15 @@ import VettIDUI
             window?.rootViewController = nil
             window?.isHidden = true
             window = nil
-            let abandoned = await eventually { vault.calls.contains("abandonTransferIn") }
-            #expect(abandoned == !movedIn, "movedIn \(movedIn)")
+            for _ in 0..<50 { await Task.yield() }
+            #expect(!vault.calls.contains("abandonTransferIn"), "movedIn \(movedIn)")
+            #expect(vault.calls.contains("waitForTransferInBackground") == !movedIn, "movedIn \(movedIn)")
         }
     }
 
-    /// The screen going reads the account's phase as it goes: taken away with the onboarding (a read that could not reach
-    /// the vault), its transfer is left to the background; gone from a setup phase (the member left), it is abandoned.
-    @Test(arguments: [(AppPhase.unreachable(.network), false), (AppPhase.setup(.transferWaiting), true)])
+    /// The screen going, whatever phase it is left in: a transfer whose code was shown is left to the background, never
+    /// abandoned.
+    @Test(arguments: [(AppPhase.unreachable(.network), false), (AppPhase.setup(.transferWaiting), false)])
     func theRouteReadsThePhaseItIsLeftIn(phase: AppPhase, abandons: Bool) async throws {
         let vault = FakeVaultRepository(.setup(.transferWaiting))
         let clock = VirtualTime()
@@ -206,15 +210,32 @@ import VettIDUI
         #expect(model.state.step == .compare, "\(model.state.step)")
     }
 
+    /// (ANDROID-PLAN 0.1.141) Leaving the screen inside the 10 minutes, with "Cancel the move?" open, abandons nothing either.
+    @Test func leavingWithTheQuestionOpenHandsTheWaitToTheBackground() async throws {
+        let vault = FakeVaultRepository(.setup(.vaultElsewhere))
+        let clock = VirtualTime()
+        let model = TransferInViewModel(move: vault, vault: vault, now: clock.now, sleep: clock.sleep)
+        model.scan()
+        model.scanned(try qr(clock))
+        await clock.runCurrent()
+        #expect(await eventually { model.state.step == .compare })
+        model.cancel()
+        #expect(model.state.confirmCancel)
+        TransferInRoute.leave(model, move: vault, movedIn: false, phase: vault.phase)
+        for _ in 0..<50 { await Task.yield() }
+        #expect(vault.calls.contains("waitForTransferInBackground") && !vault.calls.contains("abandonTransferIn"))
+        #expect(!model.state.confirmCancel)
+    }
+
     /// The screen taken away with the onboarding during the vault's 10 minutes (a read that could not reach the vault, a lock):
     /// the member did not leave, so the transfer is not abandoned; the manager waits for it in the background. The member's own
-    /// leaving (a setup phase) still abandons it, and so does one with no start stored.
+    /// leaving (a setup phase) no longer abandons it either (ANDROID-PLAN 0.1.141): only the confirmed cancel does.
     @Test(arguments: [
         (AppPhase.unreachable(.network), true, false),
         (AppPhase.locked, true, false),
-        (AppPhase.setup(.transferWaiting), true, true),
-        (AppPhase.signedOut, true, true),
-        (AppPhase.unreachable(.network), false, true),
+        (AppPhase.setup(.transferWaiting), true, false),
+        (AppPhase.signedOut, true, false),
+        (AppPhase.unreachable(.network), false, false),
     ])
     func leavingWithTheOnboardingHandsTheWaitToTheBackground(phase: AppPhase, started: Bool, abandons: Bool) async throws {
         let vault = FakeVaultRepository(.setup(.transferWaiting))
@@ -279,8 +300,8 @@ import VettIDUI
             == "You can leave the app. The check finishes in the background or the next time you open VettID.")
     }
 
-    @Test func onlyAHandshakeUnderWayIsCancelled() {
-        let cancelling: Set<TransferInStep> = [.connecting, .compare]
+    @Test func onlyAHandshakeWithNoCodeShownIsDroppedByLeaving() {
+        let cancelling: Set<TransferInStep> = [.connecting]
         for step in [TransferInStep.intro, .scan, .paste, .connecting, .compare, .done, .rejected, .timedOut, .notAnswered, .stopped] {
             #expect(TransferInRoute.cancels(step) == cancelling.contains(step), "\(step)")
         }

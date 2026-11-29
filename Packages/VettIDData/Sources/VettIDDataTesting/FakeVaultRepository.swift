@@ -150,6 +150,10 @@ public final class FakeVaultRepository: CustomStringConvertible {
     public var transferChecking: Bool { checksTransfer ?? abandonClosed }
     /// The codes ``TransferInBackground/isOpenTransferCode(_:)`` says are the open transfer's.
     public var openTransferCodes: Set<String> = []
+    /// When set, ``abandonTransferIn()`` waits for it after it is called (an abandon still on its way).
+    public var abandonGate: TestDeferred<Void>?
+    /// What a completed ``abandonTransferIn()`` leaves behind (a test's: the transfer dropped, or an approval that landed).
+    public var abandonEffect: (@MainActor () -> Void)?
     /// When set, ``transferIn(code:)`` starts a new transfer: the stored start becomes this.
     public var transferInStartsAt: Date?
     public func isOpenTransferCode(_ text: String) -> Bool { openTransferCodes.contains(text) }

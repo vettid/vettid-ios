@@ -283,6 +283,8 @@ import VettIDDataTesting
         vm.scanned(try qr())
         await clock.runCurrent()
         #expect(vm.back())
+        #expect(vm.state.confirmCancel && vm.state.step == .compare && !vault.calls.contains("abandonTransferIn"), "asks first")
+        vm.confirmCancel()
         await vm.settle()
         #expect(vault.calls.contains("abandonTransferIn") && vm.state.step == .intro)
         #expect(!vm.back())
@@ -439,9 +441,10 @@ import VettIDDataTesting
         vm.scanned(try qr())
         await clock.runCurrent()
         vault.transferApproval.complete()
-        vm.back() // cancels
+        vm.back() // asks
+        vm.confirmCancel()
         await clock.advance(seconds: 2)
-        #expect(vm.state.step == .intro && vm.state.sas == nil)
+        #expect(await eventually { vm.state.step == .intro && vm.state.sas == nil })
     }
 
     @Test func aFailureThatReturnsAfterCancelChangesNothing() async throws {
@@ -451,8 +454,9 @@ import VettIDDataTesting
         await clock.runCurrent()
         vault.transferApproval.fail(FakeVaultRepository.failure(.rejected, code: "rejected"))
         vm.cancel()
+        vm.confirmCancel()
         await clock.advance(seconds: 2)
-        #expect(vm.state.step == .intro)
+        #expect(await eventually { vm.state.step == .intro })
     }
 
     /// An error that is not a vault failure ends the step with "other": the screen never freezes.

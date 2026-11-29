@@ -324,7 +324,11 @@ extension FakeVaultRepository: MoveRepository {
 
     public func transferInRelayBusyUpdates() -> AsyncStream<Bool> { relayBusy.stream() }
 
-    public func abandonTransferIn() async throws { try call("abandonTransferIn") }
+    public func abandonTransferIn() async throws {
+        try call("abandonTransferIn")
+        if let abandonGate { try await abandonGate.value() }
+        if let abandonEffect { abandonEffect() }
+    }
 
     public func waitForTransferInBackground() { calls.append("waitForTransferInBackground") }
 

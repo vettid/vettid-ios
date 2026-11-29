@@ -5342,6 +5342,50 @@
           }
         }
       }
+    },
+    "transfer_in_cancel_move_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel the move?"
+          }
+        }
+      }
+    },
+    "transfer_in_cancel_move_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If you already approved the move on your old phone, don't cancel: your vault is moving to this phone, and canceling here loses it. Cancel only if you did not approve it."
+          }
+        }
+      }
+    },
+    "transfer_in_cancel_move_keep": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep waiting"
+          }
+        }
+      }
+    },
+    "transfer_in_cancel_move_confirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel the move"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
