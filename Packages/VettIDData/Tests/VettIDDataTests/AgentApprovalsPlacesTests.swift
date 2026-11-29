@@ -213,6 +213,57 @@ private func fileOf(_ path: String, _ size: Int = 1) -> String { #"[{"path":"\#(
         #expect(o1 != o2 && o1 == o3)
     }
 
+    /// The caps are inclusive: 16 inputs, 16 output names and exactly 64 MiB in all are shown; 64 MiB and a byte is deny only
+    /// (17 inputs and 17 names in ``aRunsFilesAndEntriesFailClosed()``, the input paths' cap in ``theInputPathsCapCountsBytes()``).
+    @Test func theLimitsAreAcceptedExactly() throws {
+        let sixteen = "[" + (1...16).map { #"{"path":"/home/me/f\#($0)","size":4194304}"# }.joined(separator: ",") + "]"
+        let all = try itemRun(run(withFiles(sixteen), inputsOnly))
+        #expect(all.inputs.count == 16 && all.inputs.reduce(0) { $0 + $1.size } == 67_108_864, "16 inputs, 64 MiB exactly")
+        let overByOne = "[" + (1...4).map { #"{"path":"/home/me/f\#($0)","size":16777216}"# }.joined(separator: ",")
+            + #",{"path":"/home/me/f5","size":1}]"#
+        #expect(try run(withFiles(overByOne), inputsOnly) == .unshown, "64 MiB and a byte")
+        let names16 = (1...16).map { "\"f\($0)\"" }.joined(separator: ",")
+        let out = try itemRun(run(withFiles(output: #"{"folder":"/home/me/out","names":[\#(names16)]}"#), outFiles))
+        #expect(out.output?.names.count == 16)
+    }
+
+    /// The input paths' cap counts UTF-8 bytes, not characters: paths of two-byte characters that are exactly 16,384 bytes
+    /// are shown, a byte more is deny only (counted in characters, both would be about half).
+    @Test func theInputPathsCapCountsBytes() throws {
+        func inputs(extra: Int) -> String {
+            "[" + (1...16).map { i -> String in
+                let name = "f\(i)"
+                let pad = 1_024 - "/home/me/".utf8.count - 1 - name.utf8.count + (i == 16 ? extra : 0)
+                let dir = String(repeating: "\u{00E9}", count: pad / 2) + (pad % 2 == 1 ? "d" : "")
+                return #"{"path":"/home/me/\#(dir)/\#(name)","size":1}"#
+            }.joined(separator: ",") + "]"
+        }
+        let exact = try itemRun(run(withFiles(inputs(extra: 0)), inputsOnly))
+        #expect(exact.inputs.reduce(0) { $0 + $1.path.utf8.count } == 16_384)
+        #expect(exact.inputs.reduce(0) { $0 + $1.path.count } < 16_384, "the fixture is not ASCII")
+        #expect(try run(withFiles(inputs(extra: 1)), inputsOnly) == .unshown)
+    }
+
+    /// A flat name's 255 counts UTF-8 bytes: 85 three-byte characters are shown, 86 are deny only.
+    @Test func aFlatNamesCapCountsBytes() throws {
+        let at = String(repeating: "\u{20AC}", count: 85)
+        #expect(at.utf8.count == 255 && AgentApprovals.flatName(at))
+        #expect(!AgentApprovals.flatName(at + "\u{20AC}"), "258 bytes, 86 characters")
+        let shown = try itemRun(run(withFiles(output: #"{"folder":"/home/me/out","names":["\#(at)"]}"#), outFiles))
+        #expect(shown.output?.names == [at])
+        #expect(try run(withFiles(output: #"{"folder":"/home/me/out","names":["\#(at)x"]}"#), outFiles) == .unshown)
+    }
+
+    /// A cwd or an output folder above its entry, and an output folder with its own path problem, are deny only.
+    @Test func foldersAboveTheirEntriesOrUncleanFailClosed() throws {
+        #expect(try run(withCwd("/home/me"), inFolder) == .unshown, "the cwd above its entry")
+        #expect(try run(withCwd("/home"), inFolder) == .unshown)
+        #expect(try run(withFiles(output: #"{"folder":"/home/me","names":["a"]}"#), outFiles) == .unshown, "the output above its entry")
+        #expect(try run(withFiles(output: #"{"folder":"/home/me/out/../../etc","names":["a"]}"#), outFiles) == .unshown, "a dot-dot")
+        #expect(try run(withFiles(output: #"{"folder":"/home/me/out/./x","names":["a"]}"#), outFiles) == .unshown, "a dot")
+        #expect(try run(withFiles(output: #"{"folder":"/home/me/out//x","names":["a"]}"#), outFiles) == .unshown, "an empty element")
+    }
+
     @Test func nothingOfTheFilesIsPrinted() throws {
         let r = try itemRun(run(withFiles(oneInput, output: anOutput), outFiles))
         let text = "\(r) \(String(reflecting: r)) \(r.inputs[0]) \(String(reflecting: r.output as Any)) \(r.cwdEntry as Any)"
