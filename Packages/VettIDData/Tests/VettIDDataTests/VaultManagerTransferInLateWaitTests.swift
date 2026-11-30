@@ -85,4 +85,22 @@ extension VaultManagerTransferInTests {
         #expect(await eventually { m.transferEnd == .declined }, "\(String(describing: m.transferEnd))")
         #expect(phone.deadlinePauses.lengths.count == before, "no 11 minutes")
     }
+
+    /// A rejection that reaches the screen's wait before the deadline (not through the settlement window) is also the end
+    /// that a background wait beginning after it tells, once.
+    @Test func aRejectionBeforeTheDeadlineIsToldToAWaitThatBeginsAfterIt() async throws {
+        defer { phone.close() }
+        _ = try await scanned()
+        let screen = Task { try await m.awaitTransferIn() }
+        #expect(await deadlineWaiting())
+        service.rejectTransferIn()
+        let failure = await vaultFailure { _ = try await screen.value }
+        #expect(failure?.kind == .rejected && m.record.value.transferStartedMs == nil)
+        #expect(m.moveFlags.book.lastEnd == .declined, "\(String(describing: m.moveFlags.book.lastEnd))")
+        m.writeUnknownStart()
+        m.waitForTransferInBackground()
+        try m.record.update(since: m.record.generation) { $0.transferStartedMs = nil }
+        #expect(await eventually { m.transferEnd == .declined }, "\(String(describing: m.transferEnd))")
+        #expect(m.moveFlags.book.lastEnd == nil, "told once")
+    }
 }
