@@ -152,6 +152,33 @@ extension VaultManagerTransferInTests {
         #expect(m.transferEnd == nil, "not told again")
     }
 
+    /// The in-time background wait that told the rejection has told it: nothing is kept.
+    @Test func aRejectionTheBackgroundToldIsNotKept() async throws {
+        defer { phone.close() }
+        _ = try await scanned()
+        m.waitForTransferInBackground()
+        service.rejectTransferIn()
+        #expect(await eventually { m.transferEnd == .declined }, "\(String(describing: m.transferEnd))")
+        #expect(m.moveFlags.book.lastEnd == nil)
+    }
+
+    /// A wipe or a sign-out forgets the kept end, and so does the adoption of a pin without a start.
+    @Test func aWipeAndAnAdoptionForgetTheKeptEnd() async throws {
+        defer { phone.close() }
+        _ = try await scanned()
+        let d = try #require(m.session?.device)
+        try m.record.update(since: m.record.generation) { $0.transferStartedMs = nil }
+        m.moveFlags.book.transferWaiter?.cancel()
+        m.moveFlags.book.transferWaiter = nil
+        m.moveFlags.book.lastEnd = EndedTransfer(end: .declined, start: 1)
+        #expect(await m.adoptPinWithoutStart(d))
+        #expect(m.moveFlags.book.lastEnd == nil, "adopted")
+        m.moveFlags.book.transferWaiter?.cancel()
+        m.moveFlags.book.lastEnd = EndedTransfer(end: .declined, start: 1)
+        await m.forgetEveryDevice()
+        #expect(m.moveFlags.book.lastEnd == nil, "forgotten")
+    }
+
     // MARK: - What the check lets through
 
     /// Over: no start, unpaired, nothing pinned, no settlement.
