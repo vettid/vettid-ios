@@ -298,6 +298,22 @@ import VettIDUI
         hs.fail(CancellationError())
     }
 
+    /// Leaving while a code connects with nothing waiting, and the drop failing: the background waits for what stays stored.
+    @Test func aFailedDropWhenLeavingWhileConnectingStartsTheBackgroundWait() async throws {
+        let vault = FakeVaultRepository(.setup(.transferWaiting))
+        let clock = VirtualTime()
+        let hs = TestDeferred<String>()
+        vault.transferHsResp = hs
+        let model = TransferInViewModel(move: vault, vault: vault, now: clock.now, sleep: clock.sleep)
+        model.scan()
+        model.scanned(try qr(clock))
+        #expect(await eventually { model.state.step == .connecting && vault.calls.contains("transferIn") })
+        vault.fail["abandonTransferIn"] = VaultFailure(.network)
+        TransferInRoute.leave(model, move: vault, movedIn: false, phase: vault.phase)
+        #expect(await eventually { vault.calls.contains("waitForTransferInBackground") })
+        hs.fail(CancellationError())
+    }
+
     /// Leaving during a confirmed cancel's abandon starts no second abandon.
     @Test func leavingDuringTheAbandonStartsNoSecondOne() async throws {
         let vault = FakeVaultRepository(.setup(.vaultElsewhere))
