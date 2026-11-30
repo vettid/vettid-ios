@@ -178,6 +178,14 @@ public final class PairViewModel {
         }
     }
 
+    /// **Show a link instead** on a code to type: the code is rejected, and a link pairing is made.
+    public func linkInstead() {
+        local.copied = false
+        recompute()
+        let (repo, owner) = (repo, owner)
+        work.launch { await repo.showLink(owner: owner) }
+    }
+
     public func copied() {
         local.copied = true
         recompute()

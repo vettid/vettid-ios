@@ -278,6 +278,7 @@ public struct PairRoute: View {
         }
         a.onNewCode = { m.newCode() }
         a.onCopied = { m.copied() }
+        a.onLinkInstead = { m.linkInstead() }
         a.onCancel = {
             m.cancel()
             host.onBack()

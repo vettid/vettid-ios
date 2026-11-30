@@ -8,6 +8,8 @@ public struct PairStep: Equatable, Sendable {
     public var body: String?
     public var primary: String?
     public var secondary: String?
+    /// A text button under the code: **Show a link instead**, for a code to type.
+    public var linkInstead: String?
     /// The primary button is in the error colour: a pairing that can only be rejected.
     public var destructive = false
 }
@@ -21,9 +23,8 @@ public enum PairTexts {
         let desktop = s.pairing.role == .desktop
         let title = desktop ? DeviceStrings.pairTitleDesktop : DeviceStrings.pairTitle
         switch s.stage {
-        case .code:
-            let body = desktop ? DeviceStrings.pairCodeBodyDesktop : DeviceStrings.pairCodeBody
-            return PairStep(title: title, body: body, secondary: DeviceStrings.pairCancel)
+        case .code(let code):
+            return codeStep(code, title: title, desktop: desktop)
         case .codeExpired:
             return PairStep(
                 title: title, body: DeviceStrings.pairExpired, primary: DeviceStrings.pairNewCode, secondary: DeviceStrings.pairCancel
@@ -58,6 +59,27 @@ public enum PairTexts {
         case .idle, .creating:
             return PairStep(title: title)
         }
+    }
+
+    /// The code's step: a code to type (ANDROID-PLAN 0.1.143) has its own body and the way to the link; a link, today's.
+    private static func codeStep(_ code: PairingCode, title: String, desktop: Bool) -> PairStep {
+        if code.isCode {
+            let body = desktop ? DeviceStrings.pairTypeCodeBodyDesktop : DeviceStrings.pairTypeCodeBody
+            return PairStep(title: title, body: body, secondary: DeviceStrings.pairCancel, linkInstead: DeviceStrings.pairLinkInstead)
+        }
+        let body = desktop ? DeviceStrings.pairCodeBodyDesktop : DeviceStrings.pairCodeBody
+        return PairStep(title: title, body: body, secondary: DeviceStrings.pairCancel)
+    }
+
+    /// "Relay: relay.example.org:8443", under a code to type, when its relay is not the app's own; nil otherwise.
+    public static func relayLine(_ code: PairingCode) -> String? {
+        guard code.isCode, let relay = code.relay else { return nil }
+        return DeviceStrings.pairRelay(relay)
+    }
+
+    /// What VoiceOver says for a code to type: each symbol on its own ("A B C D E F G H"), the hyphen left out.
+    public static func spokenCode(_ code: String) -> String {
+        code.filter { $0 != "-" }.map(String.init).joined(separator: " ")
     }
 
     /// A desktop gets no rules or permissions (it asks for access sessions, which come to Approvals): only Done. An agent can be

@@ -42,6 +42,43 @@ import Testing
         #expect(desktop.primary == nil && desktop.secondary == "Cancel")
     }
 
+    // MARK: The code to type (ANDROID-PLAN 0.1.143 §4 "Pair an agent (AA2)", step 1)
+
+    let typed = PairingCode(pairingID: "p1", link: "", exp: Samples.now.addingTimeInterval(600), code: "ABCD-EFGH")
+    let typedElsewhere = PairingCode(pairingID: "p1", link: "", exp: Samples.now.addingTimeInterval(600), code: "ABCD-EFGH", relay: "relay.example.org:8443")
+
+    @Test func theCodeToTypeSaysWordForWordWhatToDoAndOffersCancelAndTheLink() {
+        let agent = step(.code(typed))
+        #expect(agent.title == "Pair an agent")
+        #expect(agent.body == "Type this code into the agent on your computer. It works once and expires in 10 minutes.")
+        #expect(agent.primary == nil && agent.secondary == "Cancel" && agent.linkInstead == "Show a link instead")
+        let desktop = step(.code(typed), desktop: true)
+        #expect(desktop.title == "Pair a desktop")
+        #expect(desktop.body == "Type this code into VettID on your computer. It works once and expires in 10 minutes.")
+        #expect(desktop.primary == nil && desktop.secondary == "Cancel" && desktop.linkInstead == "Show a link instead")
+    }
+
+    @Test func theLinkScreenKeepsItsOwnWordsAndHasNoWayToItself() {
+        for desktop in [false, true] {
+            #expect(step(.code(code), desktop: desktop).linkInstead == nil)
+        }
+        #expect(step(.code(code)).body == "Copy this code to the computer where the agent runs. It works once and expires in 10 minutes.")
+    }
+
+    @Test func theRelayLineIsSaidOnlyForACodeWithARelayOfItsOwn() {
+        #expect(PairTexts.relayLine(typed) == nil)
+        #expect(PairTexts.relayLine(typedElsewhere) == "Relay: relay.example.org:8443")
+        #expect(PairTexts.relayLine(PairingCode(pairingID: "p1", link: "", exp: exp, code: "ABCD-EFGH", relay: "relay.example.org")) == "Relay: relay.example.org")
+        // A link has none.
+        #expect(PairTexts.relayLine(PairingCode(pairingID: "p1", link: "L", exp: exp, relay: "relay.example.org")) == nil)
+    }
+
+    /// VoiceOver reads the code symbol by symbol, the hyphen left out.
+    @Test func theCodeIsSpokenSymbolBySymbol() {
+        #expect(PairTexts.spokenCode("ABCD-EFGH") == "A B C D E F G H")
+        #expect(PairTexts.spokenCode("2345-6789") == "2 3 4 5 6 7 8 9")
+    }
+
     @Test func anExpiredCodeSaysSoAndOffersANewOne() {
         let agent = step(.codeExpired(pairingID: "p1", exp: exp))
         #expect(agent.title == "Pair an agent" && agent.body == "This code expired.")

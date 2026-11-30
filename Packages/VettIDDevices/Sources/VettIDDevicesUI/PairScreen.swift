@@ -10,6 +10,8 @@ public struct PairActions {
     public var onNewCode: @MainActor () -> Void = {}
     public var onCopied: @MainActor () -> Void = {}
     public var onCancel: @MainActor () -> Void = {}
+    /// **Show a link instead**, on a code to type.
+    public var onLinkInstead: @MainActor () -> Void = {}
     /// **The codes match**, for the comparison shown (its pairing id).
     public var onCodesMatch: @MainActor (String) -> Void = { _ in }
     public var onCloseSheet: @MainActor () -> Void = {}
@@ -169,31 +171,73 @@ private struct CodeStep: View {
             title: step.title, message: step.body, primaryLabel: nil, secondaryLabel: step.secondary, onPrimary: {},
             onSecondary: actions.onCancel, onBack: actions.onCancel
         ) {
-            CaptureProtected { QrCode(code.link, accessibilityLabel: DeviceStrings.pairQrCd) }
-                .frame(maxWidth: .infinity)
-                .accessibilityIdentifier("pair_qr")
-            Countdown(exp: code.exp).padding(.top, Spacing.m)
-            CaptureProtected {
-                Text(verbatim: code.link)
-                    // Deliberately not selectable (vettid-android's is): every copy of the code goes through ``PairingClipboard``
-                    // and so ``SecurePasteboard`` (local to this iPhone, expiring), never the system's own Copy.
-                    .font(.system(.footnote, design: .monospaced))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(Spacing.m)
-                    .background(colors.surfaceContainer, in: VettIDShape.card)
+            if code.isCode {
+                typedCode
+            } else {
+                linkCode
             }
-            .padding(.top, Spacing.l)
-            .accessibilityIdentifier("pair_link")
-            buttons.padding(.top, Spacing.s)
         }
         .accessibilityIdentifier("pair_code")
+    }
+
+    /// The link's screen: the QR, the countdown and the link in a box (today's, unchanged).
+    @ViewBuilder private var linkCode: some View {
+        CaptureProtected { QrCode(code.link, accessibilityLabel: DeviceStrings.pairQrCd) }
+            .frame(maxWidth: .infinity)
+            .accessibilityIdentifier("pair_qr")
+        Countdown(exp: code.exp).padding(.top, Spacing.m)
+        CaptureProtected {
+            Text(verbatim: code.link)
+                // Deliberately not selectable (vettid-android's is): every copy of the code goes through ``PairingClipboard``
+                // and so ``SecurePasteboard`` (local to this iPhone, expiring), never the system's own Copy.
+                .font(.system(.footnote, design: .monospaced))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(Spacing.m)
+                .background(colors.surfaceContainer, in: VettIDShape.card)
+        }
+        .padding(.top, Spacing.l)
+        .accessibilityIdentifier("pair_link")
+        buttons.padding(.top, Spacing.s)
+    }
+
+    /// The code to type (ANDROID-PLAN 0.1.143): `XXXX-XXXX` large in a box, the relay under it when it is not the app's own, the
+    /// countdown, Copy and Share, and the way to the link. No QR. VoiceOver reads the symbols one by one.
+    @ViewBuilder private var typedCode: some View {
+        if let typed = code.code {
+            CaptureProtected {
+                Text(verbatim: typed)
+                    .font(.system(.largeTitle, design: .monospaced, weight: .semibold))
+                    .minimumScaleFactor(0.5)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity)
+                    .padding(Spacing.l)
+                    .background(colors.surfaceContainer, in: VettIDShape.card)
+                    .accessibilityLabel(PairTexts.spokenCode(typed))
+            }
+            .accessibilityIdentifier("pair_typed_code")
+            if let relay = PairTexts.relayLine(code) {
+                Text(verbatim: relay)
+                    .vettIDFont(.bodyMedium)
+                    .foregroundStyle(colors.onSurfaceVariant)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, Spacing.s)
+                    .accessibilityIdentifier("pair_relay")
+            }
+            Countdown(exp: code.exp).padding(.top, Spacing.m)
+            buttons.padding(.top, Spacing.l)
+            if let label = step.linkInstead {
+                DeviceTextAction(label: label, identifier: "pair_link_instead", action: actions.onLinkInstead)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, Spacing.s)
+            }
+        }
     }
 
     private var buttons: some View {
         HStack(spacing: Spacing.s) {
             Button {
                 // Local to this iPhone (never on Universal Clipboard), gone at the code's end or when the pairing ends (IOS-PLAN §6.5).
-                PairingClipboard.copy(code.link, exp: code.exp)
+                PairingClipboard.copy(code.secret, exp: code.exp)
                 actions.onCopied()
             } label: {
                 OutlinedLabel(symbol: .contentCopy, text: state.copied ? DeviceStrings.pairCopied : DeviceStrings.pairCopy)
@@ -203,7 +247,7 @@ private struct CodeStep: View {
             // The code only, nothing around it; the sheet's title is the line "Send it only to yourself.". Sharing the code is allowed
             // (ANDROID-PLAN 0.1.53 AA2 decision 1(b)); the share sheet's own Copy action bypasses ``SecurePasteboard``, which is the
             // member's choice of where to send it.
-            ShareLink(item: code.link, preview: SharePreview(DeviceStrings.pairShareTitle)) {
+            ShareLink(item: code.secret, preview: SharePreview(DeviceStrings.pairShareTitle)) {
                 OutlinedLabel(symbol: .share, text: DeviceStrings.pairShare)
             }
             .buttonStyle(.plain)

@@ -5,7 +5,7 @@ import VettIDVault
 
 /// `device.pair.*`, so that ``PairingManager`` can be tested without a vault. Mirrors vettid-android `PairingOps`.
 public protocol PairingOps: Sendable {
-    func create(role: PairRole) async throws -> JsonObject
+    func create(role: PairRole, form: PairForm) async throws -> JsonObject
     func approve(pairingID: String, sessionSeconds: Int?) async throws
     func reject(pairingID: String) async throws
 }
@@ -14,54 +14,14 @@ public protocol PairingOps: Sendable {
 struct VaultPairingOps: PairingOps {
     let api: VaultApi
 
-    func create(role: PairRole) async throws -> JsonObject { try await api.devicePairCreate(role: role.wire) }
+    func create(role: PairRole, form: PairForm) async throws -> JsonObject {
+        try await api.devicePairCreate(role: role.wire, form: form.wire)
+    }
     func approve(pairingID: String, sessionSeconds: Int?) async throws {
         try await api.pairApprove(pairingID, sessionSeconds: sessionSeconds)
     }
 
     func reject(pairingID: String) async throws { try await api.pairReject(pairingID) }
-}
-
-/// Pairing an agent or a desktop (ANDROID-PLAN 0.1.53 AA2), as the screens use it. Every failure is a ``FailureKind`` in the
-/// state. Mirrors vettid-android `PairingRepository`.
-@MainActor
-public protocol PairingRepository: AnyObject, Observable, Sendable {
-    var state: PairingState { get }
-
-    /// Step 1: `device.pair.create{role}`; also "New code". A pairing already shown or compared for the same role is kept; one
-    /// held for the other role is rejected and replaced in this call, and a create of the other role still in flight is
-    /// superseded (its answer is dropped and rejected). [owner] is the screen that asks: it owns the pairing from here on, also one
-    /// it finds already shown and keeps (ownership is taken before anything else, by design: the screen that now shows the pairing
-    /// is the one that must end it). A requirement without a default, so that no implementation can drop it.
-    func start(_ role: PairRole, owner: Int) async
-
-    /// The screen of [owner] takes over what is held (a feed item's screen shows the comparison of the one before it). Required, as
-    /// ``start(_:owner:)`` is: only the owner's leave and acknowledge act.
-    func claim(owner: Int)
-
-    /// Step 3: `device.pair.approve`, with the first access length in seconds (nil: no access yet); never any grants. Only for the
-    /// comparison of [pairingID]: one that is no longer the one held (the screen's sheet was for an older one) is not approved.
-    func approve(pairingID: String, sessionSeconds: Int?) async
-
-    /// "They don't match": `device.pair.reject` of the comparison of [pairingID] (the one the screen shows; another is not rejected);
-    /// the stage becomes ``PairingStage/rejected(told:)``.
-    func reject(pairingID: String) async
-
-    /// The screen of [owner] left (Back, Cancel, or the screen released) without an answer: a pairing not approved is rejected, and
-    /// nothing is held. Only while that screen still owns the pairing: a newer screen takes it over (``start(_:owner:)``,
-    /// ``claim(owner:)``), so a late leave of an old screen never reaches it, and a pairing is ended by its owner only. The owner
-    /// alone decides, whatever [token] the screen last saw (``PairingState/token``; nil: it left before its first state): a token
-    /// gone stale in a timing gap must not skip the leave and strand the code.
-    func leave(token: Int?, owner: Int)
-
-    /// What a screen reads at its start: a final stage or a failure of the one before is cleared (the screen is about to ask for its
-    /// own). Not a comparison's failure (a refused approval kept for another try): only its owner clears that, with
-    /// ``acknowledge(token:owner:)`` (the screen itself, once its start has made it the owner). An expired code is left alone: ``start(_:owner:)`` rejects it.
-    func acknowledge()
-
-    /// A final stage was read (rejected, paired, ended, expired) by the screen of [owner]: back to nothing held, but only for the
-    /// pairing of [token] that it owns.
-    func acknowledge(token: Int, owner: Int)
 }
 
 /// ``PairingRepository`` over ``PairingOps``. Fails secure: nothing is approved except by the member's tap on a code that can be
@@ -84,6 +44,8 @@ public final class PairingManager: PairingRepository {
     @ObservationIgnored private let knownDeviceIDs: @MainActor () -> Set<String>?
     @ObservationIgnored private let readDevices: @MainActor () async throws -> [DeviceInfo]
     @ObservationIgnored private let onPaired: @MainActor () -> Void
+    /// The app's built-in relay for its environment (a base URL): a code pairing's relay is shown only when it is another.
+    @ObservationIgnored private let builtInRelay: String?
 
     @ObservationIgnored private var generation = 0
     /// What the pairing in hand is for; every state is stamped with it.
@@ -118,7 +80,8 @@ public final class PairingManager: PairingRepository {
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         knownDeviceIDs: @escaping @MainActor () -> Set<String>? = { nil },
         readDevices: @escaping @MainActor () async throws -> [DeviceInfo] = { [] },
-        onPaired: @escaping @MainActor () -> Void = {}
+        onPaired: @escaping @MainActor () -> Void = {},
+        builtInRelay: String? = nil
     ) {
         self.ops = ops
         self.now = now
@@ -126,6 +89,7 @@ public final class PairingManager: PairingRepository {
         self.knownDeviceIDs = knownDeviceIDs
         self.readDevices = readDevices
         self.onPaired = onPaired
+        self.builtInRelay = builtInRelay
     }
 
     /// Stamps [v] with the role of the pairing in hand and publishes it.
@@ -251,10 +215,10 @@ public final class PairingManager: PairingRepository {
         await Task { [self] in await create(role, gen) }.value
     }
 
-    private func create(_ wanted: PairRole, _ gen: Int) async {
+    private func create(_ wanted: PairRole, _ gen: Int, form: PairForm = .code) async {
         do {
-            let answer = try await guarded { [self] in try await ops().create(role: wanted) }
-            let code = try read(answer, wanted)
+            // Nil: superseded or cleared while the requests were out; the ids that came back were rejected.
+            guard let code = try await made(wanted, gen, form) else { return }
             var stale: String?
             if gen != generation {
                 // Superseded or cleared while the request was out: not shown. Told it is not wanted, unless it is the pairing
@@ -272,6 +236,102 @@ public final class PairingManager: PairingRepository {
                 set(PairingState(stage: .idle, error: f.kind))
             }
         }
+    }
+
+    /// What one `device.pair.create` answered.
+    private enum Answer {
+        /// A code or a link, ready to show.
+        case shown(PairingCode)
+        /// A `form: "code"` answer without `code`: the vault's cached copy of an answer (VAULT-MESSAGING 0.94.1 §6.7.2 step 6), by id.
+        case codeless(String)
+    }
+
+    /// The pairing to show (VAULT-MESSAGING §6.7.2 "Making a code pairing", ANDROID-PLAN 0.1.143 §4 "Pair an agent (AA2)"): for
+    /// [form] `.code`, the code; the link when the vault answers with one (a vault before 0.94.0) or says `claim_unavailable`.
+    /// An answer without `code` is asked for again once, as a new request (a request is one call of the ops, which re-sends its own
+    /// id only after 15 s; the answer used is the first to come, so a code-less duplicate after a coded answer is never seen). If
+    /// that answer has no code either, each code-less pairing is rejected and the link is made; a `limit` of the second ask goes to
+    /// the link too. For `.link`, the link. Nil: the pairing was superseded, and what came back was rejected.
+    private func made(_ wanted: PairRole, _ gen: Int, _ form: PairForm) async throws -> PairingCode? {
+        if form == .link { return try await linkInstead(wanted, gen, rejecting: []) }
+        let first: Answer
+        do {
+            first = try await ask(wanted, .code)
+        } catch let f as VaultFailure where Self.noCodes(f) {
+            return try await linkInstead(wanted, gen, rejecting: [])
+        }
+        guard case .codeless(let id1) = first else { return shownCode(first) }
+        guard gen == generation else {
+            _ = await sendReject(id1)
+            return nil
+        }
+        let second: Answer
+        do {
+            second = try await ask(wanted, .code)
+        } catch let f as VaultFailure where Self.noCodes(f) || f.kind == .limit {
+            return try await linkInstead(wanted, gen, rejecting: [id1])
+        } catch {
+            _ = await sendReject(id1)
+            throw error
+        }
+        if case .codeless(let id2) = second {
+            return try await linkInstead(wanted, gen, rejecting: id1 == id2 ? [id1] : [id1, id2])
+        }
+        return shownCode(second)
+    }
+
+    private func shownCode(_ a: Answer) -> PairingCode? {
+        if case .shown(let c) = a { c } else { nil }
+    }
+
+    /// The vault's relay takes no codes, or its salts failed the vault's checks: the link is the way (§6.7.2).
+    private static func noCodes(_ f: VaultFailure) -> Bool { f.code == "claim_unavailable" }
+
+    /// Each of [ids] is rejected (best effort: nothing is shown for it), then a link pairing is made.
+    private func linkInstead(_ wanted: PairRole, _ gen: Int, rejecting ids: [String]) async throws -> PairingCode? {
+        for id in ids { _ = await sendReject(id) }
+        guard gen == generation else { return nil }
+        guard case .shown(let c) = try await ask(wanted, .link) else { throw VaultFailure(.other, code: "unreadable_result") }
+        return c
+    }
+
+    private func ask(_ wanted: PairRole, _ form: PairForm) async throws -> Answer {
+        let answer = try await guarded { [self] in try await ops().create(role: wanted, form: form) }
+        return form == .link ? .shown(try read(answer, wanted)) : try readCodeForm(answer, wanted)
+    }
+
+    /// The answer to `form: "code"`: a code (with the relay and the end), a link (a vault before 0.94.0), or neither (the cached copy).
+    /// A code that is not 8 symbols of the alphabet, or one without a relay that reads or without an end, is never shown.
+    private func readCodeForm(_ body: JsonObject, _ role: PairRole) throws -> Answer {
+        guard let id = VaultJSON.string(body, "pairing_id").flatMap({ $0.isEmpty ? nil : $0 }) else {
+            throw VaultFailure(.other, code: "unreadable_result")
+        }
+        if let raw = VaultJSON.string(body, "code").flatMap({ $0.isEmpty ? nil : $0 }) {
+            guard let code = PairCodeForm.typedCode(raw), let relay = PairCodeForm.relayText(VaultJSON.string(body, "r")),
+                  let ends = OwnerCheckManager.instant(VaultJSON.string(body, "exp")) else { throw unwanted(id) }
+            let exp = min(ends, now().addingTimeInterval(Self.codeMax))
+            return .shown(PairingCode(
+                pairingID: id, link: "", exp: exp, code: code, relay: PairCodeForm.sameRelay(relay, builtInRelay) ? nil : relay
+            ))
+        }
+        if VaultJSON.string(body, "link").flatMap({ $0.isEmpty ? nil : $0 }) != nil { return .shown(try read(body, role)) }
+        return .codeless(id)
+    }
+
+    public func showLink(owner: Int) async {
+        guard owner == self.owner, case .code(let c) = state.stage, c.isCode, !state.busy else { return }
+        let wanted = role
+        generation += 1
+        let gen = generation
+        abandoned = false
+        timer?.cancel()
+        timer = nil
+        set(PairingState(stage: .creating, busy: true))
+        // The code is rejected first, then the link made; once started, it runs to its end whatever became of the caller.
+        await Task { [self] in
+            _ = await sendReject(c.pairingID)
+            await create(wanted, gen, form: .link)
+        }.value
     }
 
     /// The id of the pairing a stage holds, if it holds one.

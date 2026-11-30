@@ -95,6 +95,53 @@ final class DepositCounter: @unchecked Sendable {
         try await reject.value
     }
 
+    /// The code form (VAULT-MESSAGING §6.7.2; ANDROID-PLAN 0.1.143): `device.pair.create` carries `form: "code"` after the role, the
+    /// link form carries no `form` at all, and nothing but `code` is sent as a form.
+    @Test func theCodeFormCarriesFormAndTheLinkFormNone() async throws {
+        let (d, v) = try await ops.base.pairedDevice()
+        let api = VaultApi(device: d)
+        let coded = #"{"pairing_id":"c1","code":"ABCD-EFGH","exp":"2026-11-24T12:10:00Z","r":"https://relay.vettid.org"}"#
+        for role in ["agent", "desktop"] {
+            let t = Task { try await api.devicePairCreate(role: role, form: "code") }
+            let req = try await ops.answer(v, d, "device.pair.create", coded)
+            #expect(body(req) == #"{"role":"\#(role)","form":"code"}"#)
+            // The answer is returned as the vault sent it.
+            #expect(try await t.value.string("code") == "ABCD-EFGH")
+        }
+        let sent = DepositCounter()
+        ops.base.relay.onDeposit = { sent.add() }
+        for form in ["link", "", "Code", "code "] {
+            await #expect(throws: VaultStateError.self) { try await api.devicePairCreate(role: "agent", form: form) }
+        }
+        #expect(sent.value == 0)
+    }
+
+    /// A code create is sent again only after 15 s without an answer (§6.7.2 step 6(d)): well after the device's own request
+    /// timeout, which a link create keeps (here 0.3 s, so that the test is short).
+    @Test func aCodeCreateWaitsFifteenSecondsBeforeItIsSentAgain() async throws {
+        #expect(VaultApi.codeCreateRetransmitSeconds == 15)
+        let store = InMemoryDeviceStateStore()
+        let (d, v) = try await ops.base.pairedDevice(store: store, cfg: ops.base.config(store, timeout: 0.3))
+        let api = VaultApi(device: d)
+        let sent = DepositCounter()
+        ops.base.relay.onDeposit = { sent.add() }
+        let created = #"{"pairing_id":"p1","link":"L","exp":"2026-10-26T12:10:00Z"}"#
+
+        let code = Task { try await api.devicePairCreate(role: "agent", form: "code") }
+        try await Task.sleep(for: .seconds(1.2))
+        #expect(sent.value == 1)
+        _ = try await ops.answer(v, d, "device.pair.create", created)
+        _ = try await code.value
+
+        let before = sent.value
+        let link = Task { try await api.devicePairCreate(role: "agent") }
+        try await Task.sleep(for: .seconds(0.5))
+        // The same request, sent again at the device's own timeout.
+        #expect(sent.value - before >= 2)
+        _ = try await ops.answer(v, d, "device.pair.create", created)
+        _ = try await link.value
+    }
+
     /// Only an agent or a desktop: an app is a transfer (§6.7.1) and never created here; nothing is sent.
     @Test func aPairingOfAnyOtherRoleIsRefusedAndNothingIsSent() async throws {
         let (d, _) = try await ops.base.pairedDevice()

@@ -48,9 +48,14 @@ import VettIDUI
     /// Every stage of the flow, for the role.
     private func states(_ role: PairRole) -> [PairState] {
         let c = PairingStage.code(code)
+        let typed = PairingStage.code(PairingCode(pairingID: "p1", link: "", exp: exp, code: "ABCD-EFGH"))
+        let elsewhere = PairingStage.code(
+            PairingCode(pairingID: "p1", link: "", exp: exp, code: "ABCD-EFGH", relay: "relay.example.org:8443")
+        )
         return [
             state(.creating, role: role), state(.idle, role: role),
             state(c, role: role), state(c, role: role) { $0.copied = true },
+            state(typed, role: role), state(typed, role: role) { $0.copied = true }, state(elsewhere, role: role),
             state(.codeExpired(pairingID: "p1", exp: exp), role: role),
             state(.compare(pending()), role: role), state(.compare(pending()), role: role) { $0.pairing.busy = true },
             state(.compare(pending(nil)), role: role),

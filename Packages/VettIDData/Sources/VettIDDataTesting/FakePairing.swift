@@ -3,7 +3,7 @@ import Observation
 import VettIDData
 
 /// TEST ONLY. A pairing (ANDROID-PLAN 0.1.53 AA2) for view-model tests and the screen catalog: set [state] to put the screen at a
-/// stage; calls are recorded in [calls] (`start`, `start:desktop`, `approve:<seconds>`, `reject`, `cancel`, `leave`, `acknowledge`).
+/// stage; calls are recorded in [calls] (`start`, `start:desktop`, `approve:<seconds>`, `reject`, `showLink`, `cancel`, `leave`, `acknowledge`).
 /// Mirrors vettid-android `FakePairing`.
 @MainActor
 @Observable
@@ -17,6 +17,7 @@ public final class FakePairing: PairingRepository {
     @ObservationIgnored public var leftOwners: [Int] = []
     @ObservationIgnored public var owners: [Int] = []
     @ObservationIgnored public var claimedOwners: [Int] = []
+    @ObservationIgnored public var linkOwners: [Int] = []
     @ObservationIgnored public var rejectedIDs: [String] = []
     @ObservationIgnored public var acknowledgedTokens: [Int] = []
 
@@ -26,6 +27,11 @@ public final class FakePairing: PairingRepository {
         calls.append(role == .agent ? "start" : "start:\(role.wire)")
         owners.append(owner)
         state.role = role
+    }
+
+    public func showLink(owner: Int) async {
+        calls.append("showLink")
+        linkOwners.append(owner)
     }
 
     public func claim(owner: Int) { claimedOwners.append(owner) }

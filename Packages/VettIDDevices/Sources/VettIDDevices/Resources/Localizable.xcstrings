@@ -925,6 +925,17 @@
         }
       }
     },
+    "pair_link_instead": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show a link instead"
+          }
+        }
+      }
+    },
     "pair_lost_body": {
       "extractionState": "manual",
       "localizations": {
@@ -1091,6 +1102,17 @@
         }
       }
     },
+    "pair_relay": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Relay: %@"
+          }
+        }
+      }
+    },
     "pair_session_15m": {
       "extractionState": "manual",
       "localizations": {
@@ -1208,6 +1230,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Try again"
+          }
+        }
+      }
+    },
+    "pair_type_code_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Type this code into the agent on your computer. It works once and expires in 10 minutes."
+          }
+        }
+      }
+    },
+    "pair_type_code_body_desktop": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Type this code into VettID on your computer. It works once and expires in 10 minutes."
           }
         }
       }

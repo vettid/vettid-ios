@@ -32,19 +32,47 @@ public enum PairRole: Sendable, Equatable {
     }
 }
 
-/// A pairing code the vault made for an agent or a desktop (`device.pair.create`): ``link`` is the bare pairing payload, a bearer
-/// secret for its few minutes (VAULT-MESSAGING §6.4; ANDROID-PLAN 0.1.53 AA2). Its text form, its dump and its mirror never carry
-/// the link. Mirrors vettid-android `PairingCode`.
+/// How a pairing is made (`device.pair.create`, VAULT-MESSAGING §10.3, §6.7.2): the 8-character code the member types into the new
+/// device, or the link (a QR and a long code). A pairing has one form, never both.
+public enum PairForm: Sendable, Equatable {
+    case code, link
+
+    /// The request's `form`: none for a link (the vault's default).
+    var wire: String? {
+        switch self {
+        case .code: "code"
+        case .link: nil
+        }
+    }
+}
+
+/// A pairing the vault made for an agent or a desktop (`device.pair.create`). Either a link pairing, where ``link`` is the bare pairing
+/// payload (VAULT-MESSAGING §6.4; ANDROID-PLAN 0.1.53 AA2), or (0.94.0, §6.7.2; ANDROID-PLAN 0.1.143) a code pairing, where ``code``
+/// is the 8 symbols as `XXXX-XXXX` and ``link`` is empty; ``relay`` is then the relay the member types into the device, set only when
+/// it is not the app's own. Both are bearer secrets for their few minutes. Its text form, its dump and its mirror never carry either.
+/// Mirrors vettid-android `PairingCode`.
 public struct PairingCode: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     public let pairingID: String
     public let link: String
     public let exp: Date
+    /// A code pairing's code, `XXXX-XXXX`; nil for a link pairing.
+    public let code: String?
+    /// A code pairing's relay, "host" or "host:port" (`r` without `https://`), when it is not this app's built-in relay.
+    public let relay: String?
 
-    public init(pairingID: String, link: String, exp: Date) {
+    public init(pairingID: String, link: String, exp: Date, code: String? = nil, relay: String? = nil) {
         self.pairingID = pairingID
         self.link = link
         self.exp = exp
+        self.code = code
+        self.relay = relay
     }
+
+    /// The pairing is a code to type, not a link.
+    public var isCode: Bool { code != nil }
+
+    /// What Copy and Share carry: the code for a code pairing, the link otherwise.
+    public var secret: String { code ?? link }
 
     public var description: String { "PairingCode(exp: \(exp))" }
     public var debugDescription: String { description }

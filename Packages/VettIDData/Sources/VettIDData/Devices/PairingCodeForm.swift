@@ -1,0 +1,42 @@
+import Foundation
+
+/// The reading of a code pairing's answer that needs no state (VAULT-MESSAGING §6.7.2, §10.3; ANDROID-PLAN 0.1.143): the code, the
+/// relay. The phone derives nothing: it checks what it is given and groups it as `XXXX-XXXX`.
+enum PairCodeForm {
+    /// The alphabet of a pairing code (ENROLLMENT-CODES §3.1: no 0, 1, I, L or O).
+    private static let codeSymbols = Set("23456789ABCDEFGHJKMNPQRSTUVWXYZ")
+
+    /// [raw] as `XXXX-XXXX`: 8 symbols of the alphabet, with or without the hyphen after the fourth. Nothing is changed, only grouped.
+    static func typedCode(_ raw: String) -> String? {
+        let symbols = Array(raw.count == 9 && raw.dropFirst(4).first == "-" ? raw.prefix(4) + raw.dropFirst(5) : Substring(raw))
+        guard symbols.count == 8, symbols.allSatisfy(codeSymbols.contains) else { return nil }
+        return String(symbols.prefix(4)) + "-" + String(symbols.suffix(4))
+    }
+
+    /// `r` (the relay's canonical base URL, §6.7.2) without `https://`: the host and `:port` the member types into the device. Nil
+    /// when `r` is not `https://host` or `https://host:port` (a path, user information, an IP literal's brackets or another
+    /// scheme is not what the vault emits).
+    static func relayText(_ r: String?) -> String? {
+        guard let r, r.hasPrefix("https://") else { return nil }
+        let rest = String(r.dropFirst("https://".count))
+        let parts = rest.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count <= 2, let host = parts.first, !host.isEmpty,
+              host.utf8.allSatisfy({ ($0 >= 0x61 && $0 <= 0x7A) || ($0 >= 0x30 && $0 <= 0x39) || $0 == 0x2E || $0 == 0x2D })
+        else { return nil }
+        if parts.count == 2 {
+            guard let port = Int(parts[1]), (1...65_535).contains(port), parts[1].utf8.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }) else {
+                return nil
+            }
+        }
+        return rest
+    }
+
+    /// Whether the relay text [shown] is the app's built-in relay [builtIn] (a base URL; `:443` is the default port).
+    static func sameRelay(_ shown: String, _ builtIn: String?) -> Bool {
+        guard var b = builtIn?.lowercased(), b.hasPrefix("https://") else { return false }
+        b.removeFirst("https://".count)
+        while b.hasSuffix("/") { b.removeLast() }
+        func plain(_ s: String) -> String { s.hasSuffix(":443") ? String(s.dropLast(4)) : s }
+        return plain(shown) == plain(b)
+    }
+}
