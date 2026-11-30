@@ -5,8 +5,10 @@ import VettIDCrypto
 // the call's keys, a placed and an incoming call, an accepted answer, candidates, ends and the call history. Mirrors the
 // types of vettid-android `CallApi`.
 
-/// The two frame keys of a call on this device (``CallMedia``): ``send()`` encrypts the frames this device sends,
-/// ``receive()`` decrypts the other device's. They exist only on the two devices of the call. ``destroy()`` wipes them.
+/// The frame keys of a call on this device (``CallMedia``): ``send()`` encrypts the audio frames this device sends,
+/// ``receive()`` decrypts the other device's. The video direction keys (VAULT-MESSAGING §10.10 "Video frames") are
+/// derived at the same moment, from the same `k_call`, and held with them: ``sendVideo()`` and ``receiveVideo()``. Nothing
+/// uses the video keys yet. They exist only on the two devices of the call. ``destroy()`` wipes all four.
 ///
 /// Only ``VaultApi/callAnswer(_:sdp:)`` and ``VaultApi/callAccept(_:event:)`` make these in the app
 /// (vettid-android marks the constructor `MadeByCallApi`: an `AcceptedCall` or `CallKeys` says "every signature was
@@ -17,28 +19,37 @@ public final class CallKeys: @unchecked Sendable, CustomStringConvertible, Custo
     private var live = true
     private var sendKey: [UInt8]
     private var receiveKey: [UInt8]
+    private var sendVideoKey: [UInt8]
+    private var receiveVideoKey: [UInt8]
 
-    init(suite: MediaSuite, send: [UInt8], receive: [UInt8]) {
+    /// [sendVideo] and [receiveVideo] are empty for keys made without them (a test's); ``derive(_:_:callId:caller:)``
+    /// always makes them.
+    init(suite: MediaSuite, send: [UInt8], receive: [UInt8], sendVideo: [UInt8] = [], receiveVideo: [UInt8] = []) {
         self.suite = suite
         sendKey = send
         receiveKey = receive
+        sendVideoKey = sendVideo
+        receiveVideoKey = receiveVideo
     }
 
     deinit { destroy() }
 
     /// A copy of the key for this device's sender; the caller wipes it after handing it to the media stack.
-    public func send() throws -> [UInt8] {
-        try lock.withLock {
-            guard live else { throw VaultStateError(message: "call keys destroyed") }
-            return sendKey
-        }
-    }
+    public func send() throws -> [UInt8] { try copy(\.sendKey) }
 
     /// A copy of the key for this device's receiver.
-    public func receive() throws -> [UInt8] {
+    public func receive() throws -> [UInt8] { try copy(\.receiveKey) }
+
+    /// A copy of the key for this device's video sender (not used yet).
+    public func sendVideo() throws -> [UInt8] { try copy(\.sendVideoKey) }
+
+    /// A copy of the key for this device's video receiver (not used yet).
+    public func receiveVideo() throws -> [UInt8] { try copy(\.receiveVideoKey) }
+
+    private func copy(_ key: KeyPath<CallKeys, [UInt8]>) throws -> [UInt8] {
         try lock.withLock {
             guard live else { throw VaultStateError(message: "call keys destroyed") }
-            return receiveKey
+            return self[keyPath: key]
         }
     }
 
@@ -47,6 +58,8 @@ public final class CallKeys: @unchecked Sendable, CustomStringConvertible, Custo
             live = false
             Bytes.wipe(&sendKey)
             Bytes.wipe(&receiveKey)
+            Bytes.wipe(&sendVideoKey)
+            Bytes.wipe(&receiveVideoKey)
         }
     }
 
@@ -54,14 +67,29 @@ public final class CallKeys: @unchecked Sendable, CustomStringConvertible, Custo
     public var debugDescription: String { description }
     public var customMirror: Mirror { Mirror(self, children: [:]) }
 
-    /// Derives both direction keys from [kCall] and wipes it in place: the caller's own buffer, not a copy of it.
+    /// Derives all four direction keys (audio and video, from the caller and from the callee) from [kCall] and wipes it
+    /// in place: the caller's own buffer, not a copy of it.
     static func derive(_ kCall: inout [UInt8], _ n: CallMedia.Negotiated, callId: String, caller: Bool) throws -> CallKeys {
         defer { Bytes.wipe(&kCall) }
-        let fromCaller = try CallMedia.directionKey(kCall: kCall, negotiated: n, direction: CallMedia.directionCaller, callId: callId)
-        let fromCallee = try CallMedia.directionKey(kCall: kCall, negotiated: n, direction: CallMedia.directionCallee, callId: callId)
+        func key(_ video: Bool, _ direction: String) throws -> [UInt8] {
+            video
+                ? try CallMedia.videoDirectionKey(kCall: kCall, negotiated: n, direction: direction, callId: callId)
+                : try CallMedia.directionKey(kCall: kCall, negotiated: n, direction: direction, callId: callId)
+        }
+        var made: [[UInt8]] = []
+        do {
+            for video in [false, true] {
+                made.append(try key(video, CallMedia.directionCaller))
+                made.append(try key(video, CallMedia.directionCallee))
+            }
+        } catch {
+            for i in made.indices { Bytes.wipe(&made[i]) }
+            throw error
+        }
+        let (fromCaller, fromCallee, videoFromCaller, videoFromCallee) = (made[0], made[1], made[2], made[3])
         return caller
-            ? CallKeys(suite: n.chosen, send: fromCaller, receive: fromCallee)
-            : CallKeys(suite: n.chosen, send: fromCallee, receive: fromCaller)
+            ? CallKeys(suite: n.chosen, send: fromCaller, receive: fromCallee, sendVideo: videoFromCaller, receiveVideo: videoFromCallee)
+            : CallKeys(suite: n.chosen, send: fromCallee, receive: fromCaller, sendVideo: videoFromCallee, receiveVideo: videoFromCaller)
     }
 }
 
