@@ -38,6 +38,24 @@ import VettIDDataTesting
         #expect(m.devices.devices.isEmpty && m.devices.load == .notLoaded && m.devices.removed == nil)
     }
 
+    /// The wiring of the code form: the create goes out with `form: "code"` (a broken wire would fall back to links silently), and
+    /// the manager knows the app's built-in relay from the config, so a code of that relay shows none.
+    @Test func aPairCreateCarriesTheCodeFormAndTheBuiltInRelayIsNotShown() async throws {
+        defer { phone.close() }
+        try await open()
+        await m.pairing.start(.agent, owner: 0)
+        #expect(service.pairCreateBodies == [#"{"role":"agent","form":"code"}"#])
+        guard case .code(let c) = m.pairing.state.stage else { Issue.record("no code"); return }
+        #expect(c.code == "ABCD-EFGH" && c.relay == nil)
+        // Another relay is shown.
+        m.pairing.clear()
+        service.answerPairCodesWithRelay("https://relay.example.org:8443")
+        await m.pairing.start(.desktop, owner: 0)
+        guard case .code(let o) = m.pairing.state.stage else { Issue.record("no code"); return }
+        #expect(o.relay == "relay.example.org:8443")
+        #expect(service.pairCreateBodies.last == #"{"role":"desktop","form":"code"}"#)
+    }
+
     /// A `sync.event` of a kind that changes the list reads it again, in the background; one that does not, does not.
     @Test func aDeviceEventReadsTheListAgain() async throws {
         defer { phone.close() }

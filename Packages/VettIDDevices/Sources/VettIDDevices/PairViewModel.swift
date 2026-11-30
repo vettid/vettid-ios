@@ -186,10 +186,19 @@ public final class PairViewModel {
     /// **Show a link instead** on a code to type: the code is rejected, and a link pairing is made.
     public func linkInstead() {
         local.copied = false
-        form = .link
+        // The link is the form to keep once the pairing has taken the request (it does nothing for a code that already ended, or
+        // another screen's): until its answer, the form is the link only for a code that can be replaced now.
+        let before = form
+        if case .code(let c) = repo.state.stage, c.isCode, !repo.state.busy { form = .link }
         recompute()
         let (repo, owner) = (repo, owner)
-        work.launch { await repo.showLink(owner: owner) }
+        work.launch { [weak self] in
+            if await repo.showLink(owner: owner) {
+                self?.form = .link
+            } else {
+                self?.form = before
+            }
+        }
     }
 
     public func copied() {

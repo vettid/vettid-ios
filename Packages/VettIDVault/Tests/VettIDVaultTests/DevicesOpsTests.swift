@@ -129,22 +129,24 @@ final class DepositCounter: @unchecked Sendable {
     @Test func aCodeCreateWaitsFifteenSecondsBeforeItIsSentAgain() async throws {
         #expect(VaultApi.codeCreateRetransmitSeconds == 15)
         let store = InMemoryDeviceStateStore()
-        let (d, v) = try await ops.base.pairedDevice(store: store, cfg: ops.base.config(store, timeout: 0.3))
+        let (d, v) = try await ops.base.pairedDevice(store: store, cfg: ops.base.config(store, timeout: 1.0))
         let api = VaultApi(device: d)
         let sent = DepositCounter()
         ops.base.relay.onDeposit = { sent.add() }
         let created = #"{"pairing_id":"p1","link":"L","exp":"2026-10-26T12:10:00Z"}"#
 
         let code = Task { try await api.devicePairCreate(role: "agent", form: "code") }
-        try await Task.sleep(for: .seconds(1.2))
+        // The device's own timeout (1 s) passes with nothing sent again: the code create waits 15 s.
+        try await Task.sleep(for: .seconds(1.6))
         #expect(sent.value == 1)
         _ = try await ops.answer(v, d, "device.pair.create", created)
         _ = try await code.value
 
         let before = sent.value
         let link = Task { try await api.devicePairCreate(role: "agent") }
-        try await Task.sleep(for: .seconds(0.5))
-        // The same request, sent again at the device's own timeout.
+        // The same request, sent again at the device's own timeout (polled, not a fixed margin; the request fails at 3 s).
+        let deadline = Date().addingTimeInterval(2.5)
+        while sent.value - before < 2, Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
         #expect(sent.value - before >= 2)
         _ = try await ops.answer(v, d, "device.pair.create", created)
         _ = try await link.value

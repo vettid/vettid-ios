@@ -238,14 +238,6 @@ public final class PairingManager: PairingRepository {
         }
     }
 
-    /// What one `device.pair.create` answered.
-    private enum Answer {
-        /// A code or a link, ready to show.
-        case shown(PairingCode)
-        /// A `form: "code"` answer without `code`: the vault's cached copy of an answer (VAULT-MESSAGING 0.94.1 §6.7.2 step 6), by id.
-        case codeless(String)
-    }
-
     /// The pairing to show (VAULT-MESSAGING §6.7.2 "Making a code pairing", ANDROID-PLAN 0.1.143 §4 "Pair an agent (AA2)"): for
     /// [form] `.code`, the code; the link when the vault answers with one (a vault before 0.94.0) or says `claim_unavailable`.
     /// An answer without `code` is asked for again once, as a new request (a request is one call of the ops, which re-sends its own
@@ -254,7 +246,7 @@ public final class PairingManager: PairingRepository {
     /// the link too. For `.link`, the link. Nil: the pairing was superseded, and what came back was rejected.
     private func made(_ wanted: PairRole, _ gen: Int, _ form: PairForm) async throws -> PairingCode? {
         if form == .link { return try await linkInstead(wanted, gen, rejecting: []) }
-        let first: Answer
+        let first: PairAnswer
         do {
             first = try await ask(wanted, .code)
         } catch let f as VaultFailure where Self.noCodes(f) {
@@ -265,7 +257,7 @@ public final class PairingManager: PairingRepository {
             _ = await sendReject(id1)
             return nil
         }
-        let second: Answer
+        let second: PairAnswer
         do {
             second = try await ask(wanted, .code)
         } catch let f as VaultFailure where Self.noCodes(f) || f.kind == .limit {
@@ -277,10 +269,12 @@ public final class PairingManager: PairingRepository {
         if case .codeless(let id2) = second {
             return try await linkInstead(wanted, gen, rejecting: id1 == id2 ? [id1] : [id1, id2])
         }
+        // A link (a vault that ignores `form`) is no code: the code-less pairing is rejected, as when the link is made instead.
+        if case .shown(let c) = second, !c.isCode { _ = await sendReject(id1) }
         return shownCode(second)
     }
 
-    private func shownCode(_ a: Answer) -> PairingCode? {
+    private func shownCode(_ a: PairAnswer) -> PairingCode? {
         if case .shown(let c) = a { c } else { nil }
     }
 
@@ -295,14 +289,14 @@ public final class PairingManager: PairingRepository {
         return c
     }
 
-    private func ask(_ wanted: PairRole, _ form: PairForm) async throws -> Answer {
+    private func ask(_ wanted: PairRole, _ form: PairForm) async throws -> PairAnswer {
         let answer = try await guarded { [self] in try await ops().create(role: wanted, form: form) }
         return form == .link ? .shown(try read(answer, wanted)) : try readCodeForm(answer, wanted)
     }
 
     /// The answer to `form: "code"`: a code (with the relay and the end), a link (a vault before 0.94.0), or neither (the cached copy).
     /// A code that is not 8 symbols of the alphabet, or one without a relay that reads or without an end, is never shown.
-    private func readCodeForm(_ body: JsonObject, _ role: PairRole) throws -> Answer {
+    private func readCodeForm(_ body: JsonObject, _ role: PairRole) throws -> PairAnswer {
         guard let id = VaultJSON.string(body, "pairing_id").flatMap({ $0.isEmpty ? nil : $0 }) else {
             throw VaultFailure(.other, code: "unreadable_result")
         }
@@ -318,8 +312,9 @@ public final class PairingManager: PairingRepository {
         return .codeless(id)
     }
 
-    public func showLink(owner: Int) async {
-        guard owner == self.owner, case .code(let c) = state.stage, c.isCode, !state.busy else { return }
+    @discardableResult
+    public func showLink(owner: Int) async -> Bool {
+        guard owner == self.owner, case .code(let c) = state.stage, c.isCode, !state.busy else { return false }
         let wanted = role
         generation += 1
         let gen = generation
@@ -332,6 +327,7 @@ public final class PairingManager: PairingRepository {
             _ = await sendReject(c.pairingID)
             await create(wanted, gen, form: .link)
         }.value
+        return true
     }
 
     /// The id of the pairing a stage holds, if it holds one.

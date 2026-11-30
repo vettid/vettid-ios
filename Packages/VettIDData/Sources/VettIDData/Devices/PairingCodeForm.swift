@@ -1,5 +1,13 @@
 import Foundation
 
+/// What one `device.pair.create` answered.
+enum PairAnswer {
+    /// A code or a link, ready to show.
+    case shown(PairingCode)
+    /// A `form: "code"` answer without `code`: the vault's cached copy of an answer (VAULT-MESSAGING 0.94.1 §6.7.2 step 6), by id.
+    case codeless(String)
+}
+
 /// The reading of a code pairing's answer that needs no state (VAULT-MESSAGING §6.7.2, §10.3; ANDROID-PLAN 0.1.143): the code, the
 /// relay. The phone derives nothing: it checks what it is given and groups it as `XXXX-XXXX`.
 enum PairCodeForm {
@@ -24,6 +32,9 @@ enum PairCodeForm {
         // Labels of lower-case ASCII letters, digits and hyphens, none empty and none starting or ending with a hyphen (so no leading,
         // trailing or doubled dot): what the vault's DNS names are.
         let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        // An IP address literal is refused (§6.7.2): an IPv4 address ends in digits, which no DNS name's last label (a TLD) does.
+        // (An IPv6 literal has brackets and colons, refused above.)
+        if let last = labels.last, last.utf8.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }) { return nil }
         for label in labels {
             guard !label.isEmpty, label.first != "-", label.last != "-",
                   label.utf8.allSatisfy({ ($0 >= 0x61 && $0 <= 0x7A) || ($0 >= 0x30 && $0 <= 0x39) || $0 == 0x2D })

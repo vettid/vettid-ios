@@ -49,7 +49,12 @@ extension PairingManagerTests {
         #expect(c.exp == t0.addingTimeInterval(600))
         #expect(ops.forms == [.code] && ops.calls == ["create"])
         // The code never reaches a text, a dump or a mirror.
-        #expect(!"\(c)".contains("ABCD") && !String(reflecting: c).contains("ABCD") && !"\(Mirror(reflecting: c).children.count)".contains("ABCD"))
+        #expect(!"\(c)".contains("ABCD") && !String(reflecting: c).contains("ABCD"))
+        #expect(Mirror(reflecting: c).children.isEmpty)
+        var dumped = ""
+        dump(c, to: &dumped)
+        dump(m.state, to: &dumped)
+        #expect(!dumped.contains("ABCD") && !dumped.contains("EFGH"))
         #expect(!"\(m.state)".contains("ABCD"))
     }
 
@@ -169,6 +174,19 @@ extension PairingManagerTests {
         }
     }
 
+    /// §6.7.2 refuses an IP address literal: an IPv4 address ends in digits, which no DNS name's last label does.
+    @Test func anIpAddressLiteralIsNotShown() async throws {
+        for r in ["https://127.0.0.1", "https://10.0.0.1:8443", "https://192.168.1.20", "https://1", "https://relay.123", "https://0.0.0.0"] {
+            #expect(try await relayIsRefused(r), "\(r)")
+        }
+        // A name with digits that does not end in them is a name.
+        for ok in ["https://relay.example.org", "https://1.example.org", "https://relay.1a"] {
+            let m = codeManager(try scripted(.answer(try codeAnswer("b1", r: ok))))
+            await m.start()
+            #expect(code(m) != nil, "\(ok)")
+        }
+    }
+
     @Test func aRelayThatIsNotAHostAndPortIsNotShown() async throws {
         for bad in ["http://relay.example.org", "relay.example.org", "https://relay.example.org/x", "https://u@relay.example.org", "https://relay.example.org:", "https://relay.example.org:99999", "https://Relay.example.org", "https://[::1]:8443", "https://"] {
             let ops = try scripted(.answer(try codeAnswer("b1", r: bad)))
@@ -274,6 +292,15 @@ extension PairingManagerTests {
         #expect(c.code == "JKMN-PQRS" && c.pairingID == "c2")
         // At once, as the code form again, with nothing rejected (the new code replaces the first under the one-live-code rule).
         #expect(ops.forms == [.code, .code] && ops.calls == ["create", "create"])
+    }
+
+    @Test func aLinkAnsweringTheAskingAgainRejectsTheCodelessPairing() async throws {
+        // A vault that ignores `form` the second time: its link is shown, and the code-less pairing is told it is not wanted.
+        let ops = try scripted(.answer(try codeless("x1")), .answer(try created("l1")))
+        let m = codeManager(ops)
+        await m.start()
+        #expect(ops.calls == ["create", "create", "reject:x1"])
+        #expect(code(m)?.pairingID == "l1" && code(m)?.isCode == false)
     }
 
     @Test func twoCodelessAnswersRejectEachPairingThenShowTheLink() async throws {

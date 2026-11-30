@@ -21,7 +21,9 @@ public protocol PairingRepository: AnyObject, Observable, Sendable {
     /// **Show a link instead** (ANDROID-PLAN 0.1.143 §4 "Pair an agent (AA2)"): for the code the screen of [owner] shows, `device.pair.reject`
     /// of it, then `device.pair.create{role}` without `form`; the stage becomes the link's code. Only for a code pairing, not busy,
     /// owned by [owner]; anything else does nothing. Required, so that no implementation can drop it.
-    func showLink(owner: Int) async
+    /// Whether it was taken (false: there was no such code to replace, nothing was done).
+    @discardableResult
+    func showLink(owner: Int) async -> Bool
 
     /// The screen of [owner] takes over what is held (a feed item's screen shows the comparison of the one before it). Required, as
     /// ``start(_:owner:)`` is: only the owner's leave and acknowledge act.

@@ -32,9 +32,17 @@ public final class FakePairing: PairingRepository {
         state.role = role
     }
 
-    public func showLink(owner: Int) async {
+    /// What ``showLink(owner:)`` answers: whether the pairing took it.
+    @ObservationIgnored public var showLinkTakes = true
+    /// Holds ``showLink(owner:)`` until a test completes it.
+    @ObservationIgnored public var showLinkGate: TestDeferred<Void>?
+
+    @discardableResult
+    public func showLink(owner: Int) async -> Bool {
         calls.append("showLink")
         linkOwners.append(owner)
+        if let gate = showLinkGate { try? await gate.value() }
+        return showLinkTakes
     }
 
     public func claim(owner: Int) { claimedOwners.append(owner) }

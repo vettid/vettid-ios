@@ -133,6 +133,53 @@ import VettIDUI
         #expect(b.string == nil)
     }
 
+    // MARK: The pasteboard's clearing is wired to the screen
+
+    final class Recorder {
+        var changes: [String] = []
+        var left = 0
+    }
+
+    private func recording(_ r: Recorder) -> PairActions {
+        var a = PairActions()
+        a.onShownCodeChanged = { old, new in r.changes.append("\(old ?? "-")>\(new ?? "-")") }
+        a.onScreenLeft = { r.left += 1 }
+        return a
+    }
+
+    /// The screen reports its shown code's pairing as it appears and when another replaces it (not on a Copied label), and that it
+    /// was left: a revert to "a code is in use" or a missing `onDisappear` fails here.
+    @Test func theScreenReportsTheShownCodeAndBeingLeft() {
+        let r = Recorder()
+        let a = recording(r)
+        let first = PairingCode(pairingID: "p1", link: "", exp: exp, code: "ABCD-EFGH")
+        let second = PairingCode(pairingID: "p2", link: "L", exp: exp)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let controller = UIHostingController(rootView: screen(state(.code(first)), a).vettIDTheme())
+        window.rootViewController = controller
+        window.isHidden = false
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        #expect(r.changes.last == "p1>p1")
+        // Copied: the same code, nothing new to clear.
+        let before = r.changes.count
+        controller.rootView = screen(state(.code(first)) { $0.copied = true }, a).vettIDTheme()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        #expect(r.changes.count == before)
+        // Show a link instead: the link's pairing replaces it.
+        controller.rootView = screen(state(.code(second)), a).vettIDTheme()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        #expect(r.changes.last == "p1>p2")
+        // Creating (between the two): no code.
+        controller.rootView = screen(state(.creating), a).vettIDTheme()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        #expect(r.changes.last == "p2>-")
+        // Left.
+        window.rootViewController = UIViewController()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        #expect(r.left >= 1)
+    }
+
     @Test func theCodeIsCopiedAndExpiresAtItsEnd() throws {
         let b = try board()
         defer { UIPasteboard.remove(withName: b.name) }

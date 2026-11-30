@@ -82,6 +82,8 @@ extension FakeVaultService {
             try sharingRequest(m, body)
         // vettid-vault lists the app itself with an empty name; another device of the owner here has one.
         case "device.list": try reply(m.type, #"{"devices":[{"id":"dev-1","kind":"app","state":"active","name":""},{"id":"dev-2","kind":"desktop","state":"active","name":"Work laptop"}]}"#, re: m.id)
+        // §10.3, §6.7.2: a code pairing's answer `{pairing_id, code, exp, r}`; any other form is not made here.
+        case "device.pair.create": try pairCreate(m, body)
         // §10.3: End access and Remove, answered `{}` (the vault tells the member's other devices, not this one).
         case "device.session.end", "device.unlink": try reply(m.type, "{}", re: m.id)
         // §10.11, ANDROID-PLAN 0.1.137 AA7: how an agent may use an item.

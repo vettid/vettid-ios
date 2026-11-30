@@ -10,6 +10,13 @@ public struct PairActions {
     public var onNewCode: @MainActor () -> Void = {}
     public var onCopied: @MainActor () -> Void = {}
     public var onCancel: @MainActor () -> Void = {}
+    /// The code on the screen went from the pairing [old] to [new] (nil: none shown), also once as the screen appears. The pasteboard's
+    /// copy goes when no code is shown or another pairing's replaces it. A test replaces it to see the screen call it.
+    public var onShownCodeChanged: @MainActor (String?, String?) -> Void = { old, new in
+        if PairTexts.clipboardEnds(from: old, to: new) { PairingClipboard.ended() }
+    }
+    /// The screen was left, however it is left: the pasteboard's copy is worthless.
+    public var onScreenLeft: @MainActor () -> Void = { PairingClipboard.ended() }
     /// **Show a link instead**, on a code to type.
     public var onLinkInstead: @MainActor () -> Void = {}
     /// **The codes match**, for the comparison shown (its pairing id).
@@ -53,10 +60,8 @@ public struct PairScreen: View {
         content
             // The code is worthless once a pairing is over, however it ended, and once the screen is left, however it is left: the
             // pasteboard is cleared as soon as that is so.
-            .onChange(of: shownCodeID, initial: true) { old, new in
-                if PairTexts.clipboardEnds(from: old, to: new) { PairingClipboard.ended() }
-            }
-            .onDisappear { PairingClipboard.ended() }
+            .onChange(of: shownCodeID, initial: true) { old, new in actions.onShownCodeChanged(old, new) }
+            .onDisappear { actions.onScreenLeft() }
     }
 
     @ViewBuilder private var content: some View {
