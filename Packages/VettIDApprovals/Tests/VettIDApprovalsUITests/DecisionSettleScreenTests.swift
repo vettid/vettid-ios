@@ -231,12 +231,14 @@ import VettIDDataTesting
     private struct Kind {
         let name: String
         let state: ApprovalDetailState
-        let bottom: Bool
+        let primary: Bool
+        let secondary: Bool
         let middle: Bool?
-        init(_ name: String, _ state: ApprovalDetailState, _ bottom: Bool, _ middle: Bool?) {
+        init(_ name: String, _ state: ApprovalDetailState, primary: Bool, secondary: Bool, _ middle: Bool?) {
             self.name = name
             self.state = state
-            self.bottom = bottom
+            self.primary = primary
+            self.secondary = secondary
             self.middle = middle
         }
     }
@@ -257,33 +259,47 @@ import VettIDDataTesting
         notHeld.notHeld = true
         notHeld.endRequest = renewal.approval
         return [
-            Kind("run", held(.itemRun(run)), true, nil),
+            Kind("run", held(.itemRun(run)), primary: true, secondary: true, nil),
             // A request that left, whose failed end offers Try again: Back (its button) stays.
-            Kind("gone", gone, false, true),
-            Kind("not held", notHeld, false, true),
-            Kind("connection", state(.connection(Samples.incoming())), true, true),
-            Kind("sign-in", state(Samples.auth()), true, nil),
-            Kind("grant", state(Samples.grant()), true, true),
-            Kind("critical", state(Samples.critical()), true, nil),
-            Kind("share", state(Samples.share()), true, true),
-            Kind("agent way", held(.itemGet(itemID: "i1", fieldIDs: ["f1"])), true, nil),
-            Kind("renewal", renewal, true, true),
+            Kind("gone", gone, primary: false, secondary: false, true),
+            Kind("not held", notHeld, primary: false, secondary: false, true),
+            Kind("connection", state(.connection(Samples.incoming())), primary: true, secondary: true, true),
+            Kind("sign-in", state(Samples.auth()), primary: false, secondary: true, nil),
+            Kind("grant", state(Samples.grant()), primary: true, secondary: true, true),
+            Kind("critical", state(Samples.critical()), primary: false, secondary: true, nil),
+            Kind("share", state(Samples.share()), primary: true, secondary: true, true),
+            Kind("agent way", held(.itemGet(itemID: "i1", fieldIDs: ["f1"])), primary: true, secondary: true, nil),
+            Kind("renewal", renewal, primary: false, secondary: true, true),
             // Close stays: only the mute waits.
-            Kind("withdrawn", withdrawn, false, true),
+            Kind("withdrawn", withdrawn, primary: false, secondary: false, true),
         ]
     }
 
     @Test func everyKindOfRequestScreenShowsItsDecisionsDisabledWhileSettling() async {
         for kind in screens() {
-            let (name, s, bottom, middle) = (kind.name, kind.state, kind.bottom, kind.middle)
+            let (name, s, middle) = (kind.name, kind.state, kind.middle)
             let settling = await picture(ApprovalDetailScreen(state: s, actions: DecisionActions(), settling: true))
             let live = await picture(ApprovalDetailScreen(state: s, actions: DecisionActions(), settling: false))
             #expect(!settling.differs(live, rows: 0..<Picture.topBar), "\(name): Back and the top bar are as they are live")
-            #expect(settling.differs(live, rows: Picture.bottomRows) == bottom, "\(name): the buttons at the bottom")
+            #expect(settling.differs(live, rows: Picture.primaryRows) == kind.primary, "\(name): the primary button")
+            #expect(settling.differs(live, rows: Picture.secondaryRows) == kind.secondary, "\(name): the secondary button")
             if let middle {
-                #expect(settling.differs(live, rows: Picture.topBar..<Picture.bottomRows.lowerBound) == middle, "\(name): the controls above them")
+                #expect(settling.differs(live, rows: Picture.topBar..<Picture.primaryRows.lowerBound) == middle, "\(name): the controls above them")
             }
         }
+    }
+
+    /// A run's panel has Deny at the left and Approve at the right of one row: each waits.
+    @Test func aRunsDenyAndApproveBothWait() async {
+        var run = ApprovalDetailState(key: "device:approval.pending:h1")
+        run.approval = held(.itemRun(ItemRun(itemID: "i1", fieldID: "f1", program: "/x", sha256: String(repeating: "1a2b3c4d5e6f7a8b", count: 4), argv: ["/x"], cwd: nil, how: .env, name: "T", env: [], flags: [], previousSha256: nil, previousPath: nil, replaces: nil))).approval
+        run.heldItems = held(.catalog).heldItems
+        run.itemsRead = .read
+        let settling = await picture(ApprovalDetailScreen(state: run, actions: DecisionActions(), settling: true))
+        let live = await picture(ApprovalDetailScreen(state: run, actions: DecisionActions(), settling: false))
+        let rows = Picture.primaryRows.lowerBound..<Picture.secondaryRows.upperBound
+        #expect(settling.differs(live, rows: rows, columns: 0..<195), "Deny at the left")
+        #expect(settling.differs(live, rows: rows, columns: 195..<390), "Approve at the right")
     }
 
     // MARK: The screen as drawn
@@ -291,14 +307,20 @@ import VettIDDataTesting
     /// A screen drawn at a phone's size: a disabled control is drawn dimmed, so the two states differ where a decision is.
     private struct Picture {
         static let topBar = 64
-        static let bottomRows = 620..<844
+        static let primaryRows = 700..<780
+        static let secondaryRows = 780..<844
         let pixels: [UInt8]
         let width: Int
         var blank: Bool { Set(pixels.prefix(4_000_000)).count < 3 }
 
-        func differs(_ other: Picture, rows: Range<Int>) -> Bool {
-            let lo = rows.lowerBound * width * 4, hi = min(rows.upperBound * width * 4, pixels.count, other.pixels.count)
-            return pixels[lo..<hi] != other.pixels[lo..<hi]
+        func differs(_ other: Picture, rows: Range<Int>, columns: Range<Int>? = nil) -> Bool {
+            let cols = columns ?? 0..<width
+            for r in rows {
+                let lo = (r * width + cols.lowerBound) * 4, hi = (r * width + cols.upperBound) * 4
+                guard hi <= pixels.count, hi <= other.pixels.count else { return false }
+                if pixels[lo..<hi] != other.pixels[lo..<hi] { return true }
+            }
+            return false
         }
     }
 
