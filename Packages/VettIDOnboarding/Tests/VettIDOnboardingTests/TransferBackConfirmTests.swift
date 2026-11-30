@@ -408,4 +408,75 @@ import VettIDDataTesting
         #expect(vm.state.pendingCode == nil && vm.state.input.isEmpty && !vm.state.confirmCancel)
         #expect(!vault.calls.contains("transferIn") && !vault.calls.contains("abandonTransferIn"))
     }
+
+    // MARK: A connecting code's cancel goes through the abandon
+
+    /// The confirmed cancel of a connecting code whose transfer is not known to be gone: the abandon fails and the read fails
+    /// again. The background waits, and the screen says so at the first step, with the question closed.
+    @Test func aConnectingCancelThatCannotBeVerifiedHandsTheWaitToTheBackground() async throws {
+        let hs = TestDeferred<String>()
+        vault.transferHsResp = hs
+        let vm = model()
+        await vm.settle()
+        vm.scan()
+        vm.scanned(try qr())
+        #expect(await eventually { vm.state.step == .connecting && vault.calls.contains("transferIn") })
+        vault.waitingTransferFailure = VaultFailure(.network)
+        vm.cancel()
+        #expect(await eventually { vm.state.confirmCancel })
+        vault.fail["abandonTransferIn"] = VaultFailure(.network)
+        vault.waitingTransferFailure = VaultFailure(.network)
+        vm.confirmCancel()
+        #expect(await eventually { vault.calls.contains("abandonTransferIn") && !vm.state.abandoning })
+        #expect(vault.calls.contains("waitForTransferInBackground") && vm.state.error == .network && !vm.state.confirmCancel)
+        hs.fail(CancellationError())
+    }
+
+    /// The read that Cancel while connecting started returns after the code reached its comparison and the member confirmed:
+    /// it reopens no question over the abandon, and none is left over the first step.
+    @Test func aLateConnectReadReopensNoQuestionOverTheAbandon() async throws {
+        let hs = TestDeferred<String>()
+        vault.transferHsResp = hs
+        let read = TestDeferred<Void>()
+        let gate = TestDeferred<Void>()
+        let vm = model()
+        await vm.settle()
+        vm.scan()
+        vm.scanned(try qr())
+        #expect(await eventually { vm.state.step == .connecting && vault.calls.contains("transferIn") })
+        vault.waitingTransferHold = read
+        vm.cancel() // its read is held
+        await vm.settle()
+        hs.complete("042817")
+        await clock.runCurrent()
+        #expect(await eventually { vm.state.step == .compare })
+        vault.abandonGate = gate
+        vm.cancel()
+        #expect(vm.state.confirmCancel)
+        vm.confirmCancel()
+        #expect(await eventually { vm.state.abandoning })
+        read.complete(())
+        await vm.settle()
+        #expect(!vm.state.confirmCancel, "no question over the abandon")
+        gate.complete(())
+        #expect(await eventually { vm.state.step == .intro && !vm.state.abandoning })
+        #expect(!vm.state.confirmCancel && vm.state.pendingCode == nil)
+    }
+
+    /// No answer within 60 s while the connecting question is open: the question closes with the screen's step.
+    @Test func noAnswerClosesTheConnectingQuestion() async throws {
+        let hs = TestDeferred<String>()
+        vault.transferHsResp = hs
+        let vm = model()
+        await vm.settle()
+        vm.scan()
+        vm.scanned(try qr())
+        #expect(await eventually { vm.state.step == .connecting && vault.calls.contains("transferIn") })
+        vault.waitingTransferFailure = VaultFailure(.network)
+        vm.cancel()
+        #expect(await eventually { vm.state.confirmCancel })
+        await clock.advance(seconds: 61)
+        #expect(await eventually { vm.state.step == .notAnswered })
+        #expect(!vm.state.confirmCancel)
+    }
 }

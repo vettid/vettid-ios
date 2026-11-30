@@ -100,6 +100,8 @@ extension TransferInViewModel {
             let read = await Self.readWaiting(move)
             guard let self else { return }
             cancelReading = false
+            // A confirmed cancel is on its way: its abandon owns the screen, and no question reopens over it.
+            guard !state.abandoning else { return }
             switch state.step {
             case .compare: // reached its comparison meanwhile
                 if !closesNow { state.confirmCancel = true }
@@ -160,7 +162,7 @@ extension TransferInViewModel {
             if next != nil { work.launch { [weak self] in await self?.backToWaiting() } }
             return
         }
-        if next == nil, step == .connecting { return drop() }
+        // Also a connecting code's (its transfer not known to be gone): through the same abandon, never a drop that ignores its result.
         abandonThen(next)
     }
 
@@ -202,12 +204,14 @@ extension TransferInViewModel {
                 if vault.movedIn {
                     // Approved while the abandon ran: the repository kept the paired transfer; the move goes on to its end.
                     state.abandoning = false
+                    endQuestion()
                     state.step = .done
                     state.busy = false
                     state.sas = nil
                     state.phoneSecret = vault.usesPhoneSecret
                 } else {
                     state.abandoning = false
+                    endQuestion()
                     afterAbandon(next)
                 }
             } else {
@@ -265,6 +269,7 @@ extension TransferInViewModel {
                 state.step = .compare
                 takeUp(sas: sas, startedAt: deadline.addingTimeInterval(-Self.window))
             } else {
+                if state.step == .connecting { state.step = .intro } // not known to be gone: the first step says so
                 state.error = .network
             }
         }

@@ -245,6 +245,7 @@ public final class TransferInViewModel: TransferInActions {
         guard !Task.isCancelled else { return nil }
         guard let sas else {
             // §6.7.1 step 2: stop waiting for hs.resp after 60 s; the handshake state is dropped.
+            w.model?.endQuestion()
             w.model?.state.step = .notAnswered
             w.model?.state.busy = false
             // Nothing to drop when it fails; nothing of this scan's own when the repository gave the open transfer back

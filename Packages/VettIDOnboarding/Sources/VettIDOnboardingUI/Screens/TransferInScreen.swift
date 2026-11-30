@@ -395,7 +395,10 @@ public struct TransferInRoute: View {
         model.handOver()
         Task { @MainActor in
             do {
-                if try await move.transferInWaiting() == nil { try? await move.abandonTransferIn() } else {
+                if try await move.transferInWaiting() == nil {
+                    // A drop that fails leaves a stored start that nothing waits for: the background does.
+                    do { try await move.abandonTransferIn() } catch { move.waitForTransferInBackground() }
+                } else {
                     move.waitForTransferInBackground()
                 }
             } catch {
