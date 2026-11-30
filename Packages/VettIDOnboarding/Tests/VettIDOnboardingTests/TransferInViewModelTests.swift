@@ -441,6 +441,9 @@ import VettIDDataTesting
         vm.scanned(try qr())
         await clock.runCurrent()
         vault.transferApproval.complete()
+        // The fake's approval pairs at once; the read after the abandon says the phone is not paired.
+        let v = vault
+        vault.refreshEffect = { v.phase = .setup(.vaultElsewhere) }
         vm.back() // asks
         vm.confirmCancel()
         await clock.advance(seconds: 2)

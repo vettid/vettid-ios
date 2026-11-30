@@ -10,7 +10,7 @@ import VettIDDataTesting
 /// route and `TransferInViewModel`'s `init`.
 @MainActor
 @Suite struct TransferWaitingTests {
-    let vault = FakeVaultRepository()
+    let vault = FakeVaultRepository(.setup(.transferWaiting))
     let clock = VirtualTime()
 
     func onboarding() -> OnboardingViewModel { OnboardingViewModel(account: vault, vault: vault, inbox: SetupLinkInbox()) }

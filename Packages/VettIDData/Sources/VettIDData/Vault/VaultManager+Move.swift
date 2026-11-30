@@ -433,11 +433,13 @@ extension VaultManager: MoveRepository {
             }
             moveFlags.book.transferWaiter?.cancel()
             moveFlags.book.transferWaiter = nil
-            guard let s = session else { return }
+            // Without a session nothing was dropped, and a drop that could not be saved is not one: not returning normally says
+            // so (the transfer is waited for in the background by the caller).
+            guard let s = session else { throw VaultFailure(.phoneLocked, code: Self.codeTransferNotDropped) }
             if s.device.deviceID != nil {
                 _ = await settleTransfer(s, collect: false, guid: nil)
-            } else {
-                await dropTransfer(s.device)
+            } else if !(await dropTransfer(s.device)) {
+                throw VaultFailure(.phoneLocked, code: Self.codeTransferNotDropped)
             }
             await rereadAfterTransferIn()
         }

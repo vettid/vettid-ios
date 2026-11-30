@@ -351,6 +351,46 @@ import VettIDUI
         window.isHidden = true
     }
 
+    /// The alert's own buttons, pressed, call their answers (not only ``TransferInContent/answer(keepWaiting:_:)``).
+    @Test func theAlertsButtonsCallTheirActions() async throws {
+        for (title, expected) in [("Keep waiting", "dismissCancel"), ("Cancel the move", "confirmCancel")] {
+            var state = TransferInState(step: .compare)
+            state.sas = "042817"
+            state.confirmCancel = true
+            let spy = AnswerSpy()
+            let window = host(TransferInContent(state: state, actions: spy))
+            let alert = try #require(await alertShown(in: window))
+            let action = try #require(alert.actions.first { $0.title == title })
+            typealias Handler = @convention(block) (UIAlertAction) -> Void
+            let handler = try #require(action.value(forKey: "handler"))
+            unsafeBitCast(handler as AnyObject, to: Handler.self)(action)
+            #expect(spy.calls == [expected], "\(title): \(spy.calls)")
+            window.isHidden = true
+        }
+    }
+
+    /// The app leaving the foreground, and the iPhone locking, forget the typed code (IOS-PLAN §6.3).
+    @Test(arguments: [true, false])
+    func theScenePhaseAndTheLockForgetTheCode(lock: Bool) async throws {
+        let vault = FakeVaultRepository(.setup(.vaultElsewhere))
+        let model = TransferInViewModel(move: vault, vault: vault)
+        model.paste()
+        model.setInput("typed")
+        let box = ScenePhaseBox()
+        let window = host(PhasedRoute(box: box, route: TransferInRoute(
+            move: vault, vault: vault, account: vault, onLeave: {}, camera: nil, model: model
+        )))
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(model.state.input == "typed", "still there in the foreground")
+        if lock {
+            NotificationCenter.default.post(name: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil)
+        } else {
+            box.phase = .background
+        }
+        #expect(await eventually { model.state.input.isEmpty })
+        window.isHidden = true
+    }
+
     /// Without the question, no alert shows.
     @Test func noAlertWithoutTheQuestion() async {
         var state = TransferInState(step: .compare)
@@ -470,6 +510,16 @@ private struct HoldHost: View {
     var body: some View {
         FinishMoveContent(state: box.state, pin: pin)
     }
+}
+
+@MainActor @Observable private final class ScenePhaseBox {
+    var phase: ScenePhase = .active
+}
+
+private struct PhasedRoute: View {
+    let box: ScenePhaseBox
+    let route: TransferInRoute
+    var body: some View { route.environment(\.scenePhase, box.phase) }
 }
 
 // swiftlint:enable line_length

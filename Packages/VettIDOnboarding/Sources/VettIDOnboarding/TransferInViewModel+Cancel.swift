@@ -86,7 +86,7 @@ extension TransferInViewModel {
         switch state.step {
         case .compare: state.confirmCancel = true
         case .connecting: cancelConnecting()
-        default: drop()
+        default: break
         }
     }
 
@@ -187,35 +187,39 @@ extension TransferInViewModel {
         state.abandoning = true
         // Not the model's own work: the abandon is not cut short when the screen goes meanwhile (``TransferInRoute/leave``).
         Task { @MainActor [weak self, move, vault] in
+            // A refused abandon (minute 10 reached meanwhile) or one that failed (no session, or its drop could not be saved)
+            // is not done: the transfer is read back below, and what is left is shown.
+            let done: Bool
             do {
                 try await move.abandonTransferIn()
+                done = true
             } catch {
-                // Refused (minute 10) or failed: the read below says what is left.
+                done = false
             }
-            // Returning normally does not say it is gone (no session, or its drop could not be saved): the transfer is read
-            // back, and one that cannot be read is not known to be gone.
             let read = await Self.readWaiting(move)
             guard let self else {
                 // The screen went meanwhile: whatever is not known to be gone is waited for in the background.
-                if case .success(nil) = read {} else { move.waitForTransferInBackground() }
+                if done, case .success(nil) = read {} else { move.waitForTransferInBackground() }
                 return
             }
-            if case .success(nil) = read {
-                if vault.movedIn {
-                    // Approved while the abandon ran: the repository kept the paired transfer; the move goes on to its end.
-                    state.abandoning = false
-                    endQuestion()
-                    state.step = .done
-                    state.busy = false
-                    state.sas = nil
-                    state.phoneSecret = vault.usesPhoneSecret
-                } else {
-                    state.abandoning = false
-                    endQuestion()
-                    afterAbandon(next)
-                }
-            } else {
+            guard done, case .success(nil) = read else {
                 apply(read)
+                return
+            }
+            // A transfer approved during the abandon may already be paired (no longer waiting): the phase, read again, says
+            // so (a refresh settles a paired device), and the move goes on to its end.
+            if await move.transferPairedMeanwhile() || vault.movedIn {
+                // The repository kept the paired transfer.
+                state.abandoning = false
+                endQuestion()
+                state.step = .done
+                state.busy = false
+                state.sas = nil
+                state.phoneSecret = vault.usesPhoneSecret
+            } else {
+                state.abandoning = false
+                endQuestion()
+                afterAbandon(next)
             }
         }
     }

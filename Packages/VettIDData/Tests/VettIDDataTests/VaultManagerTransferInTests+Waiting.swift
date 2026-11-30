@@ -413,6 +413,44 @@ extension VaultManagerTransferInTests {
         #expect(m.record.value.transferStartedMs == nil && !pendingRecord)
     }
 
+    /// A transfer started in this session leaves the phase as it was (the welcome screen, or the redeemed code's new vault): the
+    /// read-back still answers it, from the stored start and the device, so that no other code or cancel takes it for gone.
+    @Test(arguments: [false, true])
+    func aTransferStartedInThisSessionIsReadBack(redeemed: Bool) async throws {
+        defer { phone.close() }
+        if redeemed { _ = try await m.redeemSetupCode(.secret(service.secret)) }
+        try await m.refresh()
+        let before = m.phase
+        #expect(before == (redeemed ? .setup(.newVault) : .signedOut), "\(before)")
+        let sas = try await scanned()
+        let started = try #require(m.transferStartedAt)
+        #expect(m.phase == before, "the phase is not the move's: \(m.phase)")
+        let found = try await m.transferInWaiting()
+        #expect(found == .waiting(sas: sas, startedAt: started), "\(String(describing: found))")
+        #expect(deviceHoldsVault && pendingRecord, "nothing dropped")
+    }
+
+    /// An abandon that dropped nothing does not return normally: with no session, or when the drop cannot be saved.
+    @Test func anAbandonThatDroppedNothingThrows() async throws {
+        defer { phone.close() }
+        _ = try await scanned()
+        phone.deviceSaveFails.on = true
+        let failure = await vaultFailure { try await m.abandonTransferIn() }
+        phone.deviceSaveFails.on = false
+        #expect(failure?.code == VaultManager.codeTransferNotDropped, "\(String(describing: failure))")
+    }
+
+    /// ... and with no session open (a restart that read nothing yet) nothing was dropped either.
+    @Test func anAbandonWithNoSessionThrows() async throws {
+        defer { phone.close() }
+        _ = try await scanned()
+        await m.onBackground(budget: .seconds(1))
+        #expect(m.session == nil)
+        let failure = await vaultFailure { try await m.abandonTransferIn() }
+        #expect(failure?.code == VaultManager.codeTransferNotDropped, "\(String(describing: failure))")
+        #expect(pendingRecord, "nothing dropped")
+    }
+
     /// Nothing is taken up while the phase says no transfer waits (no session is opened for it).
     @Test func nothingIsTakenUpWithoutAWaitingPhase() async throws {
         defer { phone.close() }
