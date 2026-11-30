@@ -40,7 +40,9 @@ extension VaultManager {
                 try await d.refresh()
                 return d.devices
             },
-            onPaired: { ref.manager?.devices.refreshQuietly() }
+            onPaired: { ref.manager?.devices.refreshQuietly() },
+            // A code pairing shows its relay only when it is not this app's own (ANDROID-PLAN 0.1.143).
+            builtInRelay: manager.config.relayURL
         )
     }
 }

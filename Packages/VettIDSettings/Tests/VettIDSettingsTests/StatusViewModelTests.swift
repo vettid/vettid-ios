@@ -67,7 +67,7 @@ import VettIDDataTesting
         do {
             let m = VaultStatusViewModel(vault: repo)
             gone = m
-            for _ in 0..<5 { await Task.yield() }
+            #expect(await eventually { Set(repo.calls) == ["overview", "credentialKey"] })
             #expect(Set(repo.calls) == ["overview", "credentialKey"])
         }
         #expect(gone == nil, "the read under way does not keep the model")
