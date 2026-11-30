@@ -59,6 +59,9 @@ public protocol TransferInBackground: AnyObject {
     /// The transfer to this phone the screen takes up as it opens, if one is not finished; the screen's wait then takes
     /// the place of the background's. Nil when there is none to show (the screen starts afresh).
     func transferInWaiting() async throws -> TransferInWaiting?
+    /// The phase read again after an abandon: whether an approval landed meanwhile and the move is on its last step (a
+    /// refresh settles a paired device). False when the read fails. Mirrors vettid-android `pairedMeanwhile()`.
+    func transferPairedMeanwhile() async -> Bool
 }
 
 public extension TransferInBackground {
@@ -68,4 +71,5 @@ public extension TransferInBackground {
     func waitForTransferInBackground() {}
     func isOpenTransferCode(_ text: String) -> Bool { false }
     func transferInWaiting() async throws -> TransferInWaiting? { nil }
+    func transferPairedMeanwhile() async -> Bool { false }
 }

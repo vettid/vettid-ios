@@ -94,15 +94,16 @@ extension VaultManager {
         waitForTransferInBackground(quiet: quiet)
     }
 
-    /// The transfer the screen takes up as it opens, while the phase says one waits. A comparison code shown (saved with
+    /// The transfer the screen takes up as it opens, or reads back when it asks again (the phase says one waits, or a start is
+    /// stored: a transfer started in this session leaves the phase as it was). A comparison code shown (saved with
     /// the handshake, so also after a restart): ``TransferInWaiting/waiting(sas:startedAt:)``; the background's wait goes on
     /// until the screen's begins (``awaitTransferIn()``), so that nothing is left unwatched in between. One that stopped on
     /// this phone untold: ``TransferInWaiting/stopped``, once per process, with the notice (``transferEnd``) standing until
     /// the screen has shown it; the transfer is dropped then, and a drop that cannot be saved is left to the background's
     /// wait. Nil otherwise; nothing is fetched or sent.
     public func transferInWaiting() async throws -> TransferInWaiting? {
-        // Only while the phase says so: no session is opened for a phone with nothing set up.
-        guard phase == .setup(.transferWaiting), !halted, !record.closed else { return nil }
+        // Only while the phase says so or a start is stored: no session is opened for a phone with nothing set up.
+        guard phase == .setup(.transferWaiting) || record.value.transferStartedMs != nil, !halted, !record.closed else { return nil }
         return try await guarded {
             let d = try await openSession().device
             guard transferWaitsHere(d) else { return nil }
@@ -122,6 +123,13 @@ extension VaultManager {
             guard let sas = d.transferSas, let started = transferStartedAt else { return nil }
             return .waiting(sas: sas, startedAt: started)
         }
+    }
+
+    /// (``TransferInBackground/transferPairedMeanwhile()``) The phase read again: a paired transfer is settled by the read, and
+    /// the move is then on its last step.
+    public func transferPairedMeanwhile() async -> Bool {
+        do { try await refresh() } catch { return false }
+        return phase == .setup(.finishing)
     }
 
     /// The phase read again once the transfer screen's own transfer ended (abandoned, dropped, rejected, stopped), while the

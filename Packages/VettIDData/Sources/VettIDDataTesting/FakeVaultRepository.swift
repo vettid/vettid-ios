@@ -150,6 +150,14 @@ public final class FakeVaultRepository: CustomStringConvertible {
     public var transferChecking: Bool { checksTransfer ?? abandonClosed }
     /// The codes ``TransferInBackground/isOpenTransferCode(_:)`` says are the open transfer's.
     public var openTransferCodes: Set<String> = []
+    /// When set, ``refresh()`` waits for it (a read of the phase still on its way).
+    public var refreshGate: TestDeferred<Void>?
+    /// A test's hook: what a ``refresh()`` finds (an approval that landed meanwhile).
+    public var refreshEffect: (@MainActor () -> Void)?
+    /// When set, ``abandonTransferIn()`` waits for it after it is called (an abandon still on its way).
+    public var abandonGate: TestDeferred<Void>?
+    /// What a completed ``abandonTransferIn()`` leaves behind (a test's: the transfer dropped, or an approval that landed).
+    public var abandonEffect: (@MainActor () -> Void)?
     /// When set, ``transferIn(code:)`` starts a new transfer: the stored start becomes this.
     public var transferInStartsAt: Date?
     public func isOpenTransferCode(_ text: String) -> Bool { openTransferCodes.contains(text) }
@@ -160,7 +168,14 @@ public final class FakeVaultRepository: CustomStringConvertible {
     public var waitingTransferFailure: VaultFailure?
     /// Set: ``transferInWaiting()`` answers only once it completes.
     public var waitingTransferHold: TestDeferred<Void>?
+    public func transferPairedMeanwhile() async -> Bool {
+        do { try await refresh() } catch { return false }
+        return phase == .setup(.finishing)
+    }
     public func transferInWaiting() async throws -> TransferInWaiting? {
+        // As the manager's: answered only while the phase says a transfer waits or a start is stored (a transfer started in this
+        // session leaves the phase as it was).
+        guard phase == .setup(.transferWaiting) || transferStartedAt != nil else { return nil }
         if let hold = waitingTransferHold { try await hold.value() }
         if let f = waitingTransferFailure {
             waitingTransferFailure = nil
@@ -343,7 +358,11 @@ public final class FakeVaultRepository: CustomStringConvertible {
 }
 
 extension FakeVaultRepository: AccountRepository {
-    public func refresh() async throws { try call("refresh") }
+    public func refresh() async throws {
+        try call("refresh")
+        if let refreshGate { try await refreshGate.value() }
+        refreshEffect?()
+    }
 
     public func redeemSetupCode(_ code: SetupCodeInput) async throws -> String {
         try call("redeemSetupCode")

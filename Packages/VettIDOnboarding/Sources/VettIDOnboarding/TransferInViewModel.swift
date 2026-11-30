@@ -15,21 +15,29 @@ public final class TransferInViewModel: TransferInActions {
     /// The one deadline: 11 minutes after the `hs.init` was started (VAULT-MESSAGING §11.14.10 rule 5; owner decision,
     /// 2026-10-23): the vault's 10 minutes (§6.7, 0.10.4) plus about a minute of grace.
     static let window: TimeInterval = 660
+    /// The vault's 10 minutes (VAULT-MESSAGING §11.14.10 rule 5): from the stored start on, no abandon and no new code.
+    static let abandonWindow: TimeInterval = 600
 
-    public private(set) var state = TransferInState()
+    public internal(set) var state = TransferInState()
 
-    @ObservationIgnored private let move: any MoveRepository
-    @ObservationIgnored private let vault: any VaultRepository
-    @ObservationIgnored private let now: @Sendable () -> Date
-    @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
-    @ObservationIgnored private let work = Work()
-    @ObservationIgnored private var waiter: Task<Void, Never>?
-    @ObservationIgnored private var ticker: Task<Void, Never>?
+    @ObservationIgnored let move: any MoveRepository
+    @ObservationIgnored let vault: any VaultRepository
+    @ObservationIgnored let now: @Sendable () -> Date
+    @ObservationIgnored let sleep: @Sendable (Duration) async throws -> Void
+    @ObservationIgnored let work = Work()
+    @ObservationIgnored var waiter: Task<Void, Never>?
+    @ObservationIgnored var ticker: Task<Void, Never>?
     /// The take-up of a transfer not finished as the screen opens (``resume()``).
     @ObservationIgnored private var resumer: Task<Void, Never>?
     /// Follows the end of a transfer waited for in the background (``TransferEndNotice/transferEnd``), from after the start.
     @ObservationIgnored private var ends: Task<Void, Never>?
     @ObservationIgnored private var followsEnds = false
+    /// Closes "Cancel the move?" for a different code at minute 10, when no abandon is offered any more.
+    @ObservationIgnored var pendingCloser: Task<Void, Never>?
+    /// The step a different code waiting behind "Cancel the move?" came from (scan or paste), to start from there.
+    @ObservationIgnored var pendingFrom = TransferInStep.scan
+    /// A read of the transfer for Cancel while connecting is under way.
+    @ObservationIgnored var cancelReading = false
 
     public init(
         move: any MoveRepository,
@@ -50,6 +58,7 @@ public final class TransferInViewModel: TransferInActions {
         work.cancelAll()
         resumer?.cancel()
         ends?.cancel()
+        pendingCloser?.cancel()
         waiter?.cancel()
         ticker?.cancel()
     }
@@ -83,10 +92,16 @@ public final class TransferInViewModel: TransferInActions {
                 // Told here: not again on the welcome screen.
                 vault.acknowledgeTransferEnd()
             case .waiting(let sas, let startedAt):
-                vm.waiter = Task { @MainActor [weak vm, move, vault] in
-                    await Self.awaitApproval(Weak(vm), move, vault, sas: sas, deadline: startedAt.addingTimeInterval(Self.window))
-                }
+                vm.takeUp(sas: sas, startedAt: startedAt)
             }
+        }
+    }
+
+    /// The waiting transfer's comparison code and countdown (from its stored start) on the screen, and the wait for its approval.
+    func takeUp(sas: String, startedAt: Date) {
+        waiter?.cancel()
+        waiter = Task { @MainActor [weak self, move, vault] in
+            await Self.awaitApproval(Weak(self), move, vault, sas: sas, deadline: startedAt.addingTimeInterval(Self.window))
         }
     }
 
@@ -118,6 +133,8 @@ public final class TransferInViewModel: TransferInActions {
 
     @discardableResult
     public func back() -> Bool {
+        // (ANDROID-PLAN 0.1.141) The question is open, or the abandon is on its way: Back stays.
+        if state.confirmCancel || state.abandoning { return true }
         switch state.step {
         case .scan, .paste:
             state.step = .intro
@@ -135,7 +152,8 @@ public final class TransferInViewModel: TransferInActions {
     }
 
     public func scanned(_ text: String) {
-        guard state.step == .scan, !state.busy else { return }
+        // A repeated camera frame while a code is checked, or while it waits behind "Cancel the move?".
+        guard state.step == .scan, !state.busy, !state.confirmCancel else { return }
         start(text)
     }
 
@@ -144,14 +162,16 @@ public final class TransferInViewModel: TransferInActions {
         state.inputProblem = nil
     }
 
-    public func submitInput() { start(state.input) }
+    public func submitInput() {
+        guard !state.busy, !state.confirmCancel else { return }
+        start(state.input)
+    }
 
     /// Checks the code locally first: nothing is fetched for a code of another kind or an expired one.
     private func start(_ text: String) {
         // The open transfer's own code goes to the repository whatever its expiry (VAULT-MESSAGING 0.88.4 §11.14.10 rule 5):
         // it gives the move back. It expires 10 minutes after the old phone made it, before the transfer ends.
         let sameCode = move.isOpenTransferCode(text)
-        let startedBefore = move.transferStartedAt
         let problem: FailureKind? = switch InviteLinks.parseTransfer(text, now: now()) {
         case .ok: nil
         case .expired: sameCode ? nil : .inviteExpired
@@ -161,6 +181,17 @@ public final class TransferInViewModel: TransferInActions {
             state.inputProblem = problem
             return
         }
+        // (ANDROID-PLAN 0.1.142) A different code while a transfer to this phone waits asks first; the open transfer's own
+        // code goes to the repository, which gives the move back, as before.
+        if !sameCode, move.transferStartedAt != nil {
+            beginUnlessAnotherWaits(text)
+            return
+        }
+        begin(text)
+    }
+
+    func begin(_ text: String) {
+        let startedBefore = move.transferStartedAt
         let from = state.step
         state.step = .connecting
         state.busy = true
@@ -214,6 +245,7 @@ public final class TransferInViewModel: TransferInActions {
         guard !Task.isCancelled else { return nil }
         guard let sas else {
             // §6.7.1 step 2: stop waiting for hs.resp after 60 s; the handshake state is dropped.
+            w.model?.endQuestion()
             w.model?.state.step = .notAnswered
             w.model?.state.busy = false
             // Nothing to drop when it fails; nothing of this scan's own when the repository gave the open transfer back
@@ -254,6 +286,7 @@ public final class TransferInViewModel: TransferInActions {
         }
         guard !Task.isCancelled, let vm = w.model else { return }
         vm.ticker?.cancel()
+        vm.endQuestion()
         vm.state.relayBusy = false
         vm.state.step = .done
         vm.state.sas = nil
@@ -272,6 +305,7 @@ public final class TransferInViewModel: TransferInActions {
 
     private func approvalFailed(_ e: VaultFailure) {
         ticker?.cancel()
+        endQuestion()
         state.relayBusy = false
         state.sas = nil
         // (§6.7.1, decision of 2026-11-18) A transfer that cannot complete for want of a `user_guid` stopped on this phone.
@@ -304,6 +338,7 @@ public final class TransferInViewModel: TransferInActions {
 
     /// The transfer could not start: a bad code, no `hs.resp` within 60 s (§6.7.1 step 2), or another failure.
     private func connectFailed(_ from: TransferInStep, _ e: VaultFailure) {
+        endQuestion()
         state.busy = false
         if e.kind == .inviteInvalid || e.kind == .inviteExpired {
             state.step = from
@@ -341,6 +376,8 @@ public final class TransferInViewModel: TransferInActions {
         // until the old phone can no longer approve (§11.14.10 rule 5).
         state.closing = move.abandonClosed
         state.checking = move.transferChecking
+        // A confirmation of the comparison's Cancel still open at minute 10 closes, nothing dropped.
+        if state.closing, state.pendingCode == nil { state.confirmCancel = false }
         return left > 0
     }
 
@@ -352,29 +389,13 @@ public final class TransferInViewModel: TransferInActions {
     /// The screen hands its wait to the background (``TransferInScreen/leave``): its own wait stops first, so that the two
     /// never wait at once; nothing is abandoned.
     public func handOver() {
+        pendingCloser?.cancel()
+        state.confirmCancel = false
+        state.pendingCode = nil
         resumer?.cancel()
         waiter?.cancel()
         waiter = nil
         ticker?.cancel()
-    }
-
-    public func cancel() {
-        // No abandon from the end of the vault's 10 minutes (§11.14.10 rule 5): the button is gone then.
-        guard !closesNow else { return }
-        waiter?.cancel()
-        ticker?.cancel()
-        state.step = .intro
-        state.busy = false
-        state.checking = false
-        state.closing = false
-        state.sas = nil
-        state.deadline = nil
-        work.launch { [weak self] in await self?.abandon() }
-    }
-
-    private func abandon() async {
-        // Nothing to drop when it fails.
-        try? await move.abandonTransferIn()
     }
 
     public func again() {

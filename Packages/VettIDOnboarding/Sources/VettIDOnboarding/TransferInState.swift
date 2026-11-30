@@ -52,6 +52,14 @@ public struct TransferInState: Equatable, Sendable, CustomStringConvertible, Cus
     /// be abandoned (§11.14.10 rule 5): no Cancel, and leaving the screen hands the wait to the background.
     public var closing = false
     public var busy = false
+    /// "Cancel the move?" is asked, before minute 10 (ANDROID-PLAN 0.1.141): Cancel on the comparison, Back, or a different
+    /// code while a transfer waits (``pendingCode``).
+    public var confirmCancel = false
+    /// A different code, scanned or pasted while a transfer to this phone waits, held behind the confirmation: used only once
+    /// the waiting transfer is abandoned (ANDROID-PLAN 0.1.142). Never printed.
+    public var pendingCode: String?
+    /// The confirmed cancel's abandon is on its way: the screen stays, and Back and Cancel do nothing meanwhile.
+    public var abandoning = false
     public var error: FailureKind?
     public var errorCode: String?
 
@@ -77,6 +85,10 @@ public protocol TransferInActions: AnyObject, Sendable {
     func setInput(_ v: String)
     func submitInput()
     func cancel()
+    /// "Cancel the move": abandons the waiting transfer (and then starts the different code held behind the question).
+    func confirmCancel()
+    /// "Keep waiting": nothing is abandoned, and a different code held behind the question is not used.
+    func dismissCancel()
     func again()
     func finish()
 }
@@ -93,6 +105,8 @@ public final class NoTransferInActions: TransferInActions {
     public func setInput(_ v: String) {}
     public func submitInput() {}
     public func cancel() {}
+    public func confirmCancel() {}
+    public func dismissCancel() {}
     public func again() {}
     public func finish() {}
 }
