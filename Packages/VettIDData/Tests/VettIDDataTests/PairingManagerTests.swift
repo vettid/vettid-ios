@@ -63,6 +63,17 @@ final class FakePairingOps: PairingOps {
     var created: JsonObject
     var calls: [String] = []
     var roles: [String] = []
+    /// The form of each create, in order.
+    var forms: [PairForm] = []
+    var codeScript: [Scripted] = []
+    var holdCodeCreate: TestDeferred<Void>?
+    let codeHeld = TestDeferred<Void>()
+    /// Holds the second code create (the asking again), and the next link create.
+    var holdSecondCodeCreate: TestDeferred<Void>?
+    let secondCodeHeld = TestDeferred<Void>()
+    var holdLinkCreate: TestDeferred<Void>?
+    let linkHeld = TestDeferred<Void>()
+    private var codeCreates = 0
     var refuse: [String: String] = [:]
     /// Runs when an approval arrives, before it is answered; it may throw (an approval that got no answer).
     var onApprove: (@MainActor () throws -> Void)?
@@ -81,9 +92,35 @@ final class FakePairingOps: PairingOps {
         refuse[key].map { VaultOpError(type: "device.pair.\(key)", code: $0, detail: "", body: nil) }
     }
 
-    func create(role: PairRole) async throws -> JsonObject {
+    func create(role: PairRole, form: PairForm) async throws -> JsonObject {
         roles.append(role.wire)
+        forms.append(form)
         calls.append("create")
+        // The answers of a code pairing, in order, when a test scripts them (a thrown refusal is the vault's error code).
+        if form == .link, let gate = holdLinkCreate {
+            holdLinkCreate = nil
+            linkHeld.complete(())
+            try await gate.value()
+        }
+        if form == .code {
+            codeCreates += 1
+            if codeCreates == 2, let gate = holdSecondCodeCreate {
+                holdSecondCodeCreate = nil
+                secondCodeHeld.complete(())
+                try await gate.value()
+            }
+        }
+        if form == .code, let gate = holdCodeCreate {
+            holdCodeCreate = nil
+            codeHeld.complete(())
+            try await gate.value()
+        }
+        if form == .code, !codeScript.isEmpty {
+            switch codeScript.removeFirst() {
+            case .answer(let o): return o
+            case .refuse(let code): throw VaultOpError(type: "device.pair.create", code: code, detail: "", body: nil)
+            }
+        }
         if let e = refusal("create") { throw e }
         if let gate = holdNext, role == .agent {
             holdNext = nil
@@ -91,6 +128,12 @@ final class FakePairingOps: PairingOps {
             try await gate.value()
         }
         return byRole[role.wire] ?? created
+    }
+
+    /// A scripted answer of a `form: "code"` create.
+    enum Scripted {
+        case answer(JsonObject)
+        case refuse(String)
     }
 
     func approve(pairingID: String, sessionSeconds: Int?) async throws {

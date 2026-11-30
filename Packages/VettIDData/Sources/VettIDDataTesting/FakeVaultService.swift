@@ -215,6 +215,7 @@ public final class FakeVaultService: @unchecked Sendable {
     var lockOn: String?
     var stampsOnVaultClockValue = false
     var requestsSeenValue: [String] = []
+    var pairCreate = PairCreateSeen()
     /// Requests that reached the vault's mailbox while it was locked, handled after the next unlock (subject to `exp`).
     var lockedRequests: [Inner] = []
     var lastExpValue: [String: Date] = [:]
@@ -595,6 +596,5 @@ public final class FakeVaultService: @unchecked Sendable {
         return try Envelope.sealSealed(kem, senderKid: Kid.anonymous, padded: try Padding.padFixed(try inner.marshal(.sealed), Padding.altChannel)).0
     }
 }
-
 // swiftlint:enable line_length
 #endif
