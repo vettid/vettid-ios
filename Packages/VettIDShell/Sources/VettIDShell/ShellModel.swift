@@ -94,7 +94,19 @@ public final class ShellModel {
         case .conversation(let id): openConversation(id)
         case .pairing: pushPairing(.pair(held: true, desktop: false))
         case .sheet: break
+        case .approval(let key): openApproval(key)
         default: if let r = Self.screen(t) { pushOnce(r) }
+        }
+    }
+
+    /// A request's screen from a notification or the feed. The same request in front stays; over another request's screen
+    /// it opens swapped (``ShellRoute/approval(_:swapped:)``: its decisions wait a second once it is in front, so a tap meant
+    /// for the screen it covers cannot land on them); over any other screen it is live at once.
+    func openApproval(_ key: String) {
+        if case .approval(let front, _)? = path.last {
+            if front != key { push(.approval(key, swapped: true)) }
+        } else {
+            push(.approval(key))
         }
     }
 
@@ -130,7 +142,7 @@ public final class ShellModel {
         switch path.last {
         case .notifications: .notifications
         case .conversation(let id): .target(.conversation(id))
-        case .approval(let key): .target(.approval(key: key))
+        case .approval(let key, _): .target(.approval(key: key))
         case .connection(let id): .target(.connection(id))
         case .vote(let c, let p): .target(.vote(connectionID: c, proposalID: p))
         default: nil

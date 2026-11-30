@@ -1,0 +1,252 @@
+#if os(iOS)
+import Foundation
+import SwiftUI
+import Testing
+import UIKit
+@testable import VettIDApprovals
+@testable import VettIDApprovalsUI
+@testable import VettIDData
+import VettIDDataTesting
+@testable import VettIDUI
+
+// Fixtures stay on one line each.
+// swiftlint:disable line_length
+
+/// A swapped-in request's screen takes no decision for a second after it comes to the front (ANDROID-PLAN §4 "The approvals
+/// indicator" 9; vettid-android `DecisionSettleTest`): shown disabled on every kind of request screen, refused at the action,
+/// counted in front only, and live on every other opening. Time is virtual (``ManualWait``).
+@MainActor
+@Suite(.serialized) struct DecisionSettleScreenTests {
+    let fake = FakeApprovals(connections: FakeConnections())
+    let wait = ManualWait()
+
+    private func settle(swapped: Bool) -> DecisionSettle {
+        let wait = wait
+        return DecisionSettle(swapped: swapped) { await wait.sleep($0) }
+    }
+
+    // MARK: In front
+
+    @Test func theSecondCountsOnlyWhileTheScreenIsInFront() {
+        func front(active: Bool = true, shown: Bool = true, covered: Bool = false, locked: Bool = false, call: Bool = false) -> Bool {
+            ApprovalDetailRoute.inFront(active: active, shown: shown, covered: covered, locked: locked, callShown: call)
+        }
+        #expect(front())
+        #expect(!front(active: false), "the background or the inactive scene (CallKit's screen)")
+        #expect(!front(shown: false), "the view not shown: another screen over it")
+        #expect(!front(covered: true), "the daily check's cover")
+        #expect(!front(locked: true), "the app lock's cover")
+        #expect(!front(call: true), "the call screen")
+    }
+
+    // MARK: Refused at the action
+
+    private func model(_ a: PendingApproval) async -> ApprovalDetailViewModel {
+        fake.listed = [a]
+        let m = ApprovalDetailViewModel(key: a.key, approvals: fake, connections: FakeConnections(), vault: FakeItems())
+        await m.settle()
+        return m
+    }
+
+    @Test func aTapWithinTheSecondCallsNoDecisionAndOneAfterItDoes() async {
+        let m = await model(Samples.share())
+        let s = settle(swapped: true)
+        s.front(true)
+        let a = ApprovalDetailRoute.actions(m, host: ApprovalsHost(), settle: s)
+        fake.calls = []
+        a.onApprove()
+        a.onDeny()
+        a.onToggleShareItem("s1")
+        a.onAskBlock(true)
+        a.onAskMute(true)
+        a.onMute()
+        a.onBlock()
+        a.onAskEndAccess()
+        a.onEndAccess()
+        a.onToggleGrant(0)
+        a.onAnswerGrant(0, "x")
+        a.onGrantUses(1)
+        a.onGrantExpiresIn(1)
+        a.onRetryItems()
+        a.onRetryDocument()
+        a.onRetryCwd()
+        #expect(fake.calls.isEmpty && m.state.shareExcluded.isEmpty && !m.state.confirmBlock && !m.state.confirmMute && !m.state.confirmEnd)
+        #expect(m.state.grantUses == nil && m.state.grantExpiresIn == nil)
+        // The settling screen takes the answer of a question already open only to close it.
+        a.onAskBlock(false)
+        a.onAskMute(false)
+        #expect(await eventually { wait.started == 1 })
+        wait.advance()
+        #expect(await eventually { !s.settling })
+        let live = ApprovalDetailRoute.actions(m, host: ApprovalsHost(), settle: s)
+        live.onToggleShareItem("s1")
+        #expect(m.state.shareExcluded == ["s1"])
+        live.onAskBlock(true)
+        #expect(m.state.confirmBlock)
+        live.onAskBlock(false)
+        live.onDeny()
+        await m.settle()
+        #expect(!fake.calls.isEmpty, "a decision after the second")
+    }
+
+    @Test func approveAndDenyOfEveryKindWaitThenGo() async {
+        let kinds: [PendingApproval] = [Samples.auth(), Samples.grant(), Samples.critical(), Samples.share(), Samples.device()]
+        for kind in kinds {
+            let m = await model(kind)
+            let s = settle(swapped: true)
+            s.front(true)
+            fake.calls = []
+            let a = ApprovalDetailRoute.actions(m, host: ApprovalsHost(), settle: s)
+            a.onDeny()
+            a.onApprove()
+            await m.settle()
+            #expect(fake.calls.isEmpty, "\(kind.key): settling")
+            let free = ApprovalDetailRoute.actions(m, host: ApprovalsHost(), settle: settle(swapped: false))
+            free.onDeny()
+            await m.settle()
+            #expect(!fake.calls.isEmpty, "\(kind.key): a screen not swapped in is live")
+        }
+    }
+
+    @Test func backIsNeverBlocked() async {
+        let m = await model(Samples.auth())
+        var backs = 0
+        var host = ApprovalsHost()
+        host.onBack = { backs += 1 }
+        let s = settle(swapped: true)
+        s.front(true)
+        let a = ApprovalDetailRoute.actions(m, host: host, settle: s)
+        a.onBack()
+        a.onFinish()
+        #expect(backs == 1 && s.settling)
+    }
+
+    @Test func leavingTheFrontRefusesAgainAtOnce() async {
+        let m = await model(Samples.share())
+        let s = settle(swapped: true)
+        s.front(true)
+        #expect(await eventually { wait.started == 1 })
+        wait.advance()
+        #expect(await eventually { !s.settling })
+        s.front(false)
+        ApprovalDetailRoute.actions(m, host: ApprovalsHost(), settle: s).onToggleShareItem("s1")
+        #expect(m.state.shareExcluded.isEmpty)
+    }
+
+    // MARK: Shown disabled
+
+    private func held(_ h: HeldApproval) -> ApprovalDetailState {
+        var s = ApprovalDetailState(key: "device:approval.pending:h1")
+        s.approval = .device(DeviceRequest(
+            type: "approval.pending", id: "h1", deviceName: "Bot", role: "agent", requestType: "agent.request", receivedAt: Samples.t0,
+            exp: Date().addingTimeInterval(300), deviceID: "A", held: h
+        ))
+        s.heldItems = [ItemSummary(itemID: "i1", version: 1, name: "GitHub", category: "login", sensitivity: .secret, fieldLabels: [ItemFieldLabel(fieldID: "f1", label: "Token", kind: "password")])]
+        s.itemsRead = .read
+        return s
+    }
+
+    private func state(_ a: PendingApproval) -> ApprovalDetailState {
+        var s = ApprovalDetailState(key: a.key)
+        s.approval = a
+        s.connectionName = "Sam Lee"
+        s.connectionKnown = true
+        s.items = [AnswerItem(id: "x", name: "Card", category: "insurance")]
+        return s
+    }
+
+    /// Each kind of request screen, with where its decisions are: the buttons at the bottom, and (when there are any) the
+    /// controls in the middle (a toggle, a choice, "Block this request", "Deny and end access now", the mute).
+    private struct Kind {
+        let name: String
+        let state: ApprovalDetailState
+        let bottom: Bool
+        let middle: Bool?
+        init(_ name: String, _ state: ApprovalDetailState, _ bottom: Bool, _ middle: Bool?) {
+            self.name = name
+            self.state = state
+            self.bottom = bottom
+            self.middle = middle
+        }
+    }
+
+    private func screens() -> [Kind] {
+        var renewal = ApprovalDetailState(key: "device:device.session.pending:s1")
+        renewal.approval = .device(DeviceRequest(type: "device.session.pending", id: "s1", deviceName: nil, role: "agent", requestType: nil, receivedAt: Samples.t0, exp: nil, deviceID: "dev1"))
+        renewal.sessionEnd = Date().addingTimeInterval(3_600)
+        var withdrawn = state(Samples.auth())
+        withdrawn.withdrawn = true
+        return [
+            Kind("connection", state(.connection(Samples.incoming())), true, true),
+            Kind("sign-in", state(Samples.auth()), true, nil),
+            Kind("grant", state(Samples.grant()), true, true),
+            Kind("critical", state(Samples.critical()), true, nil),
+            Kind("share", state(Samples.share()), true, true),
+            Kind("agent way", held(.itemGet(itemID: "i1", fieldIDs: ["f1"])), true, nil),
+            Kind("renewal", renewal, true, true),
+            // Close stays: only the mute waits.
+            Kind("withdrawn", withdrawn, false, true),
+        ]
+    }
+
+    @Test func everyKindOfRequestScreenShowsItsDecisionsDisabledWhileSettling() async {
+        for kind in screens() {
+            let (name, s, bottom, middle) = (kind.name, kind.state, kind.bottom, kind.middle)
+            let settling = await picture(ApprovalDetailScreen(state: s, actions: DecisionActions(), settling: true))
+            let live = await picture(ApprovalDetailScreen(state: s, actions: DecisionActions(), settling: false))
+            #expect(!settling.differs(live, rows: 0..<Picture.topBar), "\(name): Back and the top bar are as they are live")
+            #expect(settling.differs(live, rows: Picture.bottomRows) == bottom, "\(name): the buttons at the bottom")
+            if let middle {
+                #expect(settling.differs(live, rows: Picture.topBar..<Picture.bottomRows.lowerBound) == middle, "\(name): the controls above them")
+            }
+        }
+    }
+
+    // MARK: The screen as drawn
+
+    /// A screen drawn at a phone's size: a disabled control is drawn dimmed, so the two states differ where a decision is.
+    private struct Picture {
+        static let topBar = 64
+        static let bottomRows = 620..<844
+        let pixels: [UInt8]
+        let width: Int
+        var blank: Bool { Set(pixels.prefix(4_000_000)).count < 3 }
+
+        func differs(_ other: Picture, rows: Range<Int>) -> Bool {
+            let lo = rows.lowerBound * width * 4, hi = min(rows.upperBound * width * 4, pixels.count, other.pixels.count)
+            return pixels[lo..<hi] != other.pixels[lo..<hi]
+        }
+    }
+
+    private func picture(_ view: some View) async -> Picture {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = UIHostingController(rootView: view.vettIDTheme(.light))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        var shot = Self.draw(window)
+        // The first frames may be empty: until something is drawn.
+        _ = await eventually {
+            shot = Self.draw(window)
+            return !shot.blank
+        }
+        return shot
+    }
+
+    private static func draw(_ window: UIWindow) -> Picture {
+        window.layoutIfNeeded()
+        let w = 390, h = 844
+        var data = [UInt8](repeating: 0, count: w * h * 4)
+        data.withUnsafeMutableBytes { raw in
+            guard let ctx = CGContext(
+                data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return }
+            ctx.translateBy(x: 0, y: CGFloat(h))
+            ctx.scaleBy(x: 1, y: -1)
+            window.layer.render(in: ctx)
+        }
+        return Picture(pixels: data, width: w)
+    }
+}
+// swiftlint:enable line_length
+#endif

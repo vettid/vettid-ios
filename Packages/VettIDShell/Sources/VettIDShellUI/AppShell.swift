@@ -33,16 +33,20 @@ public struct ShellCalls {
     public var availability: @MainActor () -> ConversationCallAvailability
     /// The calls with a connection (the default has none); nil when they could not be read.
     public var history: @MainActor (String) async -> ConversationCallHistory?
+    /// Whether the call screen (or the microphone dialog) is over the app: a screen that counts time in front does not count it.
+    public var screenShown: @MainActor () -> Bool
 
     public init(
         canCall: @escaping @MainActor () -> Bool, call: @escaping @MainActor (String) -> Void,
         availability: (@MainActor () -> ConversationCallAvailability)? = nil,
-        history: @escaping @MainActor (String) async -> ConversationCallHistory? = { _ in ConversationCallHistory() }
+        history: @escaping @MainActor (String) async -> ConversationCallHistory? = { _ in ConversationCallHistory() },
+        screenShown: @escaping @MainActor () -> Bool = { false }
     ) {
         self.canCall = canCall
         self.call = call
         self.availability = availability ?? { canCall() ? .ready : .unavailable }
         self.history = history
+        self.screenShown = screenShown
     }
 
     /// The calls as a conversation uses them.
@@ -316,6 +320,7 @@ public struct AppShell: View {
             )
         }
         .environment(\.vettIDTagColors, tagColors?.colors ?? [:])
+        .environment(\.vettIDCallScreenShown, calls?.screenShown() ?? false)
         .onAppear { startTagColors() }
         .modifier(ApprovalsClock(points: approvalsChangeAt, now: $approvalsNow))
         .task(id: profiles.profile?.photo) {

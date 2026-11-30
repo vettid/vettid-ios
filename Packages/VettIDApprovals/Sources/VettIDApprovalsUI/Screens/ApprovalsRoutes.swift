@@ -68,12 +68,21 @@ public struct ApprovalDetailRoute: View {
     private let items: (any ItemsRepository)?
     private let host: ApprovalsHost
     @State private var model: ApprovalDetailViewModel?
+    @State private var settle: DecisionSettle
+    @State private var shown = false
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.vettIDCovered) private var covered
+    @Environment(\.vettIDLocked) private var locked
+    @Environment(\.vettIDCallScreenShown) private var callShown
 
-    /// [items]: the Vault list, whose items a category entry can be answered with.
+    /// [items]: the Vault list, whose items a category entry can be answered with. [swapped]: opened from a notification or the
+    /// feed over another request's screen: its decisions wait a second once it is in front (``DecisionSettle``). [settle]: the
+    /// tests' own, with virtual time.
     public init(
-        _ key: String, approvals: any ApprovalsRepository, connections: (any ConnectionsRepository)? = nil,
-        items: (any ItemsRepository)? = nil, host: ApprovalsHost
+        _ key: String, swapped: Bool = false, approvals: any ApprovalsRepository, connections: (any ConnectionsRepository)? = nil,
+        items: (any ItemsRepository)? = nil, host: ApprovalsHost, settle: DecisionSettle? = nil
     ) {
+        _settle = State(initialValue: settle ?? DecisionSettle(swapped: swapped))
         self.key = key
         self.approvals = approvals
         self.connections = connections
@@ -82,11 +91,23 @@ public struct ApprovalDetailRoute: View {
     }
 
     public var body: some View {
-        ApprovalDetailScreen(state: model?.state ?? ApprovalDetailState(key: key), actions: actions)
+        ApprovalDetailScreen(state: model?.state ?? ApprovalDetailState(key: key), actions: actions, settling: settle.settling)
             .onAppear {
+                shown = true
                 guard model == nil else { return }
                 model = ApprovalDetailViewModel(key: key, approvals: approvals, connections: connections, vault: items)
             }
+            .onDisappear { shown = false }
+            // In front: the scene active, the view shown, and under neither a cover (the daily check's, the app lock's) nor a call screen.
+            .onChange(
+                of: Self.inFront(active: scenePhase == .active, shown: shown, covered: covered, locked: locked, callShown: callShown),
+                initial: true
+            ) { _, front in settle.front(front) }
+    }
+
+    /// Whether the screen is in front, where the second counts.
+    static func inFront(active: Bool, shown: Bool, covered: Bool, locked: Bool, callShown: Bool) -> Bool {
+        active && shown && !covered && !locked && !callShown
     }
 
     private var actions: DecisionActions {
@@ -95,12 +116,16 @@ public struct ApprovalDetailRoute: View {
             a.onBack = host.onBack
             return a
         }
-        return Self.actions(m, host: host)
+        return Self.actions(m, host: host, settle: settle)
     }
 
-    /// The decision's actions for one render of [m]'s screen: what is approved or denied is what this render shows.
-    static func actions(_ m: ApprovalDetailViewModel, host: ApprovalsHost) -> DecisionActions {
+    /// The decision's actions for one render of [m]'s screen: what is approved or denied is what this render shows. While
+    /// [settle] is settling every decision is refused here, whatever asked (a tap, VoiceOver, a keyboard); Back, a result's
+    /// Finish, the typing of the password and the closing of a question are not decisions.
+    static func actions(_ m: ApprovalDetailViewModel, host: ApprovalsHost, settle: DecisionSettle? = nil) -> DecisionActions {
+        // swiftlint:disable:previous cyclomatic_complexity
         var a = DecisionActions()
+        let live: @MainActor () -> Bool = { settle?.settling != true }
         a.onBack = host.onBack
         a.onPassword = { m.setPassword($0) }
         // The share items this render shows: a tap decides these, not a question a later batch changed (§10.12).
@@ -108,26 +133,26 @@ public struct ApprovalDetailRoute: View {
         if case .share(let d)? = m.state.approval { shown = d.items.map(\.itemID) }
         // A request an agent holds as this render shows it: a tap approves that, not one that changed since.
         let held = m.shownHeld()
-        a.onApprove = { m.approve(shown: shown, held: held) }
-        a.onDeny = { m.deny(shown: shown) }
-        a.onAskBlock = { m.askBlock($0) }
-        a.onBlock = { m.block() }
-        a.onAskMute = { m.askMute($0) }
-        a.onMute = { m.mute() }
-        a.onToggleShareItem = { m.toggleShareItem($0) }
-        a.onToggleGrant = { m.toggleGrantEntry($0) }
-        a.onAnswerGrant = { m.answerGrantEntry($0, itemID: $1) }
-        a.onGrantUses = { m.setGrantUses($0) }
-        a.onGrantExpiresIn = { m.setGrantExpiresIn($0) }
+        a.onApprove = { if live() { m.approve(shown: shown, held: held) } }
+        a.onDeny = { if live() { m.deny(shown: shown) } }
+        a.onAskBlock = { if !$0 || live() { m.askBlock($0) } }
+        a.onBlock = { if live() { m.block() } }
+        a.onAskMute = { if !$0 || live() { m.askMute($0) } }
+        a.onMute = { if live() { m.mute() } }
+        a.onToggleShareItem = { if live() { m.toggleShareItem($0) } }
+        a.onToggleGrant = { if live() { m.toggleGrantEntry($0) } }
+        a.onAnswerGrant = { if live() { m.answerGrantEntry($0, itemID: $1) } }
+        a.onGrantUses = { if live() { m.setGrantUses($0) } }
+        a.onGrantExpiresIn = { if live() { m.setGrantExpiresIn($0) } }
         a.onFinish = { m.finish() }
-        a.onAskEndAccess = { m.askEndAccess() }
-        a.onEndAccess = { m.endAccess() }
+        a.onAskEndAccess = { if live() { m.askEndAccess() } }
+        a.onEndAccess = { if live() { m.endAccess() } }
         a.onDismissEndAccess = { m.dismissEndAccess() }
         a.onDismissEndFailure = { m.dismissEndFailure() }
         a.onForgetSecrets = { m.forgetSecrets() }
-        a.onRetryDocument = { m.retryDocument() }
-        a.onRetryItems = { m.retryItems() }
-        a.onRetryCwd = { m.retryCwdRule() }
+        a.onRetryDocument = { if live() { m.retryDocument() } }
+        a.onRetryItems = { if live() { m.retryItems() } }
+        a.onRetryCwd = { if live() { m.retryCwdRule() } }
         a.onDocumentShownWhole = { m.documentShownWhole($0, generation: $1) }
         return a
     }

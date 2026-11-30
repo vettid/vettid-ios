@@ -106,7 +106,10 @@ public enum ShellRoute: Hashable, Sendable {
     /// The votes of one service connection ("Votes from <name>"), from its page.
     case connectionVotes(String)
     /// One approval by its key (VAULT-MESSAGING §10.4, §10.12, §10.13, §6.8), from Approvals or a feed item.
-    case approval(String)
+    /// [swapped]: opened from a notification or the feed over another request's screen (``ShellModel/openFeedTarget(_:)``),
+    /// so that its decisions wait a second after it comes to the front (vettid-android `ApprovalDetailRoute.swapped`). Every
+    /// other opening (the list, a direct open, a feed item with no request in front) is not swapped.
+    case approval(String, swapped: Bool = false)
     /// One History entry by its `seq` (VAULT-MESSAGING §10.9), from History or a connection's History.
     case historyEntry(Int64)
     /// One item of the Vault (VAULT-MESSAGING §10.7), from the Vault, a History entry or a feed item.

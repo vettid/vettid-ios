@@ -54,14 +54,18 @@ public struct ApprovalDetailScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     let state: ApprovalDetailState
     let actions: DecisionActions
+    /// A swapped-in screen's first second in front (``DecisionSettle``): every decision is shown disabled (the route also
+    /// refuses it at the action); Back stays.
+    let settling: Bool
 
-    public init(state: ApprovalDetailState, actions: DecisionActions) {
+    public init(state: ApprovalDetailState, actions: DecisionActions, settling: Bool = false) {
         self.state = state
         self.actions = actions
+        self.settling = settling
     }
 
     public var body: some View {
-        screenBody.holdsInput(state.holdsInput)
+        screenBody.holdsInput(state.holdsInput).environment(\.approvalsSettling, settling)
     }
 
     @ViewBuilder private var screenBody: some View {
@@ -107,7 +111,7 @@ public struct ApprovalDetailScreen: View {
         FormScaffold(
             title: ApprovalsStrings.goneTitle, message: ApprovalsStrings.goneBody, primaryLabel: ApprovalsStrings.back,
             onPrimary: actions.onBack, onBack: actions.onBack
-        ) { LeftEndAccess(state: state, actions: actions) }
+        ) { LeftEndAccess(state: state, actions: actions).disabled(settling) }
         .endAccessConfirmation(state, actions)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("approval_gone")
@@ -119,7 +123,7 @@ public struct ApprovalDetailScreen: View {
         FormScaffold(
             title: ApprovalsStrings.notHeldTitle, message: ApprovalsStrings.notHeldBody, primaryLabel: ApprovalsStrings.back,
             onPrimary: actions.onBack, onBack: actions.onBack
-        ) { LeftEndAccess(state: state, actions: actions) }
+        ) { LeftEndAccess(state: state, actions: actions).disabled(settling) }
         .endAccessConfirmation(state, actions)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("approval_not_held")
@@ -142,7 +146,7 @@ public struct ApprovalDetailScreen: View {
                     .accessibilityIdentifier("approval_withdrawn")
                 if state.offersMute(a) {
                     NoticeAction(label: ApprovalsStrings.withdrawnMute(who), identifier: "withdrawn_mute") { actions.onAskMute(true) }
-                        .disabled(state.muting)
+                        .disabled(state.muting || settling)
                 }
                 if let text = state.muteError.map({ ApprovalTexts.failure($0, retryUntil: nil, limit: nil, now: Date()) }) {
                     Text(text).vettIDFont(.bodyMedium).announced(text, .assertive).accessibilityIdentifier("withdrawn_error")
@@ -260,9 +264,10 @@ public struct ApprovalDetailScreen: View {
             title: ApprovalTexts.title(a, name: state.connectionName, held: state.heldShow),
             message: ApprovalTexts.body(a, name: state.connectionName, held: state.heldShow),
             primaryLabel: approveLabel(a, now: now),
-            primaryEnabled: state.canApprove(at: now),
+            primaryEnabled: state.canApprove(at: now) && !settling,
             busy: state.busy,
             secondaryLabel: ApprovalTexts.denyLabel(a),
+            secondaryEnabled: !settling,
             onPrimary: actions.onApprove,
             onSecondary: actions.onDeny,
             onBack: actions.onBack,
@@ -299,6 +304,7 @@ struct TitleServiceLabel: View {
 
 /// The decision's content: the facts of the request, the password, "Block this request", the failure.
 struct DecisionContent: View {
+    @Environment(\.approvalsSettling) private var settling
     @Environment(\.vettIDColors) private var colors
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.vettIDTimeScale) private var timeScale
@@ -357,8 +363,13 @@ struct DecisionContent: View {
                     .accessibilityIdentifier("failure")
             }
         }
-        .disabled(state.busy)
+        .disabled(state.busy || settling)
     }
+}
+
+extension EnvironmentValues {
+    /// The decision screen's decisions wait (``DecisionSettle``): shown disabled by the parts that are not its scaffold's.
+    @Entry var approvalsSettling = false
 }
 
 /// Kept out of screenshots and screen recordings (IOS-PLAN §6.4 protection 3) unless the member allowed screenshots

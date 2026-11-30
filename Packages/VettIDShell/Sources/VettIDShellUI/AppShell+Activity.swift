@@ -22,8 +22,12 @@ extension AppShell {
                     archived: archived, host: notificationsHost
                 )
             }
-        case .approval(let key):
-            if let approvals { ApprovalDetailRoute(key, approvals: approvals, connections: connections, items: items, host: approvalsHost) }
+        case .approval(let key, let swapped):
+            if let approvals {
+                ApprovalDetailRoute(
+                    key, swapped: swapped, approvals: approvals, connections: connections, items: items, host: approvalsHost
+                )
+            }
         case .historyEntry(let seq):
             if let history {
                 HistoryEntryRoute(seq, history: history, connections: connections, items: items, votes: votes, host: historyHost)

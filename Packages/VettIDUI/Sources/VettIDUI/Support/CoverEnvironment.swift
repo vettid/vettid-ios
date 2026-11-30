@@ -8,6 +8,9 @@ public extension EnvironmentValues {
     /// The app lock covers the app (the app's `AppLockGate`): the content underneath stays, its sheets included, but says nothing
     /// by itself (no announcement of what arrives meanwhile). Unlike ``vettIDCovered``, it closes nothing.
     @Entry var vettIDLocked: Bool = false
+
+    /// The call screen (CallKit's or the app's own) is over the app: a screen that counts time in front does not count it.
+    @Entry var vettIDCallScreenShown: Bool = false
 }
 
 public extension View {
