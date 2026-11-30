@@ -167,7 +167,7 @@ import VettIDData
         #expect(r.calls.isEmpty)
         r.userGuidUsable = true
         #expect(r.lockAndUnlockForChange())
-        _ = await eventually { !r.calls.isEmpty }
+        #expect(await eventually { !r.calls.isEmpty })
         #expect(r.calls == ["lock"])
     }
 }

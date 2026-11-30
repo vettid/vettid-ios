@@ -208,7 +208,7 @@ import VettIDUI
         c.root = root.appendingPathComponent("missing/deeper")
         c.update(file, host: host)
         #expect(failed == 0, "told after the update that asked, not during it")
-        _ = await eventually { failed == 1 }
+        #expect(await eventually { failed == 1 })
         #expect(failed == 1 && c.temp == nil)
     }
 
@@ -236,7 +236,7 @@ import VettIDUI
         // took the last one away).
         c.update(nil, host: controller)
         c.update(ProofFile(bytes: Data("evidence".utf8), name: "p.json"), host: controller)
-        _ = await eventually { delegateIsCoordinator }
+        #expect(await eventually { delegateIsCoordinator })
         #expect(delegateIsCoordinator)
         c.leave()
     }
@@ -259,7 +259,7 @@ import VettIDUI
         c.onAnswered = { answers.append($0) }
         // The test's presentation takes nothing, so the backstop fails it; the file is still offered meanwhile.
         c.update(file, host: controller)
-        _ = await eventually { presented == 1 && failed == 1 }
+        #expect(await eventually { presented == 1 && failed == 1 })
         #expect(presented == 1 && failed == 1 && entries(root).isEmpty)
         c.update(file, host: controller)
         c.update(file, host: controller)
@@ -272,7 +272,7 @@ import VettIDUI
             if let current = c.picker { c.documentPickerWasCancelled(current) }
         }
         c.update(file, host: controller)
-        _ = await eventually { presented == 2 }
+        #expect(await eventually { presented == 2 })
         #expect(presented == 2 && answers == [false] && entries(root).isEmpty)
         c.update(file, host: controller)
         try await Task.sleep(for: .seconds(0.1))
@@ -531,7 +531,7 @@ extension VotesScreensTests {
         c.inBackground = { true }
         c.update(file, host: host)
         #expect(entries(root).isEmpty && c.picker == nil && c.temp == nil, "no file")
-        _ = await eventually { answers == [false] }
+        #expect(await eventually { answers == [false] })
         #expect(answers == [false] && failed == 0 && presented == 0)
         c.inBackground = { false }
         c.update(file, host: host)

@@ -7,7 +7,7 @@ import Foundation
 public func eventually(within: Duration = .seconds(20), _ condition: @MainActor () -> Bool) async -> Bool {
     let end = ContinuousClock.now + within
     while !condition() {
-        if ContinuousClock.now >= end { return false }
+        if ContinuousClock.now >= end { return condition() }
         try? await Task.sleep(for: .milliseconds(10))
     }
     return true

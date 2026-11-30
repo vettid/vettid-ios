@@ -175,14 +175,14 @@ import VettIDVault
         vault.changeCheck = ChangeCheck(.pin, .ended)
         vault.userGuidUsable = false
         #expect(!vault.lockAndUnlockForChange())
-        _ = await eventually { vault.calls.contains("acknowledgeChangeCheck") }
+        for _ in 0..<20 { await Task.yield() }
         #expect(vault.calls.contains("acknowledgeChangeCheck") && !vault.calls.contains("lock") && vault.phase == .unlocked)
         #expect(LockRefusedBanner.text == "This phone cannot open your vault\n" + UnlockStuckTexts.body)
         #expect(height(LockRefusedBanner(onOk: {})) > 0)
         vault.userGuidUsable = true
         vault.changeCheck = ChangeCheck(.pin, .ended)
         #expect(vault.lockAndUnlockForChange())
-        _ = await eventually { vault.calls.contains("lock") }
+        #expect(await eventually { vault.calls.contains("lock") })
         #expect(vault.calls.contains("lock"))
     }
 

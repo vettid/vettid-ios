@@ -324,7 +324,7 @@ import VettIDDataTesting
             return try await m.awaitTransferIn()
         }
         let pauses = phone.deadlinePauses
-        _ = await eventually { !pauses.lengths.isEmpty }
+        #expect(await eventually { !pauses.lengths.isEmpty })
         service.transferRevokesFin = true
         await m.session?.device.flushOutbox() // the fin sent again is refused for good, silently
         try await Task.sleep(for: .milliseconds(200))

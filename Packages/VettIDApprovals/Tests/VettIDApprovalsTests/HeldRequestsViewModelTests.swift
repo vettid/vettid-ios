@@ -201,7 +201,7 @@ import VettIDDataTesting
         if case .device(var d) = again { d.deviceName = "Bot again"; again = .device(d) }
         fake.listed = [again]
         await m.settle()
-        _ = await eventually { items.calls.filter({ $0 == "refreshQuietly" }).count >= 2 }
+        #expect(await eventually { items.calls.filter({ $0 == "refreshQuietly" }).count >= 2 })
         #expect(items.calls.filter { $0 == "refreshQuietly" }.count == 2 && m.state.canApprove())
     }
 
@@ -399,7 +399,7 @@ import VettIDDataTesting
         fake.cwdRuleQueue = [nil, nil, true]
         let m = ApprovalDetailViewModel(key: Self.key, approvals: fake, connections: connections, vault: items, cwdWaits: Self.quick)
         #expect(m.state.heldShow == .run(run, item: "GitHub", field: "Token") && m.state.cwdCheck == .checking && !m.state.canApprove(), "its own screen, deny only")
-        _ = await eventually { m.state.cwdAllowed != nil }
+        #expect(await eventually { m.state.cwdAllowed != nil })
         #expect(m.state.cwdAllowed == true && m.state.cwdCheck == nil && m.state.canApprove() && fake.cwdReads == 3)
     }
 
@@ -411,28 +411,28 @@ import VettIDDataTesting
         fake.cwdRule = nil
         let waits: [Duration] = [.milliseconds(1), .milliseconds(1)]
         let failing = ApprovalDetailViewModel(key: Self.key, approvals: fake, connections: connections, vault: items, cwdWaits: waits)
-        _ = await eventually { failing.state.cwdFailed }
+        #expect(await eventually { failing.state.cwdFailed })
         #expect(failing.state.cwdCheck == .failed && !failing.state.canApprove() && fake.cwdReads == 3 && failing.state.heldShow == .run(run, item: "GitHub", field: "Token"))
         // Try again.
         fake.cwdRuleQueue = [true]
         failing.retryCwdRule()
-        _ = await eventually { failing.state.cwdAllowed != nil }
+        #expect(await eventually { failing.state.cwdAllowed != nil })
         #expect(failing.state.cwdCheck == nil && failing.state.canApprove() && fake.cwdReads == 4)
         failing.retryCwdRule()
         #expect(fake.cwdReads == 4, "nothing to retry once read")
         // An unlock: the approval held again reads a failed rule again.
         let locked = ApprovalDetailViewModel(key: Self.key, approvals: fake, connections: connections, vault: items, cwdWaits: waits)
-        _ = await eventually { locked.state.cwdFailed }
+        #expect(await eventually { locked.state.cwdFailed })
         let before = fake.cwdReads
         fake.cwdRule = true
         fake.forgetOpenVault()
         fake.listed = [Self.held(.itemRun(run))]
-        _ = await eventually { locked.state.cwdAllowed != nil }
+        #expect(await eventually { locked.state.cwdAllowed != nil })
         #expect(locked.state.cwdAllowed == true && fake.cwdReads == before + 1)
         // Folders: Deny only, on its own screen.
         fake.cwdRule = false
         let folders = await model()
-        _ = await eventually { folders.state.cwdAllowed != nil }
+        #expect(await eventually { folders.state.cwdAllowed != nil })
         #expect(folders.state.cwdCheck == .notAllowed && !folders.state.canApprove() && folders.state.heldShow == .run(run, item: "GitHub", field: "Token"))
         // A run without a cwd never reads.
         let reads = fake.cwdReads
@@ -456,7 +456,7 @@ import VettIDDataTesting
     @Test func aCwdRuleReadForAnotherAgentOrItemIsNotTheRunsRule() async {
         fake.listed = [Self.held(.itemRun(Self.run(cwd: "/home/me")))]
         let m = ApprovalDetailViewModel(key: Self.key, approvals: fake, connections: connections, vault: items, cwdWaits: Self.quick)
-        _ = await eventually { m.state.cwdAllowed != nil }
+        #expect(await eventually { m.state.cwdAllowed != nil })
         #expect(m.state.canApprove() && m.state.cwdReadFor == CwdReadFor(agentID: "A", itemID: "i1"))
         for other in [CwdReadFor(agentID: "B", itemID: "i1"), CwdReadFor(agentID: "A", itemID: "i2")] {
             m.local.cwdReadFor = other
@@ -491,7 +491,7 @@ import VettIDDataTesting
         fake.pinHold = TestDeferred<Void>()
         let m = await model()
         m.approve(held: m.shownHeld())
-        _ = await eventually { m.state.outcome != nil }
+        #expect(await eventually { m.state.outcome != nil })
         #expect(m.state.outcome == .approved(result: "ok", way: .run, pinRecorded: false, item: "GitHub"), "at once")
         fake.pinHold?.complete(())
         await m.settle()
@@ -502,7 +502,7 @@ import VettIDDataTesting
         let m = await model()
         #expect(m.state.approval == nil)
         fake.listed = [Self.held(.itemRun(Self.run(cwd: "/home/me")))]
-        _ = await eventually { m.state.cwdAllowed != nil }
+        #expect(await eventually { m.state.cwdAllowed != nil })
         #expect(m.state.cwdAllowed == true)
     }
 

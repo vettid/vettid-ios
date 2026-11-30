@@ -211,7 +211,7 @@ import VettIDDataTesting
         #expect(m.state.error == .ownerCheckRequired)
         vault.ownerCheck = OwnerCheckView(state: .ok, deadline: Date(), hold: false)
         // The view model follows the check on a later turn of the main actor.
-        _ = await eventually { m.state.error == nil && fake.calls.count == 2 }
+        #expect(await eventually { m.state.error == nil && fake.calls.count == 2 })
         await m.settle()
         #expect(m.state.error == nil && fake.calls.count == 2)
         fake.fail["refreshApprovals"] = VaultFailure(.network)

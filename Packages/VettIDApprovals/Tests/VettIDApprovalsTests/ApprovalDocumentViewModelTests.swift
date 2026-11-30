@@ -156,7 +156,7 @@ import VettIDDataTesting
         fake.listed = [.authentication(changed)]
         await m.settle()
         // The fetch runs on a task of its own: wait for it, not for a pause.
-        _ = await eventually { fake.calls.filter { $0 == "authenticationDocument:a1" }.count == 2 }
+        #expect(await eventually { fake.calls.filter { $0 == "authenticationDocument:a1" }.count == 2 })
         await m.settle()
         #expect(fake.calls.filter { $0 == "authenticationDocument:a1" }.count == 2)
         #expect(m.state.document == .unshowable(.hash) && m.state.documentSeen == nil && !m.state.canApprove())
@@ -182,7 +182,7 @@ import VettIDDataTesting
         #expect(m.state.document == nil)
         fake.listed = [.authentication(request)]
         await m.settle()
-        _ = await eventually { if case .shown? = m.state.document { true } else { false } }
+        #expect(await eventually { if case .shown? = m.state.document { true } else { false } })
         await m.settle()
         guard case .shown? = m.state.document else { Issue.record("not fetched"); return }
     }

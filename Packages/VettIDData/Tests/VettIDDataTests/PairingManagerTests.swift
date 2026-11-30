@@ -191,7 +191,7 @@ final class FakePairingOps: PairingOps {
         }
         // Time moves only once the id search has registered its poll's sleep (or the approval ended without one): an advance
         // before that finds no sleeper, and the sleep registered after it would never end.
-        _ = await eventually { finished || time.sleepers(dueWithinMs: 1000) > 0 }
+        #expect(await eventually { finished || time.sleepers(dueWithinMs: 1000) > 0 })
         await time.advance(seconds: 11)
         await t.value
     }

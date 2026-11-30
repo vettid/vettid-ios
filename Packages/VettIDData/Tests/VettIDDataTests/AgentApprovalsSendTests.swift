@@ -110,7 +110,7 @@ extension AgentApprovalsFlowTests {
         m.onEvent(event(held("h1", withCwd)))
         let shown = try request(m, "h1")
         let task = Task { try await m.approveDeviceRequest(shown, generation: m.forgetCount, stillShown: { true }) }
-        _ = await eventually { mark.reached }
+        #expect(await eventually { mark.reached })
         #expect(mark.reached)
         allow.allowed = false
         gate.complete(())
@@ -214,7 +214,7 @@ extension AgentApprovalsFlowTests {
             let shown = try request(m, "h1")
             let task = Task { try await m.approveDeviceRequest(shown, generation: m.forgetCount, stillShown: { true }) }
             // The approval waits at the gate, past every check made before the session opens.
-            _ = await eventually { mark.reached }
+            #expect(await eventually { mark.reached })
             #expect(mark.reached, Comment(rawValue: change))
             if change == "differs" {
                 m.onEvent(event(held("h1", #"{"op":"item.use","item_id":"i1","field_id":"f1","action":"hmac-sha256","data":"AAED"}"#)))
@@ -237,7 +237,7 @@ extension AgentApprovalsFlowTests {
         m.onEvent(event(held("h1", use)))
         let shown = try request(m, "h1")
         let task = Task { try await m.approveDeviceRequest(shown, generation: m.forgetCount, stillShown: { true }) }
-        _ = await eventually { mark.reached }
+        #expect(await eventually { mark.reached })
         #expect(mark.reached)
         gate.complete(())
         _ = try await task.value
@@ -291,7 +291,7 @@ extension AgentApprovalsFlowTests {
                 m.onEvent(event(held("h1", body, top: top)))
                 let shown = try request(m, "h1")
                 let task = Task { try await m.approveDeviceRequest(shown, generation: m.forgetCount, stillShown: { true }) }
-                _ = await eventually { mark.reached }
+                #expect(await eventually { mark.reached })
                 #expect(mark.reached, Comment(rawValue: "\(name) \(change)"))
                 if change == "differs" {
                     let note = top.replacingOccurrences(of: "api.example.com", with: "evil.example.com")

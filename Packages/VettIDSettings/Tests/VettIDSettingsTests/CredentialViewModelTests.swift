@@ -153,7 +153,7 @@ import VettIDDataTesting
         await sendPassword(m)
         #expect(m.state.check == .unreachable && m.state.password == "a much better passphrase here" && m.state.current.isEmpty)
         repo.changeCheck = ChangeCheck(.password, .applied)
-        _ = await eventually { m.state.done }
+        #expect(await eventually { m.state.done })
         #expect(m.state.done && repo.changeCheck == nil)
     }
 
@@ -186,7 +186,7 @@ import VettIDDataTesting
         let m = ChangePasswordViewModel(repo: repo, vault: repo)
         await sendPassword(m)
         repo.changeCheck = ChangeCheck(.password, .refused(.badPassword, code: "bad_password"))
-        _ = await eventually { m.state.error != nil }
+        #expect(await eventually { m.state.error != nil })
         #expect(m.state.error == .badPassword && m.state.check == nil && m.state.current.isEmpty)
     }
 

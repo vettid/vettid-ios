@@ -68,7 +68,7 @@ extension VoteViewModelTests {
         fake.recheckOutcome = .consistent
         fake.recheckHold = { try await Task.sleep(for: .seconds(30)) }
         let m = VoteViewModel(key: s.key, repo: fake, connections: connections, now: { Samples.t0 })
-        _ = await eventually { rechecks == 1 && m.state.recheck == .running }
+        #expect(await eventually { rechecks == 1 && m.state.recheck == .running })
         for _ in 0..<50 { await Task.yield() } // then a third check, had one been started, would be under way
         #expect(rechecks == 1 && m.state.recheck == .running)
         m.leave()
