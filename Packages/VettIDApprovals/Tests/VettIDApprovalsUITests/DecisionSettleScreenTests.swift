@@ -258,7 +258,10 @@ import VettIDDataTesting
         notHeld.approval = nil
         notHeld.notHeld = true
         notHeld.endRequest = renewal.approval
+        var unread = held(.itemUse(itemID: "i9", fieldID: "f2", data: [1]))
+        unread.itemsRead = .failed
         return [
+            Kind("items unread", unread, primary: false, secondary: true, true),
             Kind("run", held(.itemRun(run)), primary: true, secondary: true, nil),
             // A request that left, whose failed end offers Try again: Back (its button) stays.
             Kind("gone", gone, primary: false, secondary: false, true),
