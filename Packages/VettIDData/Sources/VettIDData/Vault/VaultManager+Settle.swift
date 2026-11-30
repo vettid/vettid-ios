@@ -10,6 +10,8 @@ extension VaultManager {
     /// The code of a transfer whose session ended during the window (`mailbox_unknown` for its mailbox, or the app signed
     /// out or wiped, §11.14.10 rule 5): reported as ended, never as dropped.
     public nonisolated static let codeTransferSessionEnded = "transfer_session_ended"
+    /// The background's wait found its transfer already over (``awaitTransferInWaiting(background:)``).
+    nonisolated static let codeTransferNothingWaiting = "transfer_nothing_waiting"
     /// How long after the start of the `hs.init` the vault takes an approval (§6.7, 0.10.4): no abandon from then on.
     nonisolated static let vaultApprovalWindow: TimeInterval = 600
     /// The relay's visibility timeout when the registration gives none, and the clamp of an advertised one (§11.14.10
@@ -369,6 +371,19 @@ extension VaultManager {
         return true
     }
 
+    /// The end a settlement's result is told as; nil for a completion or a failure that keeps the transfer.
+    static func transferEnd(of result: TransferSettled) -> TransferEnd? {
+        switch result {
+        case .completed: return nil
+        case .dropped: return .timedOut
+        case .failed(let error):
+            if error is PairingRejected { return .declined }
+            guard let f = error as? VaultFailure else { return nil }
+            if f.code == codeTransferSessionEnded { return .stopped }
+            return f.kind == .rejected ? .declined : nil
+        }
+    }
+
     /// ``waitForTransferInBackground()``; [quiet]: its end sets no ``transferEnd`` notice.
     func waitForTransferInBackground(quiet: Bool) {
         guard moveFlags.book.transferWaiter == nil, record.value.transferStartedMs != nil, !deferredBehindScreen(quiet: quiet)
@@ -377,7 +392,11 @@ extension VaultManager {
             var end: TransferEnd?
             var failed = false
             do {
-                _ = try await self?.awaitTransferInWaiting()
+                _ = try await self?.awaitTransferInWaiting(background: true)
+            } catch let f as VaultFailure where f.code == Self.codeTransferNothingWaiting {
+                // Over before this ran: how it ended, if a settlement or a rejection said so, else nothing to tell.
+                end = self?.moveFlags.book.lastEnd
+                self?.moveFlags.book.lastEnd = nil
             } catch let f as VaultFailure where f.code == Self.codeTransferDeadline {
                 end = .timedOut
             } catch let f as VaultFailure where f.code == Self.codeTransferSessionEnded {

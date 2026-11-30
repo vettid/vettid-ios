@@ -30,6 +30,7 @@ extension VaultManager: MoveRepository {
         if moveFlags.book.redeeming > 0 { throw VaultFailure(.enrollmentStarted, code: Self.codeRedeemUnderWay) }
         // A new move: the notice of how the last one ended goes, whatever this one does.
         transferEnd = nil
+        moveFlags.book.lastEnd = nil
         // A refresh while this runs resumes nothing: the start may be written before its handshake is saved, and a start
         // that nothing pinned is cleared at a resume (``resumeTransferIn(_:)``).
         moveFlags.book.startingIn += 1
@@ -155,9 +156,9 @@ extension VaultManager: MoveRepository {
     /// for good (``PairingNotCompleted``) before the deadline drops the transfer too. Any other failure before the deadline
     /// is rethrown and the transfer kept. True once completed, always with the member's `user_guid`. The screen's wait is
     /// ``awaitTransferIn()``; the background's calls this.
-    func awaitTransferInWaiting() async throws -> Bool {
+    func awaitTransferInWaiting(background: Bool = false) async throws -> Bool {
         do {
-            return try await awaitTransferInOnce()
+            return try await awaitTransferInOnce(background: background)
         } catch {
             // A failure that keeps the transfer (one before the deadline, rethrown): something must still wait for it, the
             // background's wait when this was the screen's (a same-code scan stopped the background's, ``sameCodeMove(_:)``).
@@ -175,9 +176,16 @@ extension VaultManager: MoveRepository {
         }
     }
 
-    private func awaitTransferInOnce() async throws -> Bool {
+    /// [background]: the background's wait, which was started for a stored start. Should it find none and the device unpaired
+    /// (the settlement ended before it ran its body, and cleared the start), nothing is waited for: no 11 minutes to the
+    /// deadline of a transfer that is over, ``codeTransferNothingWaiting``. The check is here, once the session is open, as
+    /// the device is known only then; the screen's wait is not asked, as its start may not be stored yet.
+    private func awaitTransferInOnce(background: Bool) async throws -> Bool {
         try await guarded {
             let s = try await openSession()
+            if background, record.value.transferStartedMs == nil, s.device.deviceID == nil, moveFlags.book.settling == nil {
+                throw VaultFailure(.other, code: Self.codeTransferNothingWaiting)
+            }
             // One device per transfer: a foreground after a background takes this session back (``takeBackTransferSession()``).
             moveFlags.book.transferSession = s
             moveFlags.book.waitingIn += 1
@@ -199,6 +207,7 @@ extension VaultManager: MoveRepository {
             } catch let rejected as PairingRejected {
                 // Rejected: nothing was approved, so nothing changes; the handshake state is dropped.
                 await dropTransfer(s.device)
+                moveFlags.book.lastEnd = .declined
                 throw rejected
             } catch let notCompleted as PairingNotCompleted {
                 // The fin was refused for good at its first deposit: the pairing cannot finish; the same.
@@ -266,6 +275,8 @@ extension VaultManager: MoveRepository {
         let task = Task { @MainActor [self] in
             let result = await runSettle(s, collect: collect, guid: guid)
             moveFlags.book.settling = nil
+            // How it ended, for a background wait that starts only now (``waitForTransferInBackground(quiet:)``).
+            moveFlags.book.lastEnd = Self.transferEnd(of: result)
             // Its session is held no longer than its transfer is waited for.
             if moveFlags.book.waitingIn == 0 { moveFlags.book.transferSession = nil }
             return result

@@ -41,6 +41,9 @@ final class MoveBook {
     var openTransferID: String?
     /// The one task that settles the end of a transfer to this phone (a take-over, or a drop): every caller joins it.
     var settling: Task<TransferSettled, Never>?
+    /// How the last settlement (or rejection) ended without completing, until a background wait tells it or a new transfer
+    /// starts: for a wait that begins after the end (``VaultManager/waitForTransferInBackground(quiet:)``).
+    var lastEnd: TransferEnd?
     /// The window of collects before the drop that the settlement is running, to cut it short.
     var settleWindow: Task<VaultManager.WindowEnd, Never>?
     /// The wait of a transfer found waiting at a start (before its deadline), and whether the start was looked at.
