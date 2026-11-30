@@ -198,7 +198,7 @@ import VettIDUI
         await clock.advance(seconds: 610)
         #expect(model.state.closing)
         TransferInRoute.leave(model, move: vault, movedIn: false, phase: vault.phase)
-        for _ in 0..<50 { await Task.yield() }
+        #expect(await eventually(within: .seconds(20), { vault.calls.contains("waitForTransferInBackground") }))
         #expect(vault.calls.contains("waitForTransferInBackground") && !vault.calls.contains("abandonTransferIn"))
         // The screen's own wait stopped as it handed over: an approval now is the background's, not this model's.
         vault.transferApproval.complete(())

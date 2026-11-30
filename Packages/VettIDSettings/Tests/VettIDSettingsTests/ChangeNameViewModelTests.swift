@@ -248,8 +248,9 @@ import VettIDDataTesting
         m.setPassword("pw")
         #expect(!m.state.submitAllowed)
         for _ in 0..<3 { gate.continuation.yield() }
-        for _ in 0..<50 where m.state.waitSeconds > 0 { await Task.yield() }
-        #expect(m.state.waitSeconds == 0 && m.state.submitAllowed)
+        // The countdown runs on its own task, one hop per tick: wait for its last decrement, not for a count of yields.
+        #expect(await eventually { m.state.waitSeconds == 0 })
+        #expect(m.state.submitAllowed)
         gate.continuation.finish()
     }
 
