@@ -5,8 +5,6 @@ import VettIDDataTesting
 import VettIDTesting
 @testable import VettIDVault
 
-// swiftlint:disable line_length
-
 /// A background wait that begins its body after the transfer's settlement ended (§11.14.10 rule 5): it finds no stored start
 /// and an unpaired device, waits for nothing, and tells how the transfer ended if that is known.
 extension VaultManagerTransferInTests {

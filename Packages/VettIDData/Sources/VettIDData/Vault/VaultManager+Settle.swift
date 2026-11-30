@@ -376,11 +376,18 @@ extension VaultManager {
         switch result {
         case .completed: return nil
         case .dropped: return .timedOut
-        case .failed(let error):
-            if error is PairingRejected { return .declined }
-            guard let f = error as? VaultFailure else { return nil }
-            if f.code == codeTransferSessionEnded { return .stopped }
-            return f.kind == .rejected ? .declined : nil
+        case .failed(let error): return transferEnd(ofWait: error)
+        }
+    }
+
+    /// The end a failed wait is told as; nil for a failure that keeps the transfer.
+    static func transferEnd(ofWait error: any Error) -> TransferEnd? {
+        if error is PairingRejected { return .declined }
+        guard let f = error as? VaultFailure else { return nil }
+        switch f.code {
+        case codeTransferDeadline: return .timedOut
+        case codeTransferSessionEnded: return .stopped
+        default: return f.kind == .rejected ? .declined : nil
         }
     }
 
@@ -397,16 +404,9 @@ extension VaultManager {
                 // Over before this ran: how it ended, if a settlement or a rejection said so, else nothing to tell.
                 end = self?.moveFlags.book.lastEnd
                 self?.moveFlags.book.lastEnd = nil
-            } catch let f as VaultFailure where f.code == Self.codeTransferDeadline {
-                end = .timedOut
-            } catch let f as VaultFailure where f.code == Self.codeTransferSessionEnded {
-                end = .stopped
-            } catch let f as VaultFailure where f.kind == .rejected {
-                end = .declined
-            } catch is PairingRejected {
-                end = .declined
             } catch {
-                failed = true
+                end = Self.transferEnd(ofWait: error)
+                failed = end == nil
             }
             guard let self, !Task.isCancelled else { return }
             // A wait that failed before its deadline with the transfer kept is started again by the read below: not at once

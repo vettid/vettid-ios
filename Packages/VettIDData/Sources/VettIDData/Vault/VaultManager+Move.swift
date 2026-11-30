@@ -136,18 +136,6 @@ extension VaultManager: MoveRepository {
         }
     }
 
-    /// The SAS, or nil when none came within ``MoveCodes/hsRespWait``. A cancelled task stops the wait with
-    /// ``CancellationError``.
-    private func sasWithinLimit(_ d: VaultDevice) async throws -> String? {
-        let sleep = config.transferSleep
-        return try await withThrowingTaskGroup(of: String?.self) { group in
-            group.addTask { () async throws -> String? in try await d.awaitPairingSas() }
-            group.addTask { try await sleep(MoveCodes.hsRespWait); return nil }
-            defer { group.cancelAll() }
-            return try await group.next() ?? nil
-        }
-    }
-
     /// Waits for the old phone's approval, then takes the credential over (§6.7.1 step 5). ``FailureKind/rejected`` when
     /// rejected; ``FailureKind/noResponse`` at the deadline, 11 minutes after the `hs.init` (§11.14.10 rule 5), when the
     /// settlement window's collects (``collectBeforeDrop(_:)``, 0.85.2) bring no `device.paired` or rejection; a session
@@ -176,16 +164,11 @@ extension VaultManager: MoveRepository {
         }
     }
 
-    /// [background]: the background's wait, which was started for a stored start. Should it find none and the device unpaired
-    /// (the settlement ended before it ran its body, and cleared the start), nothing is waited for: no 11 minutes to the
-    /// deadline of a transfer that is over, ``codeTransferNothingWaiting``. The check is here, once the session is open, as
-    /// the device is known only then; the screen's wait is not asked, as its start may not be stored yet.
+    /// [background]: see ``refuseIfOver(_:background:)``.
     private func awaitTransferInOnce(background: Bool) async throws -> Bool {
         try await guarded {
             let s = try await openSession()
-            if background, record.value.transferStartedMs == nil, s.device.deviceID == nil, moveFlags.book.settling == nil {
-                throw VaultFailure(.other, code: Self.codeTransferNothingWaiting)
-            }
+            try refuseIfOver(s, background: background)
             // One device per transfer: a foreground after a background takes this session back (``takeBackTransferSession()``).
             moveFlags.book.transferSession = s
             moveFlags.book.waitingIn += 1

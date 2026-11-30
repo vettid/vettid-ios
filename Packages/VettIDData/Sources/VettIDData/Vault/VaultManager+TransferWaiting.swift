@@ -149,6 +149,27 @@ extension VaultManager {
         await dropTransfer(d)
     }
 
+    /// The SAS, or nil when none came within ``MoveCodes/hsRespWait``. A cancelled task stops the wait with
+    /// ``CancellationError``.
+    func sasWithinLimit(_ d: VaultDevice) async throws -> String? {
+        let sleep = config.transferSleep
+        return try await withThrowingTaskGroup(of: String?.self) { group in
+            group.addTask { () async throws -> String? in try await d.awaitPairingSas() }
+            group.addTask { try await sleep(MoveCodes.hsRespWait); return nil }
+            defer { group.cancelAll() }
+            return try await group.next() ?? nil
+        }
+    }
+
+    /// The background's wait, started for a stored start, finds none and the device unpaired (the settlement ended before the
+    /// wait ran its body, and cleared the start): nothing is waited for, so no 11 minutes to the deadline of a transfer that is
+    /// over (``codeTransferNothingWaiting``). Checked once the session is open, as the device is known only then; the screen's
+    /// wait is not asked, as its start may not be stored yet.
+    func refuseIfOver(_ s: VaultSession, background: Bool) throws {
+        guard background, record.value.transferStartedMs == nil, s.device.deviceID == nil, moveFlags.book.settling == nil else { return }
+        throw VaultFailure(.other, code: Self.codeTransferNothingWaiting)
+    }
+
     /// The new phone's deadline: 11 minutes after it started the `hs.init` (``LocalAccount/transferStartedMs``); nil without
     /// a transfer waiting.
     var transferDeadline: Date? {
