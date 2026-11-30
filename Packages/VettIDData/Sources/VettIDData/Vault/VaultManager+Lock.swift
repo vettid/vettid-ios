@@ -18,7 +18,7 @@ final class ManagerLockPorts: LockPorts {
     func relayLock(unlockID: String?) async -> RelayLock {
         guard let s = await manager?.lockSession() else { return .noAnswer }
         do {
-            try await s.api.lock(unlockID: unlockID, timeout: timing.relayAnswer, validFor: timing.relayValid)
+            try await s.api.lock(unlockID: unlockID, timeout: timing.relayAnswerOf?() ?? timing.relayAnswer, validFor: timing.relayValid)
             return .locked
         } catch let e as VaultOpError where e.code == VaultApi.codeStaleLock {
             return .stale
