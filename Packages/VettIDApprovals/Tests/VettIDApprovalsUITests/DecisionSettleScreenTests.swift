@@ -89,6 +89,77 @@ import VettIDDataTesting
         #expect(!fake.calls.isEmpty, "a decision after the second")
     }
 
+    /// What each action reached, counted by name.
+    @MainActor private final class Spy {
+        var seen: [String: Int] = [:]
+        func hit(_ name: String) { seen[name, default: 0] += 1 }
+
+        var actions: DecisionActions {
+            var a = DecisionActions()
+            a.onApprove = { self.hit("onApprove") }
+            a.onDeny = { self.hit("onDeny") }
+            a.onAskBlock = { self.hit($0 ? "onAskBlock" : "onAskBlock(false)") }
+            a.onBlock = { self.hit("onBlock") }
+            a.onAskMute = { self.hit($0 ? "onAskMute" : "onAskMute(false)") }
+            a.onMute = { self.hit("onMute") }
+            a.onToggleShareItem = { _ in self.hit("onToggleShareItem") }
+            a.onToggleGrant = { _ in self.hit("onToggleGrant") }
+            a.onAnswerGrant = { _, _ in self.hit("onAnswerGrant") }
+            a.onGrantUses = { _ in self.hit("onGrantUses") }
+            a.onGrantExpiresIn = { _ in self.hit("onGrantExpiresIn") }
+            a.onAskEndAccess = { self.hit("onAskEndAccess") }
+            a.onEndAccess = { self.hit("onEndAccess") }
+            a.onRetryDocument = { self.hit("onRetryDocument") }
+            a.onRetryItems = { self.hit("onRetryItems") }
+            a.onRetryCwd = { self.hit("onRetryCwd") }
+            return a
+        }
+
+        static func press(_ a: DecisionActions) {
+            a.onApprove()
+            a.onDeny()
+            a.onAskBlock(true)
+            a.onAskBlock(false)
+            a.onBlock()
+            a.onAskMute(true)
+            a.onAskMute(false)
+            a.onMute()
+            a.onToggleShareItem("s1")
+            a.onToggleGrant(0)
+            a.onAnswerGrant(0, "x")
+            a.onGrantUses(1)
+            a.onGrantExpiresIn(1)
+            a.onAskEndAccess()
+            a.onEndAccess()
+            a.onRetryDocument()
+            a.onRetryItems()
+            a.onRetryCwd()
+        }
+    }
+
+    /// Each decision is refused by name while settling, and each goes through after the second; a question's closing is not
+    /// a decision.
+    @Test(arguments: [
+        "onApprove", "onDeny", "onAskBlock", "onBlock", "onAskMute", "onMute", "onToggleShareItem", "onToggleGrant", "onAnswerGrant",
+        "onGrantUses", "onGrantExpiresIn", "onAskEndAccess", "onEndAccess", "onRetryDocument", "onRetryItems", "onRetryCwd",
+    ])
+    func eachDecisionIsRefusedWhileSettlingAndGoesThroughAfter(name: String) async {
+        let s = settle(swapped: true)
+        s.front(true)
+        let spy = Spy()
+        Spy.press(ApprovalDetailRoute.guarded(spy.actions, by: s))
+        #expect(spy.seen[name] == nil, "\(name) while settling")
+        #expect(spy.seen["onAskBlock(false)"] == 1 && spy.seen["onAskMute(false)"] == 1, "closing a question is not a decision")
+        #expect(await eventually { wait.started == 1 })
+        wait.advance()
+        #expect(await eventually { !s.settling })
+        Spy.press(ApprovalDetailRoute.guarded(spy.actions, by: s))
+        #expect(spy.seen[name] == 1, "\(name) after the second")
+        let free = Spy()
+        Spy.press(ApprovalDetailRoute.guarded(free.actions, by: nil))
+        #expect(free.seen[name] == 1, "\(name) with no settle")
+    }
+
     @Test func approveAndDenyOfEveryKindWaitThenGo() async {
         let kinds: [PendingApproval] = [Samples.auth(), Samples.grant(), Samples.critical(), Samples.share(), Samples.device()]
         for kind in kinds {

@@ -37,6 +37,13 @@ import VettIDVault
         ) {}
     }
 
+    /// The Approvals list opens a request live, even over another request's screen.
+    @Test func theListOpensARequestLive() {
+        let s = shell(.approval("connection:p0"))
+        s.approvalsHost.onOpen("connection:p1")
+        #expect(s.model.path == [.approval("connection:p0"), .approval("connection:p1", swapped: false)])
+    }
+
     /// The bottom of the screen as drawn once the request's screen shows its buttons.
     private func bottom(_ route: ShellRoute) async -> [UInt8] {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))

@@ -120,12 +120,9 @@ public struct ApprovalDetailRoute: View {
     }
 
     /// The decision's actions for one render of [m]'s screen: what is approved or denied is what this render shows. While
-    /// [settle] is settling every decision is refused here, whatever asked (a tap, VoiceOver, a keyboard); Back, a result's
-    /// Finish, the typing of the password and the closing of a question are not decisions.
+    /// [settle] is settling every decision is refused (``guarded(_:by:)``).
     static func actions(_ m: ApprovalDetailViewModel, host: ApprovalsHost, settle: DecisionSettle? = nil) -> DecisionActions {
-        // swiftlint:disable:previous cyclomatic_complexity
         var a = DecisionActions()
-        let live: @MainActor () -> Bool = { settle?.settling != true }
         a.onBack = host.onBack
         a.onPassword = { m.setPassword($0) }
         // The share items this render shows: a tap decides these, not a question a later batch changed (§10.12).
@@ -133,28 +130,53 @@ public struct ApprovalDetailRoute: View {
         if case .share(let d)? = m.state.approval { shown = d.items.map(\.itemID) }
         // A request an agent holds as this render shows it: a tap approves that, not one that changed since.
         let held = m.shownHeld()
-        a.onApprove = { if live() { m.approve(shown: shown, held: held) } }
-        a.onDeny = { if live() { m.deny(shown: shown) } }
-        a.onAskBlock = { if !$0 || live() { m.askBlock($0) } }
-        a.onBlock = { if live() { m.block() } }
-        a.onAskMute = { if !$0 || live() { m.askMute($0) } }
-        a.onMute = { if live() { m.mute() } }
-        a.onToggleShareItem = { if live() { m.toggleShareItem($0) } }
-        a.onToggleGrant = { if live() { m.toggleGrantEntry($0) } }
-        a.onAnswerGrant = { if live() { m.answerGrantEntry($0, itemID: $1) } }
-        a.onGrantUses = { if live() { m.setGrantUses($0) } }
-        a.onGrantExpiresIn = { if live() { m.setGrantExpiresIn($0) } }
+        a.onApprove = { m.approve(shown: shown, held: held) }
+        a.onDeny = { m.deny(shown: shown) }
+        a.onAskBlock = { m.askBlock($0) }
+        a.onBlock = { m.block() }
+        a.onAskMute = { m.askMute($0) }
+        a.onMute = { m.mute() }
+        a.onToggleShareItem = { m.toggleShareItem($0) }
+        a.onToggleGrant = { m.toggleGrantEntry($0) }
+        a.onAnswerGrant = { m.answerGrantEntry($0, itemID: $1) }
+        a.onGrantUses = { m.setGrantUses($0) }
+        a.onGrantExpiresIn = { m.setGrantExpiresIn($0) }
         a.onFinish = { m.finish() }
-        a.onAskEndAccess = { if live() { m.askEndAccess() } }
-        a.onEndAccess = { if live() { m.endAccess() } }
+        a.onAskEndAccess = { m.askEndAccess() }
+        a.onEndAccess = { m.endAccess() }
         a.onDismissEndAccess = { m.dismissEndAccess() }
         a.onDismissEndFailure = { m.dismissEndFailure() }
         a.onForgetSecrets = { m.forgetSecrets() }
-        a.onRetryDocument = { if live() { m.retryDocument() } }
-        a.onRetryItems = { if live() { m.retryItems() } }
-        a.onRetryCwd = { if live() { m.retryCwdRule() } }
+        a.onRetryDocument = { m.retryDocument() }
+        a.onRetryItems = { m.retryItems() }
+        a.onRetryCwd = { m.retryCwdRule() }
         a.onDocumentShownWhole = { m.documentShownWhole($0, generation: $1) }
-        return a
+        return guarded(a, by: settle)
+    }
+
+    /// [a] with every decision refused while [settle] is settling, whatever asked (a tap, VoiceOver, a keyboard). Back, a
+    /// result's Finish, the typing of the password, the closing of a question and the screen's own upkeep are not decisions.
+    static func guarded(_ a: DecisionActions, by settle: DecisionSettle?) -> DecisionActions {
+        // swiftlint:disable:previous cyclomatic_complexity
+        var g = a
+        let live: @MainActor () -> Bool = { settle?.settling != true }
+        g.onApprove = { if live() { a.onApprove() } }
+        g.onDeny = { if live() { a.onDeny() } }
+        g.onAskBlock = { if !$0 || live() { a.onAskBlock($0) } }
+        g.onBlock = { if live() { a.onBlock() } }
+        g.onAskMute = { if !$0 || live() { a.onAskMute($0) } }
+        g.onMute = { if live() { a.onMute() } }
+        g.onToggleShareItem = { if live() { a.onToggleShareItem($0) } }
+        g.onToggleGrant = { if live() { a.onToggleGrant($0) } }
+        g.onAnswerGrant = { if live() { a.onAnswerGrant($0, $1) } }
+        g.onGrantUses = { if live() { a.onGrantUses($0) } }
+        g.onGrantExpiresIn = { if live() { a.onGrantExpiresIn($0) } }
+        g.onAskEndAccess = { if live() { a.onAskEndAccess() } }
+        g.onEndAccess = { if live() { a.onEndAccess() } }
+        g.onRetryDocument = { if live() { a.onRetryDocument() } }
+        g.onRetryItems = { if live() { a.onRetryItems() } }
+        g.onRetryCwd = { if live() { a.onRetryCwd() } }
+        return g
     }
 }
 #endif
