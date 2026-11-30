@@ -74,14 +74,17 @@ public struct ApprovalDetailRoute: View {
     @Environment(\.vettIDCovered) private var covered
     @Environment(\.vettIDLocked) private var locked
     @Environment(\.vettIDCallScreenShown) private var callShown
+    @Environment(\.vettIDOverlaid) private var overlaid
 
     /// [items]: the Vault list, whose items a category entry can be answered with. [swapped]: opened from a notification or the
     /// feed over another request's screen: its decisions wait a second once it is in front (``DecisionSettle``). [settle]: the
-    /// tests' own, with virtual time.
+    /// tests' own, with virtual time; [model]: theirs, to look at.
     public init(
         _ key: String, swapped: Bool = false, approvals: any ApprovalsRepository, connections: (any ConnectionsRepository)? = nil,
-        items: (any ItemsRepository)? = nil, host: ApprovalsHost, settle: DecisionSettle? = nil
+        items: (any ItemsRepository)? = nil, host: ApprovalsHost, settle: DecisionSettle? = nil,
+        model: ApprovalDetailViewModel? = nil
     ) {
+        _model = State(initialValue: model)
         _settle = State(initialValue: settle ?? DecisionSettle(swapped: swapped))
         self.key = key
         self.approvals = approvals
@@ -98,11 +101,17 @@ public struct ApprovalDetailRoute: View {
                 model = ApprovalDetailViewModel(key: key, approvals: approvals, connections: connections, vault: items)
             }
             .onDisappear { shown = false }
-            // In front: the scene active, the view shown, and under neither a cover (the daily check's, the app lock's) nor a call screen.
+            // In front: the scene active, the view shown, and under neither a cover (a daily check, the app lock's) nor a call screen.
             .onChange(
-                of: Self.inFront(active: scenePhase == .active, shown: shown, covered: covered, locked: locked, callShown: callShown),
+                of: Self.inFront(
+                    active: scenePhase == .active, shown: shown, covered: covered || overlaid, locked: locked, callShown: callShown
+                ),
                 initial: true
-            ) { _, front in settle.front(front) }
+            ) { _, front in
+                settle.front(front)
+                // No question stays open, drawn live, over decisions that wait again.
+                if !front, settle.swapped { model?.closeQuestions() }
+            }
     }
 
     /// Whether the screen is in front, where the second counts.

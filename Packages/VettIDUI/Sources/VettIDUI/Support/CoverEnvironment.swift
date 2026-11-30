@@ -11,6 +11,10 @@ public extension EnvironmentValues {
 
     /// The call screen (CallKit's or the app's own) is over the app: a screen that counts time in front does not count it.
     @Entry var vettIDCallScreenShown: Bool = false
+
+    /// A screen the member asked for (the voluntary daily check) or a sheet the shell presents is over the shell: a screen that
+    /// counts time in front does not count it. Unlike ``vettIDCovered`` it closes nothing.
+    @Entry var vettIDOverlaid: Bool = false
 }
 
 public extension View {

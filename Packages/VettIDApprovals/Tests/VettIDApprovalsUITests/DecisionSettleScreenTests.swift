@@ -227,7 +227,7 @@ import VettIDDataTesting
     }
 
     /// Each kind of request screen, with where its decisions are: the buttons at the bottom, and (when there are any) the
-    /// controls in the middle (a toggle, a choice, "Block this request", "Deny and end access now", the mute).
+    /// controls in the middle (none: the sign-in's and the critical use's password field takes typing while the screen settles) (a toggle, a choice, "Block this request", "Deny and end access now", the mute).
     private struct Kind {
         let name: String
         let state: ApprovalDetailState
@@ -264,9 +264,9 @@ import VettIDDataTesting
             Kind("gone", gone, primary: false, secondary: false, true),
             Kind("not held", notHeld, primary: false, secondary: false, true),
             Kind("connection", state(.connection(Samples.incoming())), primary: true, secondary: true, true),
-            Kind("sign-in", state(Samples.auth()), primary: false, secondary: true, nil),
+            Kind("sign-in", state(Samples.auth()), primary: false, secondary: true, false),
             Kind("grant", state(Samples.grant()), primary: true, secondary: true, true),
-            Kind("critical", state(Samples.critical()), primary: false, secondary: true, nil),
+            Kind("critical", state(Samples.critical()), primary: false, secondary: true, false),
             Kind("share", state(Samples.share()), primary: true, secondary: true, true),
             Kind("agent way", held(.itemGet(itemID: "i1", fieldIDs: ["f1"])), primary: true, secondary: true, nil),
             Kind("renewal", renewal, primary: false, secondary: true, true),

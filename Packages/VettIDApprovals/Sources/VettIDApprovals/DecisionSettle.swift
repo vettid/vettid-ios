@@ -23,8 +23,11 @@ public final class DecisionSettle {
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
 
+    /// How the second is waited by default; the tests replace it with virtual time where a screen makes its own.
+    public nonisolated(unsafe) static var defaultSleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+
     /// [sleep]: how the second is waited (the tests' virtual time).
-    public init(swapped: Bool, sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
+    public init(swapped: Bool, sleep: @escaping @Sendable (Duration) async throws -> Void = DecisionSettle.defaultSleep) {
         self.swapped = swapped
         self.sleep = sleep
     }

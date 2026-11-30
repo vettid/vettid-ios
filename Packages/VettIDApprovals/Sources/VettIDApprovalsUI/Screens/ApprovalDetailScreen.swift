@@ -315,16 +315,21 @@ struct DecisionContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            switch approval {
-            case .share(let d):
-                ShareFacts(decision: d, excluded: state.shareExcluded, name: state.connectionName, onToggle: actions.onToggleShareItem)
-            case .grant(let g): GrantFacts(request: g, state: state, actions: actions)
-            default:
-                Facts(
-                    approval: approval, name: state.connectionName, service: state.connectionIsService,
-                    renewal: state.renewalUntil(at: now) != nil, held: state.heldShow, now: now
-                )
+            // Everything but the password field waits while the screen settles: typing is not a decision (its submit is, and goes
+            // through the guarded Approve).
+            Group {
+                switch approval {
+                case .share(let d):
+                    ShareFacts(decision: d, excluded: state.shareExcluded, name: state.connectionName, onToggle: actions.onToggleShareItem)
+                case .grant(let g): GrantFacts(request: g, state: state, actions: actions)
+                default:
+                    Facts(
+                        approval: approval, name: state.connectionName, service: state.connectionIsService,
+                        renewal: state.renewalUntil(at: now) != nil, held: state.heldShow, now: now
+                    )
+                }
             }
+            .disabled(settling)
             // An approval's document (§10.4), before the password and Approve; Approve waits for its end on screen.
             if case .authentication(let x) = approval, x.hasDocument, let step = state.document {
                 ApprovalDocumentView(
@@ -333,9 +338,11 @@ struct DecisionContent: View {
                     onRetry: actions.onRetryDocument, onSeenWhole: actions.onDocumentShownWhole
                 )
                 .equatable()
+                .disabled(settling)
             }
             if state.offersItemsRetry {
                 NoticeAction(label: ApprovalsStrings.retry, identifier: "items_retry") { actions.onRetryItems() }
+                    .disabled(settling)
                     .padding(.top, Spacing.m)
             }
             if state.needs == .password, !state.onlyDeny {
@@ -348,10 +355,10 @@ struct DecisionContent: View {
             }
             if case .connection(.incoming) = approval {
                 NoticeAction(label: ApprovalsStrings.block, identifier: "block_request", destructive: true) { actions.onAskBlock(true) }
-                    .disabled(state.busy)
+                    .disabled(state.busy || settling)
                     .padding(.top, Spacing.m)
             }
-            RenewalNotices(state: state, actions: actions, now: now)
+            RenewalNotices(state: state, actions: actions, now: now).disabled(settling)
             if let error = state.error {
                 let text = ApprovalTexts.failure(error, retryUntil: state.retryUntil, limit: state.limit, now: now, timeScale: timeScale)
                 Text(text)
@@ -363,7 +370,7 @@ struct DecisionContent: View {
                     .accessibilityIdentifier("failure")
             }
         }
-        .disabled(state.busy || settling)
+        .disabled(state.busy)
     }
 }
 

@@ -321,6 +321,10 @@ public struct AppShell: View {
         }
         .environment(\.vettIDTagColors, tagColors?.colors ?? [:])
         .environment(\.vettIDCallScreenShown, calls?.screenShown() ?? false)
+        // The member-asked check and the account sheet are presented over the shell without taking a request's screen off the
+        // front (no `onDisappear`). Not covered: the root's own presentations (the move's sheet, the canary alert) are not
+        // observable from here, so a second counts through them.
+        .environment(\.vettIDOverlaid, model.asked != nil || model.showAccount)
         .onAppear { startTagColors() }
         .modifier(ApprovalsClock(points: approvalsChangeAt, now: $approvalsNow))
         .task(id: profiles.profile?.photo) {

@@ -3,6 +3,7 @@ import Foundation
 import SwiftUI
 import Testing
 import UIKit
+import VettIDApprovals
 import VettIDData
 import VettIDDataTesting
 import VettIDOnboarding
@@ -25,8 +26,8 @@ import VettIDVault
         connections.requests = [.incoming(request)]
     }
 
-    private func shell(_ route: ShellRoute) -> AppShell {
-        let model = ShellModel(account: repo, vault: repo, ownerChecks: repo)
+    private func shell(_ route: ShellRoute, model: ShellModel? = nil) -> AppShell {
+        let model = model ?? ShellModel(account: repo, vault: repo, ownerChecks: repo)
         model.navigate(.approvals)
         model.path = [route]
         let gate = OwnerCheckGate(gated: false, warning: false, holdOff: false, notices: [], presenceUnrecorded: false)
@@ -44,42 +45,84 @@ import VettIDVault
         #expect(s.model.path == [.approval("connection:p0"), .approval("connection:p1", swapped: false)])
     }
 
-    /// The bottom of the screen as drawn once the request's screen shows its buttons.
-    private func bottom(_ route: ShellRoute) async -> [UInt8] {
+    /// The screens' second is the injected wait's, not the clock's.
+    private func withManualWait(_ body: (ManualWait) async -> Void) async {
+        let wait = ManualWait()
+        let saved = DecisionSettle.defaultSleep
+        DecisionSettle.defaultSleep = { await wait.sleep($0) }
+        defer { DecisionSettle.defaultSleep = saved }
+        await body(wait)
+    }
+
+    private func hosted(_ route: ShellRoute, model: ShellModel? = nil) -> UIWindow {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        window.rootViewController = UIHostingController(rootView: shell(route).vettIDTheme(.light))
+        // A window of a test has no scene: its phase is the test's.
+        let root = shell(route, model: model).vettIDTheme(.light).environment(\.scenePhase, .active)
+        window.rootViewController = UIHostingController(rootView: root)
         window.isHidden = false
-        defer { window.isHidden = true }
+        return window
+    }
+
+    /// The bottom of the window as drawn: where the request's buttons are.
+    private func bottom(_ window: UIWindow) -> [UInt8] {
+        window.layoutIfNeeded()
         let w = 390, h = 844
-        func draw() -> [UInt8] {
-            window.layoutIfNeeded()
-            var data = [UInt8](repeating: 0, count: w * h * 4)
-            data.withUnsafeMutableBytes { raw in
-                guard let ctx = CGContext(
-                    data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-                ) else { return }
-                ctx.translateBy(x: 0, y: CGFloat(h))
-                ctx.scaleBy(x: 1, y: -1)
-                window.layer.render(in: ctx)
-            }
-            return Array(data[(660 * w * 4)...])
+        var data = [UInt8](repeating: 0, count: w * h * 4)
+        data.withUnsafeMutableBytes { raw in
+            guard let ctx = CGContext(
+                data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return }
+            ctx.translateBy(x: 0, y: CGFloat(h))
+            ctx.scaleBy(x: 1, y: -1)
+            window.layer.render(in: ctx)
         }
-        var shot = draw()
-        // The request's screen reads its request on appearing: until its buttons are drawn.
+        return Array(data[(660 * w * 4)...])
+    }
+
+    /// The request's screen reads its request on appearing: until its buttons are drawn.
+    private func drawn(_ window: UIWindow) async -> [UInt8] {
+        var shot = bottom(window)
         _ = await eventually {
-            shot = draw()
+            shot = bottom(window)
             return Set(shot).count > 2
         }
         return shot
     }
 
-    @Test func aSwappedInRouteDrawsItsButtonsDisabledAndTheOthersLive() async {
-        let swapped = await bottom(.approval("connection:p1", swapped: true))
-        let live = await bottom(.approval("connection:p1"))
-        let explicit = await bottom(.approval("connection:p1", swapped: false))
-        #expect(swapped != live, "the swapped-in screen is settling")
-        #expect(live == explicit)
+    @Test func aSwappedInRouteDrawsItsButtonsDisabledUntilItsSecondPassesAndTheOthersLive() async {
+        await withManualWait { wait in
+            let live = hosted(.approval("connection:p1"))
+            let explicit = hosted(.approval("connection:p1", swapped: false))
+            defer { live.isHidden = true; explicit.isHidden = true }
+            let liveShot = await drawn(live)
+            #expect(await drawn(explicit) == liveShot && wait.started == 0, "not swapped in: live, and no second counted")
+            let swapped = hosted(.approval("connection:p1", swapped: true))
+            defer { swapped.isHidden = true }
+            #expect(await eventually(within: .seconds(10)) { wait.started == 1 }, "the second starts once the screen is in front")
+            #expect(await drawn(swapped) != liveShot, "the swapped-in screen is settling")
+            wait.advance()
+            #expect(await eventually(within: .seconds(10)) { bottom(swapped) == liveShot }, "and live after its second")
+        }
+    }
+
+    /// A screen the shell puts over the request (the member-asked check, the account sheet) keeps the second from counting.
+    @Test(arguments: [true, false])
+    func anOverlayOverTheShellKeepsTheSecondFromRunning(asked: Bool) async {
+        await withManualWait { wait in
+            let model = ShellModel(account: repo, vault: repo, ownerChecks: repo)
+            if asked { model.ownerCheck(holdOff: false) } else { model.showAccount = true }
+            let window = hosted(.approval("connection:p1", swapped: true), model: model)
+            defer { window.isHidden = true }
+            // Another request's screen on a second window shows when the first has had its turns: the same turns pass here.
+            let control = hosted(.approval("connection:p1", swapped: true))
+            defer { control.isHidden = true }
+            #expect(await eventually(within: .seconds(10)) { wait.started == 1 }, "the control's second starts")
+            for _ in 0..<50 { await Task.yield() }
+            #expect(wait.started == 1, "the overlaid screen's has not")
+            if asked { model.ownerCheckDone() } else { model.showAccount = false }
+            #expect(await eventually(within: .seconds(10)) { wait.started == 2 }, "it starts once the overlay is gone")
+        }
     }
 }
 #endif
