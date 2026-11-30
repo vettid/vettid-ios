@@ -182,7 +182,7 @@ import VettIDVault
         vault.userGuidUsable = true
         vault.changeCheck = ChangeCheck(.pin, .ended)
         #expect(vault.lockAndUnlockForChange())
-        for _ in 0..<200 where !vault.calls.contains("lock") { await Task.yield() }
+        #expect(await eventually { vault.calls.contains("lock") })
         #expect(vault.calls.contains("lock"))
     }
 
