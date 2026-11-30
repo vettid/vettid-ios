@@ -96,4 +96,68 @@ extension TransferBackConfirmTests {
         await vm.settle()
         #expect(vm.state.step == .paste && !vault.calls.contains("abandonTransferIn"))
     }
+
+    /// The abandon throws (the device paired after the check) and the phase read again says the move is on its last step: the
+    /// move goes on to its end, never shown as cancelled.
+    @Test func anAbandonThatThrowsWhileAnApprovalPairedEndsDone() async {
+        let vm = await waitingScreen()
+        let v = vault
+        vault.fail["abandonTransferIn"] = VaultFailure(.network)
+        vault.abandonEffect = nil
+        vault.waitingTransfer = nil
+        vault.refreshEffect = { v.phase = .setup(.finishing) }
+        vm.cancel()
+        vm.confirmCancel()
+        #expect(await eventually { vm.state.step == .done && !vm.state.busy && !vm.state.abandoning })
+        #expect(!vault.calls.contains("waitForTransferInBackground"))
+    }
+
+    /// The abandon throws, nothing is read back and the screen stays: the background waits, the first step says so, and the
+    /// different code that waited is not started.
+    @Test func aFailedAbandonWithNothingReadBackWaitsInTheBackgroundAndSaysSo() async throws {
+        let (vm, _) = await scanScreen()
+        vm.scanned(try qr())
+        #expect(await eventually { vm.state.confirmCancel })
+        vault.fail["abandonTransferIn"] = VaultFailure(.network)
+        vault.waitingTransfer = nil
+        vault.transferStartedAt = nil
+        vm.confirmCancel()
+        #expect(await eventually { vm.state.step == .intro && vm.state.error == .network && !vm.state.abandoning })
+        #expect(vault.calls.contains("waitForTransferInBackground") && !vault.calls.contains("transferIn"))
+    }
+
+    /// A drop that fails (Cancel while connecting, nothing waiting) leaves a stored start: the background waits.
+    @Test func aFailedDropWhileConnectingStartsTheBackgroundWait() async throws {
+        let hs = TestDeferred<String>()
+        vault.transferHsResp = hs
+        let vm = model()
+        await vm.settle()
+        vm.scan()
+        vm.scanned(try qr())
+        #expect(await eventually { vm.state.step == .connecting && vault.calls.contains("transferIn") })
+        vault.fail["abandonTransferIn"] = VaultFailure(.network)
+        vm.cancel()
+        #expect(await eventually { vault.calls.contains("waitForTransferInBackground") })
+        hs.fail(CancellationError())
+    }
+
+    /// The screen goes while the phase is read again after a done abandon: the different code that waited is not started.
+    @Test func theScreenGoingDuringTheReadAfterTheAbandonStartsNoCode() async throws {
+        var vm: TransferInViewModel? = await scanScreen().0
+        vm?.scanned(try qr())
+        #expect(await eventually { vm?.state.confirmCancel == true })
+        let v = vault
+        v.abandonEffect = {
+            v.waitingTransfer = nil
+            v.transferStartedAt = nil
+        }
+        let gate = TestDeferred<Void>()
+        vault.refreshGate = gate
+        vm?.confirmCancel()
+        #expect(await eventually { vault.calls.contains("refresh") })
+        vm = nil
+        gate.complete(())
+        try? await Task.sleep(for: .milliseconds(300))
+        #expect(!vault.calls.contains("transferIn"), "no code started for a screen that is gone")
+    }
 }

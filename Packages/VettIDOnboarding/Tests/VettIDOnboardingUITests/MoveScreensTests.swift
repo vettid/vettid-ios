@@ -374,7 +374,13 @@ import VettIDUI
     func theScenePhaseAndTheLockForgetTheCode(lock: Bool) async throws {
         let vault = FakeVaultRepository(.setup(.vaultElsewhere))
         let model = TransferInViewModel(move: vault, vault: vault)
-        model.paste()
+        try? await Task.sleep(for: .milliseconds(100)) // the screen's first read-back finds nothing
+        // A different code held behind "Cancel the move?" is forgotten as well.
+        vault.waitingTransfer = .waiting(sas: "553190", startedAt: Date().addingTimeInterval(-30))
+        vault.transferStartedAt = Date().addingTimeInterval(-30)
+        model.scan()
+        model.scanned(try qr())
+        #expect(await eventually { model.state.confirmCancel && model.state.pendingCode != nil })
         model.setInput("typed")
         let box = ScenePhaseBox()
         let window = host(PhasedRoute(box: box, route: TransferInRoute(
@@ -387,7 +393,8 @@ import VettIDUI
         } else {
             box.phase = .background
         }
-        #expect(await eventually { model.state.input.isEmpty })
+        #expect(await eventually { model.state.input.isEmpty && !model.state.confirmCancel })
+        #expect(model.state.pendingCode == nil)
         window.isHidden = true
     }
 
@@ -460,8 +467,8 @@ import VettIDUI
         }
     }
 
-    private func qr(_ clock: VirtualTime) throws -> String {
-        let exp = UInt64(clock.now().timeIntervalSince1970) + 600
+    private func qr(_ clock: VirtualTime? = nil) throws -> String {
+        let exp = UInt64((clock?.now() ?? Date()).timeIntervalSince1970) + 600
         let q = InviteQr(
             kind: .app, relay: "https://relay.vettid.test", claimID: "abcdefghijklmnopqrstuvwxyz",
             hash: [UInt8](repeating: 1, count: 32), key: [UInt8](repeating: 2, count: 32), exp: exp

@@ -197,18 +197,23 @@ extension TransferInViewModel {
                 done = false
             }
             let read = await Self.readWaiting(move)
+            // Nothing left to read, done or not: an approval that landed meanwhile may already have paired the transfer (a
+            // refresh settles a paired device), and the move then goes on to its end. Read before the model is held again, so
+            // that a screen that went meanwhile starts nothing.
+            var paired = false
+            if case .success(nil) = read {
+                paired = await move.transferPairedMeanwhile() || vault.movedIn
+            }
             guard let self else {
                 // The screen went meanwhile: whatever is not known to be gone is waited for in the background.
-                if done, case .success(nil) = read {} else { move.waitForTransferInBackground() }
+                if case .success(nil) = read, done || paired {} else { move.waitForTransferInBackground() }
                 return
             }
-            guard done, case .success(nil) = read else {
+            guard case .success(nil) = read else {
                 apply(read)
                 return
             }
-            // A transfer approved during the abandon may already be paired (no longer waiting): the phase, read again, says
-            // so (a refresh settles a paired device), and the move goes on to its end.
-            if await move.transferPairedMeanwhile() || vault.movedIn {
+            if paired {
                 // The repository kept the paired transfer.
                 state.abandoning = false
                 endQuestion()
@@ -216,10 +221,16 @@ extension TransferInViewModel {
                 state.busy = false
                 state.sas = nil
                 state.phoneSecret = vault.usesPhoneSecret
-            } else {
+            } else if done {
                 state.abandoning = false
                 endQuestion()
                 afterAbandon(next)
+            } else {
+                // Not done and nothing to read back (its drop could not be saved, or the device was cleared in memory): not known
+                // to be gone, so the background waits and the first step says so; the different code is not started.
+                move.waitForTransferInBackground()
+                apply(read)
+                state.error = .network
             }
         }
     }
@@ -280,7 +291,7 @@ extension TransferInViewModel {
     }
 
     func abandon() async {
-        // Nothing to drop when it fails.
-        try? await move.abandonTransferIn()
+        // A drop that fails leaves a stored start that nothing waits for: the background does.
+        do { try await move.abandonTransferIn() } catch { move.waitForTransferInBackground() }
     }
 }

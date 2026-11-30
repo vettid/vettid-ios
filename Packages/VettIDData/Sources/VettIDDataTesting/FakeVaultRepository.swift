@@ -150,6 +150,8 @@ public final class FakeVaultRepository: CustomStringConvertible {
     public var transferChecking: Bool { checksTransfer ?? abandonClosed }
     /// The codes ``TransferInBackground/isOpenTransferCode(_:)`` says are the open transfer's.
     public var openTransferCodes: Set<String> = []
+    /// When set, ``refresh()`` waits for it (a read of the phase still on its way).
+    public var refreshGate: TestDeferred<Void>?
     /// A test's hook: what a ``refresh()`` finds (an approval that landed meanwhile).
     public var refreshEffect: (@MainActor () -> Void)?
     /// When set, ``abandonTransferIn()`` waits for it after it is called (an abandon still on its way).
@@ -358,6 +360,7 @@ public final class FakeVaultRepository: CustomStringConvertible {
 extension FakeVaultRepository: AccountRepository {
     public func refresh() async throws {
         try call("refresh")
+        if let refreshGate { try await refreshGate.value() }
         refreshEffect?()
     }
 
