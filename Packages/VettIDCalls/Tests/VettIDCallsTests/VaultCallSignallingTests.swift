@@ -99,6 +99,24 @@ final class FakeGateway: CallGateway {
     func end(_ callId: String, reason: String) async throws { asked.append("end(\(callId), \(reason))") }
 
     func list(limit: Int) async throws -> CallList { CallList(calls: [], skipped: 0) }
+
+    /// (C4) What a `call.update` event verifies to (the caller flag it was asked with), and what a sent update is answered.
+    var verifyUpdateResult: (VaultMessage, Bool) throws -> CallUpdate = { _, _ in throw CallMessageError("not set") }
+    var updateResult: Result<CallUpdateReply, Error> = .success(CallUpdateReply(exp: nil, now: nil))
+
+    // swiftlint:disable:next function_parameter_count
+    func update(
+        callId: String, seq: Int, role: CallUpdateRole, media: String, sdp: String, peerIk: [UInt8], caller: Bool, innerID: String?
+    ) async throws -> CallUpdateReply {
+        let side = caller ? "caller" : "callee"
+        asked.append("update(\(callId), \(seq), \(role.rawValue), \(media), ik \(peerIk.count), \(side), \(innerID ?? "-"))")
+        return try updateResult.get()
+    }
+
+    func verifyUpdate(_ event: VaultMessage, pinnedFingerprint: String, caller: Bool) throws -> CallUpdate {
+        asked.append("verifyUpdate(\(pinnedFingerprint), \(caller ? "caller" : "callee"))")
+        return try verifyUpdateResult(event, caller)
+    }
 }
 
 /// The adapter is where a call's checks are asked for, so these tests are about what it asks and what it lets through: nothing
@@ -164,11 +182,15 @@ final class FakeGateway: CallGateway {
         )
     }
 
-    func keys() -> CallKeys { CallKeys(suite: s1, send: filled(32, 5), receive: filled(32, 6)) }
+    func keys() -> CallKeys {
+        CallKeys(suite: s1, send: filled(32, 5), receive: filled(32, 6), sendVideo: filled(32, 7), receiveVideo: filled(32, 8))
+    }
 
     func settle() async { await clock.runCurrent() }
 
-    func wipedKeys(_ k: MediaKeys) -> Bool { k.send.allSatisfy { $0 == 0 } && k.receive.allSatisfy { $0 == 0 } }
+    func wipedKeys(_ k: MediaKeys) -> Bool {
+        [k.send, k.receive, k.sendVideo, k.receiveVideo].allSatisfy { $0.allSatisfy { $0 == 0 } }
+    }
 
     @Test func anOfferRingsOnlyAfterItsChecksAgainstItsConnectionsIdentity() async throws {
         let s = await signalling()
@@ -251,7 +273,11 @@ final class FakeGateway: CallGateway {
         gateway.answerKeys = original
         let handed = try await s.answer(callId: callId, sdp: "v=0", suites: [s1])
         #expect(handed.send == filled(32, 5) && handed.receive == filled(32, 6))
+        #expect(handed.sendVideo == filled(32, 7) && handed.receiveVideo == filled(32, 8), "the video keys travel with the audio keys")
         #expect(throws: VaultStateError.self) { try original.send() }
+        #expect(throws: VaultStateError.self) { try original.sendVideo() }
+        handed.wipe()
+        #expect(wipedKeys(handed), "wiped as the audio keys are")
         // A call is answered once.
         await #expect(throws: CallSecurityError.self) { try await s.answer(callId: callId, sdp: "v=0", suites: [self.s1]) }
         #expect(gateway.asked.filter { $0.hasPrefix("answer") }.count == 1)

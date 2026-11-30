@@ -23,6 +23,7 @@ private let answeredReasons: [String: CallEnd] = [
 ]
 
 extension CallMachine {
+    // swiftlint:disable:next cyclomatic_complexity
     func onSignal(_ s: CallSession?, _ e: SignalEvent) {
         switch e {
         case .offer(let offer): onOffer(s, offer)
@@ -39,6 +40,9 @@ extension CallMachine {
                 // after is not rung (call ids are unique, §10.10).
                 rememberEndedOther(callId)
             }
+        case .update:
+            // (C4, VAULT-MESSAGING §10.10 "Changing a call") Ignored for now: part 2 of calls C4 handles an update.
+            break
         }
     }
 

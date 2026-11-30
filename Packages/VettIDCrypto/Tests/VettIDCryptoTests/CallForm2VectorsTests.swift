@@ -182,6 +182,7 @@ import Testing
         let s1 = MediaSuite.aes128Gcm
         let s2 = MediaSuite.aes256Gcm
         #expect(s1.videoMediaLabel == "vettid/vms/2/call-media-video" && s2.videoMediaLabel == s1.videoMediaLabel)
+        // swiftlint:disable:next large_tuple
         let rows: [(MediaSuite, [Int], String, String, String)] = [
             (s1, [1], CallMedia.directionCaller, "58ebe47acaf91ab3221a0bb0f8b3a11a93965015d18d061733210dc7c3173ad0", "16a200a892d61f3462150688f4dfc6db"),
             (s1, [1], CallMedia.directionCallee, "0a1d01f9bdbf0b1aedd1b4b052f23662244b16fea5b1ea9b3c9692fae942fc9e", "096d8d41165d153be6e4cd5011f8ab21"),

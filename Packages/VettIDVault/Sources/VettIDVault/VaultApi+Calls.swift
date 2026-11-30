@@ -67,7 +67,7 @@ public struct CallMessageError: Error, Equatable, Sendable, CustomStringConverti
     public var description: String { "call: \(message)" }
 }
 
-private extension JsonObject {
+extension JsonObject {
     func need(_ k: String) throws -> String {
         guard let v = VaultJSON.string(self, k) else { throw CallMessageError("missing \(k)") }
         return v
@@ -112,7 +112,7 @@ private extension JsonObject {
 }
 
 /// Runs [block]; a ``CryptoError`` in it is a ``CallMessageError`` naming [what].
-private func checked<T>(_ what: String, _ block: () throws -> T) throws -> T {
+func checked<T>(_ what: String, _ block: () throws -> T) throws -> T {
     do {
         return try block()
     } catch is CryptoError {
@@ -148,7 +148,7 @@ extension VaultApi {
     }
 
     /// `peer_ik`, which must be the key whose fingerprint the connection's details show (rule 6 of "Rules for a device").
-    private func peerIkOf(_ o: JsonObject, _ pinnedFingerprint: String) throws -> [UInt8] {
+    func peerIkOf(_ o: JsonObject, _ pinnedFingerprint: String) throws -> [UInt8] {
         let peerIk = try o.b64("peer_ik", Suite.ed25519PublicSize)
         let shown = try IkFingerprint.format(peerIk)
         guard !pinnedFingerprint.isEmpty, Bytes.constantTimeEquals(Array(shown.utf8), Array(pinnedFingerprint.utf8)) else {

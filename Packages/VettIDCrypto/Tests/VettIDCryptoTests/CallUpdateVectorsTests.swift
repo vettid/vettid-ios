@@ -26,6 +26,7 @@ import Testing
         #expect(try Bytes.unhex(expected) == got, "\(what): got \(Bytes.hex(got))")
     }
 
+    // swiftlint:disable:next function_parameter_count
     private func check(
         _ role: String, _ seq: Int, _ media: String, by: CallVectorsTests.Party, mu: String, updateSig: String, vaultSig: String
     ) throws {

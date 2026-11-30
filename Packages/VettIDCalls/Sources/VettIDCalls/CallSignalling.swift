@@ -5,18 +5,23 @@ import VettIDVault
 // What the call state machine needs of the vault (VAULT-MESSAGING §10.10), so that it can be tested without one. Mirrors
 // vettid-android `CallSignalling.kt`.
 
-/// The two frame keys of a call on their way from the signalling to the media engine, which wipes the copies it is given.
-/// The keys are held here until ``wipe()``, which overwrites them in place.
+/// The frame keys of a call on their way from the signalling to the media engine, which wipes the copies it is given.
+/// The keys are held here until ``wipe()``, which overwrites them in place. The video direction keys (VAULT-MESSAGING
+/// §10.10 "Video frames") are derived with the audio keys and held and wiped with them; no engine is given them yet.
 package final class MediaKeys: @unchecked Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     package let suite: MediaSuite
     private let lock = NSLock()
     private var sendKey: [UInt8]
     private var receiveKey: [UInt8]
+    private var sendVideoKey: [UInt8]
+    private var receiveVideoKey: [UInt8]
 
-    package init(suite: MediaSuite, send: [UInt8], receive: [UInt8]) {
+    package init(suite: MediaSuite, send: [UInt8], receive: [UInt8], sendVideo: [UInt8] = [], receiveVideo: [UInt8] = []) {
         self.suite = suite
         sendKey = send
         receiveKey = receive
+        sendVideoKey = sendVideo
+        receiveVideoKey = receiveVideo
     }
 
     deinit { wipe() }
@@ -27,10 +32,18 @@ package final class MediaKeys: @unchecked Sendable, CustomStringConvertible, Cus
     /// A copy of the key for this device's receiver.
     package var receive: [UInt8] { lock.withLock { receiveKey } }
 
+    /// A copy of the key for this device's video sender (empty if none was derived); the one who takes it wipes it.
+    package var sendVideo: [UInt8] { lock.withLock { sendVideoKey } }
+
+    /// A copy of the key for this device's video receiver.
+    package var receiveVideo: [UInt8] { lock.withLock { receiveVideoKey } }
+
     package func wipe() {
         lock.withLock {
             Bytes.wipe(&sendKey)
             Bytes.wipe(&receiveKey)
+            Bytes.wipe(&sendVideoKey)
+            Bytes.wipe(&receiveVideoKey)
         }
     }
 
@@ -173,6 +186,9 @@ package enum SignalEvent: Sendable, CustomStringConvertible, CustomDebugStringCo
     case ice(callId: String, candidates: [CallCandidate])
     /// [supersededBy] (C2, "Glare"): the call that won over this device's own outgoing call to the same connection.
     case end(callId: String, reason: String, supersededBy: String? = nil)
+    /// (C4) A `call.update` of the peer, **verified** (VAULT-MESSAGING §10.10 "Changing a call"): its signatures check under the
+    /// connection's key as the app shows it. Nothing handles it yet: ``CallMachine`` ignores it (part 2 of calls C4).
+    case update(CallUpdate)
 
     /// No SDP (it holds addresses), no server credentials, no candidates.
     package var description: String {
@@ -183,6 +199,7 @@ package enum SignalEvent: Sendable, CustomStringConvertible, CustomDebugStringCo
         case .answerRejected(let id): "AnswerRejected(\(id))"
         case .ice(let id, let c): "Ice(\(id), \(c.count))"
         case .end(let id, let reason, let by): "End(\(id), \(reason), \(by ?? "nil"))"
+        case .update(let u): u.description
         }
     }
 
@@ -235,6 +252,13 @@ package protocol CallSignalling: AnyObject {
     /// (C2) `call.keepalive` for the active call [callId], while the vault is C2 ([formTwo]).
     func keepalive(callId: String) async throws
 
+    /// (C4) `call.update` for the active call [callId]: this device's offer or answer, signed and sent (VAULT-MESSAGING §10.10
+    /// "Changing a call"). Throws ``CallUpdateRefused`` for the vault's refusals, ``CallSecurityError`` for a call or a
+    /// connection it holds no verified record of, or another error. [innerID]: the retransmission of the same request.
+    func update( // swiftlint:disable:this function_parameter_count
+        callId: String, seq: Int, role: CallUpdateRole, media: String, sdp: String, innerID: String?
+    ) async throws -> CallUpdateReply
+
     /// (C2) Whether this device's vault is C2 (`call.list` `v: 2`): form 2, keep-alives.
     var formTwo: Bool { get }
 }
@@ -251,4 +275,11 @@ extension CallSignalling {
     package func keepalive(callId: String) async throws {}
     /// False for a signalling that knows no vault level (the tests' fakes); ``VaultCallSignalling`` has the probe's.
     package var formTwo: Bool { false }
+
+    /// A signalling that does not do `call.update` (the tests' fakes).
+    package func update( // swiftlint:disable:this function_parameter_count
+        callId: String, seq: Int, role: CallUpdateRole, media: String, sdp: String, innerID: String?
+    ) async throws -> CallUpdateReply {
+        throw CallSecurityError("call.update is not available")
+    }
 }
