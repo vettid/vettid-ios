@@ -176,7 +176,20 @@ import VettIDDataTesting
         renewal.sessionEnd = Date().addingTimeInterval(3_600)
         var withdrawn = state(Samples.auth())
         withdrawn.withdrawn = true
+        let run = ItemRun(itemID: "i1", fieldID: "f1", program: "/x", sha256: String(repeating: "1a2b3c4d5e6f7a8b", count: 4), argv: ["/x"], cwd: nil, how: .env, name: "T", env: [], flags: [], previousSha256: nil, previousPath: nil, replaces: nil)
+        var left = renewal
+        left.endFailure = .network
+        var gone = left
+        gone.gone = true
+        var notHeld = left
+        notHeld.approval = nil
+        notHeld.notHeld = true
+        notHeld.endRequest = renewal.approval
         return [
+            Kind("run", held(.itemRun(run)), true, nil),
+            // A request that left, whose failed end offers Try again: Back (its button) stays.
+            Kind("gone", gone, false, true),
+            Kind("not held", notHeld, false, true),
             Kind("connection", state(.connection(Samples.incoming())), true, true),
             Kind("sign-in", state(Samples.auth()), true, nil),
             Kind("grant", state(Samples.grant()), true, true),

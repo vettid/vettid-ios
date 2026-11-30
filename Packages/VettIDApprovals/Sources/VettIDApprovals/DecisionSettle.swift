@@ -50,7 +50,6 @@ public final class DecisionSettle {
     }
 
     private func finished() {
-        guard inFront else { return }
         passed = true
         timer = nil
     }

@@ -12,7 +12,6 @@ struct RenewalNotices: View {
     let state: ApprovalDetailState
     let actions: DecisionActions
     let now: Date
-    @Environment(\.approvalsSettling) private var settling
 
     var body: some View {
         if let until = state.renewalUntil(at: now) {
@@ -23,7 +22,7 @@ struct RenewalNotices: View {
             NoticeAction(
                 label: ApprovalsStrings.denyEndAccess, identifier: "deny_end_access", destructive: true, action: actions.onAskEndAccess
             )
-            .disabled(state.busy || settling)
+            .disabled(state.busy)
             .padding(.top, Spacing.m)
         }
         if let failure = state.endFailure {
