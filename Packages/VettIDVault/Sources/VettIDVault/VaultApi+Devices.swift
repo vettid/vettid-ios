@@ -34,11 +34,17 @@ extension VaultApi {
     /// vettid-android `devicePairCreate`; the approval and the rejection are ``pairApprove(_:sessionSeconds:)`` (which never
     /// carries `grants`, so it needs no unlock window) and ``pairReject(_:)``.
     public func devicePairCreate(role: String, form: String? = nil) async throws -> JsonObject {
+        let (body, timeout) = try Self.pairCreateRequest(role: role, form: form)
+        return VaultJSON.object(try await device.op("device.pair.create", body: body, timeout: timeout))
+    }
+
+    /// The body and the wait of a `device.pair.create` (see ``devicePairCreate(role:form:)``): the code form waits
+    /// ``codeCreateRetransmitSeconds``, the link form the device's own timeout (nil).
+    static func pairCreateRequest(role: String, form: String?) throws -> (body: [UInt8], timeout: TimeInterval?) {
         guard role == "agent" || role == "desktop", form == nil || form == "code" else { throw VaultStateError(message: "pairing role") }
         let b = JsonBuilder().string("role", role)
         if let form { b.string("form", form) }
-        let timeout = form == nil ? nil : Self.codeCreateRetransmitSeconds
-        return VaultJSON.object(try await device.op("device.pair.create", body: b.bytes(), timeout: timeout))
+        return (b.bytes(), form == nil ? nil : codeCreateRetransmitSeconds)
     }
 
     /// `leash.item.list{agent_id, item_id?}` (§10.11, ANDROID-PLAN 0.1.137 AA7): `{items: [<item_ways>]}`, each item the agent's

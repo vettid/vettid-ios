@@ -116,6 +116,14 @@ final class DepositCounter: @unchecked Sendable {
         #expect(sent.value == 0)
     }
 
+    /// The wait the request is made with: 15 s for the code form, the device's own for the link form.
+    @Test func theCodeCreateIsMadeWithAFifteenSecondWait() throws {
+        let code = try VaultApi.pairCreateRequest(role: "desktop", form: "code")
+        #expect(code.timeout == 15 && String(bytes: code.body, encoding: .utf8) == #"{"role":"desktop","form":"code"}"#)
+        let link = try VaultApi.pairCreateRequest(role: "agent", form: nil)
+        #expect(link.timeout == nil && String(bytes: link.body, encoding: .utf8) == #"{"role":"agent"}"#)
+    }
+
     /// A code create is sent again only after 15 s without an answer (§6.7.2 step 6(d)): well after the device's own request
     /// timeout, which a link create keeps (here 0.3 s, so that the test is short).
     @Test func aCodeCreateWaitsFifteenSecondsBeforeItIsSentAgain() async throws {

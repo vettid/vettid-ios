@@ -51,6 +51,83 @@ import VettIDDataTesting
         #expect(!m.state.copied)
     }
 
+    // MARK: New code and Try again keep the form shown
+
+    private var typedCode: PairingCode { PairingCode(pairingID: "p1", link: "", exp: exp, code: "ABCD-EFGH") }
+    private var linkCode: PairingCode { PairingCode(pairingID: "p2", link: "L", exp: exp) }
+
+    @Test func aScreenOpensAskingForACode() async {
+        let m = vm()
+        await sync(m)
+        #expect(pairing.startForms == [.code])
+    }
+
+    @Test func newCodeOnTheCodeScreenMakesACode() async {
+        let m = vm()
+        await sync(m)
+        pairing.state = PairingState(stage: .code(typedCode))
+        await sync(m)
+        pairing.state = PairingState(stage: .codeExpired(pairingID: "p1", exp: exp))
+        await sync(m)
+        m.newCode()
+        await sync(m)
+        #expect(pairing.startForms == [.code, .code])
+    }
+
+    @Test func newCodeOnTheLinkScreenMakesALink() async {
+        // A vault that answered the code request with a link, or claim_unavailable: the screen shows a link.
+        let m = vm()
+        await sync(m)
+        pairing.state = PairingState(stage: .code(linkCode))
+        await sync(m)
+        pairing.state = PairingState(stage: .codeExpired(pairingID: "p2", exp: exp))
+        await sync(m)
+        m.newCode()
+        await sync(m)
+        #expect(pairing.startForms == [.code, .link])
+    }
+
+    @Test func tryAgainAfterAFailedLinkRetriesALink() async {
+        let m = vm()
+        await sync(m)
+        pairing.state = PairingState(stage: .code(typedCode))
+        await sync(m)
+        m.linkInstead()
+        await sync(m)
+        // The link could not be made.
+        pairing.state = PairingState(stage: .idle, error: .network)
+        await sync(m)
+        m.newCode()
+        await sync(m)
+        #expect(pairing.startForms == [.code, .link])
+    }
+
+    @Test func tryAgainAfterAFailedCodeRetriesACode() async {
+        let m = vm()
+        await sync(m)
+        pairing.state = PairingState(stage: .idle, error: .network)
+        await sync(m)
+        m.newCode()
+        await sync(m)
+        #expect(pairing.startForms == [.code, .code])
+    }
+
+    @Test func reopeningAfterALinkAsksForACodeAgain() async {
+        let m = vm()
+        await sync(m)
+        pairing.state = PairingState(stage: .code(typedCode))
+        await sync(m)
+        m.linkInstead()
+        await sync(m)
+        pairing.state = PairingState(stage: .code(linkCode))
+        await sync(m)
+        m.cancel()
+        let reopened = vm()
+        await sync(reopened)
+        #expect(pairing.startForms == [.code, .code])
+        #expect(m.state.pairing.role == .agent)
+    }
+
     @Test func theSheetOpensOnlyOverAComparisonAndPairsWithTheChosenAccess() async {
         let m = vm()
         await sync(m)

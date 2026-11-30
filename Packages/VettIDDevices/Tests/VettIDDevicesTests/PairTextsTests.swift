@@ -79,6 +79,15 @@ import Testing
         #expect(PairTexts.spokenCode("2345-6789") == "2 3 4 5 6 7 8 9")
     }
 
+    /// The pasteboard's copy goes when the shown code goes, or another pairing's replaces it (Show a link instead, New code).
+    @Test func theClipboardEndsWhenTheShownCodeGoesOrAnotherPairingsReplacesIt() {
+        #expect(PairTexts.clipboardEnds(from: "p1", to: nil))
+        #expect(PairTexts.clipboardEnds(from: "p1", to: "p2"))
+        #expect(PairTexts.clipboardEnds(from: nil, to: nil))
+        // The same code still shown (the Copied label, a countdown tick) keeps its copy.
+        #expect(!PairTexts.clipboardEnds(from: "p1", to: "p1"))
+    }
+
     @Test func anExpiredCodeSaysSoAndOffersANewOne() {
         let agent = step(.codeExpired(pairingID: "p1", exp: exp))
         #expect(agent.title == "Pair an agent" && agent.body == "This code expired.")

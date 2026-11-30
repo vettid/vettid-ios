@@ -13,7 +13,10 @@ public protocol PairingRepository: AnyObject, Observable, Sendable {
     /// superseded (its answer is dropped and rejected). [owner] is the screen that asks: it owns the pairing from here on, also one
     /// it finds already shown and keeps (ownership is taken before anything else, by design: the screen that now shows the pairing
     /// is the one that must end it). A requirement without a default, so that no implementation can drop it.
-    func start(_ role: PairRole, owner: Int) async
+    ///
+    /// [form] is what is asked for: a code, or a link (New code on the link screen, and Try again after a failed link, ask for the form
+    /// shown; a screen asks for a code when it opens).
+    func start(_ role: PairRole, owner: Int, form: PairForm) async
 
     /// **Show a link instead** (ANDROID-PLAN 0.1.143 §4 "Pair an agent (AA2)"): for the code the screen of [owner] shows, `device.pair.reject`
     /// of it, then `device.pair.create{role}` without `form`; the stage becomes the link's code. Only for a code pairing, not busy,
@@ -47,4 +50,9 @@ public protocol PairingRepository: AnyObject, Observable, Sendable {
     /// A final stage was read (rejected, paired, ended, expired) by the screen of [owner]: back to nothing held, but only for the
     /// pairing of [token] that it owns.
     func acknowledge(token: Int, owner: Int)
+}
+
+extension PairingRepository {
+    /// A screen's opening: a code.
+    public func start(_ role: PairRole, owner: Int) async { await start(role, owner: owner, form: .code) }
 }

@@ -44,19 +44,18 @@ public struct PairScreen: View {
     private var desktop: Bool { state.pairing.role == .desktop }
     private var step: PairStep { PairTexts.step(state) }
 
-    /// The code is on the screen (or on its way): anything else ends its use.
-    private var codeInUse: Bool {
-        switch state.stage {
-        case .code, .creating: true
-        default: false
-        }
+    /// The id of the pairing whose code is on the screen; nil when none is.
+    private var shownCodeID: String? {
+        if case .code(let c) = state.stage { c.pairingID } else { nil }
     }
 
     public var body: some View {
         content
             // The code is worthless once a pairing is over, however it ended, and once the screen is left, however it is left: the
             // pasteboard is cleared as soon as that is so.
-            .onChange(of: codeInUse, initial: true) { _, inUse in if !inUse { PairingClipboard.ended() } }
+            .onChange(of: shownCodeID, initial: true) { old, new in
+                if PairTexts.clipboardEnds(from: old, to: new) { PairingClipboard.ended() }
+            }
             .onDisappear { PairingClipboard.ended() }
     }
 
@@ -213,6 +212,8 @@ private struct CodeStep: View {
                     .padding(Spacing.l)
                     .background(colors.surfaceContainer, in: VettIDShape.card)
                     .accessibilityLabel(PairTexts.spokenCode(typed))
+                    // Each symbol said as itself ("A" the letter, not the article).
+                    .speechSpellsOutCharacters()
             }
             .accessibilityIdentifier("pair_typed_code")
             if let relay = PairTexts.relayLine(code) {

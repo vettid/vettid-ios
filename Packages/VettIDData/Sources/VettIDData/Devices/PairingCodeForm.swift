@@ -20,13 +20,20 @@ enum PairCodeForm {
         guard let r, r.hasPrefix("https://") else { return nil }
         let rest = String(r.dropFirst("https://".count))
         let parts = rest.split(separator: ":", omittingEmptySubsequences: false)
-        guard parts.count <= 2, let host = parts.first, !host.isEmpty,
-              host.utf8.allSatisfy({ ($0 >= 0x61 && $0 <= 0x7A) || ($0 >= 0x30 && $0 <= 0x39) || $0 == 0x2E || $0 == 0x2D })
-        else { return nil }
+        guard parts.count <= 2, let host = parts.first, !host.isEmpty else { return nil }
+        // Labels of lower-case ASCII letters, digits and hyphens, none empty and none starting or ending with a hyphen (so no leading,
+        // trailing or doubled dot): what the vault's DNS names are.
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        for label in labels {
+            guard !label.isEmpty, label.first != "-", label.last != "-",
+                  label.utf8.allSatisfy({ ($0 >= 0x61 && $0 <= 0x7A) || ($0 >= 0x30 && $0 <= 0x39) || $0 == 0x2D })
+            else { return nil }
+        }
+        // The port the vault writes is canonical: digits with no leading zero, never 443 (the default, which `r` leaves out).
         if parts.count == 2 {
-            guard let port = Int(parts[1]), (1...65_535).contains(port), parts[1].utf8.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }) else {
-                return nil
-            }
+            let digits = parts[1]
+            guard digits.first != "0", digits.utf8.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }), let port = Int(digits),
+                  (1...65_535).contains(port), port != 443 else { return nil }
         }
         return rest
     }

@@ -177,7 +177,7 @@ public final class PairingManager: PairingRepository {
         }
     }
 
-    public func start(_ role: PairRole, owner: Int) async {
+    public func start(_ role: PairRole, owner: Int, form: PairForm) async {
         // Ownership first, before any guard: a start that keeps the pairing already shown (the same role, a live code or a comparison)
         // hands it to this screen, so the screen it came from can no longer end it. The guards below return early for exactly those
         // kept pairings; were ownership taken after them, the screen showing the kept pairing would not own it, its leave would do
@@ -212,7 +212,7 @@ public final class PairingManager: PairingRepository {
         if let replaced { Task { [weak self] in _ = await self?.sendReject(replaced) } }
         // Once sent, the answer is applied (or rejected) whatever became of the caller: a cancelled screen must neither strand the
         // pairing in Creating nor leave an unwanted code at the vault.
-        await Task { [self] in await create(role, gen) }.value
+        await Task { [self] in await create(role, gen, form: form) }.value
     }
 
     private func create(_ wanted: PairRole, _ gen: Int, form: PairForm = .code) async {

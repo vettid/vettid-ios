@@ -122,6 +122,17 @@ import VettIDUI
 
     /// The code is copied through `SecurePasteboard` (local to this iPhone, expiring at the code's end): on the pasteboard while the code is
     /// live, gone once it expired, and the app clears it when the pairing ends.
+    /// The pasteboard's code is cleared when the screen's code goes: none shown, or another pairing's (Show a link instead, New code).
+    @Test func theClipIsClearedWhenTheShownCodeGoesOrIsReplacedByAnotherPairings() throws {
+        // The decision itself is tested in `PairTextsTests`.
+        // And the clear itself: Show a link instead replaces p1 by the link's pairing, so the copy goes.
+        let b = try board()
+        defer { UIPasteboard.remove(withName: b.name) }
+        PairingClipboard.copy("THECODE", exp: exp, now: Samples.now, pasteboard: b)
+        if PairTexts.clipboardEnds(from: "p1", to: "p2") { PairingClipboard.ended(pasteboard: b) }
+        #expect(b.string == nil)
+    }
+
     @Test func theCodeIsCopiedAndExpiresAtItsEnd() throws {
         let b = try board()
         defer { UIPasteboard.remove(withName: b.name) }

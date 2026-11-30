@@ -18,12 +18,15 @@ public final class FakePairing: PairingRepository {
     @ObservationIgnored public var owners: [Int] = []
     @ObservationIgnored public var claimedOwners: [Int] = []
     @ObservationIgnored public var linkOwners: [Int] = []
+    /// The form each `start` asked for.
+    @ObservationIgnored public var startForms: [PairForm] = []
     @ObservationIgnored public var rejectedIDs: [String] = []
     @ObservationIgnored public var acknowledgedTokens: [Int] = []
 
     public init() {}
 
-    public func start(_ role: PairRole, owner: Int) async {
+    public func start(_ role: PairRole, owner: Int, form: PairForm) async {
+        startForms.append(form)
         calls.append(role == .agent ? "start" : "start:\(role.wire)")
         owners.append(owner)
         state.role = role

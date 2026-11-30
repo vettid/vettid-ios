@@ -127,6 +127,48 @@ extension PairingManagerTests {
         #expect(try #require(code(q)).relay == "relay.vettid.org")
     }
 
+    private func relayIsRefused(_ r: String) async throws -> Bool {
+        let ops = try scripted(.answer(try codeAnswer("b1", r: r)))
+        let m = codeManager(ops)
+        await m.start()
+        await Task.yield()
+        return m.state.stage == .idle && m.state.error != nil && ops.calls.contains("reject:b1")
+    }
+
+    @Test func anExplicitDefaultPortIsNotShown() async throws {
+        #expect(try await relayIsRefused("https://relay.example.org:443"))
+        // Another port, and a port that merely contains 443, are fine.
+        for ok in ["https://relay.example.org:4430", "https://relay.example.org:8443", "https://relay.example.org:1"] {
+            let m = codeManager(try scripted(.answer(try codeAnswer("b1", r: ok))))
+            await m.start()
+            #expect(code(m) != nil, "\(ok)")
+        }
+    }
+
+    @Test func aPortWithALeadingZeroIsNotShown() async throws {
+        for r in ["https://relay.example.org:08443", "https://relay.example.org:0", "https://relay.example.org:00443"] {
+            #expect(try await relayIsRefused(r), "\(r)")
+        }
+    }
+
+    @Test func aHostWithAnEmptyLabelOrALeadingOrTrailingDotIsNotShown() async throws {
+        for r in ["https://.relay.example.org", "https://relay.example.org.", "https://relay..example.org", "https://.", "https://relay.example.org.:8443"] {
+            #expect(try await relayIsRefused(r), "\(r)")
+        }
+    }
+
+    @Test func aHostWithALabelStartingOrEndingWithAHyphenIsNotShown() async throws {
+        for r in ["https://-relay.example.org", "https://relay-.example.org", "https://relay.-example.org", "https://relay.example-.org", "https://relay.example.org-", "https://-"] {
+            #expect(try await relayIsRefused(r), "\(r)")
+        }
+        // Hyphens and digits inside a label are fine.
+        for ok in ["https://relay-1.example-2.org", "https://r1.example.org:8443", "https://localhost"] {
+            let m = codeManager(try scripted(.answer(try codeAnswer("b1", r: ok))))
+            await m.start()
+            #expect(code(m) != nil, "\(ok)")
+        }
+    }
+
     @Test func aRelayThatIsNotAHostAndPortIsNotShown() async throws {
         for bad in ["http://relay.example.org", "relay.example.org", "https://relay.example.org/x", "https://u@relay.example.org", "https://relay.example.org:", "https://relay.example.org:99999", "https://Relay.example.org", "https://[::1]:8443", "https://"] {
             let ops = try scripted(.answer(try codeAnswer("b1", r: bad)))
@@ -275,7 +317,7 @@ extension PairingManagerTests {
         #expect(ops.calls == ["create", "create", "reject:x1"])
     }
 
-    @Test func aCodeAnswerIsNeverAskedAgainAndAFirstLimitIsNotTheLinkScreen() async throws {
+    @Test func aCodeAnswerIsNeverAskedAgain() async throws {
         // The first answer with a code is the one used: a code-less duplicate of the same request could only come after it, and
         // the ops hand back the first answer to come (a second create is not made).
         let ops = try scripted(.answer(try codeAnswer()), .answer(try codeless("x1")))
@@ -297,6 +339,76 @@ extension PairingManagerTests {
         await task.value
         #expect(ops.calls == ["create", "reject:x1"])
         #expect(m.state.stage == .idle)
+    }
+
+    // MARK: The form asked for
+
+    @Test func startAsksForTheFormItIsGiven() async throws {
+        let ops = try scripted(.answer(try codeAnswer()))
+        let m = codeManager(ops)
+        await m.start(.agent, owner: 0, form: .link)
+        #expect(ops.forms == [.link] && code(m)?.isCode == false)
+        let o = try scripted(.answer(try codeAnswer()))
+        let n = codeManager(o)
+        await n.start(.agent, owner: 0, form: .code)
+        #expect(o.forms == [.code] && code(n)?.isCode == true)
+        // The opening of a screen (no form named) is a code.
+        let p = try scripted(.answer(try codeAnswer()))
+        let q = codeManager(p)
+        await q.start(.agent, owner: 0)
+        #expect(p.forms == [.code])
+    }
+
+    // MARK: Leaving while a request is out
+
+    /// What the vault was told, once the manager's own tasks have run.
+    private func settled() async { for _ in 0..<20 { await Task.yield() } }
+
+    @Test func aScreenThatLeavesWhileShowALinkInsteadIsOutNeverShowsTheLinkAndTheCodeWasRejected() async throws {
+        for how in ["clear", "leave"] {
+            let ops = try scripted(.answer(try codeAnswer()))
+            let m = codeManager(ops)
+            await m.start()
+            let gate = TestDeferred<Void>()
+            ops.holdLinkCreate = gate
+            let t = Task { await m.showLink(owner: 0) }
+            try await ops.linkHeld.value()
+            if how == "clear" { m.clear() } else { m.leave(token: m.state.token) }
+            gate.complete(())
+            await t.value
+            await settled()
+            // The code was rejected before the link was asked for; the link that came back is rejected, and nothing is shown.
+            #expect(ops.calls == ["create", "reject:c1", "create", "reject:p1"], "\(how)")
+            #expect(m.state.stage == .idle && m.state.error == nil, "\(how)")
+        }
+    }
+
+    @Test func aScreenThatLeavesDuringTheAskingAgainShowsNothingAndRejectsWhatCameBack() async throws {
+        // The re-ask answers with a code: it is rejected, not shown.
+        let ops = try scripted(.answer(try codeless("x1")), .answer(try codeAnswer("c2")))
+        let m = codeManager(ops)
+        let gate = TestDeferred<Void>()
+        ops.holdSecondCodeCreate = gate
+        let t = Task { await m.start() }
+        try await ops.secondCodeHeld.value()
+        m.clear()
+        gate.complete(())
+        await t.value
+        await settled()
+        #expect(ops.calls == ["create", "create", "reject:c2"] && m.state.stage == .idle)
+
+        // The re-ask is code-less again: both code-less pairings are rejected, and no link is made.
+        let o = try scripted(.answer(try codeless("x1")), .answer(try codeless("x2")))
+        let n = codeManager(o)
+        let g = TestDeferred<Void>()
+        o.holdSecondCodeCreate = g
+        let u = Task { await n.start() }
+        try await o.secondCodeHeld.value()
+        n.clear()
+        g.complete(())
+        await u.value
+        await settled()
+        #expect(o.calls == ["create", "create", "reject:x1", "reject:x2"] && n.state.stage == .idle)
     }
 
     @Test func aTypedCodeEndsAtItsEndLikeALinkAndNewCodeMakesAnotherCode() async throws {

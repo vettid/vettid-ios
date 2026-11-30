@@ -68,6 +68,12 @@ final class FakePairingOps: PairingOps {
     var codeScript: [Scripted] = []
     var holdCodeCreate: TestDeferred<Void>?
     let codeHeld = TestDeferred<Void>()
+    /// Holds the second code create (the asking again), and the next link create.
+    var holdSecondCodeCreate: TestDeferred<Void>?
+    let secondCodeHeld = TestDeferred<Void>()
+    var holdLinkCreate: TestDeferred<Void>?
+    let linkHeld = TestDeferred<Void>()
+    private var codeCreates = 0
     var refuse: [String: String] = [:]
     /// Runs when an approval arrives, before it is answered; it may throw (an approval that got no answer).
     var onApprove: (@MainActor () throws -> Void)?
@@ -91,6 +97,19 @@ final class FakePairingOps: PairingOps {
         forms.append(form)
         calls.append("create")
         // The answers of a code pairing, in order, when a test scripts them (a thrown refusal is the vault's error code).
+        if form == .link, let gate = holdLinkCreate {
+            holdLinkCreate = nil
+            linkHeld.complete(())
+            try await gate.value()
+        }
+        if form == .code {
+            codeCreates += 1
+            if codeCreates == 2, let gate = holdSecondCodeCreate {
+                holdSecondCodeCreate = nil
+                secondCodeHeld.complete(())
+                try await gate.value()
+            }
+        }
         if form == .code, let gate = holdCodeCreate {
             holdCodeCreate = nil
             codeHeld.complete(())

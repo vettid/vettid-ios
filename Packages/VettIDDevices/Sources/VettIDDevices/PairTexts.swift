@@ -61,6 +61,11 @@ public enum PairTexts {
         }
     }
 
+    /// Whether the pasteboard's copy of the code is worthless after the screen's code went from the pairing [old] to [new]: no code is
+    /// shown, or another pairing's is (Show a link instead and New code replace the code with another pairing's, so the rejected code
+    /// never stays on the pasteboard).
+    public static func clipboardEnds(from old: String?, to new: String?) -> Bool { new == nil || old != new }
+
     /// The code's step: a code to type (ANDROID-PLAN 0.1.143) has its own body and the way to the link; a link, today's.
     private static func codeStep(_ code: PairingCode, title: String, desktop: Bool) -> PairStep {
         if code.isCode {
