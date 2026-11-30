@@ -393,22 +393,22 @@ extension VaultManager {
 
     /// ``waitForTransferInBackground()``; [quiet]: its end sets no ``transferEnd`` notice.
     func waitForTransferInBackground(quiet: Bool) {
-        guard moveFlags.book.transferWaiter == nil, record.value.transferStartedMs != nil, !deferredBehindScreen(quiet: quiet)
-        else { return }
+        guard moveFlags.book.transferWaiter == nil, let launched = record.value.transferStartedMs,
+              !deferredBehindScreen(quiet: quiet) else { return }
         moveFlags.book.transferWaiter = Task { @MainActor [weak self] in
             var end: TransferEnd?
             var failed = false
+            var late = false
             do {
                 _ = try await self?.awaitTransferInWaiting(background: true)
             } catch let f as VaultFailure where f.code == Self.codeTransferNothingWaiting {
-                // Over before this ran: how it ended, if a settlement or a rejection said so, else nothing to tell.
-                end = self?.moveFlags.book.lastEnd
-                self?.moveFlags.book.lastEnd = nil
+                late = true // over before this ran: how it ended, if kept for this start (``consumeEnd``)
             } catch {
                 end = Self.transferEnd(ofWait: error)
                 failed = end == nil
             }
             guard let self, !Task.isCancelled else { return }
+            end = consumeEnd(end, late: late, launched: launched)
             // A wait that failed before its deadline with the transfer kept is started again by the read below: not at once
             // (a failure that repeats would spin), and with this waiter still set meanwhile, so that nothing else starts one.
             if failed, record.value.transferStartedMs != nil {

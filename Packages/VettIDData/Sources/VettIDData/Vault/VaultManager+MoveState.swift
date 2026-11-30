@@ -34,6 +34,12 @@ enum TransferSettled {
     case failed(any Error)
 }
 
+/// How a transfer ended without completing, and the stored start it had (the one a background wait is started for).
+struct EndedTransfer: Equatable {
+    let end: TransferEnd
+    let start: Int64
+}
+
 /// The bookkeeping of a transfer, in memory only.
 @MainActor
 final class MoveBook {
@@ -43,7 +49,7 @@ final class MoveBook {
     var settling: Task<TransferSettled, Never>?
     /// How the last settlement (or rejection) ended without completing, until a background wait tells it or a new transfer
     /// starts: for a wait that begins after the end (``VaultManager/waitForTransferInBackground(quiet:)``).
-    var lastEnd: TransferEnd?
+    var lastEnd: EndedTransfer?
     /// The window of collects before the drop that the settlement is running, to cut it short.
     var settleWindow: Task<VaultManager.WindowEnd, Never>?
     /// The wait of a transfer found waiting at a start (before its deadline), and whether the start was looked at.

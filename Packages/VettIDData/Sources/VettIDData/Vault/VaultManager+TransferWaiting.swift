@@ -41,6 +41,7 @@ extension VaultManager {
         // One that stopped on this phone is the transfer screen's to tell first (``transferInWaiting()``).
         guard !d.droppedWithoutUserGuid else { return true }
         if !d.holdsTransferSas, !d.awaitsPairingResp, await dropTransfer(d) { return true }
+        moveFlags.book.lastEnd = nil
         writeUnknownStart()
         waitForTransferInBackground()
         return true
@@ -82,7 +83,23 @@ extension VaultManager {
         }
         moveFlags.book.transferWaiter?.cancel()
         moveFlags.book.transferWaiter = nil
+        // The end this wait tells (it throws it) is not told again by a later wait; a cancelled one has told nothing.
+        defer { if !Task.isCancelled { moveFlags.book.lastEnd = nil } }
         return try await awaitTransferInWaiting()
+    }
+
+    /// How the transfer started as [start] ended, kept for a background wait that begins after the end
+    /// (``waitForTransferInBackground(quiet:)``); nothing when it did not end, or its start is unknown.
+    func noteEnd(_ end: TransferEnd?, of start: Int64?) {
+        moveFlags.book.lastEnd = end.flatMap { e in start.map { EndedTransfer(end: e, start: $0) } }
+    }
+
+    /// The end a background wait tells, started for [launched]: a late one's is the kept end of its own transfer, if no one
+    /// told it. Whatever it tells (or finds stale) is not told again.
+    func consumeEnd(_ end: TransferEnd?, late: Bool, launched: Int64) -> TransferEnd? {
+        let ended = moveFlags.book.lastEnd
+        if late || end != nil { moveFlags.book.lastEnd = nil }
+        return late ? (ended?.start == launched ? ended?.end : nil) : end
     }
 
     /// The background's wait asked for while the screen's ran (``waitForTransferInBackground(quiet:)``), started once the
@@ -161,12 +178,15 @@ extension VaultManager {
         }
     }
 
-    /// The background's wait, started for a stored start, finds none and the device unpaired (the settlement ended before the
-    /// wait ran its body, and cleared the start): nothing is waited for, so no 11 minutes to the deadline of a transfer that is
-    /// over (``codeTransferNothingWaiting``). Checked once the session is open, as the device is known only then; the screen's
-    /// wait is not asked, as its start may not be stored yet.
+    /// The background's wait, started for a stored start, finds none, the device unpaired and nothing pinned (the settlement
+    /// ended before the wait ran its body, and cleared the start and the handshake): nothing is waited for, so no 11 minutes
+    /// to the deadline of a transfer that is over (``codeTransferNothingWaiting``). Checked once the session is open, as the
+    /// device is known only then. Only the background's wait is asked: the screen's is gated by ``transferInWaiting()``
+    /// (nothing waits, and no screen takes it up, without a stored start or a pinned handshake). A settlement under way is
+    /// joined, a paired device is settled, and a pinned one without a start is adopted: none of them is "over".
     func refuseIfOver(_ s: VaultSession, background: Bool) throws {
-        guard background, record.value.transferStartedMs == nil, s.device.deviceID == nil, moveFlags.book.settling == nil else { return }
+        guard background, record.value.transferStartedMs == nil, s.device.deviceID == nil, moveFlags.book.settling == nil,
+              !transferWaitsHere(s.device) else { return }
         throw VaultFailure(.other, code: Self.codeTransferNothingWaiting)
     }
 

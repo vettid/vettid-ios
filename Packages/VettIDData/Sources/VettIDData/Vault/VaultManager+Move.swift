@@ -168,6 +168,7 @@ extension VaultManager: MoveRepository {
     private func awaitTransferInOnce(background: Bool) async throws -> Bool {
         try await guarded {
             let s = try await openSession()
+            let started = record.value.transferStartedMs
             try refuseIfOver(s, background: background)
             // One device per transfer: a foreground after a background takes this session back (``takeBackTransferSession()``).
             moveFlags.book.transferSession = s
@@ -190,7 +191,7 @@ extension VaultManager: MoveRepository {
             } catch let rejected as PairingRejected {
                 // Rejected: nothing was approved, so nothing changes; the handshake state is dropped.
                 await dropTransfer(s.device)
-                moveFlags.book.lastEnd = .declined
+                noteEnd(.declined, of: started)
                 throw rejected
             } catch let notCompleted as PairingNotCompleted {
                 // The fin was refused for good at its first deposit: the pairing cannot finish; the same.
@@ -256,10 +257,10 @@ extension VaultManager: MoveRepository {
     func settleTransfer(_ s: VaultSession, collect: Bool, guid: String?) async -> TransferSettled {
         if let running = moveFlags.book.settling { return await running.value }
         let task = Task { @MainActor [self] in
+            let started = record.value.transferStartedMs
             let result = await runSettle(s, collect: collect, guid: guid)
             moveFlags.book.settling = nil
-            // How it ended, for a background wait that starts only now (``waitForTransferInBackground(quiet:)``).
-            moveFlags.book.lastEnd = Self.transferEnd(of: result)
+            noteEnd(Self.transferEnd(of: result), of: started)
             // Its session is held no longer than its transfer is waited for.
             if moveFlags.book.waitingIn == 0 { moveFlags.book.transferSession = nil }
             return result
