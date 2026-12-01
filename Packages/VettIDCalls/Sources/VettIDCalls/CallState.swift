@@ -123,9 +123,10 @@ public enum CallState: Equatable, Sendable {
         /// of the offer (a video offer: "is video calling", with **Answer with video** and **Voice only**), and for a call being
         /// placed the media asked for; an answer without video makes it voice only.
         public var media: CallMediaKind
-        /// (C4) How many times a change of the call (`call.update`) failed: refused, unanswered in time, or answered in a way
-        /// that cannot be used. The call went on as it was each time. A screen shows "Couldn't change the call. It's still
-        /// going." when this grows.
+        /// (C4) How many times a change **the member asked for** (video asked for or dropped) failed: refused, unanswered in time, or
+        /// answered in a way that cannot be used. The call went on as it was each time. A screen shows "Couldn't change the call.
+        /// It's still going." when this grows. An ICE restart that failed, or an offer that restores a state, is not counted: the
+        /// member did not ask for it (chosen; not in the spec).
         public var updateFailures: Int
         /// (C4) The member's camera switch (on at first; no update changes it). Meaningful while ``media`` is video.
         public var cameraOn: Bool
@@ -253,13 +254,16 @@ public struct CallTimings: Sendable {
     public var updateBusyRetry: Duration
     /// (C4) A change of network sends its ICE restart after this long with no further change. 2 s (chosen; not in the spec).
     public var networkSettle: Duration
+    /// (C4) An own offer whose request has not returned is rolled back after this, unless `{exp, now}` came (chosen; not in the spec).
+    public var updateReplyWait: Duration
 
     public init(
         gather: Duration = .seconds(8), connect: Duration = .seconds(60), decrypt: Duration = .seconds(20),
         minRing: Duration = .seconds(10), maxRing: Duration = .seconds(60), incomingGrace: Duration = .seconds(3),
         maxIncomingRing: Duration = .seconds(93), iceBatch: Duration = .milliseconds(200), iceInterval: Duration = .milliseconds(300),
         maxIceMessages: Int = 100, diagnosticsEvery: Duration = .seconds(1), relisten: Duration = .seconds(1),
-        updateGrace: Duration = .seconds(5), updateBusyRetry: Duration = .seconds(30), networkSettle: Duration = .seconds(2)
+        updateGrace: Duration = .seconds(5), updateBusyRetry: Duration = .seconds(30), networkSettle: Duration = .seconds(2),
+        updateReplyWait: Duration = .seconds(60)
     ) {
         self.gather = gather
         self.connect = connect
@@ -276,6 +280,7 @@ public struct CallTimings: Sendable {
         self.updateGrace = updateGrace
         self.updateBusyRetry = updateBusyRetry
         self.networkSettle = networkSettle
+        self.updateReplyWait = updateReplyWait
     }
 }
 

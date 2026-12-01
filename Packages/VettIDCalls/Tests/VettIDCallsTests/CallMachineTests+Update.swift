@@ -118,7 +118,7 @@ extension CallMachineTests {
         signalling.deliver(peer(.answer, 1))
         await runCurrent()
         #expect(e.calls.last == "acceptUpdateAnswer(audio)")
-        #expect(try live(m).media == .audio && live(m).updateFailures == 0)
+        #expect(try live(m).media == .audio && m.session?.update.failures == 0)
         // Nothing is open any more: the next change is sent at once, with the next `seq`.
         paths.send(FakePaths.wifi)
         await advance(2001)
@@ -143,10 +143,10 @@ extension CallMachineTests {
         #expect(signalling.updates.count == 1)
         await advance(24_990)
         #expect(!e.calls.contains("rollbackUpdate"), "20 s + 5 s are not over")
-        #expect(try live(m).updateFailures == 0)
+        #expect(m.session?.update.failures == 0)
         await advance(20)
         #expect(e.calls.last == "rollbackUpdate")
-        #expect(try live(m).updateFailures == 0)
+        #expect(m.session?.update.failures == 1)
         #expect(try live(m).phase == .active, "the call goes on")
         #expect(noEnd(signalling))
     }
@@ -161,7 +161,7 @@ extension CallMachineTests {
         await networkChanged(paths)
         await advance(2001)
         #expect(e.calls.last == "rollbackUpdate")
-        #expect(try live(m).updateFailures == 0 && live(m).phase == .active)
+        #expect(try m.session?.update.failures == 1 && live(m).phase == .active)
         // Not worked around: no retry, whatever the time.
         await advance(120_000)
         #expect(signalling.updates.count == 1)
@@ -180,7 +180,7 @@ extension CallMachineTests {
         // Rolled back, and an offer restoring the state follows: the peer has applied its side of the answer.
         #expect(e.calls.suffix(2) == ["rollbackUpdate", "createUpdateOffer(audio, restart: true)"])
         #expect(roles(signalling) == ["offer 1", "offer 2"])
-        #expect(try live(m).updateFailures == 0 && live(m).media == .audio)
+        #expect(try m.session?.update.failures == 1 && live(m).media == .audio)
     }
 
     @Test func anOfferTheEngineCannotMakeOrAnAnswerItCannotApplyFailsTheChangeNotTheCall() async throws {
@@ -191,14 +191,14 @@ extension CallMachineTests {
         await networkChanged(paths)
         await advance(2001)
         #expect(signalling.updates.isEmpty)
-        #expect(try live(m).updateFailures == 0 && live(m).phase == .active)
+        #expect(try m.session?.update.failures == 1 && live(m).phase == .active)
 
         e.updateFails = ["acceptUpdateAnswer"]
         paths.send(FakePaths.wifi)
         await advance(2001)
         signalling.deliver(peer(.answer, 1))
         await runCurrent()
-        #expect(try live(m).updateFailures == 0 && live(m).phase == .active)
+        #expect(try m.session?.update.failures == 2 && live(m).phase == .active)
         // The peer applied the answer: an offer restoring the state follows the rollback.
         #expect(e.calls.suffix(3) == ["acceptUpdateAnswer(audio)", "rollbackUpdate", "createUpdateOffer(audio, restart: true)"])
         #expect(roles(signalling) == ["offer 1", "offer 2"])
@@ -227,7 +227,7 @@ extension CallMachineTests {
         await networkChanged(paths)
         await advance(2001)
         #expect(signalling.updates.map(\.seq) == [1, 8, 13])
-        #expect(try live(m).updateFailures == 0)
+        #expect(m.session?.update.failures == 0)
         #expect(e.calls.filter { $0 == "rollbackUpdate" }.count == 2)
         signalling.deliver(peer(.answer, 13))
         await runCurrent()
@@ -245,7 +245,7 @@ extension CallMachineTests {
         await networkChanged(paths)
         await advance(2001)
         #expect(signalling.updates.map(\.seq) == Array(1...17))
-        #expect(try live(m).updateFailures == 0)
+        #expect(m.session?.update.failures == 1)
         await advance(120_000)
         #expect(signalling.updates.count == 17)
     }
@@ -258,7 +258,7 @@ extension CallMachineTests {
         await networkChanged(paths)
         await advance(120_000)
         #expect(signalling.updates.map(\.seq) == [1])
-        #expect(try live(m).updateFailures == 0)
+        #expect(m.session?.update.failures == 1)
     }
 
     @Test func aBusyOfferIsRetriedThirtySecondsAfterAndThePeersIsAnsweredFirst() async throws {
@@ -276,7 +276,7 @@ extension CallMachineTests {
         }
         await networkChanged(paths)
         await advance(2001)
-        #expect(try live(m).updateFailures == 0, "busy is not a failure")
+        #expect(m.session?.update.failures == 0, "busy is not a failure")
         // The peer's offer came first: it is answered.
         signalling.deliver(peer(.offer, 1))
         await runCurrent()

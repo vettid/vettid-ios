@@ -70,7 +70,18 @@ extension CallMachine {
         }
     }
 
-    func onIce(_ s: CallSession, _ candidates: [CallCandidate]) {
+    func onIce(_ s: CallSession, _ all: [CallCandidate]) {
+        var candidates = all
+        // After a peer offer held while the call connects: the candidates of its restart (its ICE credentials) wait for it; every
+        // other one, and one with no `ufrag`, goes on as usual.
+        if let held = s.update.connectingUfrag, s.update.connectingOffer != nil {
+            let mine = candidates.filter { $0.ufrag == held }
+            if !mine.isEmpty, s.update.connectingCandidates.count + mine.count <= Self.maxPendingCandidates {
+                s.update.connectingCandidates += mine
+            }
+            candidates = candidates.filter { $0.ufrag != held }
+            if candidates.isEmpty { return }
+        }
         // After a set-aside peer offer: its restart's candidates wait for it (bounded as the others are).
         if s.update.setAside != nil {
             if s.update.asideCandidates.count + candidates.count <= Self.maxPendingCandidates { s.update.asideCandidates += candidates }
@@ -246,6 +257,7 @@ extension CallMachine {
         s.phase = .connecting
         s.answeredAtMs = clock.elapsedMs()
         s.keysSet = true
+        s.remoteUfrag = Self.ufrag(of: a.sdp)
         s.keys = a.keys
         // The answer says whether the callee took the video: without it this is a voice call (no notice: the member asked for
         // video and gets a voice call, as for a refused camera).

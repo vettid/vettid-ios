@@ -341,4 +341,136 @@ extension CallMachineTests {
         let prepared = e.calls.lastIndex { $0.hasPrefix("prepareUpdateAnswer") } ?? 0
         #expect(e.calls.lastIndex { $0 == "addRemoteCandidates(1)" } ?? 0 > prepared)
     }
+
+    // MARK: with part 2's holds
+
+    @Test func aVideoOfferHeldWhileConnectingGoesThroughThePromptWhenTheCallIsActive() async throws {
+        let m = machine()
+        signalling.deliver(offer(formTwo: true))
+        await runCurrent()
+        m.answer()
+        await runCurrent()
+        let e = engines.last
+        #expect(try live(m).phase == .connecting)
+        signalling.deliver(peer(.offer, 1, media: "video", sdp: Self.videoSdp))
+        await runCurrent()
+        #expect(signalling.updates.isEmpty && !updateCalls(e).contains { $0.hasPrefix("prepareUpdateAnswer") })
+        await connect(e)
+        #expect(try live(m).phase == .active && live(m).videoRequest != .none, "asked, not answered for the member")
+        #expect(!updateCalls(e).contains { $0.hasPrefix("prepareUpdateAnswer") } && !e.cameraWanted)
+        m.declineVideo()
+        await runCurrent()
+        #expect(sentMedia() == ["audio"] && updateCalls(e).first == "prepareUpdateAnswer(audio)")
+    }
+
+    @Test func aCalleesDropThatBusyRefusedWaitsAndIsSentAgainAfterThirtySeconds() async throws {
+        let m = machine()
+        _ = try await activeVideoCallee(m)
+        var first = true
+        signalling.updateReply = { _ in
+            if first {
+                first = false
+                throw CallUpdateRefused.busy
+            }
+            return CallUpdateReply(exp: Self.vaultNow.addingTimeInterval(30), now: Self.vaultNow)
+        }
+        m.dropVideo()
+        await runCurrent()
+        #expect(sentMedia() == ["audio"] && m.session?.update.dropPending == true)
+        await advance(29_000)
+        #expect(sentMedia() == ["audio"], "held while the busy wait runs")
+        await advance(2_000)
+        #expect(sentMedia() == ["audio", "audio"], "the drop is sent again after the wait")
+    }
+
+    // MARK: part 2's lead pair, carried over
+
+    @Test func aPeerOfferHandledBeforeTheBusyReplyEndsTheCalleesWaitAtOnce() async throws {
+        let paths = FakePaths()
+        let m = machine(network: paths)
+        _ = try await activeCallee(m)
+        let gate = Gate()
+        var first = true
+        signalling.updateReply = { u in
+            if u.role == .offer, first {
+                first = false
+                await gate.wait()
+                throw CallUpdateRefused.busy
+            }
+            return u.role == .offer ? CallUpdateReply(exp: Self.vaultNow.addingTimeInterval(30), now: Self.vaultNow)
+                : CallUpdateReply(exp: nil, now: nil)
+        }
+        await networkChanged(paths)
+        await advance(2001)
+        // The peer's offer is handled while the own request is out, then the busy reply comes: the wait is over already.
+        signalling.deliver(peer(.offer, 1))
+        await runCurrent()
+        gate.open()
+        await advance(100)
+        #expect(roles(signalling) == ["offer 1", "answer 1", "offer 2"], "sent again without the 30 s")
+    }
+
+    @Test func aRestoringOfferIsDroppedOnceAnotherOwnOfferIsAnswered() async throws {
+        let paths = FakePaths()
+        let m = machine(network: paths)
+        _ = try await activeCaller(m)
+        await networkChanged(paths)
+        await advance(2001)
+        let s = try #require(m.session)
+        m.requestRestart(s, restoring: true)
+        #expect(s.update.wanted?.restoring == true)
+        signalling.deliver(peer(.answer, 1))
+        await runCurrent()
+        #expect(s.update.wanted == nil && roles(signalling) == ["offer 1"])
+        // A restart that the member's change merged into is not dropped.
+        m.requestRestart(s, restoring: true)
+        m.requestVideo()
+        await runCurrent()
+        #expect(s.update.wanted?.restoring != true || roles(signalling).count == 2)
+    }
+
+    @Test func aPeerOfferWithTheCallsOwnIceCredentialsIsNotARestartAndItsCandidatesAreNotHeld() async throws {
+        let m = machine()
+        signalling.startResult = { PlacedCall(callId: callId, exp: at(45_000), formTwo: true) }
+        m.call("conn-1")
+        await runCurrent()
+        let keys = MediaKeys(
+            suite: .aes128Gcm, send: filled(32, 5), receive: filled(32, 6), sendVideo: filled(32, 7), receiveVideo: filled(32, 8)
+        )
+        signalling.deliver(.answer(CallAnswer(callId: callId, sdp: "v=0\r\na=ice-ufrag:INI\r\n", keys: keys)))
+        await runCurrent()
+        let e = engines.last
+        #expect(try live(m).phase == .connecting)
+        func candidate(_ n: Int, _ ufrag: String) -> CallCandidate {
+            CallCandidate("candidate:\(n) 1 udp 2122260223 192.0.2.\(n) 50000 typ host generation 0 ufrag \(ufrag) network-id 1")
+        }
+        // Same credentials as the call's own: not a restart, nothing is held.
+        signalling.deliver(peer(.offer, 1, sdp: Self.audioSdp + "a=ice-ufrag:INI\r\n"))
+        await runCurrent()
+        let before = e.remote.count
+        signalling.deliver(.ice(callId: callId, candidates: [candidate(1, "INI")]))
+        await runCurrent()
+        #expect(e.remote.count == before + 1)
+        // Other credentials: a restart, its candidates wait.
+        signalling.deliver(peer(.offer, 2, sdp: Self.audioSdp + "a=ice-ufrag:RST\r\n"))
+        await runCurrent()
+        signalling.deliver(.ice(callId: callId, candidates: [candidate(2, "RST")]))
+        await runCurrent()
+        #expect(e.remote.count == before + 1)
+    }
+
+    @Test func onlyAChangeTheMemberAskedForIsCountedForTheNoticeOfAFailedChange() async throws {
+        let paths = FakePaths()
+        let m = machine(network: paths)
+        let e = try await activeCaller(m)
+        e.updateFails = ["createUpdateOffer"]
+        // An ICE restart that fails: told to no one.
+        await networkChanged(paths)
+        await advance(2001)
+        #expect(try m.session?.update.failures == 1 && live(m).updateFailures == 0)
+        // A video request that fails: the member is told.
+        m.requestVideo()
+        await runCurrent()
+        #expect(try m.session?.update.failures == 2 && live(m).updateFailures == 1)
+    }
 }

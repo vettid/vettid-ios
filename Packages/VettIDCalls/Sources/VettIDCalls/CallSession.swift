@@ -87,6 +87,8 @@ final class CallSession {
     var activeSince: Date?
     var reconnecting = false
     var keysSet = false
+    /// The `a=ice-ufrag` of the remote description the call began with: a peer offer with the same one is not a restart.
+    var remoteUfrag: String?
 
     /// (C2) The answering device's outgoing track is held until its receiver first decrypts a frame.
     var heldForDecrypt = false

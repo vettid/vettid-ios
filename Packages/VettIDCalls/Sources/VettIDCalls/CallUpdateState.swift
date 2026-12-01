@@ -10,11 +10,17 @@ struct UpdateChange: Equatable {
     /// A restart that asks nothing about the media: it carries whatever the call has when it is sent (a restart queued behind a
     /// drop or a video request must not undo it). ``media`` is then only the media at the time it was wanted.
     var keepsMedia = false
+    /// The member asked for it (video, or dropping it): only such a change that fails is told to the member. A restart (a change of
+    /// network, one that restores a state) is not asked for, and its failure is not said (chosen; not in the spec).
+    var asked = false
+    /// An offer that restores the state the peer has applied: once another own offer has been answered it is redundant.
+    var restoring = false
 
     /// This change and then [other], the newer: the newer one's media wins, unless it keeps the call's.
     func merged(with other: UpdateChange) -> UpdateChange {
         UpdateChange(
-            media: other.keepsMedia ? media : other.media, restart: restart || other.restart, keepsMedia: keepsMedia && other.keepsMedia
+            media: other.keepsMedia ? media : other.media, restart: restart || other.restart, keepsMedia: keepsMedia && other.keepsMedia,
+            asked: asked || other.asked, restoring: restoring && other.restoring
         )
     }
 }
@@ -73,6 +79,8 @@ struct PeerUpdate {
     var sdp: String?
     /// The offer's SDP while the member is asked (not applied before the answer is known).
     var offerSdp: String?
+    /// The request that carries the answer, cancelled before its retransmission is sent.
+    var request: Task<Void, Never>?
 }
 
 /// A peer offer set aside, with when it was received (this device's forward-moving clock, ``CallClock/elapsedMs()``).
@@ -107,6 +115,16 @@ struct UpdateState {
     var wanted: UpdateChange?
     /// The 30 s after a `busy` are running: nothing is sent until they are over.
     var holding = false
+    /// The wait after `busy` is the callee's: it ends when a peer offer has been handled (``peerHandledSinceBusy``) or after 30 s.
+    var holdsUntilPeerHandled = false
+    var peerHandledSinceBusy = false
+    /// A peer offer that came while the call was `connecting`, answered once it is `active`.
+    var connectingOffer: SetAside?
+    /// The other device's candidates of ``connectingOffer``'s ICE credentials (their `ufrag` is the one of its SDP's `a=ice-ufrag`),
+    /// bounded as the others are; given to the engine right after that offer's prepare when it is answered, dropped when it is let
+    /// go. Every other candidate, the initial connection's included, goes to the engine at once.
+    var connectingCandidates: [CallCandidate] = []
+    var connectingUfrag: String?
     /// The latest peer offer received while an earlier one was still being answered, kept to be answered as soon as that exchange
     /// ends (chosen; not in the spec). Whatever becomes of the own offer, it is answered while its window is open; only a newer peer
     /// offer, or its own `exp` passing, takes it away.
@@ -122,9 +140,9 @@ struct UpdateState {
     /// The seqs the running rollback timer and answer wait are for: a timer already queued for another offer does nothing.
     var rollbackFor: Int?
     var answerWaitFor: Int?
-    /// Changes of the member's that failed for good (``CallState/Live/updateFailures``): not a restart after a change of network
-    /// (the call goes on and ends by the rules it has), and not a drop that is sent again.
+    /// Changes that failed, all of them, and those the member asked for (``CallState/Live/updateFailures`` counts the latter).
     var failures = 0
+    var memberFailures = 0
     /// (C4) When the prompt for the other member's video offer ends, on this machine's own clock (shown by the screen).
     var asksUntil: Date?
 
@@ -163,4 +181,23 @@ enum UpdateReport: Sendable {
     case answerReply(peerSeq: Int, Result<CallUpdateReply, any Error>)
     case answerCommitted(peerSeq: Int)
     case commitFailed(peerSeq: Int)
+}
+
+extension SetAside {
+    /// The `a=ice-ufrag` of the offer's SDP (the first one), nil if it has none.
+    var ufrag: String? {
+        for line in update.sdp.components(separatedBy: .newlines) where line.hasPrefix("a=ice-ufrag:") {
+            return String(line.dropFirst("a=ice-ufrag:".count))
+        }
+        return nil
+    }
+}
+
+extension CallCandidate {
+    /// The `ufrag` a candidate line carries (`... generation 0 ufrag abcd network-id 1`), nil if it carries none.
+    var ufrag: String? {
+        let parts = candidate.split(separator: " ")
+        guard let i = parts.firstIndex(of: "ufrag"), i + 1 < parts.count else { return nil }
+        return String(parts[i + 1])
+    }
 }

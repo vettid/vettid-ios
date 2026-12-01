@@ -248,7 +248,10 @@ public enum CallMedia {
             } else if starts(l, rtpmap), !sections.isEmpty {
                 let kv = l.dropFirst(rtpmap.count).split(separator: " ", maxSplits: 1, omittingEmptySubsequences: false)
                 if kv.count > 1, let name = kv[1].split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).first {
-                    sections[sections.count - 1].codecs[String(kv[0])] = name.lowercased()
+                    // A payload type has one codec: a second rtpmap for it could change which one the check read.
+                    guard sections[sections.count - 1].codecs.updateValue(name.lowercased(), forKey: String(kv[0])) == nil else {
+                        throw CryptoError.protocolViolation("sdp: a payload type with two rtpmap lines")
+                    }
                 }
             }
         }

@@ -40,12 +40,13 @@ stop-and-report item, never a skip.
   9f23d2c0cb23eb6fae04263213544e578186ff57, vettid-vault #262): copied 2026-11-16 from that commit. `JcsTests.swift`
   checks its document's canonical form, hash and document-form signature; VettIDData's `ApprovalDocumentTests.swift`
   reads the same file for the app's checks.
-- (C4) No file was added or changed for calls C4. The values VAULT-MESSAGING 0.98.0 §16 gives for the video direction
-  keys and frame keys, and for `call.update`'s `mu`, `update_sig` and `vault_sig` (seq 1 offer and answer, seq 2,
-  seq 12 with media "audio"), are written into `CallForm2VectorsTests.swift` and `CallUpdateVectorsTests.swift` from
-  the specification text (vettid/vettid.org commit 58df40c; they are computed from `calls.json`'s `k_call2_hex`,
-  `call_id`, identity keys and seeds, unchanged above). `calls.json` does not carry them yet; when the vault's file
-  does, copy it, update its hash above and the tests read it.
+- (C4) `calls.json` copied again, 2026-12-01, from vettid-vault `main` commit f3c9aa4d6f890295bdfde7bab43cbdb7d7499b54 (the
+  last commit touching it): it now carries the `update` member (`call.update`'s `mu`, `update_sig`, `vouch` message and
+  `vault_sig` for the seq 1 offer and answer, seq 2 and seq 12 with media "audio", and `must_not_verify` rows). Every value
+  the earlier copy had is unchanged (only the `description` text and the new `update` member differ).
+  `CallUpdateVectorsTests.swift` reads the `update` rows from the file and checks that they equal the values VAULT-MESSAGING
+  0.98.0 §16 prints. The file carries no video direction key or frame key rows: those stay written into
+  `CallForm2VectorsTests.swift` from the specification text (vettid/vettid.org commit 58df40c).
 - Each later PR adds the files it checks.
 
 To refresh: copy the files again from a newer vettid-vault commit, update the commits
@@ -57,7 +58,7 @@ above and the hashes below, and run `swift test --package-path Packages/VettIDCr
 3a21d9d6de082476eab7744ad971f31cb47806378c5abc34e07c7839c7ff34c5  altchan.json
 a8d86c76b9469f26526f8238d41bd07a6b74fcce3da6035879fc5910c5f36427  attachment.json
 a890582a80e24cea9e10523f01f2f0040924aa47cd66cd8c442c0a1577e284b3  blob.json
-fe97dbdfcf870e1200f9292972aa5b5f78c3059c0167d883be9296f383e21c40  calls.json
+21c86de90cbf2d9ef1e8c271b824c7ea06d597eff2cceed1ad314a284557ab60  calls.json
 eb5cda1bae3eadc90116f0eb615290701482fff8b03483cd5c288324cef5b496  connauth_document.json
 3ab4f20eebb3ec621e97d3b03705c8b3851312e99e227d423e8f0e6066887360  envelope_sealed.json
 8cbf6324c294e6c99011bd3bd5f875fcd329cbe7be1e354b7be06f3c03044827  envelope_session.json

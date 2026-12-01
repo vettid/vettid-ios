@@ -258,6 +258,7 @@ extension CallMachine {
             return
         }
         guard let engine = s.engine else { return }
+        s.remoteUfrag = Self.ufrag(of: offer.sdp)
         // (C2, VAULT-MESSAGING "Key confirmation") A device answering a form 2 offer (it answers in form 2, whatever the vault
         // probe has found yet) sends no media, microphone or camera, until its receiver first decrypts a frame: that proves the
         // caller holds the same keys.

@@ -54,6 +54,8 @@ extension CallMachine {
         s.phase = .active
         s.reconnecting = false
         publish(s)
+        // A peer offer held while the media was coming up is answered now.
+        servicePending(s)
     }
 
     /// Frames that do not decrypt are never played, and the call does not go on without them. A missing key is a failure only
