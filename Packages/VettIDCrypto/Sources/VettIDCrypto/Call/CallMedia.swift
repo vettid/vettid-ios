@@ -136,6 +136,10 @@ public enum CallMedia {
     /// or an answer with one is refused before it reaches the media stack.
     public static func requireOneOpusAudioSection(_ sdp: String) throws {
         let all = lines(sdp)
+        // (An audio call too: a session-level one-way direction would make its one section one-way.)
+        if let first = all.firstIndex(where: { starts($0, "m=") }), all[..<first].contains(where: oneWayDirection) {
+            throw CryptoError.protocolViolation("sdp: one-way media")
+        }
         let media = all.filter { starts($0, "m=") }
         guard media.count == 1 else { throw CryptoError.protocolViolation("sdp: \(media.count) media sections") }
         let parts = media[0].dropFirst(2).split(separator: " ", omittingEmptySubsequences: false).map(String.init)
@@ -246,10 +250,15 @@ public enum CallMedia {
         }
     }
 
+    /// A `sendonly`, `recvonly` or `inactive` line (one-way media is not in C4: owner decision a, Ground Control #21162).
+    private static func oneWayDirection(_ line: String) -> Bool { ["a=sendonly", "a=recvonly", "a=inactive"].contains(line) }
+
     private static func updateSections(_ sdp: String) throws -> [UpdateSection] {
         var sections: [UpdateSection] = []
         for l in lines(sdp) {
             if starts(l, "a=simulcast") || starts(l, "a=rid") { throw CryptoError.protocolViolation("sdp: simulcast") }
+            // A direction before the first media section is the whole description's: one-way is refused there as in a section.
+            if sections.isEmpty, oneWayDirection(l) { throw CryptoError.protocolViolation("sdp: one-way media") }
             if starts(l, "m=") {
                 let parts = l.dropFirst(2).split(separator: " ", omittingEmptySubsequences: false).map(String.init)
                 guard parts.count >= mLineMin else { throw CryptoError.protocolViolation("sdp: media line") }

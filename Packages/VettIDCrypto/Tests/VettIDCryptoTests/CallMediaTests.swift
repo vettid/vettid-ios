@@ -202,6 +202,23 @@ import Testing
         try CallMedia.requireUpdateSections(offer + opus + "m=video 0 UDP/TLS/RTP/SAVPF 0\r\na=inactive\r\n", media: "audio")
     }
 
+    /// A direction before the first media section is the whole description's: one-way is refused there too, in every check.
+    @Test func aSessionLevelOneWayDirectionIsRefused() throws {
+        let video = "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n"
+        for direction in ["a=sendonly", "a=recvonly", "a=inactive"] {
+            let withLine = offer.replacingOccurrences(of: "a=group", with: "\(direction)\r\na=group")
+            #expect(withLine != offer)
+            expectCrypto(.protocolViolation, "\(direction) update") { try CallMedia.requireUpdateSections(withLine + opus + video, media: "video") }
+            expectCrypto(.protocolViolation, "\(direction) audio update") { try CallMedia.requireUpdateSections(withLine + opus, media: "audio") }
+            expectCrypto(.protocolViolation, "\(direction) call") { try CallMedia.requireCallSections(withLine + opus + video, media: "video") }
+            expectCrypto(.protocolViolation, "\(direction) answer") { try CallMedia.requireAnswerSections(withLine + opus + video, offered: "video") }
+            expectCrypto(.protocolViolation, "\(direction) audio call") { try CallMedia.requireOneOpusAudioSection(withLine + opus) }
+        }
+        // `sendrecv` there is the default, and a one-way line after the first section is that section's own (the audio section's is not
+        // checked; the video section's is).
+        try CallMedia.requireUpdateSections(offer.replacingOccurrences(of: "a=group", with: "a=sendrecv\r\na=group") + opus + video, media: "video")
+    }
+
     /// (§10.10 "Sections", "Changing a call") What an update's SDP may hold, rule by rule.
     @Test func anUpdatesSdpHoldsOpusAudioAndAtMostOneAllowedVideoSectionAndNothingElse() throws {
         let video = "m=video 9 UDP/TLS/RTP/SAVPF 96 97\r\na=rtpmap:96 VP8/90000\r\na=rtpmap:97 rtx/90000\r\n"
