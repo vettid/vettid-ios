@@ -53,6 +53,8 @@ struct PeerUpdate {
     let innerID: String
     var phase = Phase.preparing
     var sdp: String?
+    /// The request that carries the answer, cancelled before its retransmission is sent.
+    var request: Task<Void, Never>?
 }
 
 /// A peer offer set aside, with when it was received (this device's forward-moving clock, ``CallClock/elapsedMs()``).
@@ -81,6 +83,11 @@ struct UpdateState {
     var wanted: UpdateChange?
     /// The 30 s after a `busy` are running: nothing is sent until they are over.
     var holding = false
+    /// The wait after `busy` is the callee's: it ends when a peer offer has been handled (``peerHandledSinceBusy``) or after 30 s.
+    var holdsUntilPeerHandled = false
+    var peerHandledSinceBusy = false
+    /// A peer offer that came while the call was `connecting`, answered once it is `active`.
+    var connectingOffer: SetAside?
     /// The latest peer offer received while an earlier one was still being answered, kept to be answered as soon as that exchange
     /// ends (chosen; not in the spec). Whatever becomes of the own offer, it is answered while its window is open; only a newer peer
     /// offer, or its own `exp` passing, takes it away.

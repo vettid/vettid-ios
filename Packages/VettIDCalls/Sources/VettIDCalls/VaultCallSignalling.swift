@@ -333,6 +333,8 @@ package final class VaultCallSignalling: CallSignalling {
         }
     }
 
+    package func callIsFormTwo(callId: String) -> Bool { activeCalls.first { $0.callId == callId }?.formTwo ?? false }
+
     // swiftlint:disable:next function_parameter_count
     package func update(
         callId: String, seq: Int, role: CallUpdateRole, media: String, sdp: String, innerID: String?

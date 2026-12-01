@@ -205,6 +205,9 @@ import Testing
             (offer + opus + "m=video 0 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP9/90000\r\n", "audio"), // rejected, but a codec not allowed
             (offer + opus + "m=video 0 UDP/TLS/RTP/SAVPF 96 0\r\na=rtpmap:96 AV1/90000\r\n", "audio"),
             (offer + opus + video + "a=simulcast:send 1;2\r\n", "video"),
+            (offer + opus + "a=rtpmap:111 PCMU/8000\r\n", "audio"), // a payload type with two rtpmap lines
+            (offer + opus + video + "a=rtpmap:96 VP9/90000\r\n", "video"),
+            (offer + opus + video + "a=rtpmap:96 VP8/90000\r\n", "video"), // even with the same codec
             (offer + opus + video + "a=rid:1 send\r\n", "video"),
             (offer + "a=simulcast:send 1\r\n" + opus, "audio"),
             (offer + "a=rtpmap:111 PCMU/8000\r\n", "audio"), // not Opus

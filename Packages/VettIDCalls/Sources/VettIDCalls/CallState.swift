@@ -206,13 +206,16 @@ public struct CallTimings: Sendable {
     public var updateBusyRetry: Duration
     /// (C4) A change of network sends its ICE restart after this long with no further change. 2 s (chosen; not in the spec).
     public var networkSettle: Duration
+    /// (C4) An own offer whose request has not returned is rolled back after this, unless `{exp, now}` came (chosen; not in the spec).
+    public var updateReplyWait: Duration
 
     public init(
         gather: Duration = .seconds(8), connect: Duration = .seconds(60), decrypt: Duration = .seconds(20),
         minRing: Duration = .seconds(10), maxRing: Duration = .seconds(60), incomingGrace: Duration = .seconds(3),
         maxIncomingRing: Duration = .seconds(93), iceBatch: Duration = .milliseconds(200), iceInterval: Duration = .milliseconds(300),
         maxIceMessages: Int = 100, diagnosticsEvery: Duration = .seconds(1), relisten: Duration = .seconds(1),
-        updateGrace: Duration = .seconds(5), updateBusyRetry: Duration = .seconds(30), networkSettle: Duration = .seconds(2)
+        updateGrace: Duration = .seconds(5), updateBusyRetry: Duration = .seconds(30), networkSettle: Duration = .seconds(2),
+        updateReplyWait: Duration = .seconds(60)
     ) {
         self.gather = gather
         self.connect = connect
@@ -229,6 +232,7 @@ public struct CallTimings: Sendable {
         self.updateGrace = updateGrace
         self.updateBusyRetry = updateBusyRetry
         self.networkSettle = networkSettle
+        self.updateReplyWait = updateReplyWait
     }
 }
 

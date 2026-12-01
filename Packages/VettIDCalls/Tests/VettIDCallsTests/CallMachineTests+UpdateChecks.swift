@@ -216,23 +216,6 @@ extension CallMachineTests {
         #expect(try live(m).updateFailures == 1 && live(m).phase == .active)
     }
 
-    @Test func aCalleeThatGetsBusySendsItsOfferAgainAtOnce() async throws {
-        let paths = FakePaths()
-        let m = machine(network: paths)
-        _ = try await activeCallee(m)
-        var first = true
-        signalling.updateReply = { _ in
-            if first {
-                first = false
-                throw CallUpdateRefused.busy
-            }
-            return self.offerReply()
-        }
-        await networkChanged(paths)
-        await advance(2001)
-        #expect(roles(signalling) == ["offer 1", "offer 1"], "no 30 s for the callee")
-    }
-
     @Test func theRestartsCandidatesAreSentWhenTheAnswerComesBeforeTheVaultsReply() async throws {
         let paths = FakePaths()
         let m = machine(network: paths)

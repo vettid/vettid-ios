@@ -287,6 +287,17 @@ extension VaultDeviceTests {
         #expect(throws: CallMessageError.self) { _ = try VaultApi.updateReply([], .offer) }
     }
 
+    // An ok reply with no body at all is read as `{}` by `VaultMessage.body`: for call.update it is no reply. (The device layer
+    // refuses such a reply itself; the check is the second lock.)
+    @Test func aReplyWithNoBodyIsNoReply() throws {
+        func reply(_ body: [UInt8], status: String = Inner.statusOK) -> VaultMessage {
+            VaultMessage(inner: Inner(id: Ulid.new(), type: "call.update", ts: Date(), re: Ulid.new(), status: status, body: body))
+        }
+        #expect(throws: CallMessageError.self) { _ = try VaultApi.updateReplyBody(reply([])) }
+        #expect(try VaultApi.updateReplyBody(reply(Array("{}".utf8))) == Array("{}".utf8))
+        #expect(throws: VaultOpError.self) { _ = try VaultApi.updateReplyBody(reply([], status: Inner.statusError)) }
+    }
+
     // What an update is called in a log line holds neither the SDP nor a key nor a signature.
     @Test func anUpdateAndItsEventAreRedactedWhateverWayTheyAreWritten() async throws {
         let (d, v) = try await pairedDevice(store: InMemoryDeviceStateStore(), secrets: try DeviceSecrets.generate())

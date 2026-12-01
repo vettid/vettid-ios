@@ -10,7 +10,14 @@ import VettIDVault
 extension CallMachine {
     /// A call that may be changed: active, in form 2, with its media.
     func canUpdate(_ s: CallSession) -> Bool {
-        s.phase == .active && s.formTwo && s.callId != nil && s.supersededBy == nil && s.engine != nil
+        s.phase == .active && callIsFormTwo(s) && s.callId != nil && s.supersededBy == nil && s.engine != nil
+    }
+
+    /// Form 2 for both: the offer's form (this machine's) and the form the signalling has for the call, the answer's, which is
+    /// what a signature can be made under (§10.10 "Who may send it").
+    func callIsFormTwo(_ s: CallSession) -> Bool {
+        guard s.formTwo, let callId = s.callId else { return false }
+        return signalling.callIsFormTwo(callId: callId)
     }
 
     // MARK: asking for a change
@@ -28,6 +35,17 @@ extension CallMachine {
     /// Sends the wanted change if nothing stands in the way: "a device never sends an offer while it holds an unanswered offer
     /// of the peer, or its own open one", nor in the 30 s after a `busy`.
     func servicePending(_ s: CallSession) {
+        // The offer held while connecting is the first to be answered once the call is active.
+        if canUpdate(s), let held = s.update.connectingOffer, s.update.peer == nil, s.update.setAside == nil {
+            s.update.connectingOffer = nil
+            s.update.setAside = held
+        }
+        // The callee's wait after `busy` ends when a peer offer has been handled.
+        if s.update.holding, s.update.holdsUntilPeerHandled, s.update.peerHandledSinceBusy, s.update.peer == nil {
+            s.update.holding = false
+            s.update.holdsUntilPeerHandled = false
+            cancelTimer(s, .updateRetry)
+        }
         // The peer offer set aside is answered as soon as the exchange that held it is over.
         if canUpdate(s), let aside = s.update.setAside, s.update.peer == nil || s.update.peer?.phase == .rolledBack {
             s.update.setAside = nil
@@ -125,7 +143,17 @@ extension CallMachine {
     // MARK: what the vault delivers
 
     func onUpdate(_ s: CallSession, _ u: CallUpdate) {
-        guard s.callId == u.callId, canUpdate(s) else { return }
+        guard s.callId == u.callId else { return }
+        // A peer's offer while the media is not up yet is held until it is, and answered then if its window is still open
+        // (the vault's clock, from receipt; chosen; not in the spec).
+        if s.phase == .connecting, u.role == .offer, callIsFormTwo(s), s.supersededBy == nil, u.exp != nil, u.now != nil,
+           u.seq > s.update.peerHighest {
+            s.update.peerHighest = u.seq
+            s.update.highest = max(s.update.highest, u.seq)
+            s.update.connectingOffer = SetAside(update: u, receivedAtMs: clock.elapsedMs())
+            return
+        }
+        guard canUpdate(s) else { return }
         switch u.role {
         case .offer: onPeerOffer(s, u)
         case .answer: onPeerAnswer(s, u)
@@ -154,6 +182,7 @@ extension CallMachine {
     /// of the offer from its receipt, on the vault's clock.
     private func beginPeerAnswer(_ s: CallSession, _ u: CallUpdate, waitedMs: Int64) {
         guard let exp = u.exp, let now = u.now else { return }
+        s.update.peerHandledSinceBusy = true
         if s.update.peer != nil {
             cancelTimer(s, .updateAnswerWait)
             s.update.peer = nil
@@ -311,7 +340,15 @@ extension CallMachine {
 
     private func onOfferMade(_ s: CallSession, _ seq: Int, _ sdp: String) {
         guard var own = s.update.own, own.seq == seq, own.phase == .making, let callId = s.callId else { return }
+        // This device's own SDP is held to "Sections" too before it is signed and sent: a failure fails the change here.
+        guard (try? CallMedia.requireUpdateSections(sdp, media: own.change.media.rawValue)) != nil else {
+            ownOfferOver(s)
+            return updateFailed(s)
+        }
         own.phase = .sending
+        // An offer whose request never returns is rolled back too, after a wait that `{exp, now}` replaces (chosen; not in the spec).
+        s.update.rollbackFor = seq
+        timer(s, .updateRollback, timings.updateReplyWait)
         s.update.own = own
         let media = own.change.media.rawValue
         s.launch { [self] in
@@ -417,11 +454,13 @@ extension CallMachine {
     }
 
     /// `busy` for an own offer: the peer's was accepted first, and is answered first. The caller sends its own again after 30 s
-    /// (§10.10 "Glare inside a call"); the spec gives the callee no wait, so it sends again as soon as nothing is open.
+    /// (§10.10 "Glare inside a call"). The callee waits until a peer offer has been handled or 30 s, whichever comes first, so that
+    /// a vault that keeps answering `busy` cannot make it send restarts back to back (chosen; not in the spec).
     private func busyThenSend(_ s: CallSession, _ change: UpdateChange) {
         s.update.wanted = s.update.wanted.map { $0.merged(with: change) } ?? change
-        guard s.direction == .outgoing else { return servicePending(s) }
         s.update.holding = true
+        s.update.holdsUntilPeerHandled = s.direction == .incoming
+        s.update.peerHandledSinceBusy = false
         timer(s, .updateRetry, timings.updateBusyRetry)
     }
 
@@ -429,26 +468,36 @@ extension CallMachine {
 
     private func onAnswerPrepared(_ s: CallSession, _ seq: Int, _ sdp: String) {
         guard var peer = s.update.peer, peer.seq == seq, peer.phase == .preparing else { return }
+        guard (try? CallMedia.requireUpdateSections(sdp, media: peer.answerMedia.rawValue)) != nil else { return dropPeer(s) }
         peer.phase = .awaitingVault
         peer.sdp = sdp
         s.update.peer = peer
         sendAnswer(s, peer)
     }
 
+    /// Sends the answer. A request that is already out under the same inner id is cancelled first, and awaited: a request in
+    /// flight shares its id with a retransmission, which would otherwise take its place and be sent as copies of it.
     private func sendAnswer(_ s: CallSession, _ peer: PeerUpdate) {
         guard let callId = s.callId, let sdp = peer.sdp else { return }
         let seq = peer.seq
         let media = peer.answerMedia.rawValue
         let id = peer.innerID
-        s.launch { [self] in
+        let previous = peer.request
+        previous?.cancel()
+        let task = s.launch { [self] in
+            await previous?.value
+            guard !Task.isCancelled else { return }
             let result: Result<CallUpdateReply, any Error>
             do {
                 result = .success(try await signalling.update(callId: callId, seq: seq, role: .answer, media: media, sdp: sdp, innerID: id))
             } catch {
                 result = .failure(error)
             }
+            // Cancelled for its retransmission: what it saw is not the reply.
+            guard !Task.isCancelled else { return }
             post(.update(seq: s.seq, .answerReply(peerSeq: seq, result)))
         }
+        s.update.peer?.request = task
     }
 
     private func onAnswerReply(_ s: CallSession, _ seq: Int, _ result: Result<CallUpdateReply, any Error>) {
@@ -512,6 +561,7 @@ extension CallMachine {
 
     func onRetryOver(_ s: CallSession) {
         s.update.holding = false
+        s.update.holdsUntilPeerHandled = false
         servicePending(s)
     }
 
