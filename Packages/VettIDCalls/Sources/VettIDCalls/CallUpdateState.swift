@@ -1,0 +1,95 @@
+import Foundation
+import VettIDVault
+
+// What a call keeps for `call.update` (VAULT-MESSAGING 0.98.0 §10.10 "Changing a call").
+
+/// What an update asks for: the media the call has if it is accepted, and whether ICE restarts.
+struct UpdateChange: Equatable {
+    var media: CallMediaKind
+    var restart: Bool
+
+    func merged(with other: UpdateChange) -> UpdateChange {
+        UpdateChange(media: other.media, restart: restart || other.restart)
+    }
+}
+
+/// This device's own offer, the only one it may have open.
+struct OwnUpdate {
+    enum Phase {
+        /// The engine is making the offer.
+        case making
+        /// With the vault, which has not answered yet.
+        case sending
+        /// The vault accepted it (`{exp, now}`); the rollback timer runs, and the peer's answer may come.
+        case open
+        /// The peer's answer is being applied.
+        case applying
+    }
+
+    let seq: Int
+    let change: UpdateChange
+    var phase = Phase.making
+}
+
+/// The peer's offer this device is answering.
+struct PeerUpdate {
+    enum Phase {
+        /// The engine is applying the offer and making the answer.
+        case preparing
+        /// The answer is with this device's vault. Not the local description yet.
+        case awaitingVault
+        /// The vault accepted the answer; the engine sets it as the local description.
+        case committing
+        /// No answer from the vault by `exp`: rolled back, the request sent once more with the same inner id.
+        case rolledBack
+    }
+
+    let seq: Int
+    let answerMedia: CallMediaKind
+    /// The request's inner id, kept so that its retransmission is the same request (§8.6).
+    let innerID: String
+    var phase = Phase.preparing
+    var sdp: String?
+}
+
+/// One call's update bookkeeping. Touched only by the machine's loop.
+struct UpdateState {
+    /// The media the call has now.
+    var media = CallMediaKind.audio
+    /// The highest `seq` seen from either side (this device's accepted offers, the peer's offers, a `bad_request`'s `highest`).
+    var highest = 0
+    /// The highest `seq` of the peer's offers seen.
+    var peerHighest = 0
+    var own: OwnUpdate?
+    var peer: PeerUpdate?
+    /// Own offers rolled back while their vault's reply was still out: the reply says what it meant (`busy`: the peer's was
+    /// first, retry after 30 s).
+    var lostSending: [Int: UpdateChange] = [:]
+    /// Own offers rolled back that the peer may yet answer (unanswered by the rollback, or sent with no reply known): an answer
+    /// for one of them is met with an offer that restores the current state.
+    var abandoned: [Int] = []
+    /// A change to send as soon as no offer is open and none is held.
+    var wanted: UpdateChange?
+    /// The 30 s after a `busy` are running: nothing is sent until they are over.
+    var holding = false
+    /// A stale `seq` was caught up once for the change in hand.
+    var caughtUp = false
+    /// Changes that failed (``CallState/Live/updateFailures``).
+    var failures = 0
+
+    static let maxAbandoned = 4
+}
+
+/// What a task of a call's update reports back to the machine's loop.
+enum UpdateReport: Sendable {
+    case offerMade(offerSeq: Int, sdp: String)
+    case offerFailed(offerSeq: Int)
+    case offerReply(offerSeq: Int, Result<CallUpdateReply, any Error>)
+    case answerApplied(offerSeq: Int, media: CallMediaKind)
+    case applyFailed(offerSeq: Int)
+    case answerPrepared(peerSeq: Int, sdp: String)
+    case prepareFailed(peerSeq: Int)
+    case answerReply(peerSeq: Int, Result<CallUpdateReply, any Error>)
+    case answerCommitted(peerSeq: Int)
+    case commitFailed(peerSeq: Int)
+}

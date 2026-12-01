@@ -42,6 +42,8 @@ package final class CallMachine {
     @ObservationIgnored let inbox: AsyncStream<CallMessage>.Continuation
     @ObservationIgnored var session: CallSession?
     @ObservationIgnored var nextSeq = 0
+    /// (C4) The phone's default network as last read, nil before the first reading (which is a baseline, not a change).
+    @ObservationIgnored var lastPath: NetworkPath?
     /// Glare winners known to have ended: those that ended while this device's lost call waited for them, a held offer whose
     /// own end was held too, and a winner whose end was held with this call's glare end (put here before a replay). An offer
     /// for one of them that still arrives (late, or delivered again) is not rung or answered. A few ids.
@@ -69,7 +71,8 @@ package final class CallMachine {
 
     package init(
         signalling: any CallSignalling, engines: any MediaEngineFactory, clock: any CallClock = SystemCallClock(),
-        timings: CallTimings = CallTimings(), config: @escaping @MainActor () -> MediaConfig = { MediaConfig() }
+        timings: CallTimings = CallTimings(), config: @escaping @MainActor () -> MediaConfig = { MediaConfig() },
+        network: (any NetworkPathMonitor)? = nil
     ) {
         self.signalling = signalling
         self.engines = engines
@@ -85,6 +88,15 @@ package final class CallMachine {
             }
         })
         loops.append(Task { [weak self] in await self?.listen() })
+        if let network {
+            let paths = network.paths()
+            loops.append(Task { [weak self] in
+                for await p in paths {
+                    guard let self else { return }
+                    post(.network(p))
+                }
+            })
+        }
     }
 
     /// Stops the machine: a live call is let go (its engine closed, its keys wiped) and nothing is sent. A `call.start` still on
@@ -211,6 +223,8 @@ package final class CallMachine {
         case .startReturned: startsInFlight = max(startsInFlight - 1, 0)
         case .timer(let seq, let kind): if let s, s.seq == seq { onTimer(s, kind) }
         case .path(let seq, let relayed): if let s, s.seq == seq { s.relayed = relayed }
+        case .update(let seq, let report): if let s, s.seq == seq { onUpdateReport(s, report) }
+        case .network(let path): onNetwork(path)
         }
     }
 

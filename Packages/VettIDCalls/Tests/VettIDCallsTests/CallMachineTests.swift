@@ -17,9 +17,12 @@ struct StartFailure: Error {}
     let clock = TestClock()
 
     func machine(
-        _ s: (any CallSignalling)? = nil, _ e: FakeEngines? = nil, config: MediaConfig = MediaConfig(), timings: CallTimings = CallTimings()
+        _ s: (any CallSignalling)? = nil, _ e: FakeEngines? = nil, config: MediaConfig = MediaConfig(),
+        timings: CallTimings = CallTimings(), network: (any NetworkPathMonitor)? = nil
     ) -> CallMachine {
-        CallMachine(signalling: s ?? signalling, engines: e ?? engines, clock: clock, timings: timings, config: { config })
+        CallMachine(
+            signalling: s ?? signalling, engines: e ?? engines, clock: clock, timings: timings, config: { config }, network: network
+        )
     }
 
     func runCurrent() async { await clock.runCurrent() }

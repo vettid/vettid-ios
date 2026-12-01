@@ -91,6 +91,10 @@ extension CallMachine {
         case .connect: if s.phase == .connecting { finish(s, .couldNotConnect, CallReason.failed) }
         case .decrypt: if s.heldForDecrypt { finish(s, .notEncrypted, CallReason.failed) }
         case .iceFlush: flush(s)
+        case .updateRollback: onRollbackOver(s)
+        case .updateAnswerWait: onAnswerWaitOver(s)
+        case .updateRetry: onRetryOver(s)
+        case .networkSettle: onNetworkSettled(s)
         }
     }
 

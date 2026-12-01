@@ -40,9 +40,7 @@ extension CallMachine {
                 // after is not rung (call ids are unique, §10.10).
                 rememberEndedOther(callId)
             }
-        case .update:
-            // (C4, VAULT-MESSAGING §10.10 "Changing a call") Ignored for now: part 2 of calls C4 handles an update.
-            break
+        case .update(let u): if let s { onUpdate(s, u) }
         }
     }
 
