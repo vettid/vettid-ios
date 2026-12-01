@@ -9,12 +9,16 @@ public extension EnvironmentValues {
     /// by itself (no announcement of what arrives meanwhile). Unlike ``vettIDCovered``, it closes nothing.
     @Entry var vettIDLocked: Bool = false
 
-    /// The call screen (CallKit's or the app's own) is over the app: a screen that counts time in front does not count it.
+    /// The app's own call window is over the app: a screen that counts time in front does not count it. Only that window feeds
+    /// it; CallKit's system screen makes the scene inactive instead (`scenePhase`).
     @Entry var vettIDCallScreenShown: Bool = false
 
     /// A screen the member asked for (the voluntary daily check) or a sheet the shell presents is over the shell: a screen that
     /// counts time in front does not count it. Unlike ``vettIDCovered`` it closes nothing.
     @Entry var vettIDOverlaid: Bool = false
+
+    /// The member-asked daily check is over the shell (the shell's `asked`): a request screen settles again once it is gone.
+    @Entry var vettIDOwnerCheckAsked: Bool = false
 }
 
 public extension View {

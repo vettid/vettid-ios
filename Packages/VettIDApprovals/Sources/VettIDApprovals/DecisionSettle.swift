@@ -1,14 +1,19 @@
 import Foundation
 import Observation
 
-/// The second a request's screen takes no decision after a notification or the feed swapped it in over another request's
-/// screen (ANDROID-PLAN §4 "The approvals indicator" 9; vettid-android `ApprovalsDeciding`), so that a tap meant for the screen
-/// it replaced cannot land on it. Only a swapped screen settles: any other opening (the list, a direct open, a feed item with
-/// no request in front) is live at once.
+/// The second a request's screen takes no decision, so that a tap meant for what was on screen before cannot land on it
+/// (ANDROID-PLAN §4 "The approvals indicator" 9; vettid-android `ApprovalsDeciding`). It settles when
+/// - it was swapped in by a notification or the feed over another request's screen, or opened by a tap that waited for a
+///   screen to go away (the app lock, the daily check, the vault's unlock, a cold start, the release gate): ``swapped``;
+/// - a cover (the app lock or the daily check) came up over it, whether or not it was swapped in: ``front(_:pushed:sleep:)``
+///   once it is in front again: ``arm()`` when the cover comes up, so that the first frame after it lifts is already settling.
+/// Any other opening (the list, a direct open, a tap with nothing to wait for) is live at once, and a screen that merely went
+/// to the background and came back, with no cover shown, follows the same rules as before.
 ///
-/// The second counts only while the screen is in front (``front(_:)``: the scene active, the view shown, no daily-check
-/// cover, no call screen). Leaving the front takes the decisions away at once and arms the second again. Back is never
-/// blocked: it is not a decision and does not read ``settling``.
+/// The second counts only while the screen is in front (``front(_:pushed:sleep:)``: the scene active, the view
+/// shown, no cover, no call screen). Leaving the front takes the decisions away at once and arms the second again (for a
+/// screen not swapped in, only while a cover's second has not passed). Back is never blocked: it is not a decision and does
+/// not read ``settling``.
 @MainActor
 @Observable
 public final class DecisionSettle {
@@ -18,14 +23,18 @@ public final class DecisionSettle {
     public let swapped: Bool
     /// The second has passed, counted in front.
     public private(set) var passed = false
+    /// A screen not swapped in: a cover went away over it and its second has not passed.
+    public private(set) var armed = false
 
-    @ObservationIgnored private var inFront = false
+    /// Whether the screen is in front now (the tests read it).
+    @ObservationIgnored private(set) var inFront = false
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
 
-    /// What a screen that has just been pushed adds to its first second: the navigation's slide-in (UIKit's push takes about
-    /// 0.35 s), so that the second counts with the screen fully shown, as an Android screen's does from the end of its
-    /// transition (chosen; not in the spec).
+    /// What a screen that has just come to the front by appearing adds to that second: the navigation's slide (UIKit's push or
+    /// pop takes about 0.35 s), so that the second counts with the screen fully shown, as an Android screen's does from the end
+    /// of its transition (chosen; not in the spec). Added whenever the screen appears, pushed or popped back to; a second armed
+    /// again by a cover, a call, an overlay or the background is a plain second.
     public static let pushAllowance: Duration = .milliseconds(350)
 
     /// [sleep]: how the second is waited (the tests' virtual time).
@@ -34,12 +43,14 @@ public final class DecisionSettle {
         self.sleep = sleep
     }
 
-    /// Decisions are refused and shown disabled: a swapped screen whose second has not passed in front.
-    public var settling: Bool { swapped && !passed }
+    /// Decisions are refused and shown disabled: a swapped screen whose second has not passed in front, or a screen over which a
+    /// cover went away and whose second has not passed.
+    public var settling: Bool { (swapped && !passed) || armed }
 
     /// Whether the screen is in front now. Coming to the front starts the second; leaving it cancels it and arms it again.
-    /// [pushed]: the screen came to the front by being pushed, so ``pushAllowance`` is added to this second. [sleep]: how this
-    /// second is waited, instead of the one given at init (the tests' virtual time, from a screen's environment).
+    /// [pushed]: the screen came to the front by appearing (a push, or a pop back to it), so ``pushAllowance`` is added to this
+    /// second. [sleep]: how this second is waited, instead of the one given at init (the tests' virtual time, from a screen's
+    /// environment).
     public func front(
         _ now: Bool, pushed: Bool = false, sleep override: (@Sendable (Duration) async throws -> Void)? = nil
     ) {
@@ -47,9 +58,8 @@ public final class DecisionSettle {
         inFront = now
         timer?.cancel()
         timer = nil
-        guard swapped else { return }
-        passed = false
-        guard now else { return }
+        if swapped { passed = false }
+        guard now, swapped || armed else { return }
         let sleep = override ?? sleep
         let wait = pushed ? Self.delay + Self.pushAllowance : Self.delay
         timer = Task { [weak self] in
@@ -59,8 +69,15 @@ public final class DecisionSettle {
         }
     }
 
+    /// The app lock or the daily check came up over the screen: a screen not swapped in settles at once, and counts its second
+    /// once it is in front again, so that its first frame after the cover is not live. A swapped screen settles on leaving the front.
+    public func arm() {
+        if !swapped && !armed { armed = true }
+    }
+
     private func finished() {
         passed = true
+        armed = false
         timer = nil
     }
 

@@ -8,6 +8,9 @@ import VettIDUI
 /// What the decision screen can ask for. Mirrors vettid-android `DecisionActions`.
 public struct DecisionActions {
     public var onBack: @MainActor () -> Void = {}
+    /// The screen's own request is answered: the screen closes itself, not whichever screen is on top by then (an answer can land
+    /// while another request's screen is in front of this one). Nil: ``onBack``.
+    public var onDone: (@MainActor () -> Void)?
     public var onPassword: @MainActor (String) -> Void = { _ in }
     public var onApprove: @MainActor () -> Void = {}
     public var onDeny: @MainActor () -> Void = {}
@@ -97,7 +100,7 @@ public struct ApprovalDetailScreen: View {
         }
         // The result, "Already decided" or "No longer on this phone" replaces the request in place: a new screen for VoiceOver.
         .announcesStepChanges(of: step)
-        .onChange(of: state.done, initial: true) { _, done in if done { actions.onBack() } }
+        .onChange(of: state.done, initial: true) { _, done in if done { (actions.onDone ?? actions.onBack)() } }
         .onDisappear { actions.onForgetSecrets() }
         .onChange(of: scenePhase) { _, now in if now == .background { actions.onForgetSecrets() } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in

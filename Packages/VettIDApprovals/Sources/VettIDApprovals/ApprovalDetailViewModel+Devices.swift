@@ -141,14 +141,6 @@ extension ApprovalDetailViewModel {
 
     public func dismissEndAccess() { local.confirmEnd = false }
 
-    /// Closes every open question (Block, Mute, End access): a swapped-in screen that left the front shows none while its
-    /// decisions wait again.
-    public func closeQuestions() {
-        askBlock(false)
-        askMute(false)
-        dismissEndAccess()
-    }
-
     public func dismissEndFailure() { local.endFailure = nil }
 
     /// The member confirmed: `device.session.end{device_id}` alone, never `device.session.deny` as well (0.78.0 §6.8 step

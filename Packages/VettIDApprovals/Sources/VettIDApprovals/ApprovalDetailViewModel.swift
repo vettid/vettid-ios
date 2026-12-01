@@ -406,6 +406,9 @@ public final class ApprovalDetailViewModel {
 
     public func askBlock(_ show: Bool) { local.confirmBlock = show }
 
+    /// Closes every open question (Block, Mute, End access): none stays open over the screen in front of a screen no longer shown.
+    public func closeQuestions() { askBlock(false); askMute(false); dismissEndAccess() }
+
     /// "Mute requests from …" on a withdrawn request (ANDROID-PLAN 0.1.101), only while it is offered
     /// (``ApprovalDetailState/offersMute(_:)``): a service connection's is confirmed first (superseded sign-ins are routine
     /// for a service), a person's is muted at once.

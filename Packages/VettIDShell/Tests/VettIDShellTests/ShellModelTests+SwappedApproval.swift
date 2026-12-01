@@ -65,7 +65,7 @@ import VettIDVault
     }
 
     private func swappedRoutes(_ m: ShellModel) -> [ShellRoute] {
-        m.path.filter { if case .approval(_, true) = $0 { true } else { false } }
+        m.path.filter { if case .approval(_, true, _) = $0 { true } else { false } }
     }
 
     @Test func theMarkNeverCarriesToAnotherRequest() {
@@ -76,5 +76,88 @@ import VettIDVault
         m.push(.approval("grant:g3"))
         #expect(m.path.last == .approval("grant:g3", swapped: false))
         #expect(swappedRoutes(m) == [.approval("grant:g2", swapped: true)])
+    }
+
+    // MARK: Opened as a cover lifts
+
+    private func tap(_ ref: String) -> FeedItem {
+        FeedItem(itemID: "f\(ref)", seq: 1, kind: "grant.request", at: "2026-10-19T12:00:00.000Z", status: "active", ref: ref)
+    }
+
+    /// The tap waited for the app lock (the shell asks `inFront(appLocked:)` first): once it lifts the request settles.
+    @Test func aTapThatWaitedForTheAppLockOpensSettling() {
+        let m = model
+        #expect(!m.inFront(appLocked: true), "the app lock is up")
+        #expect(m.inFront(appLocked: false))
+        m.openNotified(tap("g1"), settling: true)
+        #expect(m.path == [.approval("grant:g1", afterCover: true)])
+    }
+
+    @Test func aTapThatWaitedForTheDailyCheckOpensSettling() {
+        let m = model
+        m.ownerCheck(holdOff: false)
+        #expect(!m.inFront(appLocked: false), "the daily check is up")
+        m.ownerCheckDone()
+        m.openNotified(tap("g1"), settling: true)
+        #expect(m.path == [.approval("grant:g1", afterCover: true)])
+        let feed = model
+        feed.openFeedTarget(.approval(key: "grant:g2"), settling: true)
+        #expect(feed.path == [.approval("grant:g2", afterCover: true)])
+        #expect(!feed.path.contains(.approval("grant:g2", swapped: true)), "not marked swapped")
+    }
+
+    @Test func aTapWithNothingUpAndNothingInFrontStaysLive() {
+        let m = model
+        m.openNotified(tap("g1"))
+        #expect(m.path == [.approval("grant:g1", swapped: false, afterCover: false)])
+    }
+
+    @Test func aListOpenStaysLive() {
+        let m = model
+        m.push(.approval("grant:g1"))
+        #expect(m.path == [.approval("grant:g1", swapped: false)])
+    }
+
+    @Test func aSettlingTapForTheRequestAlreadyInFrontChangesNothing() {
+        let m = model
+        m.path = [.approval("grant:g1")]
+        m.openNotified(tap("g1"), settling: true)
+        #expect(m.path == [.approval("grant:g1")])
+    }
+
+    // MARK: A request answered while another screen is in front
+
+    @Test func anAnswerLandingWhileAnotherRequestIsInFrontClosesOnlyItsOwnScreen() {
+        let m = model
+        let a = ShellRoute.approval("grant:g1")
+        let b = ShellRoute.approval("grant:g2", swapped: true)
+        m.path = [a, b]
+        m.close(a)
+        #expect(m.path == [b], "B stays in front and A is gone")
+        m.path = [.approval("grant:g0"), a, b, .conversation("c1")]
+        m.close(a)
+        #expect(m.path == [.approval("grant:g0"), b, .conversation("c1")])
+    }
+
+    @Test func anAnswerWithItsScreenOnTopPopsIt() {
+        let m = model
+        let a = ShellRoute.approval("grant:g1")
+        m.path = [.approval("grant:g0"), a]
+        m.close(a)
+        #expect(m.path == [.approval("grant:g0")])
+    }
+
+    @Test func anAnswerForAScreenAlreadyLeftChangesNothing() {
+        let m = model
+        m.path = [.approval("grant:g2", swapped: true)]
+        m.close(.approval("grant:g1"))
+        #expect(m.path == [.approval("grant:g2", swapped: true)])
+    }
+
+    @Test func backIsStillAPlainPop() {
+        let m = model
+        m.path = [.approval("grant:g1"), .approval("grant:g2", swapped: true)]
+        m.pop()
+        #expect(m.path == [.approval("grant:g1")])
     }
 }

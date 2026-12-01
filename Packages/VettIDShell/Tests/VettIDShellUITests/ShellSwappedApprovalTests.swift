@@ -2,6 +2,7 @@
 import Foundation
 import SwiftUI
 import Testing
+import Observation
 import UIKit
 import VettIDApprovals
 import VettIDData
@@ -26,7 +27,7 @@ import VettIDVault
         connections.requests = [.incoming(request)]
     }
 
-    private func shell(_ route: ShellRoute, model: ShellModel? = nil) -> AppShell {
+    private func shell(_ route: ShellRoute, model: ShellModel? = nil, calls: ShellCalls? = nil) -> AppShell {
         let model = model ?? ShellModel(account: repo, vault: repo, ownerChecks: repo)
         model.navigate(.approvals)
         model.path = [route]
@@ -34,7 +35,7 @@ import VettIDVault
         return AppShell(
             account: repo, vault: repo, ownerChecks: repo, credential: repo, profiles: repo, appLock: StillAppLock(),
             model: model, gate: gate, now: Date(), version: AppVersion(name: "2.0.0", build: 1), installedFrom: .apple,
-            promptReason: "Unlock VettID", connections: connections, connectionRequests: connections, approvals: approvals
+            promptReason: "Unlock VettID", connections: connections, connectionRequests: connections, approvals: approvals, calls: calls
         ) {}
     }
 
@@ -46,10 +47,10 @@ import VettIDVault
     }
 
     /// [wait]: the screens' second is its virtual time, not the clock's, given through the environment.
-    private func hosted(_ route: ShellRoute, model: ShellModel? = nil, wait: ManualWait) -> UIWindow {
+    private func hosted(_ route: ShellRoute, model: ShellModel? = nil, calls: ShellCalls? = nil, wait: ManualWait) -> UIWindow {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         // A window of a test has no scene: its phase is the test's.
-        let root = shell(route, model: model).vettIDTheme(.light).environment(\.scenePhase, .active)
+        let root = shell(route, model: model, calls: calls).vettIDTheme(.light).environment(\.scenePhase, .active)
             .environment(\.vettIDDecisionSettleSleep) { await wait.sleep($0) }
         window.rootViewController = UIHostingController(rootView: root)
         window.isHidden = false
@@ -94,7 +95,7 @@ import VettIDVault
             let swapped = hosted(.approval("connection:p1", swapped: true), wait: wait)
             defer { swapped.isHidden = true }
             #expect(await eventually(within: .seconds(10)) { wait.started == 1 }, "the second starts once the screen is in front")
-            #expect(wait.durations == [DecisionSettle.delay + DecisionSettle.pushAllowance], "counted from the end of the slide-in")
+            #expect(wait.durations == [DecisionSettle.delay + DecisionSettle.pushAllowance], "counted from the end of the slide")
             #expect(await drawn(swapped) != liveShot, "the swapped-in screen is settling")
             wait.advance()
             #expect(await eventually(within: .seconds(10)) { bottom(swapped) == liveShot }, "and live after its second")
@@ -119,6 +120,51 @@ import VettIDVault
             if asked { model.ownerCheckDone() } else { model.showAccount = false }
             #expect(await eventually(within: .seconds(10)) { wait.started == 2 }, "it starts once the overlay is gone")
         }
+    }
+
+    /// A request opened as the app lock or the daily check lifted settles too, whatever the route's other mark.
+    @Test func aRouteOpenedAfterACoverCountsItsSecond() async {
+        let wait = ManualWait()
+        let window = hosted(.approval("connection:p1", afterCover: true), wait: wait)
+        defer { window.isHidden = true }
+        #expect(await eventually(within: .seconds(10)) { wait.started == 1 }, "the second starts once the screen is in front")
+        #expect(wait.durations == [DecisionSettle.delay + DecisionSettle.pushAllowance])
+    }
+
+    /// Whether the app's call window is shown, as the app's calls feed it (`ShellCalls.screenShown`).
+    @MainActor @Observable final class CallWindow { var shown = false }
+
+    /// The app's call window over a swapped-in screen takes its decisions away at once and counts a new, plain second once it
+    /// is gone.
+    @Test func aCallWindowShownOverASwappedScreenArmsItsSecondAgain() async {
+        let wait = ManualWait()
+        let call = CallWindow()
+        let calls = ShellCalls(canCall: { true }, call: { _ in }, screenShown: { call.shown })
+        let control = hosted(.approval("connection:p1"), wait: wait)
+        let window = hosted(.approval("connection:p1", swapped: true), calls: calls, wait: wait)
+        defer { control.isHidden = true; window.isHidden = true }
+        let live = await drawn(control)
+        #expect(await eventually(within: .seconds(10)) { wait.started == 1 })
+        wait.advance()
+        #expect(await eventually(within: .seconds(10)) { bottom(window) == live }, "live after its first second")
+        call.shown = true
+        #expect(await eventually(within: .seconds(10)) { bottom(window) != live }, "the call window takes the decisions away")
+        #expect(wait.started == 1, "and no second counts under it")
+        call.shown = false
+        #expect(await eventually(within: .seconds(10)) { wait.started == 2 }, "gone: a new second")
+        #expect(wait.durations.last == DecisionSettle.delay, "a plain second")
+        wait.advance()
+        #expect(await eventually(within: .seconds(10)) { bottom(window) == live }, "live again after it")
+    }
+
+    /// The screen's own route is what an answered request closes.
+    @Test func aRequestsHostClosesItsOwnRouteNotTheTop() {
+        let a = ShellRoute.approval("connection:p0")
+        let s = shell(a)
+        s.model.path = [a, .approval("connection:p1", swapped: true)]
+        s.approvalsHost(closing: a).onClose?()
+        #expect(s.model.path == [.approval("connection:p1", swapped: true)])
+        #expect(s.approvalsHost.onClose == nil, "the list's host keeps Back as its close")
     }
 }
 #endif

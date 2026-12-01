@@ -9,6 +9,8 @@ import VettIDUI
 public struct ApprovalsHost {
     public var onOpen: @MainActor (String) -> Void = { _ in }
     public var onBack: @MainActor () -> Void = {}
+    /// A screen whose request is answered closes itself (its own route), never the screen on top. Nil: ``onBack``.
+    public var onClose: (@MainActor () -> Void)?
 
     public init() {}
 }
@@ -70,7 +72,7 @@ public struct ApprovalDetailRoute: View {
     @State private var model: ApprovalDetailViewModel?
     @State private var settle: DecisionSettle
     @State private var shown = false
-    /// The screen has just been pushed and not yet been in front: its first second adds the slide-in.
+    /// The screen has just appeared (pushed, or uncovered by a pop) and not yet been in front: that second adds the slide.
     @State private var pushed = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.vettIDDecisionSettleSleep) private var settleSleep
@@ -78,17 +80,19 @@ public struct ApprovalDetailRoute: View {
     @Environment(\.vettIDLocked) private var locked
     @Environment(\.vettIDCallScreenShown) private var callShown
     @Environment(\.vettIDOverlaid) private var overlaid
+    @Environment(\.vettIDOwnerCheckAsked) private var checkAsked
 
     /// [items]: the Vault list, whose items a category entry can be answered with. [swapped]: opened from a notification or the
-    /// feed over another request's screen: its decisions wait a second once it is in front (``DecisionSettle``). [settle]: the
-    /// tests' own, with virtual time; [model]: theirs, to look at.
+    /// feed over another request's screen. [afterCover]: opened by a tap that waited for the app lock or the daily check to lift.
+    /// Either way its decisions wait a second once it is in front (``DecisionSettle``). [settle]: the tests' own, with virtual
+    /// time; [model]: theirs, to look at.
     public init(
-        _ key: String, swapped: Bool = false, approvals: any ApprovalsRepository, connections: (any ConnectionsRepository)? = nil,
-        items: (any ItemsRepository)? = nil, host: ApprovalsHost, settle: DecisionSettle? = nil,
-        model: ApprovalDetailViewModel? = nil
+        _ key: String, swapped: Bool = false, afterCover: Bool = false, approvals: any ApprovalsRepository,
+        connections: (any ConnectionsRepository)? = nil, items: (any ItemsRepository)? = nil, host: ApprovalsHost,
+        settle: DecisionSettle? = nil, model: ApprovalDetailViewModel? = nil
     ) {
         _model = State(initialValue: model)
-        _settle = State(initialValue: settle ?? DecisionSettle(swapped: swapped))
+        _settle = State(initialValue: settle ?? DecisionSettle(swapped: swapped || afterCover))
         self.key = key
         self.approvals = approvals
         self.connections = connections
@@ -104,7 +108,14 @@ public struct ApprovalDetailRoute: View {
                 guard model == nil else { return }
                 model = ApprovalDetailViewModel(key: key, approvals: approvals, connections: connections, vault: items)
             }
-            .onDisappear { shown = false }
+            .onDisappear {
+                shown = false
+                // Another screen is over this one, or it is gone: no question stays open under or over it.
+                model?.closeQuestions()
+            }
+            // The app lock or the daily check came up over this screen, swapped in or not: it settles at once, so that its first frame
+            // after the cover is not live, and counts its second once it is in front again.
+            .onChange(of: locked || covered || checkAsked, initial: true) { _, up in if up { settle.arm() } }
             // In front: the scene active, the view shown, and under neither a cover (a daily check, the app lock's) nor a call screen.
             .onChange(
                 of: Self.inFront(
@@ -114,8 +125,9 @@ public struct ApprovalDetailRoute: View {
             ) { _, front in
                 settle.front(front, pushed: front && pushed, sleep: settleSleep)
                 if front { pushed = false }
-                // No question stays open, drawn live, over decisions that wait again.
-                if !front, settle.swapped { model?.closeQuestions() }
+                // No question stays open, drawn live, over decisions that wait again. A screen not swapped in keeps its question
+                // through a cover or the background; one no longer shown has closed it already (`onDisappear`).
+                if !front, settle.swapped || !shown { model?.closeQuestions() }
             }
     }
 
@@ -124,10 +136,11 @@ public struct ApprovalDetailRoute: View {
         active && shown && !covered && !locked && !callShown
     }
 
-    private var actions: DecisionActions {
+    var actions: DecisionActions {
         guard let m = model else {
             var a = DecisionActions()
             a.onBack = host.onBack
+            a.onDone = host.onClose
             return a
         }
         return Self.actions(m, host: host, settle: settle)
@@ -138,6 +151,7 @@ public struct ApprovalDetailRoute: View {
     static func actions(_ m: ApprovalDetailViewModel, host: ApprovalsHost, settle: DecisionSettle? = nil) -> DecisionActions {
         var a = DecisionActions()
         a.onBack = host.onBack
+        a.onDone = host.onClose
         a.onPassword = { m.setPassword($0) }
         // The share items this render shows: a tap decides these, not a question a later batch changed (§10.12).
         var shown: [String]?

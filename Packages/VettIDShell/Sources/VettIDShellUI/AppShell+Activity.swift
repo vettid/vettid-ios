@@ -22,10 +22,11 @@ extension AppShell {
                     archived: archived, host: notificationsHost
                 )
             }
-        case .approval(let key, let swapped):
+        case .approval(let key, let swapped, let afterCover):
             if let approvals {
                 ApprovalDetailRoute(
-                    key, swapped: swapped, approvals: approvals, connections: connections, items: items, host: approvalsHost
+                    key, swapped: swapped, afterCover: afterCover, approvals: approvals, connections: connections, items: items,
+                    host: approvalsHost(closing: route)
                 )
             }
         case .historyEntry(let seq):
@@ -69,11 +70,16 @@ extension AppShell {
     }
 
     /// Where the Approvals screens go: a decision over the current screen, and back.
-    var approvalsHost: ApprovalsHost {
+    var approvalsHost: ApprovalsHost { approvalsHost(closing: nil) }
+
+    /// [closing]: a request's own route, which its screen removes from the path when its request is answered, whatever screen is
+    /// in front by then (Back stays a plain pop).
+    func approvalsHost(closing route: ShellRoute?) -> ApprovalsHost {
         let model = model
         var h = ApprovalsHost()
         h.onOpen = { model.push(.approval($0)) }
         h.onBack = { model.pop() }
+        if let route { h.onClose = { model.close(route) } }
         return h
     }
 }

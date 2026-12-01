@@ -75,7 +75,8 @@ final class ManualWait: @unchecked Sendable {
         #expect(ran == 1)
     }
 
-    /// A screen that came to the front by a push counts its second from the end of the slide-in; the next one is plain.
+    /// A screen that came to the front by a push counts its second from the end of the slide-in; a second armed again after it
+    /// is a plain second, and one for a screen that appears again (popped back to) adds the slide again.
     @Test func aPushedScreensFirstSecondAddsTheSlideIn() async {
         let s = settle(swapped: true)
         s.front(true, pushed: true)
@@ -87,6 +88,12 @@ final class ManualWait: @unchecked Sendable {
         s.front(true)
         #expect(await eventually { wait.started == 2 })
         #expect(wait.durations.last == .seconds(1))
+        wait.advance()
+        #expect(await eventually { !s.settling })
+        s.front(false)
+        s.front(true, pushed: true)
+        #expect(await eventually { wait.started == 3 })
+        #expect(wait.durations.last == .milliseconds(1350), "appearing again adds the slide again")
     }
 
     /// A sleep given with ``DecisionSettle/front(_:pushed:sleep:)`` waits the second instead of the one given at init.
@@ -144,5 +151,42 @@ final class ManualWait: @unchecked Sendable {
         #expect(await eventually { wait.started == 1 })
         for _ in 0..<20 { await Task.yield() }
         #expect(wait.started == 1)
+    }
+
+    /// A screen not swapped in is live, settles when a cover comes up over it (until its second after the cover), and then follows its second like any other.
+    @Test func aCoverLiftingArmsAScreenNotSwappedIn() async {
+        let s = settle(swapped: false)
+        s.front(true)
+        s.front(false)
+        s.front(true)
+        #expect(!s.settling && wait.started == 0, "leaving and returning with no cover: live")
+        s.front(false)
+        s.arm()
+        #expect(s.settling, "armed as the cover comes up, before it lifts")
+        s.front(true)
+        #expect(s.settling)
+        #expect(await eventually { wait.started == 1 })
+        #expect(wait.durations == [DecisionSettle.delay])
+        wait.advance()
+        #expect(await eventually { !s.settling })
+        s.front(false)
+        s.front(true)
+        #expect(!s.settling && wait.started == 1, "after its second the background arms nothing")
+    }
+
+    /// A cover's second broken off by the background is counted again, plain, when the screen is back.
+    @Test func aCoversSecondBrokenOffIsCountedAgainOnReturn() async {
+        let s = settle(swapped: false)
+        s.front(true)
+        s.front(false)
+        s.arm()
+        s.front(true)
+        #expect(await eventually { wait.started == 1 })
+        s.front(false)
+        #expect(s.settling, "still settling off the front")
+        s.front(true)
+        #expect(await eventually { wait.started == 2 })
+        wait.advance()
+        #expect(await eventually { !s.settling })
     }
 }

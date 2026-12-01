@@ -139,10 +139,7 @@ import VettIDDataTesting
 
     /// Each decision is refused by name while settling, and each goes through after the second; a question's closing is not
     /// a decision.
-    @Test(arguments: [
-        "onApprove", "onDeny", "onAskBlock", "onBlock", "onAskMute", "onMute", "onToggleShareItem", "onToggleGrant", "onAnswerGrant",
-        "onGrantUses", "onGrantExpiresIn", "onAskEndAccess", "onEndAccess", "onRetryDocument", "onRetryItems", "onRetryCwd",
-    ])
+    @Test(arguments: DecisionActionNames.guarded.sorted())
     func eachDecisionIsRefusedWhileSettlingAndGoesThroughAfter(name: String) async {
         let s = settle(swapped: true)
         s.front(true)
@@ -158,6 +155,24 @@ import VettIDDataTesting
         let free = Spy()
         Spy.press(ApprovalDetailRoute.guarded(free.actions, by: nil))
         #expect(free.seen[name] == 1, "\(name) with no settle")
+    }
+
+    /// A new `DecisionActions` field is guarded or left open on purpose, never open by default: it is named in one set or the
+    /// other (``DecisionActionNames``), and a name in both, or in neither, fails.
+    @Test func everyActionFieldIsGuardedOrExemptByName() {
+        let fields = DecisionActionNames.fields
+        #expect(DecisionActionNames.guarded.isDisjoint(with: DecisionActionNames.exempt))
+        let named = DecisionActionNames.guarded.union(DecisionActionNames.exempt)
+        #expect(fields.subtracting(named).isEmpty, "not named guarded or exempt: \(fields.subtracting(named).sorted())")
+        #expect(named.subtracting(fields).isEmpty, "named but no field: \(named.subtracting(fields).sorted())")
+    }
+
+    /// What the spy of the by-name test presses is the guarded set.
+    @Test func theSpyPressesExactlyTheGuardedActions() {
+        let spy = Spy()
+        Spy.press(spy.actions)
+        let pressed = Set(spy.seen.keys.map { $0.replacingOccurrences(of: "(false)", with: "") })
+        #expect(pressed == DecisionActionNames.guarded)
     }
 
     @Test func approveAndDenyOfEveryKindWaitThenGo() async {

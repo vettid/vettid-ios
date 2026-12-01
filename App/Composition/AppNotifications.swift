@@ -193,8 +193,12 @@ struct ShellNotificationsHook: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onAppear(perform: update)
+            .onAppear {
+                notifications.taps.shellMounted = true
+                update()
+            }
             .onDisappear {
+                notifications.taps.shellMounted = false
                 notifications.visibility.set(nil)
                 // The vault locked or a check took the shell's place: the tap's item is waited for again after it.
                 notifications.taps.rearm()
@@ -266,13 +270,16 @@ struct ShellNotificationsHook: ViewModifier {
         case .drop:
             taps.consume()
         case .later:
-            break
+            // Held back by the app lock or the daily check (not by the app being inactive): the request opens settling. A tap
+            // offered with no shell mounted (a cold start, the unlock screen, the release gate) was marked when it came.
+            if !model.inFront(appLocked: notifications.appCovered()) { taps.noteCoverWait() }
         case .wait:
             if let token = taps.startWaiting() { wait(for: id, token: token, feed: feed, taps: taps) }
         case .open:
+            let settling = taps.coverWaited
             taps.consume()
             if item != nil { feed.markReadQuietly(id) }
-            model.openNotified(item)
+            model.openNotified(item, settling: settling)
         }
     }
 
