@@ -65,7 +65,8 @@ extension TransferBackConfirmTests {
         vm.confirmCancel()
         #expect(vm.state.cancelNotice == nil)
         gate.complete(())
-        #expect(await eventually { !vm.state.abandoning })
+        #expect(await eventually { !vm.state.abandoning && vm.state.step == .intro })
+        #expect(vm.state.cancelNotice == nil)
     }
 
     /// Every ending of the transfer clears the notice.
@@ -84,15 +85,71 @@ extension TransferBackConfirmTests {
         #expect(vm.state.cancelNotice == nil)
     }
 
-    /// Leaving the screen, or starting over, clears it.
-    @Test func leavingTheScreenClearsTheNotice() async {
+    /// Starting over clears it (leaving the screen through the route is in ``CancelNoticeLeaveTests``).
+    @Test func startingOverClearsTheNotice() async {
         let vm = await confirmed { _ in vault.fail["abandonTransferIn"] = refusedAtMinuteTen }
         #expect(vm.state.cancelNotice == .refused)
-        vm.handOver()
+        vm.again()
         #expect(vm.state.cancelNotice == nil)
-        let again = await confirmed { _ in vault.fail["abandonTransferIn"] = refusedAtMinuteTen }
-        again.again()
-        #expect(again.state.cancelNotice == nil)
+    }
+
+    /// Minute 10 reached after a not-reached notice: Cancel is gone, so the notice says it cannot be stopped.
+    @Test func aNotReachedNoticeBecomesRefusedAtMinuteTen() async {
+        let vm = await confirmed { _ in vault.fail["abandonTransferIn"] = VaultFailure(.network) }
+        #expect(vm.state.cancelNotice == .notReached)
+        vault.abandonClosed = true
+        await clock.advance(seconds: 2)
+        #expect(await eventually { vm.state.closing && vm.state.cancelNotice == .refused })
+    }
+
+    /// A clean abandon whose transfer still reads as waiting did not take effect either.
+    @Test func aCleanAbandonThatStillReadsAsWaitingShowsTheNotReachedNotice() async {
+        let vm = await confirmed { _ in vault.abandonEffect = nil }
+        #expect(vm.state.cancelNotice == .notReached && vm.state.step == .compare)
+    }
+
+    /// A refusal whose read-back fails is still a refusal.
+    @Test func aRefusedAbandonWhoseReadBackFailsShowsTheRefusedNotice() async {
+        let vm = await confirmed { _ in
+            vault.fail["abandonTransferIn"] = refusedAtMinuteTen
+            vault.waitingTransferFailure = VaultFailure(.network)
+        }
+        #expect(vm.state.cancelNotice == .refused && vm.state.step == .compare)
+    }
+
+    /// An approval that paired during a failed abandon ends done, with no notice.
+    @Test func aFailedAbandonWhoseReadBackFindsTheMovePairedShowsNoNotice() async {
+        let v = vault
+        let vm = await waitingScreen()
+        vault.fail["abandonTransferIn"] = VaultFailure(.network)
+        vault.abandonEffect = nil
+        vault.waitingTransfer = nil
+        vault.refreshEffect = { v.phase = .setup(.finishing) }
+        vm.cancel()
+        vm.confirmCancel()
+        #expect(await eventually { vm.state.step == .done && !vm.state.abandoning })
+        #expect(vm.state.cancelNotice == nil)
+    }
+
+    /// A move that stopped on this phone, found by the read-back, ends the transfer: no notice.
+    @Test func aStoppedReadBackShowsNoNotice() async {
+        let v = vault
+        let vm = await confirmed { _ in
+            v.fail["abandonTransferIn"] = VaultFailure(.network)
+            v.waitingTransfer = .stopped
+        }
+        #expect(vm.state.step == .stopped && vm.state.cancelNotice == nil)
+    }
+
+    /// Minute 10 passing as the button is pressed with a different code waiting: back on the waiting transfer, refused.
+    @Test func aCancelPressedAsMinuteTenPassesWithADifferentCodeWaitingShowsTheRefusedNotice() async throws {
+        let (vm, _) = await scanScreen()
+        vm.scanned(try qr())
+        #expect(await eventually { vm.state.confirmCancel })
+        vault.abandonClosed = true
+        vm.confirmCancel()
+        #expect(await eventually { vm.state.step == .compare && vm.state.cancelNotice == .refused })
+        #expect(!vault.calls.contains("abandonTransferIn") && vm.state.pendingCode == nil)
     }
 
     /// The 60-second close of the question with no answer: a failing abandon starts the background's wait.

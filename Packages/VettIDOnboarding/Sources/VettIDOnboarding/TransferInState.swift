@@ -27,14 +27,6 @@ public enum TransferInStep: Equatable, Sendable {
 /// The state of the transfer on the new phone. The pasted code is the member's own text and is not printed. Mirrors
 /// vettid-android `TransferInUiState` (`errorShown` is not needed: an unknown vault code is already
 /// ``FailureKind/vaultCode(_:)``).
-/// A confirmed cancel that did not take effect (chosen; not in the spec: the owner approves the texts).
-public enum CancelNotice: Equatable, Sendable {
-    /// The vault refuses the abandon from minute 10 (VAULT-MESSAGING §11.14.10 rule 5).
-    case refused
-    /// The abandon did not reach the vault (no session, a drop that could not be saved), or the read-back after it failed.
-    case notReached
-}
-
 public struct TransferInState: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     public var step: TransferInStep = .intro {
         didSet { if step != .compare { relayBusy = false; cancelNotice = nil } }
@@ -58,7 +50,10 @@ public struct TransferInState: Equatable, Sendable, CustomStringConvertible, Cus
     }
     /// From the end of the vault's 10 minutes (counted from the stored start of the `hs.init`) the transfer can no longer
     /// be abandoned (§11.14.10 rule 5): no Cancel, and leaving the screen hands the wait to the background.
-    public var closing = false
+    public var closing = false {
+        // From minute 10 Cancel is gone: "try again" would send the member to a button that is not there.
+        didSet { if closing, cancelNotice == .notReached { cancelNotice = .refused } }
+    }
     public var busy = false
     /// "Cancel the move?" is asked, before minute 10 (ANDROID-PLAN 0.1.141): Cancel on the comparison, Back, or a different
     /// code while a transfer waits (``pendingCode``).
@@ -120,4 +115,12 @@ public final class NoTransferInActions: TransferInActions {
     public func dismissCancel() {}
     public func again() {}
     public func finish() {}
+}
+
+/// A confirmed cancel that did not take effect (chosen; not in the spec: the owner approves the texts).
+public enum CancelNotice: Equatable, Sendable {
+    /// The vault refuses the abandon from minute 10 (VAULT-MESSAGING §11.14.10 rule 5).
+    case refused
+    /// The abandon did not reach the vault (no session, a drop that could not be saved), or the read-back after it failed.
+    case notReached
 }

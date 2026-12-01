@@ -158,7 +158,9 @@ extension TransferInViewModel {
         // An ending (or a move to another step) since the question was asked leaves nothing to cancel.
         guard step == .compare || step == .connecting || (next != nil && step == pendingFrom) else { return }
         guard !move.abandonClosed else {
-            // Minute 10 passed as the button was pressed: nothing is dropped, and the waiting or checking screen stays.
+            // Minute 10 passed as the button was pressed: nothing is dropped, and the waiting or checking screen stays. Said
+            // on the comparison only: a code still connecting has no screen for a notice, and it ends in its own step
+            // (chosen; not in the spec).
             work.launch { [weak self] in
                 if next != nil { await self?.backToWaiting() }
                 if self?.state.step == .compare { self?.state.cancelNotice = .refused }
@@ -201,6 +203,7 @@ extension TransferInViewModel {
             } catch {
                 done = false
                 // Told apart by the repository's refusal code (minute 10 or later); any other failure did not reach the vault.
+                // A lock during the abandon can remap the `transfer_waiting` code: that refusal then reads as not reached.
                 refused = (error as? VaultFailure)?.code == VaultManager.codeTransferWaiting
             }
             let read = await Self.readWaiting(move)
@@ -218,7 +221,7 @@ extension TransferInViewModel {
             }
             guard case .success(nil) = read else {
                 apply(read)
-                noteUnfinishedCancel(done: done, refused: refused, read: read)
+                noteUnfinishedCancel(refused: refused)
                 return
             }
             if paired {
@@ -243,15 +246,12 @@ extension TransferInViewModel {
         }
     }
 
-    /// Still on the comparison after a confirmed cancel: it did not take effect, and the member is told why. An abandon done
-    /// whose transfer still reads as waiting has no reason to give.
-    private func noteUnfinishedCancel(done: Bool, refused: Bool, read: WaitingRead) {
+    /// Still on the comparison after a confirmed cancel: it did not take effect, and the member is told why. A refusal, or
+    /// minute 10 reached meanwhile (no Cancel is left), says it cannot be stopped; anything else (a failed abandon, a failed
+    /// read-back, or a clean abandon whose transfer still reads as waiting) says it was not reached.
+    private func noteUnfinishedCancel(refused: Bool) {
         guard state.step == .compare else { return }
-        if !done {
-            state.cancelNotice = refused ? .refused : .notReached
-        } else if case .failure = read {
-            state.cancelNotice = .notReached
-        }
+        state.cancelNotice = refused || move.abandonClosed ? .refused : .notReached
     }
 
     /// The abandon is done: the first step, or the different code that waited, from the step it came from.
