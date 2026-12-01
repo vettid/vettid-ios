@@ -66,9 +66,14 @@ extension WebRtcMediaCore {
         try await onQueue { core in
             try core.requireStable()
             if answering == .video {
-                // Answering with video: the video cryptors exist before the offer's video section is applied (rule 2). In a video
-                // call (a restart) the one there is kept.
-                if let live = core.liveVideo { try core.videoCodecsOnly(live) } else { try core.addVideoTransceiver(pending: true) }
+                // Answering with video: the video cryptors exist before the offer's video section is applied (rule 2), on a transceiver
+                // made as `addTrack` makes one, so that the offer's section takes it as the call's own answer's does. In a video call
+                // (a restart) the one there is kept.
+                if let live = core.liveVideo {
+                    try core.videoCodecsOnly(live)
+                } else {
+                    try core.addVideoTransceiver(pending: true, viaAddTrack: true)
+                }
             }
         }
         try await setRemote(.offer, sdp: sdp)

@@ -13,6 +13,8 @@ public struct DecisionActions {
     public var onDone: (@MainActor () -> Void)?
     public var onPassword: @MainActor (String) -> Void = { _ in }
     public var onApprove: @MainActor () -> Void = {}
+    /// An access-session request's length chosen, in seconds.
+    public var onChooseSeconds: @MainActor (Int) -> Void = { _ in }
     public var onDeny: @MainActor () -> Void = {}
     public var onAskBlock: @MainActor (Bool) -> Void = { _ in }
     public var onBlock: @MainActor () -> Void = {}
@@ -320,16 +322,18 @@ struct DecisionContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Everything but the password field waits while the screen settles: typing is not a decision (its submit is, and goes
-            // through the guarded Approve).
+            // through the guarded Approve). A session request's length rows are decisions too.
             Group {
                 switch approval {
                 case .share(let d):
                     ShareFacts(decision: d, excluded: state.shareExcluded, name: state.connectionName, onToggle: actions.onToggleShareItem)
                 case .grant(let g): GrantFacts(request: g, state: state, actions: actions)
+                case .device(let d) where DeviceAsks.isSession(d):
+                    SessionFacts(request: d, state: state, actions: actions, now: now)
                 default:
                     Facts(
                         approval: approval, name: state.connectionName, service: state.connectionIsService,
-                        renewal: state.renewalUntil(at: now) != nil, held: state.heldShow, now: now
+                        held: state.heldShow, now: now
                     )
                 }
             }

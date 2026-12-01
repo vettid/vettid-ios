@@ -35,6 +35,27 @@ final class DepositCounter: @unchecked Sendable {
         try await unlink.value
     }
 
+    /// An access-session request is approved with `device.session.approve{request_id, seconds}` (VAULT-MESSAGING §6.8): the
+    /// length is the member's, sent as a number; the answer's `expires_at` is returned, and nil when there is none.
+    @Test func approvingASessionCarriesTheRequestAndTheLength() async throws {
+        let (d, v) = try await ops.base.pairedDevice()
+        let api = VaultApi(device: d)
+        let approve = Task { try await api.sessionApprove("s1", seconds: 14_400) }
+        var req = try await ops.answer(v, d, "device.session.approve", #"{"expires_at":"2026-10-26T16:00:00Z"}"#)
+        #expect(body(req) == #"{"request_id":"s1","seconds":14400}"#)
+        #expect(try await approve.value == "2026-10-26T16:00:00Z")
+        let plain = Task { try await api.sessionApprove("s2", seconds: 900) }
+        req = try await ops.answer(v, d, "device.session.approve", "{}")
+        #expect(body(req) == #"{"request_id":"s2","seconds":900}"#)
+        #expect(try await plain.value == nil, "an answer without a time has none")
+        // A negative length is refused, never sent as 0.
+        await #expect(throws: VaultStateError.self) { try await api.sessionApprove("s4", seconds: -5) }
+        let deny = Task { try await api.sessionDeny("s3") }
+        req = try await ops.answer(v, d, "device.session.deny", "{}")
+        #expect(body(req) == #"{"request_id":"s3"}"#)
+        try await deny.value
+    }
+
     @Test func theGrantListNamesTheAgentOnlyWhenAsked() async throws {
         let (d, v) = try await ops.base.pairedDevice()
         let api = VaultApi(device: d)

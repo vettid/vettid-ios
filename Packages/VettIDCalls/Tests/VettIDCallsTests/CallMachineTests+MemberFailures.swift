@@ -132,3 +132,52 @@ extension CallMachineTests {
         #expect(try live(m).updateFailures == (dropAsked ? 1 : 0), "the restart is never the member's; the drop's final failure once")
     }
 }
+
+extension CallMachineTests {
+    /// The member's drop is refused while a restart is queued behind it: the restart carries the drop (it says audio), so the drop is
+    /// counted at that offer's outcome, once, and not at once.
+    @Test(arguments: [true, false])
+    func aDropThatFailsWithAnotherChangeQueuedCountsAtTheQueuedOffersOutcome(queuedFails: Bool) async throws {
+        let paths = FakePaths()
+        let m = machine(network: paths)
+        _ = try await activeVideoCaller(m)
+        let gate = Gate()
+        var offers = 0
+        signalling.updateReply = { u in
+            guard u.role == .offer else { return CallUpdateReply(exp: nil, now: nil) }
+            offers += 1
+            if offers == 1 {
+                await gate.wait()
+                throw CallUpdateRefused.notFound
+            }
+            if queuedFails { throw CallUpdateRefused.notFound }
+            return CallUpdateReply(exp: Self.vaultNow.addingTimeInterval(30), now: Self.vaultNow)
+        }
+        m.dropVideo()
+        await runCurrent()
+        await networkChanged(paths)
+        await advance(2001)
+        #expect(offers == 1, "the restart waits behind the open drop")
+        gate.open()
+        await advance(100)
+        #expect(offers == 2, "the queued offer is sent, carrying audio")
+        #expect(try live(m).updateFailures == (queuedFails ? 1 : 0), "counted at the queued offer's outcome, once")
+        if !queuedFails {
+            // The peer answers it: the drop is applied, and nothing is said.
+            let seq = try #require(signalling.updates.last?.seq)
+            signalling.deliver(peer(.answer, seq, media: "audio"))
+            await runCurrent()
+        }
+        await advance(120_000)
+        #expect(try live(m).updateFailures == (queuedFails ? 1 : 0))
+    }
+
+    @Test func aDropThatFailsWithNothingQueuedStillCountsAtOnce() async throws {
+        let m = machine()
+        _ = try await activeVideoCaller(m)
+        signalling.updateReply = { _ in throw CallUpdateRefused.notFound }
+        m.dropVideo()
+        await runCurrent()
+        #expect(try live(m).updateFailures == 1)
+    }
+}

@@ -163,8 +163,11 @@ extension CallMachine {
         s.update.catchUps = 0
         s.update.failures += 1
         let retrying = retryDrop && s.update.dropPending && s.update.wanted == nil && s.update.dropRetries < UpdateState.maxDropRetries
-        // The member is told of a change of theirs that failed for good, once: not of a drop that is sent again.
-        if change?.asked == true, !retrying { s.update.memberFailures += 1 }
+        // The member is told of a change of theirs that failed for good, once: not of a drop that is sent again, and not of a drop that
+        // fails while another change is queued: the queued offer carries the drop (it says audio), so the outcome of that offer is the
+        // drop's, and it counts then (chosen; not in the spec).
+        let carried = s.update.wanted != nil && s.update.dropPending && change?.asked == true && change?.media == .audio
+        if carried { s.update.wanted?.asked = true } else if change?.asked == true, !retrying { s.update.memberFailures += 1 }
         if retrying {
             s.update.dropRetries += 1
             s.update.wanted = UpdateChange(media: .audio, restart: false, asked: s.update.dropAsked)

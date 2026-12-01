@@ -19,7 +19,8 @@ enum ApprovalTexts {
         case .grant: ApprovalsStrings.typeGrant
         case .critical: ApprovalsStrings.typeCritical
         case .share: ApprovalsStrings.typeShare
-        case .device(let d): d.type == "device.session.pending" ? ApprovalsStrings.typeSession : ApprovalsStrings.typeDevice
+        case .device(let d) where DeviceAsks.isSession(d): ApprovalsStrings.sessionTitle(deviceSentenceStart(a))
+        case .device: ApprovalsStrings.typeDevice
         }
     }
 
@@ -186,6 +187,31 @@ enum ApprovalTexts {
         [kindWord(d), waitingText(d.exp, now: now)].compactMap { $0 }.joined(separator: " · ")
     }
 
+    /// An access-session request's length as the choices say it ("15 minutes", "1 hour", "90 minutes"): a whole number of
+    /// hours in hours, else in minutes, at least one (``DeviceAsks/label(_:)``).
+    static func sessionLength(_ seconds: Int) -> String {
+        switch DeviceAsks.label(seconds) {
+        case .hours(let h): ApprovalsStrings.durationHours(h)
+        case .minutes(let m): ApprovalsStrings.durationMinutes(m)
+        }
+    }
+
+    /// A session request's row line: "Agent · for 1 hour · Waiting for 8 more minutes".
+    static func sessionSupporting(_ d: DeviceRequest, now: Date) -> String {
+        let kind = kindWord(d)
+        // The length the choice preselects, so the row and the screen agree; a request under a minute reads "1 minute".
+        let first = d.seconds.map { ApprovalsStrings.sessionFor(kind, sessionLength(DeviceAsks.rowLength($0) ?? $0)) } ?? kind
+        return [first, waitingText(d.exp, now: now)].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// When the access allowed ends: the time of day on the same day as [now] in [calendar], else the date and time.
+    static func untilText(_ until: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        if calendar.isDate(until, inSameDayAs: now) {
+            return until.formatted(Date.FormatStyle(date: .omitted, time: .shortened, timeZone: calendar.timeZone))
+        }
+        return until.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, timeZone: calendar.timeZone))
+    }
+
     /// Why a run with a `cwd` is Deny only for now (``CwdCheck``): its rule is being read, could not be read, or does not allow it
     /// (the item's settings carry folders, which this version does not show: the line for what it cannot show).
     static func cwdLine(_ check: CwdCheck) -> String? {
@@ -197,8 +223,10 @@ enum ApprovalTexts {
     }
 
     /// How a decision on a held request ended, as the screen says it (AA5 "Answers to `approval.decide`", AA8 "Refused or expired").
-    static func outcome(_ o: DeviceOutcome, who: String) -> String {
+    static func outcome(_ o: DeviceOutcome, who: String, now: Date = Date(), calendar: Calendar = .current) -> String {
         switch o {
+        case .allowed(let until?): return ApprovalsStrings.sessionAllowed(untilText(until, now: now, calendar: calendar))
+        case .allowed(nil): return ApprovalsStrings.sessionAllowedPlain
         case .denied: return ApprovalsStrings.heldDenied
         case .noLongerWaiting: return ApprovalsStrings.noLongerWaiting
         // Not "Approved": the new approval is a new decision, to be opened anew (AA8 "Referred again").
@@ -271,7 +299,8 @@ enum ApprovalTexts {
         case .share(let s):
             let fallback = s.subjectAgentID != nil ? ApprovalsStrings.anAgentInline : ApprovalsStrings.aConnectionInline
             return ApprovalsStrings.shareBody(AccountNames.isolateOrNull(name) ?? fallback)
-        case .device: return ApprovalsStrings.deviceBody
+        // An access-session request has no body: its title says who asks, and the choices follow (vettid-android).
+        case .device(let d): return DeviceAsks.isSession(d) ? nil : ApprovalsStrings.deviceBody
         }
     }
 
@@ -284,7 +313,7 @@ enum ApprovalTexts {
         case .grant: ApprovalsStrings.grantApprove
         case .critical: ApprovalsStrings.criticalApprove
         case .share: ApprovalsStrings.shareApprove
-        case .device(let d): DeviceAsks.isHeld(d) ? ApprovalsStrings.approve : nil
+        case .device(let d): DeviceAsks.isHeld(d) ? ApprovalsStrings.approve : ApprovalsStrings.sessionAllow
         }
     }
 

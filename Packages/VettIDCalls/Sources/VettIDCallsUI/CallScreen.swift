@@ -285,7 +285,7 @@ private struct LiveCall: View {
             }
             .onChange(of: call.updateFailures, initial: true) { _, failures in
                 // A failure that was already there when the screen came up is not news.
-                if let seen = seenFailures, failures > seen { show(CallStrings.updateFailed) }
+                if CallScreenRules.showsUpdateFailed(seen: seenFailures, now: failures) { show(CallStrings.updateFailed) }
                 seenFailures = failures
             }
             .task(id: line?.token) {

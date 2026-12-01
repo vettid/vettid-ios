@@ -21,6 +21,8 @@ public protocol ApprovalOps: Sendable {
     func shareDecide(_ ruleID: String, include: [String], decline: [String]) async throws -> JsonObject
     func shareDecide(_ ruleID: String, items: [String], approve: Bool) async throws -> JsonObject
     func sessionDeny(_ requestID: String) async throws
+    /// `device.session.approve{request_id, seconds}` (§6.8): the answer's `expires_at` (RFC 3339), or nil when it has none.
+    func sessionApprove(_ requestID: String, seconds: Int?) async throws -> String?
     /// Ends a desktop's or an agent's access session (`device.session.end`, §6.8).
     func sessionEnd(deviceID: String) async throws
     /// `device.list` (§10.3): the member's devices, with each access session's end.
@@ -129,6 +131,15 @@ public protocol ApprovalsRepository: ConnectionRequestsRepository {
     /// approved only while the connection list names it the same way, judged here as well as by [stillShown].
     func approveDeviceRequest(
         _ shown: DeviceRequest, generation: Int, target: DesktopTargets.Shown?, stillShown: @escaping @MainActor () -> Bool
+    ) async throws -> DeviceDecision
+    /// Approves an access-session request (`device.session.approve{request_id, seconds}`, VAULT-MESSAGING §6.8) for [seconds]
+    /// (60 to 86,400): only the request [shown], as the list holds it now (byte for byte, its time of arrival aside), the
+    /// approvals not dropped since [generation] (the ``forgetCount`` when the screen showed it), and [stillShown] says the
+    /// screen still shows what it showed. Nothing is sent otherwise: ``FailureKind/requestChanged`` for a request that changed,
+    /// ``FailureKind/notSupported`` for anything but a session request or a length out of range, ``FailureKind/notFound`` for one
+    /// that is gone. The answer's `expires_at` is ``DeviceDecision/expiresAt``.
+    func approveSessionRequest(
+        _ shown: DeviceRequest, seconds: Int, generation: Int, stillShown: @escaping @MainActor () -> Bool
     ) async throws -> DeviceDecision
     /// AA8 "Fail closed": whether a run of [itemID] with a `cwd` and no `member_folder` may be approved for [agentID], from the
     /// item's settings read now: only when they carry `run` without `folders`. nil: the read failed (a retry may answer).

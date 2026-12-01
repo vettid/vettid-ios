@@ -53,6 +53,23 @@ struct LoopbackVideoUpdateTests {
         }
     }
 
+    /// "Turn on video" in a call, and again after video was dropped: the offer's video section takes the transceiver made for it on the
+    /// answering side, as the call's own answer's does, so its cryptors are in place before the offer is applied and nothing moves after.
+    @Test func theAnsweringSideOfAnUpdateTakesTheTransceiverMadeForTheOffersVideoSection() async throws {
+        let call = try await connected()
+        defer { call.close() }
+        func moved(_ engine: WebRtcMediaEngine) async throws -> Bool { try await engine.core.onQueue { $0.videoMoved } }
+        _ = try await exchange(call.a, call.b, media: .video, answering: .video)
+        #expect(try await !moved(call.b), "video turned on in a voice call")
+        _ = try await exchange(call.a, call.b, media: .audio, answering: .audio)
+        _ = try await exchange(call.a, call.b, media: .video, answering: .video)
+        #expect(try await !moved(call.b), "video turned on again after it was dropped (the section the stack recycles)")
+        _ = try await exchange(call.b, call.a, media: .audio, answering: .audio)
+        _ = try await exchange(call.b, call.a, media: .video, answering: .video)
+        #expect(try await !moved(call.a), "the other way round")
+        #expect(await videoFlowing(call))
+    }
+
     // swiftlint:disable:next function_body_length
     @Test func videoAddedDroppedAndAddedAgainTakesTheSameSlotWithANewMidAndSsrcAndTheAudioNeverStops() async throws {
         let call = try await connected()

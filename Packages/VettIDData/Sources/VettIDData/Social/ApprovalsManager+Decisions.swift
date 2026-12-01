@@ -243,6 +243,39 @@ extension ApprovalsManager {
         return DeviceDecision(result: result)
     }
 
+    /// The shortest and the longest access a session request may be approved for, in seconds (the pairing's session has the same).
+    static let sessionSecondsRange = 60...86_400
+
+    public func approveSessionRequest(
+        _ shown: DeviceRequest, seconds: Int, generation: Int, stillShown: @escaping @MainActor () -> Bool
+    ) async throws -> DeviceDecision {
+        // Only a session request, for a length the vault accepts, and only the request the member was shown: every member compared
+        // as bytes but its time of arrival, no lock since the screen showed it, and the screen still showing it as it did. Judged
+        // again after the session opens, with no `await` between that check and the send.
+        guard shown.type == Self.sessionType, Self.sessionSecondsRange.contains(seconds) else { throw VaultFailure(.notSupported) }
+        let key = PendingApproval.device(shown).key
+        guard case .device(let d)? = pending(key) else { throw VaultFailure(.notFound) }
+        guard generation == forgetCount, d.sameContent(as: shown), stillShown() else { throw VaultFailure(.requestChanged) }
+        var expires: String?
+        var goneAtSend = false
+        do {
+            try await decide(key) { o in
+                guard case .device(let now)? = self.pending(key) else {
+                    goneAtSend = true
+                    throw VaultFailure(.requestChanged)
+                }
+                guard generation == self.forgetCount, now.sameContent(as: shown), stillShown() else {
+                    throw VaultFailure(.requestChanged)
+                }
+                expires = try await o.sessionApprove(d.id, seconds: seconds)
+            }
+        } catch let f as VaultFailure where goneAtSend && f.kind == .requestChanged {
+            // Expired, or dropped by a lock, while the session opened: no longer waiting here.
+            throw VaultFailure(.notFound)
+        }
+        return DeviceDecision(result: nil, expiresAt: ApprovalParser.instant(expires))
+    }
+
     /// Only what is read in full and whose item and field the item list names (a desktop's block or removal: whose connection
     /// the connection list names). Else nothing sent: ``FailureKind/notSupported``
     /// for what this version does not approve, ``FailureKind/requestChanged`` for an item or field the list no longer names. A
