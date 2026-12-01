@@ -99,7 +99,8 @@ public final class ShellModel {
     /// History and Settings (the lock; the daily check and the hold in Advanced security, over it) as drawer destinations, the others over the current screen: Shared with you
     /// and a share rule open their own screens (the rule editor, IOS-PLAN §8 I3.2). An item opens over the current screen;
     /// ``FeedTarget/sheet`` stays with the Notifications screen's sheet.
-    /// [settling]: the tap waited for the app lock or the daily check to lift (``openApproval(_:settling:)``).
+    /// [settling]: the tap had to wait for a screen to go away: the app lock, the daily check, the vault unlock, a cold start or
+    /// the release gate (``openApproval(_:settling:)``). The asked check and the account sheet only stop a second from counting.
     public func openFeedTarget(_ t: FeedTarget, settling: Bool = false) {
         if let d = Self.drawerDestination(t) {
             navigate(d)
@@ -116,8 +117,8 @@ public final class ShellModel {
     }
 
     /// A request's screen from a notification or the feed. The same request in front stays. A request swapped in over another
-    /// request's screen opens swapped, and one opened as the app lock or the daily check lifts ([settling]: the tap waited for
-    /// one) opens after a cover (``ShellRoute/approval(_:swapped:afterCover:)``: its decisions wait a second once it is in
+    /// request's screen opens swapped, and one opened by a tap that waited for a cover ([settling]: the app lock, the daily check,
+    /// the vault unlock, a cold start, the release gate) opens after a cover (``ShellRoute/approval(_:swapped:afterCover:)``: its decisions wait a second once it is in
     /// front, so a tap meant for the screen it covers, or made as the cover went, cannot land on them); any other opening is
     /// live at once.
     func openApproval(_ key: String, settling: Bool = false) {
@@ -143,7 +144,8 @@ public final class ShellModel {
     /// A notification's tap (ANDROID-PLAN §4 Notification modes 7): the item's screen, or the Notifications screen when
     /// it has none (its sheet is the Notifications screen's own) or the item is not in the feed. Mirrors the tap of
     /// vettid-android's `AppShell`.
-    /// [settling]: the tap waited for the app lock or the daily check to lift, so a request it opens settles.
+    /// [settling]: the tap waited for a cover (the app lock, the daily check, the vault unlock, a cold start, the release gate),
+    /// so a request it opens settles.
     public func openNotified(_ item: FeedItem?, settling: Bool = false) {
         guard let item else { return openNotifications() }
         let t = FeedKinds.target(item)

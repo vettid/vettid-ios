@@ -23,8 +23,9 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// Whether the app lock covers the app now, read live (the shell's environment value can lag the lock by an update).
     var appCovered: @MainActor () -> Bool = { false }
     /// Whether the app lock is up now: locked or pending. Unlike ``appCovered`` it is not true merely because the app went to
-    /// the background and the check of its return has not run: a tap then has nothing to wait for.
-    var lockUp: @MainActor () -> Bool = { false }
+    /// the background and the check of its return has not run: a tap then has nothing to wait for. Unwired it reads true, so a
+    /// request settles rather than opens live (as ``appCovered`` does when it is not there).
+    var lockUp: @MainActor () -> Bool = { true }
     /// Whether the open app's shell is shown now, read live with the inputs of the daily check's gate
     /// (``OwnerCheckGateView``, which compares the deadline with the clock only on its tick): the vault open, no check
     /// after a cancelled recovery, and the check not past its deadline (VAULT-MESSAGING §3.6.5).
@@ -208,9 +209,15 @@ struct ShellNotificationsHook: ViewModifier {
             .onChange(of: appLocked) { _, locked in
                 // The app lock's cover went up: no item notification naming anyone stays to be seen over it.
                 if locked { notifications.covered() }
+                // A tap still waiting (for its item, or left over a prompt's end) waited for the lock too: marked at the event, not
+                // at a later decision that may never run under the cover.
+                Self.coverCameUp(locked, taps: notifications.taps)
                 update()
             }
-            .onChange(of: model.asked) { _, _ in update() }
+            .onChange(of: model.asked) { _, asked in
+                Self.coverCameUp(asked != nil, taps: notifications.taps)
+                update()
+            }
             .onChange(of: model.checkCovers) { _, covers in
                 // The daily check covers the shell, which stays mounted: what ``onDisappear`` did when the check took its
                 // place is done here (no screen in front, the tap's item waited for again after the check), and undone
@@ -276,6 +283,11 @@ struct ShellNotificationsHook: ViewModifier {
             if opening.item != nil { feed.markReadQuietly(id) }
             model.openNotified(opening.item, settling: opening.settling)
         }
+    }
+
+    /// The app lock went up, or the asked daily check started ([up]): a tap waiting marks that it waited for a cover.
+    static func coverCameUp(_ up: Bool, taps: NotificationOpenInbox) {
+        if up { taps.noteCoverWait() }
     }
 
     /// What a decided tap opens: the item's screen (or the Notifications screen for nil), settling or live.

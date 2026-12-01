@@ -63,9 +63,26 @@ import VettIDVault
         #expect(taps.itemID == nil)
     }
 
-    /// The lock is up only when it is locked or pending, never merely because the app went to the background.
-    @Test func theLockIsNotUpByDefault() {
-        #expect(!AppNotifications().lockUp())
+    /// Unwired, the lock reads up: a request settles rather than opens live.
+    @Test func anUnwiredLockReadsUp() {
+        #expect(AppNotifications().lockUp())
+    }
+
+    /// The app lock going up over a tap that is waiting marks it; the lock going away does not.
+    @Test func theAppLockGoingUpMarksAWaitingTap() {
+        let taps = mounted()
+        ShellNotificationsHook.coverCameUp(false, taps: taps)
+        #expect(!taps.coverWaited)
+        ShellNotificationsHook.coverCameUp(true, taps: taps)
+        #expect(apply(.open, taps, coverUp: false) == .init(item: item, settling: true), "no decision ran under the cover")
+    }
+
+    /// The same for the asked daily check starting over a tap still waiting for its item.
+    @Test func theAskedCheckStartingMarksATapWaitingForItsItem() {
+        let taps = mounted()
+        #expect(apply(.wait, taps, coverUp: false) == nil)
+        ShellNotificationsHook.coverCameUp(true, taps: taps)
+        #expect(apply(.open, taps, coverUp: false) == .init(item: item, settling: true))
     }
 
     // MARK: Hosted

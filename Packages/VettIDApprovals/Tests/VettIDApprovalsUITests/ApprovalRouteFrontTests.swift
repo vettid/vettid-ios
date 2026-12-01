@@ -260,6 +260,7 @@ private struct StackHarness: View {
         #expect(await eventually(within: .seconds(10)) { s.inFront })
         m.askBlock(true)
         m.askMute(true)
+        #expect(m.state.confirmBlock, "open before the cover")
         switch cover {
         case "the app lock": flags.locked = true
         case "the daily check past the deadline": flags.covered = true

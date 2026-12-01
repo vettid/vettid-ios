@@ -134,7 +134,7 @@ public struct ApprovalDetailRoute: View {
                 settle.front(front, pushed: front && pushed, sleep: settleSleep)
                 if front { pushed = false }
                 // No question stays open, drawn live, over decisions that wait again. A screen not swapped in keeps its question
-                // through a cover or the background; one no longer shown has closed it already (`onDisappear`).
+                // through a plain background; a cover closes it (below) and one no longer shown has closed it already (`onDisappear`).
                 if !front, settle.swapped || !shown { model?.closeQuestions() }
             }
     }
