@@ -182,4 +182,14 @@ extension CallMachine {
         s.camera = position
         publish(s)
     }
+
+    /// The engine rolled back an answer that it had made (the vault refused it, nothing came by `exp`, the engine could not set it).
+    /// An answer of `audio` stopped this device's video section for good (the engine cannot take that back), so a video call is a
+    /// voice call here from now on, and the drop is sent as an offer, as this device's own drop is (chosen; not in the spec).
+    func answerLost(_ s: CallSession, _ peer: PeerUpdate) {
+        guard peer.answerMedia == .audio, peer.phase != .asking, peer.phase != .deciding, s.update.media == .video else { return }
+        settle(s, .audio, agreed: false)
+        s.update.wanted = s.update.wanted.map { $0.merged(with: UpdateChange(media: .audio, restart: false)) }
+            ?? UpdateChange(media: .audio, restart: false)
+    }
 }

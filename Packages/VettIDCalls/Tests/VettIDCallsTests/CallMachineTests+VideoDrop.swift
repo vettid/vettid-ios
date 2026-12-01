@@ -261,4 +261,24 @@ extension CallMachineTests {
         await runCurrent()
         #expect(sentMedia() == ["audio", "video"])
     }
+
+    // MARK: a peer offer set aside behind the member's prompt
+
+    @Test func aPeerOfferSetAsideWhileTheMemberIsAskedIsAnsweredWhenTheMemberHasDecided() async throws {
+        let m = machine()
+        let e = try await activeCallee(m)
+        signalling.deliver(peer(.offer, 1, media: "video", sdp: Self.videoSdp))
+        await runCurrent()
+        #expect(try live(m).videoRequest != .none)
+        // The next offer (a restart) arrives while the first waits for the member: set aside, not lost.
+        signalling.deliver(peer(.offer, 2, media: "audio", sdp: Self.audioSdp))
+        await runCurrent()
+        #expect(roles(signalling).isEmpty)
+        m.declineVideo()
+        await runCurrent()
+        #expect(roles(signalling) == ["answer 1", "answer 2"] && sentMedia() == ["audio", "audio"])
+        let prepared = updateCalls(e).filter { $0.hasPrefix("prepareUpdateAnswer") }
+        #expect(prepared == ["prepareUpdateAnswer(audio)", "prepareUpdateAnswer(audio)"])
+        #expect(try live(m).media == .audio && live(m).videoRequest == .none)
+    }
 }

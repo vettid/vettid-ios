@@ -71,6 +71,11 @@ extension CallMachine {
     }
 
     func onIce(_ s: CallSession, _ candidates: [CallCandidate]) {
+        // After a set-aside peer offer: its restart's candidates wait for it (bounded as the others are).
+        if s.update.setAside != nil {
+            if s.update.asideCandidates.count + candidates.count <= Self.maxPendingCandidates { s.update.asideCandidates += candidates }
+            return
+        }
         if s.remoteApplied, !s.update.holdsRemoteCandidates, let engine = s.engine {
             s.enqueue { try await engine.addRemoteCandidates(candidates) }
         } else if s.pendingRemote.count + candidates.count <= Self.maxPendingCandidates {
