@@ -19,6 +19,10 @@ package struct NetworkPath: Sendable {
     /// changing, and each restart costs one of the 10 offers of 10 minutes.
     var firstIPv4Gateway: String? { gateways.first { $0.contains(".") && !$0.contains(":") } }
 
+    /// What identifies the gateway: the first IPv4 one, or, on a network with none (IPv6 only, NAT64), the first IPv6 one. An IPv6
+    /// gateway added beside an IPv4 one is not a change.
+    var gatewayIdentity: String? { firstIPv4Gateway ?? gateways.first }
+
     package init(satisfied: Bool, link: Link, interface: String? = nil, gateways: [String] = []) {
         self.satisfied = satisfied
         self.link = link
@@ -79,8 +83,8 @@ package final class SystemNetworkPathMonitor: NetworkPathMonitor {
 }
 
 extension NetworkPath: Equatable {
-    /// A change of path: status, kind of link, primary interface name, or the first IPv4 gateway (chosen; not in the spec).
+    /// A change of path: status, kind of link, primary interface name, or the first IPv4 gateway (the first IPv6 one when there is none; chosen; not in the spec).
     package static func == (a: NetworkPath, b: NetworkPath) -> Bool {
-        a.satisfied == b.satisfied && a.link == b.link && a.interface == b.interface && a.firstIPv4Gateway == b.firstIPv4Gateway
+        a.satisfied == b.satisfied && a.link == b.link && a.interface == b.interface && a.gatewayIdentity == b.gatewayIdentity
     }
 }

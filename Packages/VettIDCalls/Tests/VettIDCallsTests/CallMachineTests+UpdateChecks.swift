@@ -293,4 +293,43 @@ extension CallMachineTests {
         await advance(2001)
         #expect(signalling.updates.count == 1, "another IPv4 gateway is")
     }
+
+    @Test func theChangeOfAnOfferRolledBackForThePeersIsNotSentAgainWhenItsReplyIsALimit() async throws {
+        let paths = FakePaths()
+        let m = machine(network: paths)
+        _ = try await activeCaller(m)
+        let gate = Gate()
+        var first = true
+        signalling.updateReply = { u in
+            if u.role == .offer, first {
+                first = false
+                await gate.wait()
+                throw CallUpdateRefused.limit(max: 10)
+            }
+            return u.role == .offer ? self.offerReply() : CallUpdateReply(exp: nil, now: nil)
+        }
+        await networkChanged(paths)
+        await advance(2001)
+        signalling.deliver(peer(.offer, 1))
+        await runCurrent()
+        gate.open()
+        await advance(60_000)
+        #expect(roles(signalling) == ["offer 1", "answer 1"])
+        #expect(try live(m).updateFailures == 1)
+    }
+
+    @Test func onAnIpv6OnlyNetworkTheFirstIpv6GatewayIsTheIdentityAndAddedOnesBesideAnIpv4OneAreNot() async throws {
+        let paths = FakePaths()
+        let m = machine(network: paths)
+        _ = try await activeCaller(m)
+        func v6(_ g: [String]) -> NetworkPath { NetworkPath(satisfied: true, link: .cellular, interface: "pdp_ip0", gateways: g) }
+        paths.send(v6(["fe80::1"]))
+        await runCurrent()
+        paths.send(v6(["fe80::1", "fe80::2"]))
+        await advance(5000)
+        #expect(signalling.updates.isEmpty, "the same first gateway")
+        paths.send(v6(["fe80::9"]))
+        await advance(2001)
+        #expect(signalling.updates.count == 1, "another IPv6 gateway on an IPv6-only network")
+    }
 }
