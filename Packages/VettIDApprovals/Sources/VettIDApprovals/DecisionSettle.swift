@@ -3,10 +3,12 @@ import Observation
 
 /// The second a request's screen takes no decision, so that a tap meant for what was on screen before cannot land on it
 /// (ANDROID-PLAN §4 "The approvals indicator" 9; vettid-android `ApprovalsDeciding`). It settles when
-/// - it was swapped in by a notification or the feed over another request's screen, or opened by a tap that waited for a
-///   screen to go away (the app lock, the daily check, the vault's unlock, a cold start, the release gate): ``swapped``;
-/// - a cover (the app lock or the daily check) came up over it, whether or not it was swapped in: ``front(_:pushed:sleep:)``
-///   once it is in front again: ``arm()`` when the cover comes up, so that the first frame after it lifts is already settling.
+/// - it was swapped in by a notification or the feed over another request's screen, or opened by a tap that waited for a cover
+///   (the app lock, the daily check, the vault unlock, a cold start, the release gate), or kept across the release gate: ``swapped``
+///   (the route's `swapped` or `afterCover`);
+/// - a cover (the app lock, the daily check, the asked check, or the credential-required cover) came up over it, whether or not
+///   it was swapped in: ``arm()`` when the cover comes up, so that the first frame after it lifts is already settling, and
+///   the second counts once it is in front again.
 /// Any other opening (the list, a direct open, a tap with nothing to wait for) is live at once, and a screen that merely went
 /// to the background and came back, with no cover shown, follows the same rules as before.
 ///

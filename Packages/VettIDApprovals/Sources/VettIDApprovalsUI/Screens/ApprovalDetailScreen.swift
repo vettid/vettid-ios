@@ -57,8 +57,9 @@ public struct ApprovalDetailScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     let state: ApprovalDetailState
     let actions: DecisionActions
-    /// A swapped-in screen's first second in front (``DecisionSettle``): every decision is shown disabled (the route also
-    /// refuses it at the action); Back stays.
+    /// The screen's second (``DecisionSettle``): swapped in over another request, opened by a tap that waited for a cover, open
+    /// when a cover came up, or kept across the release gate. Every decision is shown disabled meanwhile (the route also refuses
+    /// it at the action); Back stays.
     let settling: Bool
 
     public init(state: ApprovalDetailState, actions: DecisionActions, settling: Bool = false) {

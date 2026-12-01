@@ -233,23 +233,41 @@ private struct StackHarness: View {
         #expect(await eventually(within: .seconds(10)) { !s.settling })
     }
 
-    /// A screen not swapped in keeps an open question when the app lock or the background takes it off the front.
-    @Test func aScreenNotSwappedInKeepsItsQuestionOffTheFront() async {
+    /// A screen not swapped in keeps an open question through a plain background (no cover shown).
+    @Test func aScreenNotSwappedInKeepsItsQuestionThroughThePlainBackground() async {
         let s = settle(swapped: false)
         let m = await model()
         let window = hostInStack(route(s, m))
         defer { window.isHidden = true }
         #expect(await eventually(within: .seconds(10)) { s.inFront }, "shown and in front")
         m.askBlock(true)
-        flags.locked = true
-        #expect(await eventually(within: .seconds(10)) { !s.inFront })
-        for _ in 0..<50 { await Task.yield() }
-        #expect(m.state.confirmBlock, "the app lock's cover leaves the question")
-        flags.locked = false
         flags.phase = .background
         #expect(await eventually(within: .seconds(10)) { !s.inFront })
         for _ in 0..<50 { await Task.yield() }
         #expect(m.state.confirmBlock, "the background leaves the question")
+        flags.phase = .active
+        #expect(await eventually(within: .seconds(10)) { s.inFront })
+        #expect(m.state.confirmBlock)
+    }
+
+    /// A cover that arms the screen closes the question: its confirm would do nothing while the screen settles.
+    @Test(arguments: ["the app lock", "the daily check past the deadline", "the member-asked daily check"])
+    func aCoverComingUpClosesTheQuestionOfAScreenNotSwappedIn(cover: String) async {
+        let s = settle(swapped: false)
+        let m = await model()
+        let window = hostInStack(route(s, m))
+        defer { window.isHidden = true }
+        #expect(await eventually(within: .seconds(10)) { s.inFront })
+        m.askBlock(true)
+        m.askMute(true)
+        switch cover {
+        case "the app lock": flags.locked = true
+        case "the daily check past the deadline": flags.covered = true
+        default:
+            flags.checkAsked = true
+            flags.overlaid = true
+        }
+        #expect(await eventually(within: .seconds(10)) { !m.state.confirmBlock && !m.state.confirmMute }, "\(cover) closes it")
     }
 
     /// And closes it once the screen is no longer shown (another screen pushed over it).

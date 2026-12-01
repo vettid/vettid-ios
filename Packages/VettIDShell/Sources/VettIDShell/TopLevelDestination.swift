@@ -107,9 +107,11 @@ public enum ShellRoute: Hashable, Sendable {
     case connectionVotes(String)
     /// One approval by its key (VAULT-MESSAGING §10.4, §10.12, §10.13, §6.8), from Approvals or a feed item.
     /// [swapped]: opened from a notification or the feed over another request's screen. [afterCover]: opened by a tap that
-    /// waited for the app lock or the daily check to lift (``ShellModel/openFeedTarget(_:settling:)``). Either way its decisions
-    /// wait a second after it comes to the front (vettid-android `ApprovalDetailRoute.swapped`). Every other opening (the list,
-    /// a direct open, a feed item with no request in front and no cover waited for) settles for neither.
+    /// waited for a cover (the app lock, the daily check, the vault unlock, a cold start, the release gate; see
+    /// ``ShellModel/openFeedTarget(_:settling:)``), or kept across the release gate (``ShellModel/markApprovalsCovered()``).
+    /// Either way its decisions wait a second after it comes to the front (vettid-android `ApprovalDetailRoute.swapped`). A
+    /// screen also settles when a cover comes up over it, whatever its marks (``DecisionSettle``). Every other opening (the
+    /// list, a direct open, a tap with nothing to wait for) is live at once.
     case approval(String, swapped: Bool = false, afterCover: Bool = false)
     /// One History entry by its `seq` (VAULT-MESSAGING §10.9), from History or a connection's History.
     case historyEntry(Int64)

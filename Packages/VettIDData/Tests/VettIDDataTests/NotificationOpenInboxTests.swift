@@ -22,7 +22,7 @@ struct NotificationOpenInboxTests {
 
     private func mounted() -> NotificationOpenInbox {
         let taps = NotificationOpenInbox()
-        taps.shellMounted = true
+        taps.shellMounted = 1
         return taps
     }
 
@@ -43,7 +43,7 @@ struct NotificationOpenInboxTests {
 
     @Test func aTapWhileTheVaultIsLockedIsMarked() {
         let taps = NotificationOpenInbox()
-        taps.shellMounted = false
+        taps.shellMounted = 0
         taps.offer("f1")
         #expect(taps.coverWaited, "no shell on the unlock screen")
     }
@@ -58,7 +58,7 @@ struct NotificationOpenInboxTests {
         let taps = mounted()
         taps.offer("f0")
         taps.consume()
-        taps.shellMounted = false
+        taps.shellMounted = 0
         taps.offer("f1")
         #expect(taps.coverWaited, "the gate takes the shell's place")
     }

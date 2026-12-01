@@ -67,6 +67,7 @@
 		6C78BEF34322DEFA23FAF443 /* SecureInputTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27784FA957AF2CC5794ED472 /* SecureInputTests.swift */; };
 		732235F0D7CDBADC340E6D41 /* AppWipeTargets.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDBF1FF3D70DF0D8E826048E /* AppWipeTargets.swift */; };
 		73BB80548EC5E12691B5059B /* SecureHardware.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BC7B2415F948B243F5CAD54 /* SecureHardware.swift */; };
+		76FAB065F21D6EF0D5CEC7D6 /* NotificationTapSettlingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B1285B5880035FCD47D77B2 /* NotificationTapSettlingTests.swift */; };
 		78B69B5985C2A90BE9CDE2E3 /* AutofillUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4977836D2D29FA1872AA606 /* AutofillUITests.swift */; };
 		7937027AB4FC817D3718C1D3 /* vettid_urgent.caf in Resources */ = {isa = PBXBuildFile; fileRef = 7D7EDC35DFC7C75093301E1B /* vettid_urgent.caf */; };
 		79EF40CF165A7802AA53B55D /* AppComposition.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9AE8109566BB532DFAC5A50 /* AppComposition.swift */; };
@@ -189,6 +190,7 @@
 /* Begin PBXFileReference section */
 		0410842ACE2A2F25A7F065F9 /* StagingTests+Calls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StagingTests+Calls.swift"; sourceTree = "<group>"; };
 		0A179D7136DE7C03261D8D10 /* CallsConversation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallsConversation.swift; sourceTree = "<group>"; };
+		0B1285B5880035FCD47D77B2 /* NotificationTapSettlingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationTapSettlingTests.swift; sourceTree = "<group>"; };
 		0FA837F1B3F48BDD0B340707 /* GalleryScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryScreen.swift; sourceTree = "<group>"; };
 		0FE633DD8FFE64A6E2D63CF4 /* CallsWiringTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallsWiringTests.swift; sourceTree = "<group>"; };
 		1845D6E5C1F3EBC1B359437D /* NotificationSoundsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationSoundsTests.swift; sourceTree = "<group>"; };
@@ -428,6 +430,7 @@
 				E07961C2D265B2A813664FD6 /* LockedPhoneDeviceTests.swift */,
 				1845D6E5C1F3EBC1B359437D /* NotificationSoundsTests.swift */,
 				6C6C0629F89076708C2976C6 /* NotificationsTests.swift */,
+				0B1285B5880035FCD47D77B2 /* NotificationTapSettlingTests.swift */,
 				ABC062C8E50CF3A935F64F87 /* OnboardingCatalogTests.swift */,
 				8B98D2160C0CA834233FD82C /* OpenedLinkTests.swift */,
 				6F7BEE9D1A68B506BF601FEE /* OwnerCheckCoverTests.swift */,
@@ -870,6 +873,7 @@
 				07487421CFD203C6665CF8A6 /* KeychainTests.swift in Sources */,
 				87ED7C9081CC9E7EE5314F6F /* LockedPhoneDeviceTests.swift in Sources */,
 				D5385C928D4D1100A1C9030A /* NotificationSoundsTests.swift in Sources */,
+				76FAB065F21D6EF0D5CEC7D6 /* NotificationTapSettlingTests.swift in Sources */,
 				F27E9B01FC3BDD384F352BB5 /* NotificationsTests.swift in Sources */,
 				A360D45B8318FDF8128CA89C /* OnboardingCatalogTests.swift in Sources */,
 				E31752E547A8824927CA5268 /* OpenedLinkTests.swift in Sources */,

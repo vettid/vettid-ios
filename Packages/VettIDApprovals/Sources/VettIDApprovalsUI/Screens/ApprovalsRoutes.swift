@@ -83,8 +83,10 @@ public struct ApprovalDetailRoute: View {
     @Environment(\.vettIDOwnerCheckAsked) private var checkAsked
 
     /// [items]: the Vault list, whose items a category entry can be answered with. [swapped]: opened from a notification or the
-    /// feed over another request's screen. [afterCover]: opened by a tap that waited for the app lock or the daily check to lift.
-    /// Either way its decisions wait a second once it is in front (``DecisionSettle``). [settle]: the tests' own, with virtual
+    /// feed over another request's screen. [afterCover]: opened by a tap that waited for a cover (the app lock, the daily check,
+    /// the vault unlock, a cold start, the release gate), or kept across the release gate. Either way its decisions wait a
+    /// second once it is in front; so do those of a screen a cover (the app lock, the daily check, the asked check) came up over
+    /// (``DecisionSettle``). [settle]: the tests' own, with virtual
     /// time; [model]: theirs, to look at.
     public init(
         _ key: String, swapped: Bool = false, afterCover: Bool = false, approvals: any ApprovalsRepository,
@@ -113,9 +115,15 @@ public struct ApprovalDetailRoute: View {
                 // Another screen is over this one, or it is gone: no question stays open under or over it.
                 model?.closeQuestions()
             }
-            // The app lock or the daily check came up over this screen, swapped in or not: it settles at once, so that its first frame
-            // after the cover is not live, and counts its second once it is in front again.
-            .onChange(of: locked || covered || checkAsked, initial: true) { _, up in if up { settle.arm() } }
+            // A cover came up over this screen, swapped in or not: the app lock, the daily check (past its deadline or asked), or
+            // the credential-required cover (chosen; not in the spec). It settles at once, so that its first frame after the cover
+            // is not live, and counts its second once it is in front again. A question open on it closes: its confirm would do
+            // nothing while the screen settles. Only a plain background keeps a question.
+            .onChange(of: locked || covered || checkAsked, initial: true) { _, up in
+                guard up else { return }
+                settle.arm()
+                model?.closeQuestions()
+            }
             // In front: the scene active, the view shown, and under neither a cover (a daily check, the app lock's) nor a call screen.
             .onChange(
                 of: Self.inFront(

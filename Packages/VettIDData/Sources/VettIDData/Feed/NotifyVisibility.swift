@@ -35,9 +35,9 @@ public final class NotificationOpenInbox: CustomStringConvertible, CustomDebugSt
     /// The tap had to wait for a screen to go away (the app lock, the daily check, the vault's unlock, a cold start, the
     /// release gate): the request it opens settles for a second. A tap with nothing to wait for stays live.
     public private(set) var coverWaited = false
-    /// The shell is mounted and watching for taps; a tap offered while it is not (a cold start, the unlock screen, the
-    /// release gate) waited for it.
-    @ObservationIgnored public var shellMounted = false
+    /// How many shells are mounted and watching for taps (one, or two for a moment while one replaces another); a tap offered
+    /// while none is (a cold start, the unlock screen, the release gate) waited for it.
+    @ObservationIgnored public var shellMounted = 0
     /// The wait under way, by its token; nil when none is. Each wait gets a new token, so an earlier wait's end (a tap
     /// replaced, the shell gone and back) changes nothing.
     @ObservationIgnored private var waiting: Int?
@@ -61,7 +61,7 @@ public final class NotificationOpenInbox: CustomStringConvertible, CustomDebugSt
         self.itemID = itemID
         waitOver = false
         waiting = nil
-        coverWaited = !shellMounted
+        coverWaited = shellMounted <= 0
     }
 
     /// The tap is held back by the app lock or the daily check.

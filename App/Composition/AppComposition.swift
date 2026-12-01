@@ -158,6 +158,7 @@ final class AppComposition {
         let lock = appLock
         // Covered too while the return's check has not run: a tap decided from UIKit's "became active" can come before it.
         notifications.appCovered = { lock.state == .locked || lock.state == .pending || lock.foregroundCheckPending }
+        notifications.lockUp = { lock.state == .locked || lock.state == .pending }
         notifications.start(vault: vault)
         // The calls follow the vault: built at an open, stopped at a lock or a sign-out; a lock waits for a live call's hang-up.
         calls.start()
