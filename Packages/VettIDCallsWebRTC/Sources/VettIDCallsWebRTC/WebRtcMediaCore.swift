@@ -53,6 +53,8 @@ final class WebRtcMediaCore: @unchecked Sendable {
 
     /// Read by the statistics and written by the stack's thread.
     let pendingOffer = Guarded<RTCSessionDescription?>(nil)
+    /// An update's answer, made and not yet the local description (the vault has not accepted it).
+    let pendingAnswer = Guarded<RTCSessionDescription?>(nil)
     let sendState = Guarded(CryptorState.new)
     let receiveState = Guarded(CryptorState.new)
 
@@ -159,7 +161,7 @@ final class WebRtcMediaCore: @unchecked Sendable {
     /// This device's SDP as it is sent.
     func announced(_ sdp: String) -> String { faults.misstateOwnSsrc ? MediaFaultSdp.misstateSsrc(sdp) : sdp }
 
-    private static func finish(_ error: Error?, _ done: CheckedContinuation<Void, Error>) {
+    static func finish(_ error: Error?, _ done: CheckedContinuation<Void, Error>) {
         if error == nil {
             done.resume()
         } else {
@@ -217,6 +219,7 @@ final class WebRtcMediaCore: @unchecked Sendable {
         source = nil
         provider = nil
         pendingOffer.update { $0 = nil }
+        pendingAnswer.update { $0 = nil }
         peerObserver = nil
         senderObserver = nil
         receiverObserver = nil

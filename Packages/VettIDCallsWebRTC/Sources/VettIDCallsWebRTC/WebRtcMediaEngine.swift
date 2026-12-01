@@ -57,6 +57,31 @@ public final class WebRtcMediaEngine: MediaEngine {
         return core.announced(try await core.answerDescription())
     }
 
+    public func createUpdateOffer(media: CallMediaKind, iceRestart: Bool) async throws -> String {
+        try open()
+        return core.announced(try await core.updateOffer(media: media, iceRestart: iceRestart))
+    }
+
+    public func acceptUpdateAnswer(sdp: String, media: CallMediaKind) async throws {
+        try open()
+        try await core.acceptUpdateAnswer(sdp: sdp, media: media)
+    }
+
+    public func prepareUpdateAnswer(sdp: String, answering: CallMediaKind) async throws -> String {
+        try open()
+        return core.announced(try await core.prepareUpdateAnswer(sdp: sdp, answering: answering))
+    }
+
+    public func commitUpdateAnswer() async throws {
+        try open()
+        try await core.commitUpdateAnswer()
+    }
+
+    public func rollbackUpdate() async throws {
+        try open()
+        try await core.rollbackUpdate()
+    }
+
     public func setKeys(_ suite: MediaSuite, send: inout [UInt8], receive: inout [UInt8]) async throws {
         // The caller's arrays are wiped here, in their own buffers, before anything can fail or wait.
         let sendKey = SecretBytes(send)
