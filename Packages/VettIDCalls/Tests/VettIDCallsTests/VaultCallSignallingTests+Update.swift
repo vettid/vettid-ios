@@ -274,4 +274,24 @@ extension VaultCallSignallingTests {
         dump(SignalEvent.update(u), to: &dumped)
         #expect(!dumped.contains("v=0") && !dumped.contains("deviceIk"))
     }
+
+    @Test func theCallsFormIsTheAnswersAsTheSignallingHasIt() async throws {
+        let two = try await activeAsCaller()
+        #expect(two.callIsFormTwo(callId: callId))
+        #expect(!two.callIsFormTwo(callId: "other"))
+        gateway.send(.ended(CallEnded(callId: callId, reason: "hangup", supersededBy: nil)))
+        await settle()
+        #expect(!two.callIsFormTwo(callId: callId))
+    }
+
+    @Test func aFormTwoOfferAnsweredInFormOneIsNotFormTwoForTheSignalling() async throws {
+        let s = await c2Signalling()
+        let parties = try formTwoParties()
+        gateway.startResult = { try self.outgoingCall($0, pinned: $1, parties: parties) }
+        _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1], media: .audio)
+        gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys(), peerDeviceIk: Self.key8) }
+        gateway.send(answerEvent())
+        await settle()
+        #expect(!s.callIsFormTwo(callId: callId))
+    }
 }

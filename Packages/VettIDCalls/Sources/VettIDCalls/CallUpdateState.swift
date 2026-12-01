@@ -73,6 +73,8 @@ struct PeerUpdate {
     var sdp: String?
     /// The offer's SDP while the member is asked (not applied before the answer is known).
     var offerSdp: String?
+    /// The request that carries the answer, cancelled before its retransmission is sent.
+    var request: Task<Void, Never>?
 }
 
 /// A peer offer set aside, with when it was received (this device's forward-moving clock, ``CallClock/elapsedMs()``).
@@ -107,6 +109,16 @@ struct UpdateState {
     var wanted: UpdateChange?
     /// The 30 s after a `busy` are running: nothing is sent until they are over.
     var holding = false
+    /// The wait after `busy` is the callee's: it ends when a peer offer has been handled (``peerHandledSinceBusy``) or after 30 s.
+    var holdsUntilPeerHandled = false
+    var peerHandledSinceBusy = false
+    /// A peer offer that came while the call was `connecting`, answered once it is `active`.
+    var connectingOffer: SetAside?
+    /// The other device's candidates of ``connectingOffer``'s ICE credentials (their `ufrag` is the one of its SDP's `a=ice-ufrag`),
+    /// bounded as the others are; given to the engine right after that offer's prepare when it is answered, dropped when it is let
+    /// go. Every other candidate, the initial connection's included, goes to the engine at once.
+    var connectingCandidates: [CallCandidate] = []
+    var connectingUfrag: String?
     /// The latest peer offer received while an earlier one was still being answered, kept to be answered as soon as that exchange
     /// ends (chosen; not in the spec). Whatever becomes of the own offer, it is answered while its window is open; only a newer peer
     /// offer, or its own `exp` passing, takes it away.
@@ -162,4 +174,23 @@ enum UpdateReport: Sendable {
     case answerReply(peerSeq: Int, Result<CallUpdateReply, any Error>)
     case answerCommitted(peerSeq: Int)
     case commitFailed(peerSeq: Int)
+}
+
+extension SetAside {
+    /// The `a=ice-ufrag` of the offer's SDP (the first one), nil if it has none.
+    var ufrag: String? {
+        for line in update.sdp.components(separatedBy: .newlines) where line.hasPrefix("a=ice-ufrag:") {
+            return String(line.dropFirst("a=ice-ufrag:".count))
+        }
+        return nil
+    }
+}
+
+extension CallCandidate {
+    /// The `ufrag` a candidate line carries (`... generation 0 ufrag abcd network-id 1`), nil if it carries none.
+    var ufrag: String? {
+        let parts = candidate.split(separator: " ")
+        guard let i = parts.firstIndex(of: "ufrag"), i + 1 < parts.count else { return nil }
+        return String(parts[i + 1])
+    }
 }

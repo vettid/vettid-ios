@@ -341,4 +341,45 @@ extension CallMachineTests {
         let prepared = e.calls.lastIndex { $0.hasPrefix("prepareUpdateAnswer") } ?? 0
         #expect(e.calls.lastIndex { $0 == "addRemoteCandidates(1)" } ?? 0 > prepared)
     }
+
+    // MARK: with part 2's holds
+
+    @Test func aVideoOfferHeldWhileConnectingGoesThroughThePromptWhenTheCallIsActive() async throws {
+        let m = machine()
+        signalling.deliver(offer(formTwo: true))
+        await runCurrent()
+        m.answer()
+        await runCurrent()
+        let e = engines.last
+        #expect(try live(m).phase == .connecting)
+        signalling.deliver(peer(.offer, 1, media: "video", sdp: Self.videoSdp))
+        await runCurrent()
+        #expect(signalling.updates.isEmpty && !updateCalls(e).contains { $0.hasPrefix("prepareUpdateAnswer") })
+        await connect(e)
+        #expect(try live(m).phase == .active && live(m).videoRequest != .none, "asked, not answered for the member")
+        #expect(!updateCalls(e).contains { $0.hasPrefix("prepareUpdateAnswer") } && !e.cameraWanted)
+        m.declineVideo()
+        await runCurrent()
+        #expect(sentMedia() == ["audio"] && updateCalls(e).first == "prepareUpdateAnswer(audio)")
+    }
+
+    @Test func aCalleesDropThatBusyRefusedWaitsAndIsSentAgainAfterThirtySeconds() async throws {
+        let m = machine()
+        _ = try await activeVideoCallee(m)
+        var first = true
+        signalling.updateReply = { _ in
+            if first {
+                first = false
+                throw CallUpdateRefused.busy
+            }
+            return CallUpdateReply(exp: Self.vaultNow.addingTimeInterval(30), now: Self.vaultNow)
+        }
+        m.dropVideo()
+        await runCurrent()
+        #expect(sentMedia() == ["audio"] && m.session?.update.dropPending == true)
+        await advance(29_000)
+        #expect(sentMedia() == ["audio"], "held while the busy wait runs")
+        await advance(2_000)
+        #expect(sentMedia() == ["audio", "audio"], "the drop is sent again after the wait")
+    }
 }

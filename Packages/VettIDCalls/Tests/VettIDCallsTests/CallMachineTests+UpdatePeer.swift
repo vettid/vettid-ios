@@ -70,6 +70,7 @@ extension CallMachineTests {
         #expect(signalling.updates.count == 1)
         await advance(20)
         #expect(signalling.updates.count >= 2)
+        #expect(signalling.maxSameIdInFlight == 1, "the first request is over before its retransmission goes")
         #expect(signalling.updates[0].innerID == signalling.updates[1].innerID && signalling.updates[0].innerID != nil)
         #expect(signalling.updates[0].sdp == signalling.updates[1].sdp)
         #expect(updateCalls(e).prefix(2) == ["prepareUpdateAnswer(audio)", "rollbackUpdate"])
@@ -187,9 +188,16 @@ extension CallMachineTests {
         signalling.deliver(peer(.offer, 1))
         await runCurrent()
         #expect(roles(signalling).prefix(2) == ["offer 1", "answer 1"])
+        // Its own offer 1 is abandoned and the change went out again as offer 2; the peer's answer for offer 1 is met with a restoring
+        // offer, which waits until offer 2 is over.
+        #expect(roles(signalling) == ["offer 1", "answer 1", "offer 2"])
         signalling.deliver(peer(.answer, 1))
         await runCurrent()
         #expect(!e.calls.contains { $0.hasPrefix("acceptUpdateAnswer") })
+        #expect(roles(signalling) == ["offer 1", "answer 1", "offer 2"])
+        signalling.deliver(peer(.answer, 2))
+        await runCurrent()
+        #expect(roles(signalling) == ["offer 1", "answer 1", "offer 2", "offer 3"], "the restoring offer")
     }
 
     @Test func aCallersOfferThatTheVaultRefusedBusyWhileThePeersWasFirstIsSentAgainAfterThirtySeconds() async throws {
