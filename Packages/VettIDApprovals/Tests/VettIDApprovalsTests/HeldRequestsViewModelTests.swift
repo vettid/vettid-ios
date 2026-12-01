@@ -340,7 +340,10 @@ import VettIDDataTesting
     @Test func aSessionRequestIsNotAHeldRequest() async {
         fake.listed = [Samples.device("device.session.pending")]
         let m = ApprovalDetailViewModel(key: "device:device.session.pending:d1", approvals: fake, connections: connections, vault: items)
-        #expect(m.state.heldShow == nil && !m.state.canApprove())
+        #expect(m.state.heldShow == nil && m.shownHeld() == nil, "it is approved as a session request, never as a held one")
+        m.approve(held: nil)
+        await m.settle()
+        #expect(fake.calls.isEmpty)
     }
 
     // MARK: - A run and a proxy (AA8)

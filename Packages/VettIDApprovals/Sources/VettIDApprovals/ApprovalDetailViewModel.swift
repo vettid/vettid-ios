@@ -123,6 +123,8 @@ public struct ApprovalDetailState: Equatable, Sendable, CustomStringConvertible,
     /// not, as the device list read when the screen opened says (and the events since); nil for a device with none, for
     /// any other request, and while that read has not been answered. ``renewalUntil(at:)`` says whether it renews.
     public var sessionEnd: Date?
+    /// The length the member chose for an access-session request (seconds); nil: ``allowSeconds``.
+    public var sessionSeconds: Int?
     /// "End access for <device>?" is open (from "Deny and end access now").
     public var confirmEnd = false
     /// Ending access failed: said plainly with Try again; the request stays open.
@@ -177,6 +179,7 @@ public struct ApprovalDetailState: Equatable, Sendable, CustomStringConvertible,
         // A catalog, or a desktop's block or removal (named from the connection list), names no item: approved without the
         // item list (``HeldApprovals/nameable(_:_:)`` holds for them whatever the list).
         // A run's `cwd` only once its rule allows it (``cwdCheck``).
+        case .device(let d)? where DeviceAsks.isSession(d): !gone && !notHeld && sessionApprovable(d)
         case .device?: heldShow?.approvable == true && (itemsRead == .read || heldShow?.namesNoItem == true) && cwdCheck == nil
         case .grant?: !grantIndexes.isEmpty
         // 0.10.3: only once the safety code is known, and only once per member.
@@ -469,13 +472,16 @@ public final class ApprovalDetailViewModel {
     /// [shown]: for a share decision, the item ids the screen showed when the member tapped. Only those are decided, so a
     /// `share.pending` batch that lands just before the tap is not included or declined unseen (VAULT-MESSAGING §10.12).
     /// [held]: for a request an agent holds, what the screen showed when the member tapped (``shownHeld()`` at its render);
-    /// without it nothing is approved. Mirrors vettid-android `ApprovalDetailViewModel.approve`.
-    public func approve(shown: [String]? = nil, held: ShownHeld? = nil) { // swiftlint:disable:this cyclomatic_complexity
+    /// without it nothing is approved. [session]: the same for an access-session request (``shownSession()``). Mirrors
+    /// vettid-android `ApprovalDetailViewModel.approve`.
+    public func approve( // swiftlint:disable:this cyclomatic_complexity
+        shown: [String]? = nil, held: ShownHeld? = nil, session: ShownSession? = nil
+    ) {
         let s = state
-        guard let a = s.approval, s.canApprove() else { return }
-        if case .device = a {
-            guard let held else { return }
-            return approveHeld(held)
+        guard let a = s.approval, s.canApprove(), s.outcome == nil else { return }
+        if case .device(let d) = a {
+            if DeviceAsks.isSession(d) { return s.confirmEnd ? () : session.map(approveSession) ?? () }
+            return held.map(approveHeld) ?? ()
         }
         let (repo, pw) = (repo, s.password)
         decide { [weak self] in

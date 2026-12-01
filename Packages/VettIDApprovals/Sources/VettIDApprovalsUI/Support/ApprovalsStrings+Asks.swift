@@ -293,14 +293,6 @@ extension ApprovalsStrings {
 
     static var request: String { String(localized: "approvals_request", defaultValue: "Request", bundle: .module) }
 
-    static var deviceV1: String {
-        String(
-            localized: "approvals_device_v1",
-            defaultValue: "This version of the app does not pair desktops or agents, so it can only decline.",
-            bundle: .module
-        )
-    }
-
     static func grantTheirWords(_ value: String) -> String {
         String(
             localized: "approvals_grant_their_words",

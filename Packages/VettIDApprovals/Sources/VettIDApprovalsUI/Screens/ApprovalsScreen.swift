@@ -223,6 +223,7 @@ struct ApprovalRow: View {
     /// An agent's held request says who asks and how long it waits; any other row, who and what.
     private func supporting(now: Date) -> String {
         if case .device(let d) = approval, held != nil { return ApprovalTexts.heldSupporting(d, now: now) }
+        if case .device(let d) = approval, DeviceAsks.isSession(d) { return ApprovalTexts.sessionSupporting(d, now: now) }
         return ApprovalTexts.supporting(approval, name: name)
     }
 }

@@ -221,17 +221,6 @@
         }
       }
     },
-    "approvals_type_session": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Access session request"
-          }
-        }
-      }
-    },
     "approvals_name_not_shared": {
       "extractionState": "manual",
       "localizations": {
@@ -955,6 +944,83 @@
           "stringUnit": {
             "state": "translated",
             "value": "Denying refuses only the extra time. %1$@ keeps its current access until %2$@."
+          }
+        }
+      }
+    },
+    "approvals_session_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ asks for access"
+          }
+        }
+      }
+    },
+    "approvals_session_for": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · for %2$@"
+          }
+        }
+      }
+    },
+    "approvals_session_allow_for": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow %@ to act for you for:"
+          }
+        }
+      }
+    },
+    "approvals_session_agent_note": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It can use only the permissions you gave it."
+          }
+        }
+      }
+    },
+    "approvals_session_allow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow"
+          }
+        }
+      }
+    },
+    "approvals_session_allowed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Access allowed until %@"
+          }
+        }
+      }
+    },
+    "approvals_session_allowed_plain": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Access allowed"
           }
         }
       }
@@ -1770,17 +1836,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Request"
-          }
-        }
-      }
-    },
-    "approvals_device_v1": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This version of the app does not pair desktops or agents, so it can only decline."
           }
         }
       }

@@ -18,7 +18,7 @@ import VettIDApprovals
             .appendingPathComponent("Sources/VettIDApprovalsUI/Resources/Localizable.xcstrings")
         let doc = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         let keys = try #require((doc["strings"] as? [String: Any])?.keys)
-        #expect(keys.count == 318)
+        #expect(keys.count == 323)
         let missing = "\u{0}missing"
         for key in keys {
             let text = ApprovalsStrings.bundle.localizedString(forKey: key, value: missing, table: nil)
@@ -48,7 +48,7 @@ import VettIDApprovals
         #expect(ApprovalTexts.title(.connection(Samples.outgoing())) == "Your connection request")
         #expect(ApprovalTexts.title(Samples.auth()) == "Authenticate to a connection" && ApprovalTexts.title(Samples.grant()) == "Request to see your items")
         #expect(ApprovalTexts.title(Samples.critical()) == "Use of a critical item" && ApprovalTexts.title(Samples.share()) == "Share with a connection?")
-        #expect(ApprovalTexts.title(Samples.device()) == "Request from a device" && ApprovalTexts.title(Samples.device("device.session.pending")) == "Access session request")
+        #expect(ApprovalTexts.title(Samples.device()) == "Request from a device" && ApprovalTexts.title(Samples.device("device.session.pending")) == "\u{2068}Laptop\u{2069} asks for access")
     }
 
     /// The row's parts, each bidi-isolated (§10.8), as ``ApprovalTexts/supporting(_:name:)`` joins them.
@@ -98,7 +98,7 @@ import VettIDApprovals
         #expect(ApprovalTexts.approveLabel(.connection(Samples.incoming())) == "The codes match: connect")
         #expect(ApprovalTexts.approveLabel(.connection(Samples.incoming(state: .approved))) == nil)
         #expect(ApprovalTexts.approveLabel(.connection(Samples.outgoing())) == "The codes match: approve")
-        #expect(ApprovalTexts.approveLabel(.connection(Samples.outgoing(sas: nil))) == nil && ApprovalTexts.approveLabel(Samples.device("device.session.pending")) == nil)
+        #expect(ApprovalTexts.approveLabel(.connection(Samples.outgoing(sas: nil))) == nil && ApprovalTexts.approveLabel(Samples.device("device.session.pending")) == "Allow")
         #expect(ApprovalTexts.approveLabel(Samples.device()) == "Approve", "an agent's held request; the screen offers it only where the app can approve")
         #expect(ApprovalTexts.approveLabel(Samples.critical()) == "Allow this one use" && ApprovalTexts.approveLabel(Samples.share()) == "Share the ticked items")
         #expect(ApprovalTexts.denyLabel(Samples.share()) == "Do not share" && ApprovalTexts.denyLabel(Samples.auth()) == "Deny")
