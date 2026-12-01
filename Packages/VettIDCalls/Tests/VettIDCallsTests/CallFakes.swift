@@ -171,7 +171,11 @@ final class FakeEngine: MediaEngine {
         return "v=0\r\ns=update-offer\r\nm=audio 9 X 111\r\n"
     }
 
+    /// While set, `acceptUpdateAnswer` waits for it.
+    var applyGate: Gate?
+
     func acceptUpdateAnswer(sdp: String, media: CallMediaKind) async throws {
+        await applyGate?.wait()
         try updateStep("acceptUpdateAnswer", "acceptUpdateAnswer(\(media.rawValue))")
         try onRemoteSdp()
     }
@@ -186,7 +190,7 @@ final class FakeEngine: MediaEngine {
 
     func commitUpdateAnswer() async throws { try updateStep("commitUpdateAnswer", "commitUpdateAnswer") }
 
-    func rollbackUpdate() async throws { calls.append("rollbackUpdate") }
+    func rollbackUpdate() async throws { try updateStep("rollbackUpdate", "rollbackUpdate") }
 
     func setMuted(_ muted: Bool) { micOff = muted }
 

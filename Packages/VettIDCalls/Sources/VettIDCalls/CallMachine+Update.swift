@@ -45,8 +45,11 @@ extension CallMachine {
     }
 
     /// Engine work for an update, in the call's lane. A failure that is the update's alone (the engine could not make or apply
-    /// it) is reported as [fail]; one that is a security failure ends the call as everywhere else.
-    private func enqueueUpdate(_ s: CallSession, fail: UpdateReport?, _ body: @escaping @MainActor () async throws -> Void) {
+    /// it) rolls the engine back inside the same lane item, so that work queued behind it finds it stable, and is reported as
+    /// [fail]; a security failure ends the call as everywhere else.
+    private func enqueueUpdate(
+        _ s: CallSession, fail: UpdateReport, _ body: @escaping @MainActor () async throws -> Void
+    ) {
         s.enqueue { [self] in
             do {
                 try await body()
@@ -59,20 +62,45 @@ extension CallMachine {
             } catch let e as MediaNotEncryptedError {
                 throw e
             } catch {
-                if let fail { post(.update(seq: s.seq, fail)) }
+                if let engine = s.engine {
+                    do { try await engine.rollbackUpdate() } catch { post(.failed(seq: s.seq, .failed)) }
+                }
+                post(.update(seq: s.seq, fail))
             }
         }
     }
 
+    /// The local description goes back (an own offer rolled back, or a peer's offer applied and not answered). A rollback that
+    /// fails leaves the engine in a state no update can follow: the call ends as failed.
     private func rollbackEngine(_ s: CallSession) {
         guard let engine = s.engine else { return }
-        enqueueUpdate(s, fail: nil) { try await engine.rollbackUpdate() }
+        s.enqueue { [self] in
+            do {
+                try await engine.rollbackUpdate()
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                post(.failed(seq: s.seq, .failed))
+            }
+        }
+    }
+
+    /// An own offer is over without an answer in use: the candidates held for it are dropped (they are of credentials that no
+    /// longer exist), and what waited for its answer goes (chosen; not in the spec).
+    private func ownOfferOver(_ s: CallSession) {
+        s.update.own = nil
+        s.update.rollbackFor = nil
+        cancelTimer(s, .updateRollback)
+        s.pendingRemote.removeAll()
+        s.pendingLocal.removeAll()
+        rollbackEngine(s)
     }
 
     /// The change failed: the call goes on as it was, and the screen is told (``CallState/Live/updateFailures``).
     private func updateFailed(_ s: CallSession) {
         s.update.failures += 1
         publish(s)
+        scheduleFlush(s, timings.iceBatch)
         servicePending(s)
     }
 
@@ -88,20 +116,35 @@ extension CallMachine {
 
     private func onPeerOffer(_ s: CallSession, _ u: CallUpdate) {
         // One offer of the peer at a time, with a `seq` above all its offers seen. (While its own offer is open the caller's may
-        // equal or be below the own `seq`: no check against it.)
-        guard let exp = u.exp, let now = u.now, s.update.peer == nil, u.seq > s.update.peerHighest else { return }
+        // equal or be below the own `seq`: no check against it.) An offer whose answer was rolled back and is only awaited again
+        // (``PeerUpdate/Phase/rolledBack``) gives way to a newer one: the engine is stable, and the older answer's late reply
+        // changes nothing (chosen; not in the spec).
+        guard let exp = u.exp, let now = u.now, u.seq > s.update.peerHighest else { return }
+        if let held = s.update.peer {
+            guard held.phase == .rolledBack else { return }
+            cancelTimer(s, .updateAnswerWait)
+            s.update.peer = nil
+        }
         if let own = s.update.own {
             // The caller's offer wins. As the caller, an offer of the peer while this device's own is accepted and open is a
-            // glare the vault drops: it does not reach here, and is not answered if it does.
-            if s.direction == .outgoing, own.phase == .open { return }
-            if own.phase != .applying { supersede(s, own) }
+            // glare the vault drops: it does not reach here, and is not answered if it does. Once the own offer's `exp` is over
+            // (on the vault's clock, from receipt) the vault forwards a peer's offer: the own is rolled back first, then the
+            // peer's is answered (§10.10 "What a device does").
+            let overAt = own.expiresAtMs
+            if s.direction == .outgoing, own.phase == .open, let overAt, clock.elapsedMs() < overAt { return }
+            if own.phase != .applying { supersede(s, own, pastExp: overAt.map { clock.elapsedMs() >= $0 } ?? false) }
         }
         s.update.peerHighest = u.seq
         s.update.highest = max(s.update.highest, u.seq)
-        // (This PR has no video media: a video offer is answered audio, the video section rejected, as "Not now" would.)
+        // "Sections" (rule 2): refused before any of it reaches the media stack. An offer that fails is not answered, and the
+        // offerer ends it at `exp` + 5 s. Its seq counts: the vault recorded it.
+        guard (try? CallMedia.requireUpdateSections(u.sdp, media: u.media)) != nil else { return servicePending(s) }
+        // (This PR has no video media: a video offer is answered audio, the video section rejected, as "Not now" would. Not a
+        // refusal of the update: chosen; not in the spec.)
         let peer = PeerUpdate(seq: u.seq, answerMedia: .audio, innerID: Ulid.new(clock.now()))
         s.update.peer = peer
         // The wait for this device's vault counts from here, on the vault's clock.
+        s.update.answerWaitFor = u.seq
         timer(s, .updateAnswerWait, .rounded(seconds: max(0, exp.timeIntervalSince(now))))
         guard let engine = s.engine else { return }
         enqueueUpdate(s, fail: .prepareFailed(peerSeq: u.seq)) { [self] in
@@ -110,28 +153,33 @@ extension CallMachine {
         }
     }
 
-    /// Own offer rolled back for the peer's (the glare, or the peer's offer that the vault accepted first). Its change is sent
-    /// again after the peer's is answered: at once when the vault has it as accepted or it was never sent, and when its reply
-    /// says so (``onOfferReply``) while that is still out.
-    private func supersede(_ s: CallSession, _ own: OwnUpdate) {
-        cancelTimer(s, .updateRollback)
-        s.update.own = nil
+    /// Own offer rolled back for the peer's (the glare, or the peer's offer that the vault accepted first, or one that came after
+    /// the own offer's `exp`). Its change is sent again after the peer's is answered: at once when the vault has it as accepted
+    /// or it was never sent, and when its reply says so (``onOfferReply``) while that is still out. An offer past its `exp` may
+    /// still be answered, so its seq is remembered as abandoned.
+    private func supersede(_ s: CallSession, _ own: OwnUpdate, pastExp: Bool) {
         if own.phase == .sending {
             s.update.lostSending[own.seq] = own.change
         } else {
             s.update.wanted = s.update.wanted.map { $0.merged(with: own.change) } ?? own.change
         }
-        rollbackEngine(s)
+        if pastExp { abandon(s, own.seq) }
+        ownOfferOver(s)
+    }
+
+    private func abandon(_ s: CallSession, _ seq: Int) {
+        s.update.abandoned.append(seq)
+        if s.update.abandoned.count > UpdateState.maxAbandoned { s.update.abandoned.removeFirst() }
     }
 
     private func onPeerAnswer(_ s: CallSession, _ u: CallUpdate) {
         if let own = s.update.own, own.seq == u.seq, own.phase == .open || own.phase == .sending {
-            // A video answer to an audio offer is not used: the call stays as it was.
+            // A video answer to an audio offer is not used, and an answer whose SDP is more than "Sections" allows is refused
+            // before the stack sees it: the call stays as it was.
             guard !(own.change.media == .audio && u.media == CallWire.mediaVideo),
+                  (try? CallMedia.requireUpdateSections(u.sdp, media: u.media)) != nil,
                   let answered = CallMediaKind(rawValue: u.media), let engine = s.engine else {
-                cancelTimer(s, .updateRollback)
-                s.update.own = nil
-                rollbackEngine(s)
+                ownOfferOver(s)
                 return updateFailed(s)
             }
             cancelTimer(s, .updateRollback)
@@ -149,6 +197,14 @@ extension CallMachine {
 
     // MARK: what this call's tasks report
 
+    /// A `call.update` that this device's signalling refused as a security failure (no verified record of the call's connection)
+    /// is not a lost reply: the call ends as the engine's own security failures do.
+    private func securityFailure(_ s: CallSession, _ result: Result<CallUpdateReply, any Error>) -> Bool {
+        guard case .failure(let error) = result, error is CallSecurityError else { return false }
+        finish(s, .notEncrypted, CallReason.failed)
+        return true
+    }
+
     // swiftlint:disable:next cyclomatic_complexity
     func onUpdateReport(_ s: CallSession, _ r: UpdateReport) {
         switch r {
@@ -156,47 +212,66 @@ extension CallMachine {
         case .offerFailed(let seq):
             guard s.update.own?.seq == seq else { return }
             s.update.own = nil
-            rollbackEngine(s)
+            s.pendingRemote.removeAll()
             updateFailed(s)
         case .offerReply(let seq, let result): onOfferReply(s, seq, result)
         case .answerApplied(let seq, let media):
-            guard s.update.own?.seq == seq else { return }
+            guard let own = s.update.own, own.seq == seq else { return }
             s.update.own = nil
+            s.update.highest = max(s.update.highest, seq)
             s.update.media = media
             s.update.caughtUp = false
+            s.iceMessages = 0
+            // The other device's candidates that waited for the answer go to the stack now.
+            releaseRemoteCandidates(s)
             publish(s)
             servicePending(s)
         case .applyFailed(let seq):
+            // The lane rolled the engine back before this.
             guard s.update.own?.seq == seq else { return }
             s.update.own = nil
-            rollbackEngine(s)
+            s.update.rollbackFor = nil
+            s.pendingRemote.removeAll()
             updateFailed(s)
         case .answerPrepared(let seq, let sdp): onAnswerPrepared(s, seq, sdp)
         case .prepareFailed(let seq):
             guard s.update.peer?.seq == seq else { return }
-            dropPeer(s)
+            cancelTimer(s, .updateAnswerWait)
+            s.update.peer = nil
+            scheduleFlush(s, timings.iceBatch)
+            servicePending(s)
         case .answerReply(let seq, let result): onAnswerReply(s, seq, result)
         case .answerCommitted(let seq):
             guard let peer = s.update.peer, peer.seq == seq else { return }
             s.update.peer = nil
             s.update.media = peer.answerMedia
             s.iceMessages = 0
+            // The restart's candidates, gathered from the local description on, go only now (the peer has applied the offer's
+            // answer's vault side first).
+            scheduleFlush(s, timings.iceBatch)
             publish(s)
             servicePending(s)
         case .commitFailed(let seq):
-            // The vault accepted the answer, so the peer has applied the offer: this device could not, and the call is put right
-            // by an offer that restores its current state.
+            // The vault accepted the answer, so the peer has applied the offer: this device could not (the lane rolled the engine
+            // back), and the call is put right by an offer that restores its current state (chosen; not in the spec).
             guard s.update.peer?.seq == seq else { return }
             s.update.peer = nil
-            rollbackEngine(s)
             requestRestart(s)
         }
+    }
+
+    private func releaseRemoteCandidates(_ s: CallSession) {
+        guard !s.pendingRemote.isEmpty, s.remoteApplied, let engine = s.engine else { return }
+        let waiting = s.pendingRemote
+        s.pendingRemote.removeAll()
+        s.enqueue { try await engine.addRemoteCandidates(waiting) }
     }
 
     private func dropPeer(_ s: CallSession) {
         cancelTimer(s, .updateAnswerWait)
         s.update.peer = nil
         rollbackEngine(s)
+        scheduleFlush(s, timings.iceBatch)
         servicePending(s)
     }
 
@@ -217,6 +292,8 @@ extension CallMachine {
     }
 
     private func onOfferReply(_ s: CallSession, _ seq: Int, _ result: Result<CallUpdateReply, any Error>) {
+        let known = s.update.own?.seq == seq || s.update.lostSending[seq] != nil
+        if known, securityFailure(s, result) { return }
         if let change = s.update.lostSending.removeValue(forKey: seq) {
             lostOfferReplied(s, seq, change, result)
             return
@@ -225,18 +302,22 @@ extension CallMachine {
         switch result {
         case .success(let reply):
             s.update.highest = max(s.update.highest, seq)
+            s.update.caughtUp = false
             guard let exp = reply.exp, let now = reply.now else {
-                s.update.own = nil
-                rollbackEngine(s)
+                ownOfferOver(s)
                 return updateFailed(s)
             }
             // The rollback counts from now, on the vault's clock: `exp` − `now` + 5 s.
+            let untilExp = Duration.rounded(seconds: max(0, exp.timeIntervalSince(now)))
             if own.phase == .sending { s.update.own?.phase = .open }
+            s.update.own?.expiresAtMs = clock.elapsedMs() + untilExp.wholeMilliseconds
             s.iceMessages = 0
-            timer(s, .updateRollback, .rounded(seconds: max(0, exp.timeIntervalSince(now))) + timings.updateGrace)
+            s.update.rollbackFor = seq
+            timer(s, .updateRollback, untilExp + timings.updateGrace)
+            // The restart's candidates wait no longer.
+            scheduleFlush(s, timings.iceBatch)
         case .failure(let error):
-            s.update.own = nil
-            rollbackEngine(s)
+            ownOfferOver(s)
             ownOfferRefused(s, own, error)
         }
     }
@@ -246,12 +327,11 @@ extension CallMachine {
         switch result {
         case .success:
             s.update.highest = max(s.update.highest, seq)
-            s.update.abandoned.append(seq)
-            if s.update.abandoned.count > UpdateState.maxAbandoned { s.update.abandoned.removeFirst() }
+            abandon(s, seq)
             want(s, change)
         case .failure(let error):
             if let refused = error as? CallUpdateRefused, case .busy = refused {
-                holdThenSend(s, change)
+                busyThenSend(s, change)
             } else if let refused = error as? CallUpdateRefused, case .badRequest(let highest) = refused {
                 catchUp(s, highest)
                 want(s, change)
@@ -263,19 +343,20 @@ extension CallMachine {
 
     private func ownOfferRefused(_ s: CallSession, _ own: OwnUpdate, _ error: any Error) {
         guard let refused = error as? CallUpdateRefused else {
-            // No answer to the request (a timeout, a lost reply): the vault may have it. Its `seq` counts, and an answer that
-            // still comes is met with an offer that restores the state.
+            // No reply to the request (a timeout, a lost reply): the vault may have it. Treated as an offer that may be answered:
+            // its `seq` counts, an answer that still comes is met with an offer that restores the state, and the change fails
+            // (chosen; not in the spec).
             s.update.highest = max(s.update.highest, own.seq)
-            s.update.abandoned.append(own.seq)
-            if s.update.abandoned.count > UpdateState.maxAbandoned { s.update.abandoned.removeFirst() }
+            abandon(s, own.seq)
             return updateFailed(s)
         }
         switch refused {
         case .busy:
-            // The peer's offer was accepted first: it is answered, and this one is sent again after 30 s.
-            holdThenSend(s, own.change)
+            // The peer's offer was accepted first: it is answered first.
+            busyThenSend(s, own.change)
         case .badRequest(let highest):
-            // A stale `seq`: caught up from the vault's highest, and the change sent once more with the next one.
+            // A stale `seq`: caught up from the vault's highest, and the change sent once more with the next one; once per
+            // change, and a `bad_request` without `highest` is a failure (chosen; not in the spec).
             catchUp(s, highest)
             if highest != nil, !s.update.caughtUp {
                 s.update.caughtUp = true
@@ -293,8 +374,11 @@ extension CallMachine {
         if let highest { s.update.highest = max(highest, s.update.peerHighest) }
     }
 
-    private func holdThenSend(_ s: CallSession, _ change: UpdateChange) {
+    /// `busy` for an own offer: the peer's was accepted first, and is answered first. The caller sends its own again after 30 s
+    /// (§10.10 "Glare inside a call"); the spec gives the callee no wait, so it sends again as soon as nothing is open.
+    private func busyThenSend(_ s: CallSession, _ change: UpdateChange) {
         s.update.wanted = s.update.wanted.map { $0.merged(with: change) } ?? change
+        guard s.direction == .outgoing else { return servicePending(s) }
         s.update.holding = true
         timer(s, .updateRetry, timings.updateBusyRetry)
     }
@@ -327,6 +411,7 @@ extension CallMachine {
 
     private func onAnswerReply(_ s: CallSession, _ seq: Int, _ result: Result<CallUpdateReply, any Error>) {
         guard var peer = s.update.peer, peer.seq == seq else { return }
+        if securityFailure(s, result) { return }
         switch (result, peer.phase) {
         case (.success, .awaitingVault):
             // Accepted: only now is the answer the local description.
@@ -358,12 +443,13 @@ extension CallMachine {
     /// No response from this device's vault by `exp` (its clock, from the offer's receipt): rolled back, then the request is
     /// sent once more with the same inner id, which gets the same answer.
     func onAnswerWaitOver(_ s: CallSession) {
-        guard var peer = s.update.peer else { return }
+        guard var peer = s.update.peer, s.update.answerWaitFor == peer.seq else { return }
         switch peer.phase {
         case .awaitingVault:
             peer.phase = .rolledBack
             s.update.peer = peer
             rollbackEngine(s)
+            scheduleFlush(s, timings.iceBatch)
             sendAnswer(s, peer)
         case .preparing:
             // The engine is still on it: it is let go as soon as it returns.
@@ -374,12 +460,10 @@ extension CallMachine {
     }
 
     func onRollbackOver(_ s: CallSession) {
-        guard let own = s.update.own, own.phase == .open || own.phase == .sending else { return }
+        guard let own = s.update.own, s.update.rollbackFor == own.seq, own.phase == .open || own.phase == .sending else { return }
         // Unanswered by `exp` + 5 s: rolled back and the call goes on. An answer that still comes is met with a restoring offer.
-        s.update.own = nil
-        s.update.abandoned.append(own.seq)
-        if s.update.abandoned.count > UpdateState.maxAbandoned { s.update.abandoned.removeFirst() }
-        rollbackEngine(s)
+        abandon(s, own.seq)
+        ownOfferOver(s)
         updateFailed(s)
     }
 
@@ -391,7 +475,8 @@ extension CallMachine {
     // MARK: the network
 
     /// The phone's default network is [path]: a real change of it (not the first reading, not the same path again) in an active
-    /// form 2 call starts the 2 s with no further change before the ICE restart.
+    /// form 2 call starts the 2 s with no further change before the ICE restart. What a change is (status, interface type, the
+    /// primary interface, the gateways) is chosen; not in the spec.
     func onNetwork(_ path: NetworkPath) {
         let previous = lastPath
         lastPath = path
@@ -400,7 +485,7 @@ extension CallMachine {
     }
 
     func onNetworkSettled(_ s: CallSession) {
-        // Offline now: nothing can be sent, and the path coming back is a change of its own.
+        // Offline now: nothing can be sent, and the path coming back is a change of its own (chosen; not in the spec).
         guard canUpdate(s), lastPath?.satisfied != false else { return }
         requestRestart(s)
     }

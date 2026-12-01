@@ -71,7 +71,7 @@ extension CallMachine {
     }
 
     func onIce(_ s: CallSession, _ candidates: [CallCandidate]) {
-        if s.remoteApplied, let engine = s.engine {
+        if s.remoteApplied, !s.update.holdsRemoteCandidates, let engine = s.engine {
             s.enqueue { try await engine.addRemoteCandidates(candidates) }
         } else if s.pendingRemote.count + candidates.count <= Self.maxPendingCandidates {
             s.pendingRemote += candidates

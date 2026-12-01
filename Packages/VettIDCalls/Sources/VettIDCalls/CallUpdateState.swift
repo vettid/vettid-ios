@@ -29,6 +29,9 @@ struct OwnUpdate {
     let seq: Int
     let change: UpdateChange
     var phase = Phase.making
+    /// When the offer's `exp` is over, on this device's own forward-moving clock (``CallClock/elapsedMs()``): the receipt of
+    /// `{exp, now}` plus `exp` − `now`. Nil until the vault accepted the offer. Never the phone's wall clock against `exp`.
+    var expiresAtMs: Int64?
 }
 
 /// The peer's offer this device is answering.
@@ -72,12 +75,30 @@ struct UpdateState {
     var wanted: UpdateChange?
     /// The 30 s after a `busy` are running: nothing is sent until they are over.
     var holding = false
-    /// A stale `seq` was caught up once for the change in hand.
+    /// A stale `seq` was caught up once for the change in hand (one catch-up per change: chosen; not in the spec). Cleared by an
+    /// accepted offer.
     var caughtUp = false
+    /// The seqs the running rollback timer and answer wait are for: a timer already queued for another offer does nothing.
+    var rollbackFor: Int?
+    var answerWaitFor: Int?
     /// Changes that failed (``CallState/Live/updateFailures``).
     var failures = 0
 
+    /// How many rolled-back offers are remembered (chosen; not in the spec).
     static let maxAbandoned = 4
+
+    /// New local candidates wait while the own offer is not yet accepted by the vault (its `{exp, now}` releases them), and while
+    /// this device's answer is not yet the local description: a candidate of the restart must not reach the peer before its offer or
+    /// answer has (chosen; not in the spec).
+    var holdsLocalCandidates: Bool {
+        if let own, own.phase == .making || own.phase == .sending { return true }
+        guard let peer else { return false }
+        return peer.phase != .rolledBack
+    }
+
+    /// The other device's candidates wait while the own offer is unanswered, and are added once its answer is applied; they are
+    /// dropped when the offer is rolled back (chosen; not in the spec).
+    var holdsRemoteCandidates: Bool { own != nil }
 }
 
 /// What a task of a call's update reports back to the machine's loop.

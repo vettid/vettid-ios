@@ -27,9 +27,14 @@ extension CallMachineTests {
     /// clock would be wrong by decades.
     static let vaultNow = Date(timeIntervalSince1970: 4_000_000_000)
 
-    func peer(_ role: CallUpdateRole, _ seq: Int, media: String = "audio", ahead: TimeInterval = 30) -> SignalEvent {
+    static let audioSdp = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\n"
+    static let videoSection = "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n"
+
+    func peer(
+        _ role: CallUpdateRole, _ seq: Int, media: String = "audio", ahead: TimeInterval = 30, sdp: String = audioSdp
+    ) -> SignalEvent {
         .update(CallUpdate(
-            callId: callId, seq: seq, role: role, media: media, sdp: "v=0\r\ns=peer\r\n", deviceIk: filled(32, 7),
+            callId: callId, seq: seq, role: role, media: media, sdp: sdp, deviceIk: filled(32, 7),
             exp: role == .offer ? Self.vaultNow.addingTimeInterval(ahead) : nil, now: role == .offer ? Self.vaultNow : nil
         ))
     }

@@ -106,7 +106,7 @@ extension CallMachineTests {
     @Test func aVideoOfferIsAnsweredAsAudioLikeNotNow() async throws {
         let m = machine()
         let e = try await activeCallee(m)
-        signalling.deliver(peer(.offer, 1, media: "video"))
+        signalling.deliver(peer(.offer, 1, media: "video", sdp: Self.audioSdp + Self.videoSection))
         await runCurrent()
         #expect(updateCalls(e) == ["prepareUpdateAnswer(audio)", "commitUpdateAnswer"])
         #expect(signalling.updates.map(\.media) == ["audio"])
@@ -158,7 +158,7 @@ extension CallMachineTests {
         await connect(early)
         let before = signalling.updates.count
         signalling.deliver(.update(CallUpdate(
-            callId: "01JB2Z6V9K3M4N5P6Q7R8S9T70", seq: 1, role: .offer, media: "audio", sdp: "v=0", deviceIk: filled(32, 7),
+            callId: "01JB2Z6V9K3M4N5P6Q7R8S9T70", seq: 1, role: .offer, media: "audio", sdp: Self.audioSdp, deviceIk: filled(32, 7),
             exp: Self.vaultNow.addingTimeInterval(30), now: Self.vaultNow
         )))
         await runCurrent()

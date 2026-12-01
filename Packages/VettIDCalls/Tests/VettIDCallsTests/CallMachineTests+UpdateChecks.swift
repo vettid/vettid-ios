@@ -1,0 +1,238 @@
+import Foundation
+import Testing
+import VettIDCrypto
+@testable import VettIDCalls
+@testable import VettIDVault
+
+/// (C4, VAULT-MESSAGING 0.98.0 §10.10 "Changing a call") "Sections" on an update's SDP, the grace after an own offer's `exp`, the
+/// order of the restart's candidates, a signalling refusal that is a security failure, and the paths of a change of network.
+extension CallMachineTests {
+    func offerReply() -> CallUpdateReply { CallUpdateReply(exp: Self.vaultNow.addingTimeInterval(30), now: Self.vaultNow) }
+
+    @Test(arguments: [
+        "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n",
+        "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n",
+        CallMachineTests.audioSdp + CallMachineTests.videoSection,
+        "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\na=simulcast:send 1;2\r\n",
+        "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 0\r\na=rtpmap:0 PCMU/8000\r\n",
+    ]) func aPeerOfferBeyondSectionsIsNotAnsweredAndNothingReachesTheEngine(sdp: String) async throws {
+        let m = machine()
+        let e = try await activeCallee(m)
+        signalling.deliver(peer(.offer, 1, sdp: sdp))
+        await runCurrent()
+        await advance(60_000)
+        #expect(signalling.updates.isEmpty && !e.calls.contains { $0.hasPrefix("prepareUpdate") })
+        #expect(try live(m).phase == .active && live(m).updateFailures == 0)
+        // The next one, valid, with a higher seq, is answered.
+        signalling.deliver(peer(.offer, 2))
+        await runCurrent()
+        #expect(roles(signalling) == ["answer 2"])
+    }
+
+    @Test func aPeerAnswerBeyondSectionsIsRefusedBeforeTheEngineAndTheChangeFails() async throws {
+        let paths = FakePaths()
+        let m = machine(network: paths)
+        let e = try await activeCaller(m)
+        await networkChanged(paths)
+        await advance(2001)
+        signalling.deliver(peer(.answer, 1, sdp: Self.audioSdp + "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n"))
+        await runCurrent()
+        #expect(!e.calls.contains { $0.hasPrefix("acceptUpdateAnswer") })
+        #expect(e.calls.last == "rollbackUpdate")
+        #expect(try live(m).updateFailures == 1 && live(m).phase == .active)
+    }
+
+    // After the own offer's exp (the vault's clock, from receipt) the vault forwards a peer's offer: the caller rolls its own
+    // back first, then answers; before it, the peer's offer is ignored.
+    @Test func theCallerAnswersAPeerOfferThatComesAfterItsOwnExpAndAnAnswerForTheOwnOneRestoresTheState() async throws {
+        let paths = FakePaths()
+        let m = machine(network: paths)
+        let e = try await activeCaller(m)
+        await networkChanged(paths)
+        await advance(2001)
+        await advance(29_000)
+        signalling.deliver(peer(.offer, 1))
+        await runCurrent()
+        #expect(roles(signalling) == ["offer 1"], "before exp: ignored")
+        await advance(1500)
+        signalling.deliver(peer(.offer, 1))
+        await runCurrent()
+        #expect(roles(signalling).prefix(2) == ["offer 1", "answer 1"])
+        #expect(updateCalls(e).contains("prepareUpdateAnswer(audio)"))
+        #expect(updateCalls(e).filter { $0 == "rollbackUpdate" }.count >= 1)
+        // Its own offer was past exp: the peer's answer for it, if it comes, is met with an offer restoring the state.
+        signalling.deliver(peer(.answer, 1))
+        await runCurrent()
+        #expect(!e.calls.contains { $0.hasPrefix("acceptUpdateAnswer") })
+        #expect(roles(signalling).filter { $0.hasPrefix("offer") }.count >= 2)
+    }
+
+    @Test func theRestartsLocalCandidatesWaitForTheVaultsAcceptanceAndTheOtherSidesForTheAnswer() async throws {
+        let paths = FakePaths()
+        let m = machine(network: paths)
+        let e = try await activeCaller(m)
+        let gate = Gate()
+        signalling.updateReply = { _ in
+            await gate.wait()
+            return self.offerReply()
+        }
+        await networkChanged(paths)
+        await advance(2001)
+        e.emit(.localCandidate(candidate(1)))
+        await advance(2000)
+        #expect(signalling.ice.isEmpty, "not before the vault accepted the offer")
+        gate.open()
+        await advance(1000)
+        #expect(signalling.ice.map(\.count) == [1])
+        // The other side's candidates wait for its answer, and are added after it is applied.
+        signalling.deliver(.ice(callId: callId, candidates: [candidate(5)]))
+        await runCurrent()
+        let before = e.remote.count
+        signalling.deliver(peer(.answer, 1))
+        await runCurrent()
+        #expect(e.calls.suffix(2) == ["acceptUpdateAnswer(audio)", "addRemoteCandidates(1)"])
+        #expect(e.remote.count == before + 1)
+    }
+
+    @Test func candidatesHeldForAnOfferThatIsRolledBackAreDropped() async throws {
+        let paths = FakePaths()
+        let m = machine(network: paths)
+        let e = try await activeCaller(m)
+        await networkChanged(paths)
+        await advance(2001)
+        signalling.deliver(.ice(callId: callId, candidates: [candidate(5)]))
+        await runCurrent()
+        let before = e.remote.count
+        await advance(36_000)
+        #expect(e.calls.last == "rollbackUpdate")
+        #expect(e.remote.count == before)
+        // A later candidate goes straight to the engine.
+        signalling.deliver(.ice(callId: callId, candidates: [candidate(6)]))
+        await runCurrent()
+        #expect(e.remote.count == before + 1)
+    }
+
+    @Test func theAnswerersCandidatesGoOnlyAfterItsAnswerIsTheLocalDescription() async throws {
+        let m = machine()
+        let e = try await activeCallee(m)
+        let gate = Gate()
+        signalling.updateReply = { _ in
+            await gate.wait()
+            return CallUpdateReply(exp: nil, now: nil)
+        }
+        signalling.deliver(peer(.offer, 1))
+        await runCurrent()
+        e.emit(.localCandidate(candidate(1)))
+        await advance(3000)
+        #expect(signalling.ice.isEmpty)
+        gate.open()
+        await advance(1000)
+        #expect(e.calls.last == "commitUpdateAnswer" && signalling.ice.map(\.count) == [1])
+    }
+
+    @Test func aSecurityRefusalOfAnUpdateEndsTheCallLikeTheLanesOwn() async throws {
+        let paths = FakePaths()
+        let m = machine(network: paths)
+        _ = try await activeCaller(m)
+        signalling.updateReply = { _ in throw CallSecurityError("the connection's key is not the one shown") }
+        await networkChanged(paths)
+        await advance(2001)
+        #expect(try ended(m).reason == .notEncrypted)
+    }
+
+    @Test func aSecurityRefusalOfAnAnswerEndsTheCallToo() async throws {
+        let m = machine()
+        _ = try await activeCallee(m)
+        signalling.updateReply = { _ in throw CallSecurityError("the connection's key is not the one shown") }
+        signalling.deliver(peer(.offer, 1))
+        await runCurrent()
+        #expect(try ended(m).reason == .notEncrypted)
+    }
+
+    @Test func aChangeOfInterfaceOrGatewayOfTheSameKindOfNetworkIsAChange() async throws {
+        let paths = FakePaths()
+        let m = machine(network: paths)
+        _ = try await activeCaller(m)
+        let home = NetworkPath(satisfied: true, link: .wifi, interface: "en0", gateways: ["192.0.2.1"])
+        paths.send(home)
+        await runCurrent()
+        paths.send(home)
+        await advance(5000)
+        #expect(signalling.updates.isEmpty, "the same path again is no change")
+        paths.send(NetworkPath(satisfied: true, link: .wifi, interface: "en0", gateways: ["198.51.100.1"]))
+        await advance(2001)
+        #expect(signalling.updates.count == 1, "another Wi-Fi network")
+        signalling.deliver(peer(.answer, 1))
+        await runCurrent()
+        paths.send(NetworkPath(satisfied: true, link: .wifi, interface: "en1", gateways: ["198.51.100.1"]))
+        await advance(2001)
+        #expect(signalling.updates.count == 2, "another interface")
+    }
+
+    @Test func aRollbackTheEngineCannotDoEndsTheCall() async throws {
+        let paths = FakePaths()
+        let m = machine(network: paths)
+        let e = try await activeCaller(m)
+        e.updateFails = ["rollbackUpdate"]
+        signalling.updateReply = { _ in throw CallUpdateRefused.notFound }
+        await networkChanged(paths)
+        await advance(2001)
+        #expect(try ended(m).reason == .failed)
+    }
+
+    @Test func aNewerPeerOfferIsAnsweredWhileTheOlderOnesRetransmissionIsOutstanding() async throws {
+        let m = machine()
+        let e = try await activeCallee(m)
+        signalling.updateReply = { u in
+            if u.seq == 1 { await Gate().wait() }
+            return CallUpdateReply(exp: nil, now: nil)
+        }
+        signalling.deliver(peer(.offer, 1))
+        await advance(30_001)
+        #expect(roles(signalling) == ["answer 1", "answer 1"])
+        signalling.deliver(peer(.offer, 2))
+        await runCurrent()
+        #expect(roles(signalling).last == "answer 2")
+        #expect(updateCalls(e).suffix(2) == ["prepareUpdateAnswer(audio)", "commitUpdateAnswer"])
+    }
+
+    // An answer that cannot be applied is rolled back in the lane before a peer's offer queued behind it is applied, so that the
+    // rollback does not undo the peer's offer.
+    @Test func aFailedApplyDoesNotRollBackThePeerOfferQueuedBehindIt() async throws {
+        let paths = FakePaths()
+        let m = machine(network: paths)
+        let e = try await activeCaller(m)
+        await networkChanged(paths)
+        await advance(2001)
+        let gate = Gate()
+        e.applyGate = gate
+        e.updateFails = ["acceptUpdateAnswer"]
+        signalling.deliver(peer(.answer, 1))
+        await runCurrent()
+        signalling.deliver(peer(.offer, 2))
+        await runCurrent()
+        gate.open()
+        await runCurrent()
+        #expect(updateCalls(e).suffix(4) == [
+            "acceptUpdateAnswer(audio)", "rollbackUpdate", "prepareUpdateAnswer(audio)", "commitUpdateAnswer",
+        ])
+        #expect(try live(m).updateFailures == 1 && live(m).phase == .active)
+    }
+
+    @Test func aCalleeThatGetsBusySendsItsOfferAgainAtOnce() async throws {
+        let paths = FakePaths()
+        let m = machine(network: paths)
+        _ = try await activeCallee(m)
+        var first = true
+        signalling.updateReply = { _ in
+            if first {
+                first = false
+                throw CallUpdateRefused.busy
+            }
+            return self.offerReply()
+        }
+        await networkChanged(paths)
+        await advance(2001)
+        #expect(roles(signalling) == ["offer 1", "offer 1"], "no 30 s for the callee")
+    }
+}

@@ -10,10 +10,16 @@ package struct NetworkPath: Equatable, Sendable {
 
     package var satisfied: Bool
     package var link: Link
+    /// The primary interface (its name) and the gateways: a move from one Wi-Fi network to another, or between two interfaces of
+    /// one kind, is a change of path too (chosen; not in the spec). Compared only, never logged.
+    package var interface: String?
+    package var gateways: [String]
 
-    package init(satisfied: Bool, link: Link) {
+    package init(satisfied: Bool, link: Link, interface: String? = nil, gateways: [String] = []) {
         self.satisfied = satisfied
         self.link = link
+        self.interface = interface
+        self.gateways = gateways
     }
 }
 
@@ -51,6 +57,9 @@ package final class SystemNetworkPathMonitor: NetworkPathMonitor {
         } else {
             link = .other
         }
-        return NetworkPath(satisfied: path.status == .satisfied, link: link)
+        return NetworkPath(
+            satisfied: path.status == .satisfied, link: link, interface: path.availableInterfaces.first?.name,
+            gateways: path.gateways.map { "\($0)" }.sorted()
+        )
     }
 }

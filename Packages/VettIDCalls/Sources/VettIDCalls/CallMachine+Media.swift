@@ -110,7 +110,7 @@ extension CallMachine {
     // MARK: this device's candidates
 
     func scheduleFlush(_ s: CallSession, _ after: Duration) {
-        if s.flushScheduled || !s.canSendIce || s.pendingLocal.isEmpty { return }
+        if s.flushScheduled || !s.canSendIce || s.pendingLocal.isEmpty || s.update.holdsLocalCandidates { return }
         s.flushScheduled = true
         timer(s, .iceFlush, after)
     }
@@ -118,7 +118,7 @@ extension CallMachine {
     /// Sends up to 16 candidates in one `call.ice`, then waits ``CallTimings/iceInterval`` before the next.
     private func flush(_ s: CallSession) {
         s.flushScheduled = false
-        guard let callId = s.callId, s.canSendIce, !s.pendingLocal.isEmpty else { return }
+        guard let callId = s.callId, s.canSendIce, !s.pendingLocal.isEmpty, !s.update.holdsLocalCandidates else { return }
         if s.iceMessages >= timings.maxIceMessages {
             s.pendingLocal.removeAll()
             return
