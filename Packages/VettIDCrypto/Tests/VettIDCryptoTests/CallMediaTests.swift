@@ -188,6 +188,8 @@ import Testing
         try CallMedia.requireUpdateSections(offer + opus, media: "video")
         try CallMedia.requireUpdateSections(offer + opus + video, media: "video")
         try CallMedia.requireUpdateSections(offer + opus + rejected, media: "audio")
+        // What libwebrtc answers for a video section it rejects.
+        try CallMedia.requireUpdateSections(offer + opus + "m=video 0 UDP/TLS/RTP/SAVPF 0\r\na=inactive\r\n", media: "audio")
         try CallMedia.requireUpdateSections((offer + opus + video).replacingOccurrences(of: "\r\n", with: "\n"), media: "video")
         let bad: [(String, String)] = [
             ("v=0\r\ns=-\r\n", "audio"), // no media

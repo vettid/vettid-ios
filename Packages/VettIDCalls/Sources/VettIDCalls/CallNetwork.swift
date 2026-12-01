@@ -5,7 +5,7 @@ import Network
 // ANDROID-PLAN §4 "A change of network", IOS-PLAN §4). Behind a protocol so that the tests give the machine the paths.
 
 /// The phone's default network at one moment: whether a path exists, and by which kind of interface.
-package struct NetworkPath: Equatable, Sendable {
+package struct NetworkPath: Sendable {
     package enum Link: Sendable, Equatable { case wifi, cellular, wired, other, none }
 
     package var satisfied: Bool
@@ -14,6 +14,10 @@ package struct NetworkPath: Equatable, Sendable {
     /// one kind, is a change of path too (chosen; not in the spec). Compared only, never logged.
     package var interface: String?
     package var gateways: [String]
+
+    /// The first IPv4 gateway, or none: gateways come and go (a late IPv6 router advertisement, dual-stack lists) without the path
+    /// changing, and each restart costs one of the 10 offers of 10 minutes.
+    var firstIPv4Gateway: String? { gateways.first { $0.contains(".") && !$0.contains(":") } }
 
     package init(satisfied: Bool, link: Link, interface: String? = nil, gateways: [String] = []) {
         self.satisfied = satisfied
@@ -44,6 +48,16 @@ package final class SystemNetworkPathMonitor: NetworkPathMonitor {
         }
     }
 
+    /// The bare address of a gateway endpoint.
+    nonisolated static func address(_ endpoint: NWEndpoint) -> String? {
+        guard case .hostPort(let host, _) = endpoint else { return nil }
+        switch host {
+        case .ipv4(let a): return "\(a)"
+        case .ipv6(let a): return "\(a)"
+        default: return nil
+        }
+    }
+
     nonisolated static func map(_ path: NWPath) -> NetworkPath {
         let link: NetworkPath.Link
         if path.status != .satisfied {
@@ -59,7 +73,14 @@ package final class SystemNetworkPathMonitor: NetworkPathMonitor {
         }
         return NetworkPath(
             satisfied: path.status == .satisfied, link: link, interface: path.availableInterfaces.first?.name,
-            gateways: path.gateways.map { "\($0)" }.sorted()
+            gateways: path.gateways.compactMap(Self.address)
         )
+    }
+}
+
+extension NetworkPath: Equatable {
+    /// A change of path: status, kind of link, primary interface name, or the first IPv4 gateway (chosen; not in the spec).
+    package static func == (a: NetworkPath, b: NetworkPath) -> Bool {
+        a.satisfied == b.satisfied && a.link == b.link && a.interface == b.interface && a.firstIPv4Gateway == b.firstIPv4Gateway
     }
 }

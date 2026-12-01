@@ -235,4 +235,62 @@ extension CallMachineTests {
         await advance(2001)
         #expect(roles(signalling) == ["offer 1", "offer 1"], "no 30 s for the callee")
     }
+
+    @Test func theRestartsCandidatesAreSentWhenTheAnswerComesBeforeTheVaultsReply() async throws {
+        let paths = FakePaths()
+        let m = machine(network: paths)
+        let e = try await activeCaller(m)
+        let gate = Gate()
+        signalling.updateReply = { _ in
+            await gate.wait()
+            return self.offerReply()
+        }
+        await networkChanged(paths)
+        await advance(2001)
+        e.emit(.localCandidate(candidate(1)))
+        await advance(1000)
+        #expect(signalling.ice.isEmpty)
+        signalling.deliver(peer(.answer, 1))
+        await advance(1000)
+        #expect(signalling.ice.map(\.count) == [1], "held candidates go once the answer is being applied")
+        gate.open()
+        await runCurrent()
+    }
+
+    @Test func theChangeOfAnOfferRolledBackForThePeersIsNotDroppedWhenItsReplyFails() async throws {
+        let paths = FakePaths()
+        let m = machine(network: paths)
+        _ = try await activeCaller(m)
+        let gate = Gate()
+        var first = true
+        signalling.updateReply = { u in
+            if u.role == .offer, first {
+                first = false
+                await gate.wait()
+                throw MediaEngineTestError()
+            }
+            return u.role == .offer ? self.offerReply() : CallUpdateReply(exp: nil, now: nil)
+        }
+        await networkChanged(paths)
+        await advance(2001)
+        signalling.deliver(peer(.offer, 1))
+        await runCurrent()
+        gate.open()
+        await runCurrent()
+        #expect(roles(signalling) == ["offer 1", "answer 1", "offer 2"])
+    }
+
+    @Test func anAddedIpv6GatewayAloneIsNoChangeOfPath() async throws {
+        let paths = FakePaths()
+        let m = machine(network: paths)
+        _ = try await activeCaller(m)
+        paths.send(NetworkPath(satisfied: true, link: .wifi, interface: "en0", gateways: ["192.0.2.1"]))
+        await runCurrent()
+        paths.send(NetworkPath(satisfied: true, link: .wifi, interface: "en0", gateways: ["fe80::1", "192.0.2.1", "fe80::2"]))
+        await advance(5000)
+        #expect(signalling.updates.isEmpty)
+        paths.send(NetworkPath(satisfied: true, link: .wifi, interface: "en0", gateways: ["fe80::1", "198.51.100.1"]))
+        await advance(2001)
+        #expect(signalling.updates.count == 1, "another IPv4 gateway is")
+    }
 }

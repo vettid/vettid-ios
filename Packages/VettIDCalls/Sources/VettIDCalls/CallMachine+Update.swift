@@ -85,7 +85,9 @@ extension CallMachine {
         }
     }
 
-    /// An own offer is over without an answer in use: the candidates held for it are dropped (they are of credentials that no
+    /// An own offer is over without an answer in use: the candidates held for it are dropped (N.B. for the two-phone test: candidates
+    /// can be lost here, in the same way when an answer cannot be applied, and when the peer's restart candidates reach the
+    /// answering side before the peer's offer has been applied) (they are of credentials that no
     /// longer exist), and what waited for its answer goes (chosen; not in the spec).
     private func ownOfferOver(_ s: CallSession) {
         s.update.own = nil
@@ -115,7 +117,8 @@ extension CallMachine {
     }
 
     private func onPeerOffer(_ s: CallSession, _ u: CallUpdate) {
-        // One offer of the peer at a time, with a `seq` above all its offers seen. (While its own offer is open the caller's may
+        // One offer of the peer at a time (a peer offer is ignored while another is held, and only the `committing` window remains
+        // of it: chosen; not in the spec), with a `seq` above all its offers seen. (While its own offer is open the caller's may
         // equal or be below the own `seq`: no check against it.) An offer whose answer was rolled back and is only awaited again
         // (``PeerUpdate/Phase/rolledBack``) gives way to a newer one: the engine is stable, and the older answer's late reply
         // changes nothing (chosen; not in the spec).
@@ -184,6 +187,8 @@ extension CallMachine {
             }
             cancelTimer(s, .updateRollback)
             s.update.own?.phase = .applying
+            // The restart's candidates held for the offer's acceptance go too: the answer may come before the vault's reply.
+            scheduleFlush(s, timings.iceBatch)
             enqueueUpdate(s, fail: .applyFailed(offerSeq: u.seq)) { [self] in
                 try await engine.acceptUpdateAnswer(sdp: u.sdp, media: answered)
                 post(.update(seq: s.seq, .answerApplied(offerSeq: u.seq, media: answered)))
@@ -224,6 +229,7 @@ extension CallMachine {
             s.iceMessages = 0
             // The other device's candidates that waited for the answer go to the stack now.
             releaseRemoteCandidates(s)
+            scheduleFlush(s, timings.iceBatch)
             publish(s)
             servicePending(s)
         case .applyFailed(let seq):
@@ -322,7 +328,8 @@ extension CallMachine {
         }
     }
 
-    /// The reply for an own offer rolled back meanwhile (the peer's was answered instead).
+    /// The reply for an own offer rolled back meanwhile (the peer's was answered instead). That a late reply decides what becomes of
+    /// the change of a rolled-back offer is chosen; not in the spec.
     private func lostOfferReplied(_ s: CallSession, _ seq: Int, _ change: UpdateChange, _ result: Result<CallUpdateReply, any Error>) {
         switch result {
         case .success:
@@ -336,7 +343,9 @@ extension CallMachine {
                 catchUp(s, highest)
                 want(s, change)
             } else {
-                servicePending(s)
+                // No reply, or another refusal: the change is not dropped with the offer. (If the vault did accept it, the stale
+                // seq of this one is caught up from its `bad_request{highest}`.)
+                want(s, change)
             }
         }
     }

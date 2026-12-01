@@ -154,7 +154,7 @@ public enum CallMedia {
 
     /// (VAULT-MESSAGING 0.98.0 §10.10 "Sections" and "Changing a call", rule 2) What an update's SDP may hold, checked before
     /// it reaches the media stack: `m=audio` first with every payload type Opus; at most one video section, second, with every
-    /// payload type VP8, H264, rtx, red or ulpfec (a section with port 0 is rejected and its payload types do not matter);
+    /// payload type VP8, H264, rtx, red or ulpfec (a rejected section, port 0, is exempt: chosen; not in the spec);
     /// no `a=simulcast` or `a=rid`; no other section (a data channel included). With [media] `audio` a video section must
     /// have port 0. Throws ``CryptoError/protocolViolation(_:)``.
     public static func requireUpdateSections(_ sdp: String, media: String) throws {
@@ -167,6 +167,9 @@ public enum CallMedia {
         guard sections.count == 2 else { return }
         let video = sections[1]
         guard video.kind == "video" else { throw CryptoError.protocolViolation("sdp: a second section that is not video") }
+        // A rejected section (port 0) is exempt from the codec check: libwebrtc itself answers a video section it rejects as
+        // `m=video 0 UDP/TLS/RTP/SAVPF 0` with no rtpmap, which the check would refuse (not an exemption the spec gives:
+        // chosen; not in the spec).
         if video.port == "0" { return }
         guard media == "video" else { throw CryptoError.protocolViolation("sdp: video in an audio update") }
         guard video.allPayloads(in: ["vp8", "h264", "rtx", "red", "ulpfec"]) else {

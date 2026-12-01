@@ -101,6 +101,7 @@ struct LoopbackUpdateTests {
             try await call.a.rollbackUpdate()
             return
         }
+        try CallMedia.requireUpdateSections(answer, media: "audio")
         let video = answer.components(separatedBy: "\r\n").filter { $0.hasPrefix("m=video") }
         #expect(video.allSatisfy { $0.hasPrefix("m=video 0 ") }, "\(video)")
         let live = try await call.b.core.onQueue { core in
