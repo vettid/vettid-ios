@@ -73,4 +73,19 @@ import Testing
         #expect(at(-5) == 1, "never above one")
         #expect(VideoPromptCountdown.remaining(now: start, start: start, until: start) == 0, "no time left at once")
     }
+
+    /// (owner decision a, Ground Control #21358) The screen is on the secure layer once video is on, and only then: it follows the call's
+    /// media, and "Allow screenshots" turns it off.
+    @Test func theSecureLayerFollowsTheMediaOfTheCall() {
+        func protected(_ call: CallState, allowed: Bool = false) -> Bool { CallControls.isCaptureProtected(call, allowed: allowed) }
+        #expect(protected(.live(live(.active, media: .video))))
+        #expect(!protected(.live(live(.active, media: .audio))), "a voice call is not")
+        #expect(!protected(.live(live(.calling, media: .video))), "nothing of video is on before media flows")
+        #expect(!protected(.live(live(.incoming, .incoming, media: .video))))
+        #expect(!protected(.live(live(.active, media: .video)), allowed: true), "the member allowed screenshots")
+        #expect(!protected(.idle))
+        #expect(!protected(.ended(CallState.Ended(connectionId: "c1", direction: .outgoing, reason: .hungUp))))
+        // Video turned on and dropped again: on, then off.
+        #expect([CallMediaKind.audio, .video, .audio].map { protected(.live(live(.active, media: $0))) } == [false, true, false])
+    }
 }

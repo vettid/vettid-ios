@@ -2,6 +2,7 @@
 import SwiftUI
 import UIKit
 import VettIDCalls
+import VettIDData
 import VettIDUI
 
 /// What a window of the calls shows: the call screen when there is one, and the microphone gate's dialogs over it (or over
@@ -12,11 +13,17 @@ public struct CallsContent: View {
     let videoView: (@MainActor () -> UIView)?
     /// Whether a notice may be spoken now (not while the app lock covers the call).
     let announce: @MainActor () -> Bool
+    /// Settings → App → Allow screenshots: the call screen's secure layer (while video is on) follows it as the other private screens do.
+    let screenshots: ScreenshotAllowance?
 
-    public init(host: CallsHost, videoView: (@MainActor () -> UIView)? = nil, announce: @escaping @MainActor () -> Bool = { true }) {
+    public init(
+        host: CallsHost, videoView: (@MainActor () -> UIView)? = nil, announce: @escaping @MainActor () -> Bool = { true },
+        screenshots: ScreenshotAllowance? = nil
+    ) {
         self.host = host
         self.videoView = videoView
         self.announce = announce
+        self.screenshots = screenshots
     }
 
     public var body: some View {
@@ -24,6 +31,7 @@ public struct CallsContent: View {
         ZStack {
             if state.showsScreen {
                 CallScreen(state, actions: Self.actions(host), videoView: videoView, announce: announce)
+                    .modifier(AllowanceEnvironment(allowance: screenshots))
             } else {
                 Color.clear
             }
@@ -76,6 +84,15 @@ struct MicrophoneDialogs: ViewModifier {
                     if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                 }
             )
+    }
+}
+
+/// The member's "Allow screenshots" for the screens under it, when there is one (the calls' window is a root of its own).
+struct AllowanceEnvironment: ViewModifier {
+    let allowance: ScreenshotAllowance?
+
+    func body(content: Content) -> some View {
+        if let allowance { content.environment(allowance) } else { content }
     }
 }
 
@@ -170,9 +187,14 @@ extension View {
     /// [hiddenFromAccessibility]: the app lock covers the app (its window is over this one): VoiceOver reads only the lock.
     /// [videoView]: makes the view a video picture is drawn on (C4).
     public func callsWindow(
-        _ host: CallsHost, themeMode: ThemeMode, hiddenFromAccessibility: Bool = false, videoView: (@MainActor () -> UIView)? = nil
+        _ host: CallsHost, themeMode: ThemeMode, hiddenFromAccessibility: Bool = false, videoView: (@MainActor () -> UIView)? = nil,
+        screenshots: ScreenshotAllowance? = nil
     ) -> some View {
-        modifier(CallsWindowModifier(host: host, themeMode: themeMode, hidden: hiddenFromAccessibility, videoView: videoView))
+        modifier(
+            CallsWindowModifier(
+                host: host, themeMode: themeMode, hidden: hiddenFromAccessibility, videoView: videoView, screenshots: screenshots
+            )
+        )
     }
 }
 
@@ -181,6 +203,7 @@ private struct CallsWindowModifier: ViewModifier {
     let themeMode: ThemeMode
     let hidden: Bool
     let videoView: (@MainActor () -> UIView)?
+    let screenshots: ScreenshotAllowance?
     @State private var scene: UIWindowScene?
     @Environment(\.scenePhase) private var scenePhase
 
@@ -206,7 +229,9 @@ private struct CallsWindowModifier: ViewModifier {
         if host.screenShown {
             w.show(
                 AnyView(
-                    CallsContent(host: host, videoView: videoView, announce: { [weak w] in w?.mayAnnounce ?? false })
+                    CallsContent(
+                        host: host, videoView: videoView, announce: { [weak w] in w?.mayAnnounce ?? false }, screenshots: screenshots
+                    )
                         .vettIDTheme(themeMode)
                 ),
                 rebuild: rebuild

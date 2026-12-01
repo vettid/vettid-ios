@@ -76,6 +76,7 @@ struct RootView: View {
     let composition: AppComposition
     @Binding var themeMode: ThemeMode
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(ScreenshotAllowance.self) private var screenshots
 
     var body: some View {
         AppLockGate(lock: composition.appLock, themeMode: themeMode) {
@@ -89,8 +90,7 @@ struct RootView: View {
         .callsWindow(
             composition.calls, themeMode: themeMode,
             hiddenFromAccessibility: composition.appLock.state == .locked || composition.appLock.state == .pending,
-            // (C4) The pictures are the media stack's renderers; the privacy shield's window is above the calls' (IOS-PLAN §6.4).
-            videoView: { CallVideoView.make() }
+            videoView: { CallVideoView.make() }, screenshots: screenshots
         )
         // The app lock's settings could not be read at launch (the iPhone not unlocked since it started): read again.
         .onChange(of: scenePhase) { _, now in if now == .active { composition.startAppLock() } }

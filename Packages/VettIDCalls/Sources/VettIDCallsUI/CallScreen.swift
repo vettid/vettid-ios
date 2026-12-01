@@ -2,6 +2,7 @@
 import SwiftUI
 import UIKit
 import VettIDCalls
+import VettIDData
 import VettIDUI
 
 /// What the call screen can do (vettid-android `CallActions`).
@@ -45,6 +46,7 @@ public struct CallActions {
 /// member's picture fills the screen and the phone's own camera is a small self-view while the camera is on.
 public struct CallScreen: View {
     @Environment(\.vettIDColors) private var colors
+    @Environment(ScreenshotAllowance.self) private var allowance: ScreenshotAllowance?
     let state: CallUiState
     let actions: CallActions
     let now: @MainActor () -> Date
@@ -73,14 +75,39 @@ public struct CallScreen: View {
         if case .live(let call) = state.call, CallControls.isVideoScreen(call) { call } else { nil }
     }
 
+    /// While video is on the whole screen (the pictures, the self-view, the names and buttons) is on the secure layer that keeps it out of
+    /// screenshots and recordings, as the other private screens are, unless the member allowed screenshots (IOS-PLAN §6.4 protection 3;
+    /// owner decision a, Ground Control #21358). The layer is switched on and off with the call's media; its content (the video views)
+    /// is not made again.
     public var body: some View {
+        // The layer's own hosting has no safe area: the screen is given the insets of this one, and grown over them (read inside the
+        // safe area, where the insets are reported).
+        GeometryReader { geo in
+            let inset = geo.safeAreaInsets
+            SecureContainer(
+                isSecure: CallControls.isCaptureProtected(state.call, allowed: allowance?.allowed ?? false), keepsContent: true
+            ) {
+                screen(inset)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(videoCall != nil ? Color.black : colors.background.color)
+            }
+            .frame(width: geo.size.width + inset.leading + inset.trailing, height: geo.size.height + inset.top + inset.bottom)
+            .offset(x: -inset.leading, y: -inset.top)
+        }
+        .background((videoCall != nil ? Color.black : colors.background.color).ignoresSafeArea())
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("call_screen")
+    }
+
+    /// [inset]: the safe area, which the texts and buttons keep clear of while the picture fills the screen.
+    @ViewBuilder private func screen(_ inset: EdgeInsets) -> some View {
         let video = videoCall
         let onVideo = video != nil
         let ink = onVideo ? Color.white : colors.onSurface.color
         ZStack {
             if let video {
                 VideoBackdrop(make: videoView, actions: actions)
-                SelfView(call: video, make: videoView, actions: actions)
+                SelfView(call: video, make: videoView, actions: actions).padding(inset)
             }
             VStack(spacing: 0) {
                 if !onVideo {
@@ -107,11 +134,9 @@ public struct CallScreen: View {
             }
             .padding(.horizontal, Spacing.xl)
             .padding(.vertical, Spacing.xxl)
+            .padding(inset)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background((onVideo ? Color.black : colors.background.color).ignoresSafeArea())
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("call_screen")
     }
 }
 

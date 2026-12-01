@@ -28,6 +28,13 @@ public enum CallControls {
     /// Whether the in-call screen is the video screen: media flows and the call's media is video.
     public static func isVideoScreen(_ call: CallState.Live) -> Bool { call.phase == .active && call.media == .video }
 
+    /// Whether the call screen is kept out of screenshots and recordings (the secure layer of IOS-PLAN §6.4 protection 3): while video
+    /// is on in a call, unless the member allowed screenshots ([allowed], Settings → App). A voice call is not (owner decision a,
+    /// Ground Control #21358: video only).
+    public static func isCaptureProtected(_ state: CallState, allowed: Bool) -> Bool {
+        if case .live(let call) = state { isVideoScreen(call) && !allowed } else { false }
+    }
+
     /// The buttons of the in-call screen, in rows. Before media flows they are the voice call's three (Mute, End, Speaker); in an
     /// active voice call Mute, Speaker and **Video**, then End; in a video call Mute, Speaker, **Camera**, **Switch camera**,
     /// **Voice only** and End.
