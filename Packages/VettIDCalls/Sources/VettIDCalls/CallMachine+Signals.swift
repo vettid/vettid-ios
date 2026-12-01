@@ -257,6 +257,7 @@ extension CallMachine {
         s.phase = .connecting
         s.answeredAtMs = clock.elapsedMs()
         s.keysSet = true
+        s.remoteUfrag = Self.ufrag(of: a.sdp)
         s.keys = a.keys
         // The answer says whether the callee took the video: without it this is a voice call (no notice: the member asked for
         // video and gets a voice call, as for a refused camera).

@@ -59,7 +59,7 @@ extension CallMachine {
             // current state goes out.
             s.update.peer = nil
             s.iceMessages = 0
-            requestRestart(s)
+            requestRestart(s, restoring: true)
         case (.failure(let error), .awaitingVault):
             // A refusal: rolled back, the call as it was. Anything else (no reply) waits for `exp`.
             if error is CallUpdateRefused { dropPeer(s) }
@@ -95,9 +95,12 @@ extension CallMachine {
     func onRollbackOver(_ s: CallSession) {
         guard let own = s.update.own, s.update.rollbackFor == own.seq, own.phase == .open || own.phase == .sending else { return }
         // Unanswered by `exp` + 5 s: rolled back and the call goes on. An answer that still comes is met with a restoring offer.
+        // A request whose reply is still out may have been accepted: its seq counts, so that the next change is not sent under it
+        // (a reply is matched to an offer by its seq alone).
+        s.update.highest = max(s.update.highest, own.seq)
         abandon(s, own.seq)
         ownOfferOver(s)
-        updateFailed(s, retryDrop: true)
+        updateFailed(s, own.wished, retryDrop: true)
     }
 
     func onRetryOver(_ s: CallSession) {

@@ -123,9 +123,10 @@ public enum CallState: Equatable, Sendable {
         /// of the offer (a video offer: "is video calling", with **Answer with video** and **Voice only**), and for a call being
         /// placed the media asked for; an answer without video makes it voice only.
         public var media: CallMediaKind
-        /// (C4) How many times a change of the call (`call.update`) failed: refused, unanswered in time, or answered in a way
-        /// that cannot be used. The call went on as it was each time. A screen shows "Couldn't change the call. It's still
-        /// going." when this grows.
+        /// (C4) How many times a change **the member asked for** (video asked for or dropped) failed: refused, unanswered in time, or
+        /// answered in a way that cannot be used. The call went on as it was each time. A screen shows "Couldn't change the call.
+        /// It's still going." when this grows. An ICE restart that failed, or an offer that restores a state, is not counted: the
+        /// member did not ask for it (chosen; not in the spec).
         public var updateFailures: Int
         /// (C4) The member's camera switch (on at first; no update changes it). Meaningful while ``media`` is video.
         public var cameraOn: Bool

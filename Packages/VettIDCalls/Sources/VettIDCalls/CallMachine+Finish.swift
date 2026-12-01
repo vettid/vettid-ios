@@ -7,7 +7,7 @@ extension CallMachine {
         setState(.live(CallState.Live(
             connectionId: s.connectionId, direction: s.direction, phase: s.phase, callId: s.callId, muted: s.muted,
             activeSince: s.activeSince, reconnecting: s.reconnecting, answerThrough: s.keysSet, formTwo: s.formTwo,
-            media: s.update.media, updateFailures: s.update.failures, cameraOn: s.cameraOn, camera: s.camera,
+            media: s.update.media, updateFailures: s.update.memberFailures, cameraOn: s.cameraOn, camera: s.camera,
             videoRequest: videoRequest(s), videoNotice: s.notice
         )), seq: s.seq)
     }

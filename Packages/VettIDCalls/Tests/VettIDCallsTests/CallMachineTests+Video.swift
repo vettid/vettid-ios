@@ -213,7 +213,7 @@ extension CallMachineTests {
         signalling.deliver(peer(.answer, 1, media: "video", sdp: Self.videoSdp))
         await runCurrent()
         #expect(!e.calls.contains("acceptUpdateAnswer(video)"))
-        #expect(try live(m).media == .audio && live(m).updateFailures == 1 && !e.cameraWanted)
+        #expect(try live(m).media == .audio && m.session?.update.failures == 1 && !e.cameraWanted)
     }
 
     @Test func theVideoButtonWithTheCameraNotAllowedSendsNothingAndSaysSo() async throws {

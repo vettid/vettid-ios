@@ -22,7 +22,7 @@ extension CallMachineTests {
         await runCurrent()
         await advance(60_000)
         #expect(signalling.updates.isEmpty && !e.calls.contains { $0.hasPrefix("prepareUpdate") })
-        #expect(try live(m).phase == .active && live(m).updateFailures == 0)
+        #expect(try live(m).phase == .active && m.session?.update.failures == 0)
         // The next one, valid, with a higher seq, is answered.
         signalling.deliver(peer(.offer, 2))
         await runCurrent()
@@ -39,7 +39,7 @@ extension CallMachineTests {
         await runCurrent()
         #expect(!e.calls.contains { $0.hasPrefix("acceptUpdateAnswer") })
         #expect(e.calls.suffix(2) == ["rollbackUpdate", "createUpdateOffer(audio, restart: true)"])
-        #expect(try live(m).updateFailures == 1 && live(m).phase == .active)
+        #expect(try m.session?.update.failures == 1 && live(m).phase == .active)
     }
 
     // A peer offer that reaches the caller was accepted by its vault, which drops a glare itself: the caller rolls its own offer
@@ -213,7 +213,7 @@ extension CallMachineTests {
             "acceptUpdateAnswer(audio)", "rollbackUpdate", "prepareUpdateAnswer(audio)", "commitUpdateAnswer",
             "createUpdateOffer(audio, restart: true)",
         ])
-        #expect(try live(m).updateFailures == 1 && live(m).phase == .active)
+        #expect(try m.session?.update.failures == 1 && live(m).phase == .active)
     }
 
     @Test func theRestartsCandidatesAreSentWhenTheAnswerComesBeforeTheVaultsReply() async throws {
@@ -295,7 +295,7 @@ extension CallMachineTests {
         gate.open()
         await advance(60_000)
         #expect(roles(signalling) == ["offer 1", "answer 1"])
-        #expect(try live(m).updateFailures == 1)
+        #expect(m.session?.update.failures == 1)
     }
 
     @Test func onAnIpv6OnlyNetworkTheFirstIpv6GatewayIsTheIdentityAndAddedOnesBesideAnIpv4OneAreNot() async throws {

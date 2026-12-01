@@ -79,6 +79,11 @@ extension CallMachine {
         return .none
     }
 
+    /// The first `a=ice-ufrag` of [sdp], nil if it has none.
+    static func ufrag(of sdp: String) -> String? {
+        sdp.components(separatedBy: .newlines).first { $0.hasPrefix("a=ice-ufrag:") }.map { String($0.dropFirst("a=ice-ufrag:".count)) }
+    }
+
     // MARK: asking for video, and dropping it
 
     private func requestVideo(_ s: CallSession) {
@@ -88,7 +93,7 @@ extension CallMachine {
 
     private func dropVideo(_ s: CallSession) {
         guard canUpdate(s), s.update.media == .video else { return }
-        want(s, UpdateChange(media: .audio, restart: false))
+        want(s, UpdateChange(media: .audio, restart: false, asked: true))
     }
 
     /// The camera permission is asked in a task of the call, and its answer comes back through the queue.
@@ -104,7 +109,7 @@ extension CallMachine {
         switch purpose {
         case .request:
             guard canUpdate(s), s.update.media == .audio, s.update.peer == nil else { return }
-            if allowed { want(s, UpdateChange(media: .video, restart: false)) } else { say(s, .cameraNotAllowed) }
+            if allowed { want(s, UpdateChange(media: .video, restart: false, asked: true)) } else { say(s, .cameraNotAllowed) }
         case .accept(let peerSeq):
             // The countdown, or the member's "Not now", may have answered already: then nothing of this counts.
             guard let peer = s.update.peer, peer.seq == peerSeq, peer.phase == .deciding else { return }
@@ -194,7 +199,7 @@ extension CallMachine {
     func answerLost(_ s: CallSession, _ peer: PeerUpdate) {
         guard peer.answerMedia == .audio, peer.phase != .asking, peer.phase != .deciding, s.update.media == .video else { return }
         settle(s, .audio, agreed: false)
-        s.update.wanted = s.update.wanted.map { $0.merged(with: UpdateChange(media: .audio, restart: false)) }
-            ?? UpdateChange(media: .audio, restart: false)
+        s.update.wanted = s.update.wanted.map { $0.merged(with: UpdateChange(media: .audio, restart: false, asked: true)) }
+            ?? UpdateChange(media: .audio, restart: false, asked: true)
     }
 }

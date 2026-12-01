@@ -30,7 +30,7 @@ extension CallMachineTests {
         await runCurrent()
         #expect(updateCalls(e) == ["prepareUpdateAnswer(audio)", "commitUpdateAnswer"])
         #expect(m.session?.iceMessages == 0, "an accepted offer starts the count of call.ice again")
-        #expect(try live(m).media == .audio && live(m).updateFailures == 0)
+        #expect(try live(m).media == .audio && m.session?.update.failures == 0)
         // The peer's offers rise: this one is not above the last.
         signalling.updateReply = { _ in CallUpdateReply(exp: nil, now: nil) }
         signalling.deliver(peer(.offer, 1))
@@ -48,7 +48,7 @@ extension CallMachineTests {
         signalling.deliver(peer(.offer, 1))
         await runCurrent()
         #expect(updateCalls(e) == ["prepareUpdateAnswer(audio)", "rollbackUpdate"])
-        #expect(try live(m).phase == .active && live(m).updateFailures == 0)
+        #expect(try live(m).phase == .active && m.session?.update.failures == 0)
         await advance(120_000)
         #expect(signalling.updates.count == 1, "no retransmission of a refusal")
         #expect(noEnd(signalling))
@@ -176,10 +176,10 @@ extension CallMachineTests {
         // The own offer's rollback is gone: only the new one's counts.
         await advance(34_900)
         #expect(!e.calls.dropLast().contains("rollbackUpdate") || e.calls.filter { $0 == "rollbackUpdate" }.count == 1)
-        #expect(try live(m).updateFailures == 0)
+        #expect(m.session?.update.failures == 0)
     }
 
-    @Test func theCallerAnswersThePeersOfferWhileItsOwnIsOpenAndItsOwnOffersAnswerRestoresTheState() async throws {
+    @Test func theCallerAnswersThePeersOfferWhileItsOwnIsOpenAndItsOwnOffersAnswerMakesTheRestoringOfferRedundant() async throws {
         let paths = FakePaths()
         let m = machine(network: paths)
         let e = try await activeCaller(m)
@@ -189,7 +189,7 @@ extension CallMachineTests {
         await runCurrent()
         #expect(roles(signalling).prefix(2) == ["offer 1", "answer 1"])
         // Its own offer 1 is abandoned and the change went out again as offer 2; the peer's answer for offer 1 is met with a restoring
-        // offer, which waits until offer 2 is over.
+        // offer, which waits until offer 2 is over, and is dropped then: offer 2's answer restores the state as well.
         #expect(roles(signalling) == ["offer 1", "answer 1", "offer 2"])
         signalling.deliver(peer(.answer, 1))
         await runCurrent()
@@ -197,7 +197,9 @@ extension CallMachineTests {
         #expect(roles(signalling) == ["offer 1", "answer 1", "offer 2"])
         signalling.deliver(peer(.answer, 2))
         await runCurrent()
-        #expect(roles(signalling) == ["offer 1", "answer 1", "offer 2", "offer 3"], "the restoring offer")
+        #expect(roles(signalling) == ["offer 1", "answer 1", "offer 2"], "the restoring offer is redundant once offer 2 is answered")
+        await advance(60_000)
+        #expect(roles(signalling).count == 3)
     }
 
     @Test func aCallersOfferThatTheVaultRefusedBusyWhileThePeersWasFirstIsSentAgainAfterThirtySeconds() async throws {
@@ -228,7 +230,7 @@ extension CallMachineTests {
         #expect(roles(signalling).count == 2)
         await advance(20)
         #expect(roles(signalling) == ["offer 1", "answer 1", "offer 2"])
-        #expect(try live(m).updateFailures == 0)
+        #expect(m.session?.update.failures == 0)
     }
 
     @Test func anAnswerForAnOfferAlreadyRolledBackIsMetWithAnOfferThatRestoresTheState() async throws {
@@ -238,7 +240,7 @@ extension CallMachineTests {
         await networkChanged(paths)
         await advance(2001)
         await advance(35_000)
-        #expect(try live(m).updateFailures == 1)
+        #expect(m.session?.update.failures == 1)
         #expect(e.calls.last == "rollbackUpdate")
         // Late, within the vault's grace: the peer applied the rolled-back offer.
         signalling.deliver(peer(.answer, 1))

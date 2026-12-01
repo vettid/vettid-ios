@@ -10,11 +10,17 @@ struct UpdateChange: Equatable {
     /// A restart that asks nothing about the media: it carries whatever the call has when it is sent (a restart queued behind a
     /// drop or a video request must not undo it). ``media`` is then only the media at the time it was wanted.
     var keepsMedia = false
+    /// The member asked for it (video, or dropping it): only such a change that fails is told to the member. A restart (a change of
+    /// network, one that restores a state) is not asked for, and its failure is not said (chosen; not in the spec).
+    var asked = false
+    /// An offer that restores the state the peer has applied: once another own offer has been answered it is redundant.
+    var restoring = false
 
     /// This change and then [other], the newer: the newer one's media wins, unless it keeps the call's.
     func merged(with other: UpdateChange) -> UpdateChange {
         UpdateChange(
-            media: other.keepsMedia ? media : other.media, restart: restart || other.restart, keepsMedia: keepsMedia && other.keepsMedia
+            media: other.keepsMedia ? media : other.media, restart: restart || other.restart, keepsMedia: keepsMedia && other.keepsMedia,
+            asked: asked || other.asked, restoring: restoring && other.restoring
         )
     }
 }
@@ -134,8 +140,9 @@ struct UpdateState {
     /// The seqs the running rollback timer and answer wait are for: a timer already queued for another offer does nothing.
     var rollbackFor: Int?
     var answerWaitFor: Int?
-    /// Changes that failed (``CallState/Live/updateFailures``).
+    /// Changes that failed, all of them, and those the member asked for (``CallState/Live/updateFailures`` counts the latter).
     var failures = 0
+    var memberFailures = 0
     /// (C4) When the prompt for the other member's video offer ends, on this machine's own clock (shown by the screen).
     var asksUntil: Date?
 
