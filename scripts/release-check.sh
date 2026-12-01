@@ -362,8 +362,12 @@ STACK_LOGGING_SYMBOLS=(_RTCSetMinDebugLogLevel _RTCLogEx _RTCSetupInternalTracer
 # Raw audio: the protocols a tap or a custom audio device adopts. An adopting class does not import the protocol's symbol
 # (each image keeps a hidden copy, which stripping removes), but its protocol list keeps the name in __objc_classname
 # (probed: a class adopting RTCAudioRenderer and one adopting RTCAudioDevice, compiled and stripped, leave exactly these).
+# `addRenderer:` is not a selector to look for: RTCVideoTrack has it too (it draws the call's video, which the app does), so the
+# binary cannot tell a video renderer from a raw-audio tap by it. A tap on audio needs a class that adopts RTCAudioRenderer, which
+# the protocol check below catches, and the source scan (MediaLogGuard.forbidden) forbids the name in every source file
+# (chosen; not in the spec).
 STACK_RAW_AUDIO_PROTOCOLS=(RTCAudioRenderer RTCAudioCustomProcessingDelegate RTCAudioDevice)
-STACK_LOGGING_SELECTORS=(startRtcEventLogWithFilePath: startAecDumpWithFilePath: addRenderer: TurnLoggingId turnLoggingId)
+STACK_LOGGING_SELECTORS=(startRtcEventLogWithFilePath: startAecDumpWithFilePath: TurnLoggingId turnLoggingId)
 # Fails closed: a tool that fails on an image is a failure, not "nothing found".
 check_no_stack_logging() {
   local app=$1 f symbol selector section names checked=0
@@ -821,8 +825,6 @@ final class Tap: NSObject, RTCAudioRenderer {
 @implementation Proc
 - (void)audioProcessingRelease {}
 @end' Frameworks/Planted.framework m
-    plant_logging "${config}" "the addRenderer: method name" \
-      '__attribute__((section("__TEXT,__objc_methname,cstring_literals"))) const char n[] = "addRenderer:";'
     plant_logging "${config}" "a setTurnLoggingId: selector reference" \
       '__attribute__((section("__DATA,__objc_selrefs,literal_pointers,no_dead_strip"))) const char *s = "setTurnLoggingId:";'
     plant_logging "${config}" "RTCSetMinDebugLogLevel" 'void RTCSetMinDebugLogLevel(long v) { (void)v; }' Frameworks/WebRTC.framework
