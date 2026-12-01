@@ -85,6 +85,9 @@ struct UpdateState {
     /// ends (chosen; not in the spec). Whatever becomes of the own offer, it is answered while its window is open; only a newer peer
     /// offer, or its own `exp` passing, takes it away.
     var setAside: SetAside?
+    /// Stale-seq catch-ups for the change in hand, at most 16: the spec's window of seqs above the highest (chosen; not in the
+    /// spec). Stale offers are not rate-capped, so this bounds a vault that keeps answering `bad_request`.
+    var catchUps = 0
     /// The other device's candidates that came after ``setAside``'s offer, for it.
     var asideCandidates: [CallCandidate] = []
     /// The seqs the running rollback timer and answer wait are for: a timer already queued for another offer does nothing.
@@ -95,6 +98,7 @@ struct UpdateState {
 
     /// How many rolled-back offers are remembered (chosen; not in the spec).
     static let maxAbandoned = 4
+    static let maxCatchUps = 16
 
     /// New local candidates wait while the own offer is not yet accepted by the vault (its `{exp, now}` releases them), and while
     /// this device's answer is not yet the local description: a candidate of the restart must not reach the peer before its offer or

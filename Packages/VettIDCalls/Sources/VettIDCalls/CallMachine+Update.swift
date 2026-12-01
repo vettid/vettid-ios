@@ -115,6 +115,7 @@ extension CallMachine {
 
     /// The change failed: the call goes on as it was, and the screen is told (``CallState/Live/updateFailures``).
     private func updateFailed(_ s: CallSession) {
+        s.update.catchUps = 0
         s.update.failures += 1
         publish(s)
         scheduleFlush(s, timings.iceBatch)
@@ -335,6 +336,7 @@ extension CallMachine {
         switch result {
         case .success(let reply):
             s.update.highest = max(s.update.highest, seq)
+            s.update.catchUps = 0
             guard let exp = reply.exp, let now = reply.now else {
                 ownOfferOver(s)
                 return updateFailed(s)
@@ -398,7 +400,8 @@ extension CallMachine {
             // vault's cap bounds; a `bad_request` without `highest`, or one that does not raise it, is a failure (chosen; not in
             // the spec).
             catchUp(s, highest)
-            if highest != nil, s.update.highest + 1 > own.seq {
+            if highest != nil, s.update.highest + 1 > own.seq, s.update.catchUps < UpdateState.maxCatchUps {
+                s.update.catchUps += 1
                 want(s, own.change)
             } else {
                 updateFailed(s)

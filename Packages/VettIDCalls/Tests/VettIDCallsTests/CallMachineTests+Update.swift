@@ -236,6 +236,20 @@ extension CallMachineTests {
         #expect(signalling.updates.map(\.seq) == [1, 8, 13, 14])
     }
 
+    @Test func theSeventeenthStaleReplyInARowFailsTheChange() async throws {
+        let paths = FakePaths()
+        let m = machine(network: paths)
+        _ = try await activeCaller(m)
+        // Every offer is answered stale with `highest` = the seq it sent: each retry raises the seq by one.
+        signalling.updateReply = { u in throw CallUpdateRefused.badRequest(highest: u.seq) }
+        await networkChanged(paths)
+        await advance(2001)
+        #expect(signalling.updates.map(\.seq) == Array(1...17))
+        #expect(try live(m).updateFailures == 1)
+        await advance(120_000)
+        #expect(signalling.updates.count == 17)
+    }
+
     @Test func aStaleReplyThatDoesNotRaiseTheSeqFailsTheChange() async throws {
         let paths = FakePaths()
         let m = machine(network: paths)
