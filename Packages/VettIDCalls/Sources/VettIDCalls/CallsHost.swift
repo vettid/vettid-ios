@@ -227,7 +227,9 @@ public final class CallsHost {
     package func declineVideo() { runtime?.controller.declineVideo() }
     package func setCamera(_ on: Bool) { runtime?.controller.setCamera(on) }
     package func switchCamera() { runtime?.controller.switchCamera() }
-    package func setAppActive(_ active: Bool) { runtime?.controller.setAppActive(active) }
+    /// (C4) Whether the app is in the foreground (the camera stops in the background and starts again on return if it was on).
+    public func setAppActive(_ active: Bool) { runtime?.controller.setAppActive(active) }
+    package func setVideoSurface(_ surface: AnyObject?, side: VideoSide) { runtime?.controller.setVideoSurface(surface, side: side) }
     package func clearVideoNotice() { runtime?.controller.clearVideoNotice() }
     package func decline() { runtime?.controller.decline() }
     package func hangUp() { runtime?.controller.hangUp() }
@@ -264,7 +266,9 @@ extension CallsHost {
                 let kit = SystemCallKit()
                 return CallsParts(
                     engines: engines(session), audio: session, kit: kit, attach: { kit.attach($0) }, tones: SystemCallTones(),
-                    microphone: SystemMicrophonePermission(), network: SystemNetworkPathMonitor()
+                    microphone: SystemMicrophonePermission(), network: SystemNetworkPathMonitor(),
+                    // Asked only when the member has chosen video (CameraPermission).
+                    cameraAllowed: { await CameraPermission(SystemCameraAuthorizer()).allowed() }
                 )
             },
             // An incoming call is reported to CallKit while the app is in front, or only inactive (Control Center, a prompt): not

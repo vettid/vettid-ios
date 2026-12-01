@@ -46,6 +46,8 @@ package final class CallMachine {
     @ObservationIgnored let cameraAllowed: @MainActor () async -> Bool
     /// (C4) Whether the app is in the foreground, as last told (``setAppActive(_:)``), for each call's engine.
     @ObservationIgnored var appActive = true
+    /// (C4) Where the screens draw the pictures (weakly: a screen that goes away is not kept alive), for each call's engine.
+    @ObservationIgnored var surfaces: [VideoSide: WeakSurface] = [:]
     @ObservationIgnored let inbox: AsyncStream<CallMessage>.Continuation
     @ObservationIgnored var session: CallSession?
     @ObservationIgnored var nextSeq = 0
@@ -221,6 +223,13 @@ package final class CallMachine {
     /// again if it was on (chosen; not in the spec).
     package func setAppActive(_ active: Bool) { post(.appActive(active)) }
 
+    /// (C4) Where the pictures of [side] are drawn, or nil for nowhere (a screen that is gone): handed to the call's engine now and to
+    /// each later call's. [surface] is what the media stack draws on (see ``MediaEngine/setVideoSurface(_:side:)``).
+    package func setVideoSurface(_ surface: AnyObject?, side: VideoSide) {
+        surfaces[side] = WeakSurface(surface)
+        session?.engine?.setVideoSurface(surface, side: side)
+    }
+
     /// The screen has shown the last video notice.
     package func clearVideoNotice() { post(.clearVideoNotice) }
 
@@ -325,6 +334,7 @@ package final class CallMachine {
         }
         s.engine = made
         made?.setAppActive(appActive)
+        for (side, surface) in surfaces { made?.setVideoSurface(surface.value, side: side) }
         guard let engine = made, failure == nil else {
             finish(s, failure ?? .failed, nil)
             return false
@@ -342,4 +352,10 @@ package final class CallMachine {
     func uncancellable<T: Sendable>(_ body: @escaping @MainActor () async throws -> T) async throws -> T {
         try await Task { try await body() }.value
     }
+}
+
+/// A weak reference to a video surface.
+struct WeakSurface {
+    weak var value: AnyObject?
+    init(_ value: AnyObject?) { self.value = value }
 }

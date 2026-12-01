@@ -24,4 +24,5 @@ extension CallsController {
     package func switchCamera() { machine.switchCamera() }
     package func setAppActive(_ active: Bool) { machine.setAppActive(active) }
     package func clearVideoNotice() { machine.clearVideoNotice() }
+    package func setVideoSurface(_ surface: AnyObject?, side: VideoSide) { machine.setVideoSurface(surface, side: side) }
 }
