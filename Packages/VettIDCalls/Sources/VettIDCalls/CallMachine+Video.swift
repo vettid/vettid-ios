@@ -93,6 +93,7 @@ extension CallMachine {
 
     private func dropVideo(_ s: CallSession) {
         guard canUpdate(s), s.update.media == .video else { return }
+        s.update.dropAsked = true
         want(s, UpdateChange(media: .audio, restart: false, asked: true))
     }
 
@@ -204,7 +205,8 @@ extension CallMachine {
     func answerLost(_ s: CallSession, _ peer: PeerUpdate) {
         guard peer.answerMedia == .audio, peer.phase != .asking, peer.phase != .deciding, s.update.media == .video else { return }
         settle(s, .audio, agreed: false)
-        // Not the member's change (they answered the question): a failure of this drop is not said to them.
+        // Not the member's change (they answered the question): a failure of this drop is not said to them, nor of its retries.
+        s.update.dropAsked = false
         s.update.wanted = s.update.wanted.map { $0.merged(with: UpdateChange(media: .audio, restart: false, asked: false)) }
             ?? UpdateChange(media: .audio, restart: false, asked: false)
     }

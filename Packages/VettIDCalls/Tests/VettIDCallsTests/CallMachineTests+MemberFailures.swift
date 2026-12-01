@@ -91,4 +91,44 @@ extension CallMachineTests {
         await advance(100)
         #expect(try live(m).updateFailures == 0, "the lost offer was the restart: silent")
     }
+
+    // MARK: a drop that is sent again keeps whose it is
+
+    @Test func theDropFollowingALostAnswerIsNotTheMembersWhateverItsRetriesDo() async throws {
+        let m = machine()
+        let e = try await activeVideoCaller(m)
+        let s = try #require(m.session)
+        // The member said no to the peer's video question and the answer was lost: the drop is the machine's follow-up.
+        e.updateFails = ["createUpdateOffer"]
+        m.answerLost(s, PeerUpdate(seq: 1, answerMedia: .audio, offeredMedia: .video, innerID: "x"))
+        m.servicePending(s)
+        await runCurrent()
+        #expect(updateCalls(e).filter { $0.hasPrefix("createUpdateOffer(audio") }.count == 3, "the attempt and two retries")
+        #expect(s.update.failures == 3 && s.update.memberFailures == 0)
+        #expect(try live(m).updateFailures == 0, "nothing is said to the member")
+    }
+
+    @Test func aMembersOwnDropThatFailsForGoodIsCountedOnce() async throws {
+        let m = machine()
+        let e = try await activeVideoCaller(m)
+        e.updateFails = ["createUpdateOffer"]
+        m.dropVideo()
+        await runCurrent()
+        #expect(try live(m).updateFailures == 1 && m.session?.update.failures == 3, "the retries are not counted")
+    }
+
+    @Test(arguments: [true, false]) func aRestartFailingWhileADropIsPendingQueuesTheDropWithItsOwnFlag(dropAsked: Bool) async throws {
+        let paths = FakePaths()
+        let m = machine(network: paths)
+        let e = try await activeVideoCaller(m)
+        let s = try #require(m.session)
+        // A drop that is pending: sent before and not applied by the peer (the peer is still in video).
+        s.update.media = .audio
+        s.update.dropAsked = dropAsked
+        e.updateFails = ["createUpdateOffer"]
+        await networkChanged(paths)
+        await advance(2001)
+        #expect(s.update.failures >= 2, "the restart and the drop attempts failed")
+        #expect(try live(m).updateFailures == (dropAsked ? 1 : 0), "the restart is never the member's; the drop's final failure once")
+    }
 }

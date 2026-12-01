@@ -167,7 +167,7 @@ extension CallMachine {
         if change?.asked == true, !retrying { s.update.memberFailures += 1 }
         if retrying {
             s.update.dropRetries += 1
-            s.update.wanted = UpdateChange(media: .audio, restart: false, asked: true)
+            s.update.wanted = UpdateChange(media: .audio, restart: false, asked: s.update.dropAsked)
         }
         publish(s)
         scheduleFlush(s, timings.iceBatch)
