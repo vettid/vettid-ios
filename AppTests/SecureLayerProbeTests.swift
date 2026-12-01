@@ -10,7 +10,9 @@ import VettIDUI
 /// A probe, not a regression test: shows a SwiftUI colour and a Metal view on the secure layer, switches the layer on, off and on
 /// again without making the views again, and writes the phase to a file so that a script can take `xcrun simctl io booted
 /// screenshot` pictures of each. Runs only with `TEST_RUNNER_VETTID_TEST_SECURE_PROBE=<file>` (the file takes the phase names).
-/// See `scripts/secure-layer-probe.sh`.
+/// A script takes the pictures while the test runs: it polls the file, and runs `xcrun simctl io booted screenshot` a few seconds after
+/// each phase name. (On the simulator the capture is the whole framebuffer and still shows the secure layer's content: the layer is only
+/// proved on a phone.)
 final class ProbeModel: ObservableObject {
     @Published var secure = true
 }
