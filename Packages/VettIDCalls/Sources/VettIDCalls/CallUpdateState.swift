@@ -7,9 +7,21 @@ import VettIDVault
 struct UpdateChange: Equatable {
     var media: CallMediaKind
     var restart: Bool
+    /// A restart that asks nothing about the media: it carries whatever the call has when it is sent (a restart queued behind a
+    /// drop or a video request must not undo it). ``media`` is then only the media at the time it was wanted.
+    var keepsMedia = false
+    /// The member asked for it (video, or dropping it): only such a change that fails is told to the member. A restart (a change of
+    /// network, one that restores a state) is not asked for, and its failure is not said (chosen; not in the spec).
+    var asked = false
+    /// An offer that restores the state the peer has applied: once another own offer has been answered it is redundant.
+    var restoring = false
 
+    /// This change and then [other], the newer: the newer one's media wins, unless it keeps the call's.
     func merged(with other: UpdateChange) -> UpdateChange {
-        UpdateChange(media: other.media, restart: restart || other.restart)
+        UpdateChange(
+            media: other.keepsMedia ? media : other.media, restart: restart || other.restart, keepsMedia: keepsMedia && other.keepsMedia,
+            asked: asked || other.asked, restoring: restoring && other.restoring
+        )
     }
 }
 
@@ -27,7 +39,10 @@ struct OwnUpdate {
     }
 
     let seq: Int
+    /// What the offer carries: its media is concrete.
     let change: UpdateChange
+    /// What was wanted when it was sent, which a requeue sends again (a restart that keeps the call's media stays one).
+    let wished: UpdateChange
     var phase = Phase.making
     /// When the offer's `exp` is over, on this device's own forward-moving clock (``CallClock/elapsedMs()``): the receipt of
     /// `{exp, now}` plus `exp` − `now`. Nil until the vault accepted the offer. Never the phone's wall clock against `exp`.
@@ -37,6 +52,11 @@ struct OwnUpdate {
 /// The peer's offer this device is answering.
 struct PeerUpdate {
     enum Phase {
+        /// (C4) The offer asks for video and the member has not said: the offer is not applied yet, and the prompt counts down to
+        /// `exp` minus 5 s on the vault's clock.
+        case asking
+        /// (C4) The member said yes and the camera permission is being asked (the countdown still runs).
+        case deciding
         /// The engine is applying the offer and making the answer.
         case preparing
         /// The answer is with this device's vault. Not the local description yet.
@@ -48,11 +68,17 @@ struct PeerUpdate {
     }
 
     let seq: Int
-    let answerMedia: CallMediaKind
+    /// The media this device's answer carries.
+    var answerMedia: CallMediaKind
+    /// The media the offer asked for.
+    let offeredMedia: CallMediaKind
     /// The request's inner id, kept so that its retransmission is the same request (§8.6).
     let innerID: String
     var phase = Phase.preparing
+    /// The answer's SDP, once made.
     var sdp: String?
+    /// The offer's SDP while the member is asked (not applied before the answer is known).
+    var offerSdp: String?
     /// The request that carries the answer, cancelled before its retransmission is sent.
     var request: Task<Void, Never>?
 }
@@ -65,8 +91,14 @@ struct SetAside {
 
 /// One call's update bookkeeping. Touched only by the machine's loop.
 struct UpdateState {
-    /// The media the call has now.
+    /// The media the call has now **as this device has it**: what it sends and shows. A drop of video is local at once (the engine
+    /// has stopped the video section as it made the offer), so this can be audio while the peer still has video.
     var media = CallMediaKind.audio
+    /// The media **agreed with the peer**: set when an offer or an answer has been applied by both. Different from ``media`` only
+    /// while this device's drop of video is not yet applied by the peer: the drop stays pending (``dropPending``).
+    var agreedMedia = CallMediaKind.audio
+    /// Drops sent again after a failure that is not a refusal of the vault (the cap of ``maxDropRetries``).
+    var dropRetries = 0
     /// The highest `seq` seen from either side (this device's accepted offers, the peer's offers, a `bad_request`'s `highest`).
     var highest = 0
     /// The highest `seq` of the peer's offers seen.
@@ -102,14 +134,25 @@ struct UpdateState {
     var catchUps = 0
     /// The other device's candidates that came after ``setAside``'s offer, for it.
     var asideCandidates: [CallCandidate] = []
+    /// (C4) The other device's candidates that came while its video offer waits for the member (not applied yet, so the engine still
+    /// has the old credentials and would drop them): given to the engine right after the offer is applied.
+    var askCandidates: [CallCandidate] = []
     /// The seqs the running rollback timer and answer wait are for: a timer already queued for another offer does nothing.
     var rollbackFor: Int?
     var answerWaitFor: Int?
-    /// Changes that failed (``CallState/Live/updateFailures``).
+    /// Changes that failed, all of them, and those the member asked for (``CallState/Live/updateFailures`` counts the latter).
     var failures = 0
+    var memberFailures = 0
+    /// (C4) When the prompt for the other member's video offer ends, on this machine's own clock (shown by the screen).
+    var asksUntil: Date?
 
     /// How many rolled-back offers are remembered (chosen; not in the spec).
     static let maxAbandoned = 4
+    /// How often a drop of video that failed (no reply, an offer the engine or the peer could not apply) is sent again by itself.
+    static let maxDropRetries = 2
+
+    /// This device has dropped video and the peer has not applied it.
+    var dropPending: Bool { agreedMedia == .video && media == .audio }
     static let maxCatchUps = 16
 
     /// New local candidates wait while the own offer is not yet accepted by the vault (its `{exp, now}` releases them), and while

@@ -204,7 +204,8 @@ package final class VaultCallSignalling: CallSignalling {
         while ringingCalls.count > Self.maxKept { ringingCalls.removeFirst() }
         return .offer(CallOffer(
             callId: call.callId, connectionId: call.connectionId, sdp: call.sdp, exp: call.exp, ringFor: .rounded(seconds: call.ringFor),
-            servers: call.ice.servers, suite: call.negotiated.chosen, formTwo: call.formTwo
+            servers: call.ice.servers, suite: call.negotiated.chosen, formTwo: call.formTwo,
+            media: CallMediaKind(rawValue: call.media) ?? .audio
         ))
     }
 
@@ -235,7 +236,10 @@ package final class VaultCallSignalling: CallSignalling {
                 callId: accepted.callId, connectionId: call.connectionId, caller: true, peerDeviceIk: accepted.peerDeviceIk,
                 formTwo: accepted.formTwo
             )
-            return .answer(CallAnswer(callId: accepted.callId, sdp: accepted.sdp, keys: keys))
+            return .answer(CallAnswer(
+                callId: accepted.callId, sdp: accepted.sdp, keys: keys,
+                media: CallMediaKind(rawValue: CallMedia.answeredMedia(accepted.sdp)) ?? .audio
+            ))
         } catch is CancellationError {
             return nil
         } catch {
@@ -359,12 +363,12 @@ package final class VaultCallSignalling: CallSignalling {
         )
     }
 
-    package func start(connectionId: String, sdp: String, suites: [MediaSuite]) async throws -> PlacedCall {
-        try await start(connectionId: connectionId, sdp: sdp, suites: suites, wanted: { true }, placing: { _ in })
+    package func start(connectionId: String, sdp: String, suites: [MediaSuite], media: CallMediaKind) async throws -> PlacedCall {
+        try await start(connectionId: connectionId, sdp: sdp, suites: suites, media: media, wanted: { true }, placing: { _ in })
     }
 
-    package func start(
-        connectionId: String, sdp: String, suites: [MediaSuite], wanted: @escaping @MainActor () -> Bool,
+    package func start( // swiftlint:disable:this function_parameter_count
+        connectionId: String, sdp: String, suites: [MediaSuite], media: CallMediaKind, wanted: @escaping @MainActor () -> Bool,
         placing: @escaping @MainActor (String) -> Void
     ) async throws -> PlacedCall {
         starting += 1
@@ -380,7 +384,7 @@ package final class VaultCallSignalling: CallSignalling {
                 throw CallRefusedError(code: "not_found")
             }
             let mine: Int
-            (call, mine) = try await placeOnce(connectionId, fingerprint, sdp, suites, wanted, placing)
+            (call, mine) = try await placeOnce(connectionId, fingerprint, sdp, suites, media, wanted, placing)
             let remembered = endedWhileStarting.first { $0.callId == call.callId }
             rememberedEnd = remembered?.end
             endedAlready = remembered != nil || mine <= lostForStartsUpTo
@@ -437,7 +441,7 @@ package final class VaultCallSignalling: CallSignalling {
     /// again): an `identity.rotate` during the first start. Only once, in form 2 again, and only while the call is still
     /// [wanted]; a second refusal ends the call as the first would have.
     private func placeOnce( // swiftlint:disable:this function_parameter_count
-        _ connectionId: String, _ fingerprint: String, _ sdp: String, _ suites: [MediaSuite],
+        _ connectionId: String, _ fingerprint: String, _ sdp: String, _ suites: [MediaSuite], _ media: CallMediaKind,
         _ wanted: @escaping @MainActor () -> Bool, _ placing: @MainActor (String) -> Void
     ) async throws -> (OutgoingCall, Int) {
         // A hang-up or a lock meanwhile: `call.start` is not deposited again (0.97.0 §10.10 "Placing a call").
@@ -455,7 +459,7 @@ package final class VaultCallSignalling: CallSignalling {
             placing(callId)
             let call = try await gateway.start(
                 connectionId: connectionId, callId: callId, pinnedFingerprint: fingerprint, sdp: sdp, suites: suites,
-                peerIk: peerIk, timeout: nil, mayResend: mayResend
+                media: media, peerIk: peerIk, timeout: nil, mayResend: mayResend
             )
             return (call, first)
         } catch let e as VaultOpError where peerIk != nil && e.code == "bad_request" {
@@ -472,7 +476,7 @@ package final class VaultCallSignalling: CallSignalling {
             let callId = try gateway.newCallId()
             placing(callId)
             let call = try await gateway.start(
-                connectionId: connectionId, callId: callId, pinnedFingerprint: shown, sdp: sdp, suites: suites, peerIk: again,
+                connectionId: connectionId, callId: callId, pinnedFingerprint: shown, sdp: sdp, suites: suites, media: media, peerIk: again,
                 timeout: left, mayResend: mayResend
             )
             return (call, mine)

@@ -37,7 +37,7 @@ extension CallMachineTests {
         #expect(roles(signalling).count == 2)
         await advance(120_000)
         #expect(roles(signalling).count <= 6, "\(roles(signalling).count) offers in 150 s")
-        #expect(try live(m).updateFailures == 0)
+        #expect(m.session?.update.failures == 0)
     }
 
     @Test func aCalleesWaitAfterBusyEndsWhenAPeerOfferHasBeenHandled() async throws {
@@ -64,7 +64,7 @@ extension CallMachineTests {
         await advance(2001)
         #expect(signalling.updates.isEmpty)
         #expect(e.calls.suffix(2) == ["createUpdateOffer(audio, restart: true)", "rollbackUpdate"])
-        #expect(try live(m).updateFailures == 1 && live(m).phase == .active)
+        #expect(try m.session?.update.failures == 1 && live(m).phase == .active)
     }
 
     @Test func anOwnAnswerThatFailsSectionsIsNotSent() async throws {
@@ -247,7 +247,7 @@ extension CallMachineTests {
             await advance(36_000)
         }
         #expect(roles(signalling) == (1...5).map { "offer \($0)" })
-        #expect(try live(m).updateFailures == 5)
+        #expect(m.session?.update.failures == 5)
         signalling.deliver(peer(.answer, 1))
         await runCurrent()
         #expect(roles(signalling).count == 5, "the oldest is no longer remembered")
@@ -263,7 +263,7 @@ extension CallMachineTests {
         signalling.updateReply = { u in throw CallUpdateRefused.badRequest(highest: u.seq) }
         await networkChanged(paths)
         await advance(2001)
-        #expect(try signalling.updates.count == 17 && live(m).updateFailures == 1)
+        #expect(try signalling.updates.count == 17 && m.session?.update.failures == 1)
         // The next change has its 16 again: stale twice, then accepted.
         var stale = 2
         signalling.updateReply = { u in
@@ -275,7 +275,7 @@ extension CallMachineTests {
         }
         paths.send(FakePaths.wifi)
         await advance(2001)
-        #expect(try signalling.updates.count == 20 && live(m).updateFailures == 1)
+        #expect(try signalling.updates.count == 20 && m.session?.update.failures == 1)
     }
 
     @Test func anOwnOffersRequestThatNeverReturnsIsRolledBackAndTheNextChangeCanGo() async throws {
@@ -289,14 +289,16 @@ extension CallMachineTests {
         await networkChanged(paths)
         await advance(2001)
         await advance(59_000)
-        #expect(try live(m).updateFailures == 0)
+        #expect(m.session?.update.failures == 0)
         await advance(1500)
-        #expect(try live(m).updateFailures == 1 && e.calls.last == "rollbackUpdate")
+        #expect(m.session?.update.failures == 1 && e.calls.last == "rollbackUpdate")
         signalling.updateReply = { u in
             u.role == .offer ? self.offerReply() : CallUpdateReply(exp: nil, now: nil)
         }
         paths.send(FakePaths.wifi)
         await advance(2001)
         #expect(roles(signalling).count == 2)
+        // The rolled-back request may have been accepted: the next change is not sent under its seq.
+        #expect(roles(signalling) == ["offer 1", "offer 2"])
     }
 }

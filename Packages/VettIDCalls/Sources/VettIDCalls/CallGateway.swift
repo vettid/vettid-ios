@@ -16,8 +16,8 @@ package protocol CallGateway: AnyObject {
     /// whether `call.start` may still be deposited again (the call still wanted). [callId]: the call's id, from ``newCallId()``.
     /// [timeout]: how long to wait for its answer (nil: ``CallLimits/startTimeout``).
     func start(
-        connectionId: String, callId: String, pinnedFingerprint: String, sdp: String, suites: [MediaSuite], peerIk: [UInt8]?,
-        timeout: TimeInterval?, mayResend: @escaping @Sendable () async -> Bool
+        connectionId: String, callId: String, pinnedFingerprint: String, sdp: String, suites: [MediaSuite], media: CallMediaKind,
+        peerIk: [UInt8]?, timeout: TimeInterval?, mayResend: @escaping @Sendable () async -> Bool
     ) async throws -> OutgoingCall
 
     /// A new `call_id` for a `call.start` (the vault's request ids: their order is the glare's, VAULT-MESSAGING §10.10).
@@ -110,11 +110,11 @@ package final class VaultCallGateway: CallGateway {
 
     // swiftlint:disable:next function_parameter_count
     package func start(
-        connectionId: String, callId: String, pinnedFingerprint: String, sdp: String, suites: [MediaSuite], peerIk: [UInt8]?,
-        timeout: TimeInterval?, mayResend: @escaping @Sendable () async -> Bool
+        connectionId: String, callId: String, pinnedFingerprint: String, sdp: String, suites: [MediaSuite], media: CallMediaKind,
+        peerIk: [UInt8]?, timeout: TimeInterval?, mayResend: @escaping @Sendable () async -> Bool
     ) async throws -> OutgoingCall {
         try await starts().callStart(
-            connectionId, callId: callId, pinnedFingerprint: pinnedFingerprint, sdp: sdp, suites: suites, media: CallWire.mediaAudio,
+            connectionId, callId: callId, pinnedFingerprint: pinnedFingerprint, sdp: sdp, suites: suites, media: media.rawValue,
             timeout: timeout ?? CallLimits.startTimeout, peerIk: peerIk, resendAfter: CallLimits.startResends, mayResend: mayResend
         )
     }

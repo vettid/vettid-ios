@@ -48,6 +48,18 @@ public enum MicrophoneAction: Equatable, Sendable {
     case call(connectionId: String)
     /// The answer to the call with this sequence number (``CallMachine``): never another call.
     case answer(seq: Int)
+    /// (C4) A video call to [connectionId], or the answer **with video** to the ringing call [seq]: the same gate (the camera
+    /// permission is asked inside the call, ``CallMachine``).
+    case callVideo(connectionId: String)
+    case answerVideo(seq: Int)
+
+    /// The ringing call this action answers, if it answers one.
+    var answerSeq: Int? {
+        switch self {
+        case .answer(let seq), .answerVideo(let seq): seq
+        case .call, .callVideo: nil
+        }
+    }
 }
 
 /// The gate's state, for the screen: ``explain`` (never asked: our screen, then the system's prompt) or ``blocked`` (denied:

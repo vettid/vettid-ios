@@ -55,7 +55,8 @@ final class FakeGateway: CallGateway {
 
     // swiftlint:disable:next function_parameter_count
     func start(
-        connectionId: String, callId: String, pinnedFingerprint: String, sdp: String, suites: [MediaSuite], peerIk: [UInt8]?,
+        connectionId: String, callId: String, pinnedFingerprint: String, sdp: String, suites: [MediaSuite],
+        media: CallMediaKind, peerIk: [UInt8]?,
         timeout: TimeInterval?, mayResend: @escaping @Sendable () async -> Bool
     ) async throws -> OutgoingCall {
         startTimeouts.append(timeout)
@@ -253,7 +254,7 @@ final class FakeGateway: CallGateway {
         gateway.acceptGate = Gate()
         gateway.startResult = { try self.outgoingCall($0, pinned: $1) }
         gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys()) }
-        let starting = Task { _ = try? await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1]) }
+        let starting = Task { _ = try? await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1], media: .audio) }
         await settle()
         gateway.send(answerEvent())
         await settle()
@@ -304,7 +305,7 @@ final class FakeGateway: CallGateway {
     @Test func anAnswerIsCheckedAgainstTheConnectionTheCallWasPlacedTo() async throws {
         let s = await signalling()
         gateway.startResult = { try self.outgoingCall($0, pinned: $1) }
-        let placed = try await s.start(connectionId: "conn-2", sdp: "v=0", suites: [s1])
+        let placed = try await s.start(connectionId: "conn-2", sdp: "v=0", suites: [s1], media: .audio)
         #expect(placed.callId == callId)
         let original = keys()
         gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: original) }
@@ -326,7 +327,7 @@ final class FakeGateway: CallGateway {
         let s = await signalling()
         gateway.startResult = { try self.outgoingCall($0, pinned: $1) }
         await #expect(throws: CallRefusedError(code: "not_found")) {
-            try await s.start(connectionId: "conn-9", sdp: "v=0", suites: [self.s1])
+            try await s.start(connectionId: "conn-9", sdp: "v=0", suites: [self.s1], media: .audio)
         }
         #expect(gateway.asked.isEmpty)
     }
@@ -338,7 +339,7 @@ final class FakeGateway: CallGateway {
         #expect(out.isEmpty && gateway.asked.isEmpty)
 
         gateway.startResult = { try self.outgoingCall($0, pinned: $1) }
-        _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1])
+        _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1], media: .audio)
         gateway.acceptResult = { _ in throw CallMessageError("key-exchange share") }
         gateway.send(answerEvent())
         await settle()
@@ -351,7 +352,7 @@ final class FakeGateway: CallGateway {
 
         // The connection was removed while it rang: no identity to check against, so no call.
         gateway.startResult = { try self.outgoingCall($0, pinned: $1) }
-        _ = try await s.start(connectionId: "conn-2", sdp: "v=0", suites: [s1])
+        _ = try await s.start(connectionId: "conn-2", sdp: "v=0", suites: [s1], media: .audio)
         identities["conn-2"] = nil
         gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0", keys: self.keys()) }
         gateway.send(answerEvent())
@@ -363,15 +364,17 @@ final class FakeGateway: CallGateway {
     @Test func theVaultsRefusalsAndUnverifiableAnswersToCallStart() async throws {
         let s = await signalling()
         gateway.startResult = { _, _ in throw VaultOpError(type: "call.start", code: "busy", detail: "", body: nil) }
-        await #expect(throws: CallRefusedError(code: "busy")) { try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [self.s1]) }
+        await #expect(throws: CallRefusedError(code: "busy")) { try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [self.s1],
+            media: .audio) }
         gateway.startResult = { _, _ in throw CallMessageError("ice configuration") }
-        await #expect(throws: CallSecurityError.self) { try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [self.s1]) }
+        await #expect(throws: CallSecurityError.self) { try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [self.s1],
+            media: .audio) }
     }
 
     @Test func theOtherEventsPassAndAnEndedCallIsForgotten() async throws {
         let s = await signalling()
         gateway.startResult = { try self.outgoingCall($0, pinned: $1) }
-        _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1])
+        _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1], media: .audio)
         gateway.send(.ringing(callId: callId))
         gateway.send(.ice(CallIce(callId: callId, candidates: [candidate(1)])))
         gateway.send(.ended(CallEnded(callId: callId, reason: "busy")))
@@ -415,7 +418,7 @@ final class FakeGateway: CallGateway {
 
         // The same under an answer: the call is over, the listening is not.
         gateway.startResult = { try self.outgoingCall($0, pinned: $1) }
-        _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1])
+        _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1], media: .audio)
         gateway.acceptResult = { _ in throw Unexpected() }
         gateway.send(answerEvent())
         gateway.send(.ringing(callId: callId))
@@ -457,7 +460,7 @@ final class FakeGateway: CallGateway {
         gateway.startGate = Gate()
         gateway.startResult = { try self.outgoingCall($0, pinned: $1) }
         gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys()) }
-        let starting = Task { _ = try? await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1]) }
+        let starting = Task { _ = try? await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1], media: .audio) }
         await settle()
         gateway.send(answerEvent())
         // And one for another call, which is nobody's.
@@ -483,7 +486,7 @@ final class FakeGateway: CallGateway {
         gateway.startGate = Gate()
         gateway.startResult = { try self.outgoingCall($0, pinned: $1) }
         gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys()) }
-        let starting = Task { _ = try? await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1]) }
+        let starting = Task { _ = try? await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1], media: .audio) }
         await settle()
         gateway.send(answerEvent())
         await settle()

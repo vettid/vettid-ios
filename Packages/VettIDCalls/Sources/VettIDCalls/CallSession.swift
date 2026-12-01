@@ -3,8 +3,10 @@ import VettIDVault
 
 /// Everything that goes through the state machine's one queue.
 enum CallMessage: Sendable {
-    case call(connectionId: String)
-    case answer
+    /// [video]: a video call (the camera permission is asked inside, and a refusal makes it a voice call).
+    case call(connectionId: String, video: Bool)
+    /// [video]: answer a video offer with video (permission asked inside); false: voice only.
+    case answer(video: Bool)
     case decline
     case hangUp(CallEnd)
     /// Only if the session [seq] is still the machine's current one.
@@ -30,6 +32,28 @@ enum CallMessage: Sendable {
     case update(seq: Int, UpdateReport)
     /// The phone's default network is now this.
     case network(NetworkPath)
+    /// (C4) The media of the call [seq] was settled by its start or its answer, with the notice to show, if any.
+    case mediaChosen(seq: Int, CallMediaKind, VideoNotice.Kind?)
+    /// (C4) The member asks for video in the call (the permission is asked first), or drops it.
+    case requestVideo
+    case dropVideo
+    /// (C4) The member's answer to the other member's video offer.
+    case acceptVideo
+    case declineVideo
+    /// (C4) The camera permission was asked for [purpose] of the call [seq]; [allowed] is its answer.
+    case cameraAsked(seq: Int, CameraPurpose, allowed: Bool)
+    case camera(Bool)
+    case switchCamera
+    case appActive(Bool)
+    case clearVideoNotice
+}
+
+/// What the camera permission was asked for.
+enum CameraPurpose: Sendable, Equatable {
+    /// The member's own video offer in the call.
+    case request
+    /// The member's acceptance of the other member's video offer [peerSeq].
+    case accept(peerSeq: Int)
 }
 
 enum TimerKind: Sendable {
@@ -37,6 +61,9 @@ enum TimerKind: Sendable {
     /// (C4) The own offer's rollback, the wait for this device's vault's answer to its answer, the 30 s retry after `busy`, and
     /// the 2 s with no further change of network.
     case updateRollback, updateAnswerWait, updateRetry, networkSettle
+    /// (C4) The other member's video offer is answered `audio` at its `exp` minus 5 s, and a call that has carried video ends 12
+    /// hours after its answer.
+    case videoAsk, longVideo
 }
 
 /// One piece of the engine's work, run in order with the others of its call.
@@ -60,6 +87,8 @@ final class CallSession {
     var activeSince: Date?
     var reconnecting = false
     var keysSet = false
+    /// The `a=ice-ufrag` of the remote description the call began with: a peer offer with the same one is not a restart.
+    var remoteUfrag: String?
 
     /// (C2) The answering device's outgoing track is held until its receiver first decrypts a frame.
     var heldForDecrypt = false
@@ -110,6 +139,13 @@ final class CallSession {
     var pendingLocal: [CallCandidate] = []
     /// (C4) What a `call.update` of this call has in hand.
     var update = UpdateState()
+    /// (C4) The member's camera switch and the camera in use; the last notice about the video, and how many there were.
+    var cameraOn = true
+    var camera = CameraPosition.front
+    var notice: VideoNotice?
+    var noticeCount = 0
+    /// (C4) Video was in this call (the 12 hours of VAULT-MESSAGING "Nonce uniqueness of video" count from the answer).
+    var carriedVideo = false
     var timers: [TimerKind: Task<Void, Never>] = [:]
 
     private var tasks: [Task<Void, Never>] = []

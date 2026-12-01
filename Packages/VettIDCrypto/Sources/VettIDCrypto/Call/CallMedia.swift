@@ -177,6 +177,54 @@ public enum CallMedia {
         }
     }
 
+    /// (VAULT-MESSAGING 0.98.0 §10.10 "Sections") The SDP of a call's own offer (`call.start`, the `call.offer` event) for the
+    /// signed [media]: `audio` is the one Opus audio section and nothing else ("The SDP of a `call.start` with `media` `audio` has
+    /// no video section"); `video` is the audio section and an **open** video section after it (a video call with no video in
+    /// its offer would have nothing to answer with video; chosen; not in the spec), with "Sections" for both.
+    public static func requireCallSections(_ sdp: String, media: String) throws {
+        switch media {
+        case "audio": try requireOneOpusAudioSection(sdp)
+        case "video":
+            try requireUpdateSections(sdp, media: media)
+            let sections = try updateSections(sdp)
+            guard sections.count == 2, sections[1].port != "0" else {
+                throw CryptoError.protocolViolation("sdp: a video call without video")
+            }
+        default: throw CryptoError.protocolViolation("sdp: media")
+        }
+    }
+
+    /// The SDP of the answer to a call's offer whose signed media is [offered]: an audio offer is answered with the one audio
+    /// section (an audio offer is never answered with video); a video offer with both sections, the video one open (answered
+    /// with video) or `port 0` (answered without).
+    public static func requireAnswerSections(_ sdp: String, offered: String) throws {
+        switch offered {
+        case "audio": try requireOneOpusAudioSection(sdp)
+        case "video":
+            try requireUpdateSections(sdp, media: offered)
+            guard try updateSections(sdp).count == 2 else {
+                throw CryptoError.protocolViolation("sdp: an answer without the video section")
+            }
+        default: throw CryptoError.protocolViolation("sdp: media")
+        }
+    }
+
+    /// The media an answer's SDP accepts: `video` when it has an open video section, else `audio`. Call the sections check first.
+    public static func answeredMedia(_ sdp: String) -> String {
+        guard let sections = try? updateSections(sdp), sections.count == 2, sections[1].kind == "video", sections[1].port != "0" else {
+            return "audio"
+        }
+        return "video"
+    }
+
+    /// ``requireUpdateSections(_:media:)``, and the SDP says what the signed [media] says: an open video section if it is `video`,
+    /// none (or `port 0`) if it is `audio`. A signed `video` over a rejected or missing video section is a mismatch, as the signed
+    /// media is what the other checks rest on.
+    public static func requireUpdateMedia(_ sdp: String, media: String) throws {
+        try requireUpdateSections(sdp, media: media)
+        guard answeredMedia(sdp) == media else { throw CryptoError.protocolViolation("sdp: the video section does not match the media") }
+    }
+
     private struct UpdateSection {
         let kind: String
         let port: String

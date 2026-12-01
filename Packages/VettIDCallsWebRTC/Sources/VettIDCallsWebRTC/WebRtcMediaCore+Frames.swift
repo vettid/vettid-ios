@@ -51,11 +51,15 @@ extension WebRtcMediaCore {
 
     /// Both directions' keys at index 0. Throws ``MediaNotEncryptedError`` for keys of a suite other than the cryptors'
     /// (the cryptors are never remade; the call ends), and never sets a key after the receiver has failed to decrypt.
-    func takeKeys(_ suite: MediaSuite, send: SecretBytes, receive: SecretBytes) throws {
-        // Every way out, a throw included, wipes both copies.
+    func takeKeys(
+        _ suite: MediaSuite, send: SecretBytes, receive: SecretBytes, sendVideo: SecretBytes, receiveVideo: SecretBytes
+    ) throws {
+        // Every way out, a throw included, wipes every copy.
         defer {
             send.wipe()
             receive.wipe()
+            sendVideo.wipe()
+            receiveVideo.wipe()
         }
         try MediaLogGuard.check(switches)
         guard let made = installed, let keys = provider else { throw MediaEngineError("no media yet") }
@@ -65,14 +69,20 @@ extension WebRtcMediaCore {
         // A key set after a decryption failure would make the receiver try again: it plays nothing from now on instead. Sticky:
         // the state may have moved on by the time of the next key.
         guard !everFailed.value else { throw MediaEngineError("keys after a decryption failure") }
-        // Two direction keys of 32 bytes, and two different ones.
-        guard send.count == Self.directionKeySize, receive.count == Self.directionKeySize, send.data != receive.data else {
-            throw MediaEngineError("the call's keys are not two different 32-byte keys")
+        // Four direction keys of 32 bytes, all different: audio and video never share a GCM key (VAULT-MESSAGING "Video frames").
+        let all = [send, receive, sendVideo, receiveVideo]
+        guard all.allSatisfy({ $0.count == Self.directionKeySize }), Set(all.map(\.data)).count == all.count else {
+            throw MediaEngineError("the call's keys are not four different 32-byte keys")
         }
-        if faults.wrongSendKey { send.invert() }
+        if faults.wrongSendKey {
+            send.invert()
+            sendVideo.invert()
+        }
         let index = Int32(CallFrames.keyIndex)
         keys.setKey(send.data, with: index, forParticipant: Self.sendId)
         keys.setKey(receive.data, with: index, forParticipant: Self.receiveId)
+        keys.setKey(sendVideo.data, with: index, forParticipant: Self.sendVideoId)
+        keys.setKey(receiveVideo.data, with: index, forParticipant: Self.receiveVideoId)
     }
 
     /// The offer's audio section should have taken the transceiver that already carries the cryptors. If the stack gave it
@@ -97,7 +107,7 @@ extension WebRtcMediaCore {
         moved = true
     }
 
-    private static func mid(of transceiver: RTCRtpTransceiver) -> String? {
+    static func mid(of transceiver: RTCRtpTransceiver) -> String? {
         transceiver.value(forKey: "mid") as? String
     }
 
@@ -107,12 +117,23 @@ extension WebRtcMediaCore {
     /// audio would play under DTLS-SRTP alone.
     func requireAllMediaEncrypted() throws {
         guard let pc = connection else { throw MediaEngineError("no offer") }
+        // (Rule 2, 0.98.0) One live transceiver for the audio section and, once there is a video section, one for it, each carrying
+        // its cryptors; a stopped transceiver is not counted. Anything else would be media outside the frame encryption.
         let live = pc.transceivers.filter { !$0.isStopped }
-        guard live.count == 1, let mine = senderId, live[0].sender.senderId == mine else {
-            throw MediaNotEncryptedError("\(live.count) media sections")
+        let audio = live.filter { $0.mediaType == .audio }
+        let video = live.filter { $0.mediaType == .video }
+        guard live.count == audio.count + video.count, audio.count == 1, video.count <= 1,
+              let mine = senderId, audio[0].sender.senderId == mine else {
+            throw MediaNotEncryptedError("\(audio.count) audio and \(video.count) video media sections of \(live.count)")
         }
         guard senderCryptor?.enabled == true || faults.sendUnencrypted, receiverCryptor?.enabled == true else {
             throw MediaNotEncryptedError("frame encryption is off")
+        }
+        if let section = video.first {
+            guard section.sender.senderId == videoSenderId else { throw MediaNotEncryptedError("a video section without cryptors") }
+            guard videoSenderCryptor?.enabled == true || faults.sendUnencrypted, videoReceiverCryptor?.enabled == true else {
+                throw MediaNotEncryptedError("video frame encryption is off")
+            }
         }
     }
 }

@@ -24,6 +24,8 @@ extension CallMachine {
                 cancelTimer(s, .decrypt)
                 s.engine?.setHeld(false)
             }
+        case .videoCryptor(_, let state): if cryptorFailed(s, state) { finish(s, .notEncrypted, CallReason.failed) }
+        case .camera(let position): onCamera(s, position)
         case .failed: finish(s, .failed, CallReason.failed)
         }
     }
@@ -97,6 +99,9 @@ extension CallMachine {
         case .updateAnswerWait: onAnswerWaitOver(s)
         case .updateRetry: onRetryOver(s)
         case .networkSettle: onNetworkSettled(s)
+        case .videoAsk: onAskOver(s)
+        // (VAULT-MESSAGING "Nonce uniqueness of video") The device ends a call that has carried video 12 hours after its answer.
+        case .longVideo: finish(s, .hungUp, CallReason.hangup)
         }
     }
 
@@ -149,6 +154,8 @@ extension CallMachine {
                 // A second audio stream is RTP on an SSRC nobody announced, in the one section the call has: its frames go
                 // through the same decryption and are dropped, and the call does not go on beside it.
                 if media.inboundAudioStreams > 1 { post(.failed(seq: s.seq, .notEncrypted)) }
+                // The same for video, **at the same time**: a stream that has ended does not count (rule 3).
+                if media.inboundVideoStreams > 1 { post(.failed(seq: s.seq, .notEncrypted)) }
             }
         }
     }

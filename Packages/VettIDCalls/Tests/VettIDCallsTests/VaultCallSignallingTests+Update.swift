@@ -25,7 +25,7 @@ extension VaultCallSignallingTests {
         let s = await c2Signalling()
         let parties = formTwo ? try formTwoParties() : nil
         gateway.startResult = { try self.outgoingCall($0, pinned: $1, parties: parties) }
-        _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1])
+        _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1], media: .audio)
         gateway.acceptResult = {
             AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys(), peerDeviceIk: Self.key8, formTwo: formTwo)
         }
@@ -112,7 +112,7 @@ extension VaultCallSignallingTests {
         let s = await c2Signalling(key: { key })
         let parties = try formTwoParties()
         gateway.startResult = { try self.outgoingCall($0, pinned: $1, parties: parties) }
-        _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1])
+        _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1], media: .audio)
         gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys(), peerDeviceIk: Self.key8,
             formTwo: true) }
         gateway.send(answerEvent())
@@ -198,7 +198,7 @@ extension VaultCallSignallingTests {
         let s = await c2Signalling()
         let parties = try formTwoParties()
         gateway.startResult = { try self.outgoingCall($0, pinned: $1, parties: parties) }
-        _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1])
+        _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1], media: .audio)
         let gate = Gate()
         gateway.acceptGate = gate
         gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys(), peerDeviceIk: Self.key8) }
@@ -227,7 +227,7 @@ extension VaultCallSignallingTests {
         let s = await c2Signalling()
         let parties = try formTwoParties()
         gateway.startResult = { try self.outgoingCall($0, pinned: $1, parties: parties) }
-        _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1])
+        _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1], media: .audio)
         // Taken under form 1's rules: the accepted call says so, whatever the offer was.
         gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys(), peerDeviceIk: Self.key8) }
         gateway.send(answerEvent())
@@ -288,7 +288,7 @@ extension VaultCallSignallingTests {
         let s = await c2Signalling()
         let parties = try formTwoParties()
         gateway.startResult = { try self.outgoingCall($0, pinned: $1, parties: parties) }
-        _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1])
+        _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1], media: .audio)
         gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys(), peerDeviceIk: Self.key8) }
         gateway.send(answerEvent())
         await settle()

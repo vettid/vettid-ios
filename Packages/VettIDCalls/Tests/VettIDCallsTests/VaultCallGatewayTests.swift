@@ -44,11 +44,15 @@ import VettIDVault
         for timeout in [4.5 as TimeInterval?, nil] {
             await #expect(throws: NoAnswer.self) {
                 _ = try await gateway.start(
-                    connectionId: "conn-1", callId: "call-1", pinnedFingerprint: "fp", sdp: "v=0", suites: [.aes128Gcm], peerIk: ik,
-                    timeout: timeout, mayResend: { false }
+                    connectionId: "conn-1", callId: "call-1", pinnedFingerprint: "fp", sdp: "v=0", suites: [.aes128Gcm], media: .audio,
+                    peerIk: ik, timeout: timeout, mayResend: { false }
                 )
             }
         }
+        _ = try? await gateway.start(
+            connectionId: "conn-1", callId: "call-1", pinnedFingerprint: "fp", sdp: "v=0", suites: [.aes128Gcm], media: .video,
+            peerIk: ik, timeout: 4.5, mayResend: { false }
+        )
         let seen = fake.seen.withLock { $0 }
         let first = Seen(
             connectionId: "conn-1", callId: "call-1", fingerprint: "fp", sdp: "v=0", suites: [.aes128Gcm], media: CallWire.mediaAudio,
@@ -56,6 +60,8 @@ import VettIDVault
         )
         var second = first
         second.timeout = CallLimits.startTimeout
-        #expect(seen == [first, second], "the re-place's wait as given; without one, the app's 30 s")
+        var video = first
+        video.media = CallWire.mediaVideo
+        #expect(seen == [first, second, video], "the re-place's wait as given; without one, the app's 30 s; the call's media as given")
     }
 }

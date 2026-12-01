@@ -18,7 +18,7 @@ extension VaultCallSignallingTests {
             return call
         }
         gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys()) }
-        let starting = Task { _ = try? await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1]) }
+        let starting = Task { _ = try? await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1], media: .audio) }
         await settle()
         gateway.send(.ended(CallEnded(callId: callId, reason: "busy")))
         await settle()
@@ -46,7 +46,7 @@ extension VaultCallSignallingTests {
             return call
         }
         gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys()) }
-        let starting = Task { _ = try? await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1]) }
+        let starting = Task { _ = try? await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1], media: .audio) }
         await settle()
         gateway.send(.ended(CallEnded(callId: "01JB2Z6V9K3M4N5P6Q7R8S9T51", reason: "hangup")))
         await settle()
@@ -75,9 +75,9 @@ extension VaultCallSignallingTests {
             return call
         }
         gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys()) }
-        let a = Task { _ = try? await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1]) }
+        let a = Task { _ = try? await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1], media: .audio) }
         await settle()
-        let b = Task { _ = try? await s.start(connectionId: "conn-2", sdp: "v=0", suites: [s1]) }
+        let b = Task { _ = try? await s.start(connectionId: "conn-2", sdp: "v=0", suites: [s1], media: .audio) }
         await settle()
         gateway.send(.ended(CallEnded(callId: callId, reason: "busy")))
         // More than the four calls kept, fewer than the ids remembered.
@@ -118,7 +118,7 @@ extension VaultCallSignallingTests {
         gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys()) }
         let starting = Task { () -> (any Error)? in
             do {
-                _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1])
+                _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1], media: .audio)
                 return nil
             } catch {
                 return error
@@ -209,11 +209,11 @@ extension VaultCallSignallingTests {
             return call
         }
         gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys()) }
-        let a = Task { try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1]) }
+        let a = Task { try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1], media: .audio) }
         await settle()
         unrelatedEnds(17)
         await settle()
-        let b = Task { try await s.start(connectionId: "conn-2", sdp: "v=0", suites: [s1]) }
+        let b = Task { try await s.start(connectionId: "conn-2", sdp: "v=0", suites: [s1], media: .audio) }
         await settle()
         then.open()
         _ = try await b.value
@@ -256,7 +256,7 @@ extension VaultCallSignallingTests {
             made = call
             return call
         }
-        let starting = Task { try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1]) }
+        let starting = Task { try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1], media: .audio) }
         await settle()
         unrelatedEnds(17)
         await settle()
@@ -293,7 +293,7 @@ extension VaultCallSignallingTests {
         let s = await signalling()
         gateway.startGate = Gate()
         gateway.startResult = { _, _ in throw VaultOpError(type: "call.start", code: "busy", detail: "", body: nil) }
-        let failing = Task { try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [self.s1]) }
+        let failing = Task { try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [self.s1], media: .audio) }
         await settle()
         gateway.send(.ended(CallEnded(callId: callId, reason: "busy")))
         await settle()
