@@ -27,6 +27,43 @@ import VettIDData
         #expect(Self.actions(Self.host(canCall: true, onCall: { _ in })).onCall != nil)
     }
 
+    /// (C4) Video call is there on exactly the terms of Call.
+    @Test func theVideoButtonIsShownOnTheTermsOfCall() {
+        var voice: [String] = []
+        var video: [String] = []
+        func host(_ canCall: Bool) -> ConnectHost {
+            var h = Self.host(canCall: canCall, onCall: { voice.append($0) })
+            h.onVideoCall = { video.append($0) }
+            return h
+        }
+        #expect(Self.actions(host(false)).onVideoCall == nil && Self.actions(host(false)).onCall == nil)
+        let shown = Self.actions(host(true))
+        #expect(shown.onVideoCall != nil && shown.onCall != nil)
+        shown.onVideoCall?()
+        #expect(video == ["c1"] && voice.isEmpty)
+        #expect(Self.actions(Self.host(canCall: true, onCall: { _ in })).onVideoCall == nil, "a host without the hook has no button")
+    }
+
+    @Test func thePillHasVideoCallBesideCallOnTheSameTerms() {
+        func labels(_ c: ConnectionInfo, call: Bool, video: Bool) -> [String] {
+            var a = DetailActions()
+            if call { a.onCall = {} }
+            if video { a.onVideoCall = {} }
+            a.onMessage = {}
+            return ConnectionDetailScreen(state: ConnectionDetailState(connectionID: c.id), actions: a).pill(c).map(\.label)
+        }
+        var c = ConnectionInfo(id: "c1", name: "", state: .active)
+        c.firstName = "Ada"
+        let with = labels(c, call: true, video: true)
+        #expect(with.firstIndex(of: "Call") == 1 && with.firstIndex(of: "Video call") == 2)
+        #expect(!labels(c, call: false, video: true).contains("Video call"))
+        c.isService = true
+        #expect(!labels(c, call: true, video: true).contains("Video call"))
+        c.isService = false
+        c.state = .stale
+        #expect(!labels(c, call: true, video: true).contains("Video call"))
+    }
+
     @Test func aTapCallsThisConnection() {
         var called: [String] = []
         Self.actions(Self.host(canCall: true, onCall: { called.append($0) })).onCall?()

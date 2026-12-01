@@ -12,7 +12,7 @@ package enum CallKitName {
     package static let generic = "VettID call"
 }
 
-/// The call as CallKit is told about it (`CXCallUpdate`). Audio only, no holding, grouping or tones.
+/// The call as CallKit is told about it (`CXCallUpdate`). ``hasVideo`` says what the call's media is (C4); no holding, grouping or tones.
 package struct CallKitUpdate: Equatable, Sendable {
     package var handle: String
     package var name: String
@@ -30,7 +30,8 @@ package enum CallKitEndReason: Equatable, Sendable {
 
 /// The actions the app asks of CallKit (`CXStartCallAction` and the others).
 package enum CallKitAction: Equatable, Sendable {
-    case start(UUID, handle: String)
+    /// [video]: `CXStartCallAction.isVideo`, true for a video call placed.
+    case start(UUID, handle: String, video: Bool = false)
     case answer(UUID)
     case end(UUID)
     case mute(UUID, Bool)
@@ -78,8 +79,10 @@ package struct CallKitSettings: Equatable, Sendable {
     package var localizedName = "VettID"
     package var maximumCallGroups = 1
     package var maximumCallsPerCallGroup = 1
-    /// Audio only in C1.
-    package var supportsVideo = false
+    /// (C4) CallKit carries no video and shows none: VettID's own call screen shows it. The provider supports video only so that
+    /// the system honors ``CallKitUpdate/hasVideo`` and ``CallKitAction/start(_:handle:video:)``'s `isVideo` (IOS-PLAN §4 "Calls"
+    /// (C4), difference 2).
+    package var supportsVideo = true
     package var supportsGenericHandles = true
     /// Owner decision: calls appear in VettID's history only, never in the Phone app's Recents (nor iCloud's).
     package var includesCallsInRecents = false

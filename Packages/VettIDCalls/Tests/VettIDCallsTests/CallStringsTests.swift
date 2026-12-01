@@ -64,10 +64,29 @@ import Testing
         Row("calls_muted_on", CallStrings.mutedOn, "Muted"),
         Row("calls_speaker_on", CallStrings.speakerOn, "Speaker on"),
         Row("calls_cd_duration", CallStrings.durationSpoken("Example"), "Call time Example"),
+        // Video in calls (C4): the NEW texts of ANDROID-PLAN §4 "Video in calls (C4)", identically.
+        Row("calls_incoming_video", CallStrings.incomingVideo("Example"), "Example is video calling"),
+        Row("calls_answer_video", CallStrings.answerWithVideo, "Answer with video"),
+        Row("calls_voice_only", CallStrings.voiceOnly, "Voice only"),
+        Row("calls_video", CallStrings.video, "Video"),
+        Row("calls_camera", CallStrings.camera, "Camera"),
+        Row("calls_switch_camera", CallStrings.switchCamera, "Switch camera"),
+        Row("calls_video_asking", CallStrings.videoAsking("Example"), "Asking Example to turn on video…"),
+        Row("calls_video_peer_asks", CallStrings.videoPeerAsks("Example"), "Example wants to turn on video."),
+        Row("calls_video_turn_on", CallStrings.videoTurnOn, "Turn on video"),
+        Row("calls_video_not_now", CallStrings.videoNotNow, "Not now"),
+        Row("calls_video_kept_voice", CallStrings.videoKeptVoice("Example"), "Example kept the call voice only."),
+        Row("calls_video_switched_to_voice", CallStrings.videoSwitchedToVoice("Example"), "Example switched to a voice call."),
+        Row("calls_update_failed", CallStrings.updateFailed, "Couldn't change the call. It's still going."),
+        Row("calls_camera_not_allowed", CallStrings.cameraNotAllowed, "The camera isn't allowed. This is a voice call."),
+        Row("calls_camera_rationale", CallStrings.cameraRationale, "To show your face in a call, VettID needs the camera. It's used only while you're in a video call."),
+        Row("calls_cd_camera_on", CallStrings.cameraOnSpoken, "Camera, on"),
+        Row("calls_cd_camera_off", CallStrings.cameraOffSpoken, "Camera, off"),
+        Row("calls_cd_video_off", CallStrings.videoOffSpoken, "Video, off"),
     ]
 
     @Test func everyTextIsWordForWord() {
-        #expect(Self.table.count == 9 + 34)
+        #expect(Self.table.count == 9 + 34 + 17 + 1)
         for row in Self.table { #expect(row.got == row.want, "\(row.key)") }
     }
 

@@ -162,10 +162,12 @@ extension CallMachine {
     func updateFailed(_ s: CallSession, _ change: UpdateChange? = nil, retryDrop: Bool = false) {
         s.update.catchUps = 0
         s.update.failures += 1
-        if change?.asked == true { s.update.memberFailures += 1 }
-        if retryDrop, s.update.dropPending, s.update.wanted == nil, s.update.dropRetries < UpdateState.maxDropRetries {
+        let retrying = retryDrop && s.update.dropPending && s.update.wanted == nil && s.update.dropRetries < UpdateState.maxDropRetries
+        // The member is told of a change of theirs that failed for good, once: not of a drop that is sent again.
+        if change?.asked == true, !retrying { s.update.memberFailures += 1 }
+        if retrying {
             s.update.dropRetries += 1
-            s.update.wanted = UpdateChange(media: .audio, restart: false, asked: true)
+            s.update.wanted = UpdateChange(media: .audio, restart: false, asked: s.update.dropAsked)
         }
         publish(s)
         scheduleFlush(s, timings.iceBatch)

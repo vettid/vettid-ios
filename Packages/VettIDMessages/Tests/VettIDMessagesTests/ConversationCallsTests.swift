@@ -19,6 +19,7 @@ final class FakeConversationCalls {
     /// Reads from this many on fail (nil), whatever ``history`` says: a read that answers, then a re-read that fails.
     @ObservationIgnored var failFrom: Int?
     @ObservationIgnored private(set) var called: [String] = []
+    @ObservationIgnored private(set) var calledWithVideo: [String] = []
     /// While true, a read waits for ``release()``.
     @ObservationIgnored var holding = false
     @ObservationIgnored private var waiting: [CheckedContinuation<Void, Never>] = []
@@ -39,7 +40,8 @@ final class FakeConversationCalls {
                 if holding { await withCheckedContinuation { waiting.append($0) } }
                 return answer
             },
-            call: { [self] id in called.append(id) }
+            call: { [self] id in called.append(id) },
+            videoCall: { [self] id in calledWithVideo.append(id) }
         )
     }
 }
@@ -111,6 +113,21 @@ final class FakeConversationCalls {
         #expect(!m.state.callShown)
         m.call()
         #expect(fake.called == ["c1"], "no note for a vault without calls: the action is not there")
+    }
+
+    /// (C4) Video call is shown and hidden on exactly the terms of Call, and a tap calls with video through the host.
+    @Test func theVideoCallActionFollowsTheSameTerms() async {
+        let m = await model()
+        m.videoCall()
+        #expect(fake.calledWithVideo.isEmpty, "not before the vault answered")
+        await change(to: .ready, on: m)
+        m.videoCall()
+        #expect(fake.calledWithVideo == ["c1"] && fake.called.isEmpty, "a video call, not a voice call")
+        await change(to: .inCall, on: m)
+        m.videoCall()
+        await change(to: .unavailable, on: m)
+        m.videoCall()
+        #expect(fake.calledWithVideo == ["c1"])
     }
 
     /// A conversation opened without the calls (a build or a screen that has none) has neither the action nor a read.

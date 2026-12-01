@@ -75,6 +75,39 @@ struct LoopbackVideoTests {
     // MARK: codecs and sections
 
     /// The stack's own SDP after the codec preferences: printed so that the m=video block is on record, and checked.
+    /// Rule 2 on the answering side: the offer's video section is given to the transceiver made for it (as the audio's), so that its
+    /// cryptors exist and are enabled before the offer is applied, and nothing has to be moved after.
+    @Test func theOffersVideoSectionTakesTheTransceiverMadeForItOnTheAnsweringSide() async throws {
+        let call = try await videoCall(answering: .video)
+        defer { call.close() }
+        for engine in [call.a, call.b] {
+            let state = try await engine.core.onQueue { core in
+                (core.moved, core.videoMoved, core.videoSenderCryptor?.enabled == true, core.videoReceiverCryptor?.enabled == true)
+            }
+            #expect(!state.0 && !state.1 && state.2 && state.3, "moved \(state.0) videoMoved \(state.1)")
+        }
+    }
+
+    /// Closing lets go of the video cryptors (and their observers) with the audio's, and of the video track.
+    @Test func closingLetsGoOfTheVideoCryptorsAsOfTheAudiosAndTheTrack() async throws {
+        let call = try await videoCall(answering: .video)
+        for engine in [call.a, call.b] {
+            let before = try await engine.core.onQueue { core in core.videoSenderCryptor != nil && core.videoReceiverCryptor != nil }
+            #expect(before)
+        }
+        call.close()
+        for engine in [call.a, call.b] {
+            let core = engine.core
+            // The teardown runs on the stack's queue.
+            for _ in 0..<50 where core.videoSenderCryptor != nil || core.senderCryptor != nil {
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            #expect(core.videoSenderCryptor == nil && core.videoReceiverCryptor == nil)
+            #expect(core.videoSendObserver == nil && core.videoReceiveObserver == nil && core.videoTrack == nil)
+            #expect(core.senderCryptor == nil && core.receiverCryptor == nil)
+        }
+    }
+
     @Test func aVideoCallOffersAndAnswersOnlyVp8H264AndTheirRepairFormats() async throws {
         let call = try await videoCall()
         defer { call.close() }

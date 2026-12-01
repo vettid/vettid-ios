@@ -21,7 +21,7 @@ import VettIDCrypto
     /// The call's diagnostics tick once a second; over twelve virtual hours that is 43 200 turns of the clock, so here it is slow.
     static let timings = CallTimings(diagnosticsEvery: .seconds(7200))
 
-    func controller(_ mic: FakeMicrophone, answering: (@MainActor () -> Void)? = nil) -> CallsController {
+    func controller(_ mic: FakeMicrophone, answering: (@MainActor (_ video: Bool) -> Void)? = nil) -> CallsController {
         let c = CallsController(vault: vault, engines: engines, microphone: mic, clock: clock, timings: Self.timings, answering: answering)
         controllers.append(c)
         return c
@@ -44,9 +44,9 @@ import VettIDCrypto
         )
     }
 
-    func incoming(_ connectionId: String = "conn-1", callId id: String = callId) throws -> IncomingCall {
+    func incoming(_ connectionId: String = "conn-1", callId id: String = callId, media: String = "audio") throws -> IncomingCall {
         IncomingCall(
-            callId: id, connectionId: connectionId, media: "audio", sdp: "v=0\r\n", exp: at(45_000), ringFor: 45,
+            callId: id, connectionId: connectionId, media: media, sdp: "v=0\r\n", exp: at(45_000), ringFor: 45,
             ice: CallWire.IceConfig(callId: id, exp: at(600_000), servers: []),
             negotiated: try CallMedia.Negotiated(chosen: .aes128Gcm, offered: [1]), ek: [UInt8](repeating: 0, count: 1216)
         )

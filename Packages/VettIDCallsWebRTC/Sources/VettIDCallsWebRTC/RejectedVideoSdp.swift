@@ -28,7 +28,7 @@ enum RejectedVideoSdp {
 
     private static func trimmedSection(_ section: [String]) -> [String] {
         var parts = section[0].split(separator: " ", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count > 4 else { return section }
+        guard parts.count > 3 else { return section }
         var names: [String: String] = [:]
         for line in section where line.hasPrefix("a=rtpmap:") {
             let kv = line.dropFirst("a=rtpmap:".count).split(separator: " ", maxSplits: 1, omittingEmptySubsequences: false)

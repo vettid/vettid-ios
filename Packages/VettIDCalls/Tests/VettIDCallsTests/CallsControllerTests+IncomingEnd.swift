@@ -13,7 +13,7 @@ extension CallsControllerTests {
     func wired() -> RingingCall {
         vault.gatewayFake.incomingResult = { _ in try self.incoming() }
         let holder = Holder()
-        let c = controller(FakeMicrophone(.granted), answering: { holder.coordinator?.answer() })
+        let c = controller(FakeMicrophone(.granted), answering: { holder.coordinator?.answer(video: $0) })
         let kit = FakeKit()
         let coordinator = CallKitCoordinator(
             machine: c.machine, provider: kit, control: kit, audio: FakeAudio(), tones: FakeTones(), clock: clock,

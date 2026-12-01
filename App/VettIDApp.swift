@@ -4,6 +4,7 @@ import UIKit
 import VettIDAltChan
 import VettIDCalls
 import VettIDCallsUI
+import VettIDCallsWebRTC
 import VettIDData
 import VettIDOnboarding
 import VettIDOnboardingUI
@@ -75,6 +76,7 @@ struct RootView: View {
     let composition: AppComposition
     @Binding var themeMode: ThemeMode
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(ScreenshotAllowance.self) private var screenshots
 
     var body: some View {
         AppLockGate(lock: composition.appLock, themeMode: themeMode) {
@@ -87,7 +89,8 @@ struct RootView: View {
         // The calls' own window: the call screen and the microphone dialogs over everything but the app lock (IOS-PLAN §6.6).
         .callsWindow(
             composition.calls, themeMode: themeMode,
-            hiddenFromAccessibility: composition.appLock.state == .locked || composition.appLock.state == .pending
+            hiddenFromAccessibility: composition.appLock.state == .locked || composition.appLock.state == .pending,
+            videoView: { CallVideoView.make() }, screenshots: screenshots
         )
         // The app lock's settings could not be read at launch (the iPhone not unlocked since it started): read again.
         .onChange(of: scenePhase) { _, now in if now == .active { composition.startAppLock() } }

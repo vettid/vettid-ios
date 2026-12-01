@@ -70,6 +70,48 @@ final class FakeAppVault: CallsAppVault {
         #expect(h.availability == .unknown && !h.canCall && !h.screenShown)
     }
 
+    /// (C4) The foreground state told while no vault was open is applied to the runtime built later, and each later value follows.
+    @Test func theAppBeingInTheBackgroundIsKeptForTheRuntimeBuiltLater() async throws {
+        let h = host()
+        h.start()
+        h.setAppActive(false)
+        vault.inner.setUnlocked(true)
+        await settle()
+        let machine = try #require(h.runtime?.controller.machine)
+        #expect(machine.appActive == false, "a vault opened in the background starts with the camera stopped")
+        h.setAppActive(true)
+        await settle()
+        #expect(machine.appActive)
+    }
+
+    /// (C4) The screen before the system's camera prompt is the host's while it is up, and a refusal ends it.
+    @Test func theCameraRationaleIsUpWhileTheExplainerAsksAndAnswersTheMember() async {
+        let explainer = CameraExplainer()
+        let h = CallsHost(
+            vault: vault,
+            parts: { [self] in
+                CallsParts(
+                    engines: engines, audio: audio, kit: kit, attach: { [kit] in kit.delegate = $0 }, tones: tones, microphone: mic,
+                    clock: clock, cameraExplainer: explainer
+                )
+            }
+        )
+        hosts.append(h)
+        h.start()
+        vault.inner.setUnlocked(true)
+        await settle()
+        #expect(!h.cameraPrompt)
+        let first = Task { await explainer.explain() }
+        await Task.yield()
+        #expect(h.cameraPrompt && h.screenShown, "the dialog is on the calls' window")
+        h.allowCamera()
+        #expect(await first.value && !h.cameraPrompt)
+        let second = Task { await explainer.explain() }
+        await Task.yield()
+        h.refuseCamera()
+        #expect(await second.value == false && !h.cameraPrompt)
+    }
+
     @Test func theLockHookIsRegisteredOnceAtStart() async {
         let h = host()
         #expect(vault.hooks.isEmpty)

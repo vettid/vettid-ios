@@ -1137,6 +1137,17 @@
         }
       }
     },
+    "messages_video_call": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video call"
+          }
+        }
+      }
+    },
     "messages_call_talked": {
       "extractionState": "manual",
       "localizations": {

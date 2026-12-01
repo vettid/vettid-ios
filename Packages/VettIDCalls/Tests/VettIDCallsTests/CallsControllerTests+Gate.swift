@@ -109,11 +109,44 @@ extension CallsControllerTests {
         #expect(!body.contains("\u{202E}") && body.contains(AccountNames.isolate("Sam")))
     }
 
+    /// (C4) **Answer with video** is behind the same microphone gate, and goes the way the app's answer goes (through CallKit), never
+    /// the plain answer's; only a video offer is answered with video.
+    @Test func answerWithVideoIsHeldBackForTheMicrophoneAndGoesItsOwnWay() async throws {
+        vault.gatewayFake.incomingResult = { _ in try self.incoming(media: "video") }
+        var voice = 0
+        var video = 0
+        let mic = FakeMicrophone(.undetermined)
+        let c = controller(mic, answering: { if $0 { video += 1 } else { voice += 1 } })
+        await unlock()
+        vault.gatewayFake.send(offerEvent())
+        await settle()
+        guard case .live(let l) = c.state, l.phase == .incoming, l.media == .video else { throw WrongState(state: c.state) }
+        let seq = try #require(c.machine.session?.seq)
+        c.answerWithVideo()
+        #expect(c.microphonePrompt == .explain(.answerVideo(seq: seq)))
+        #expect(video == 0 && voice == 0)
+        c.allowMicrophone()
+        await settle()
+        #expect(video == 1 && voice == 0)
+    }
+
+    @Test func answerWithVideoOfAVoiceCallDoesNothing() async throws {
+        vault.gatewayFake.incomingResult = { _ in try self.incoming() }
+        var video = 0
+        let c = controller(FakeMicrophone(.granted), answering: { if $0 { video += 1 } })
+        await unlock()
+        vault.gatewayFake.send(offerEvent())
+        await settle()
+        c.answerWithVideo()
+        await settle()
+        #expect(video == 0 && c.microphonePrompt == nil)
+    }
+
     @Test func theAnswerIsHeldBackForTheMicrophoneToo() async throws {
         vault.gatewayFake.incomingResult = { _ in try self.incoming() }
         var answered = 0
         let mic = FakeMicrophone(.undetermined)
-        let c = controller(mic, answering: { answered += 1 })
+        let c = controller(mic, answering: { _ in answered += 1 })
         await unlock()
         c.answer()
         #expect(c.microphonePrompt == nil, "no call rings: nothing to answer")
@@ -161,7 +194,7 @@ extension CallsControllerTests {
         var answered = 0
         let mic = FakeMicrophone(.undetermined)
         mic.requestGate = Gate()
-        let c = controller(mic, answering: { answered += 1 })
+        let c = controller(mic, answering: { _ in answered += 1 })
         await unlock()
         vault.gatewayFake.send(offerEvent())
         await settle()
@@ -327,7 +360,7 @@ extension CallsControllerTests {
         vault.gatewayFake.answerKeys = CallKeys(suite: .aes128Gcm, send: filled(32, 5), receive: filled(32, 6),
             sendVideo: filled(32, 7), receiveVideo: filled(32, 8))
         let holder = Holder()
-        let c = controller(mic, answering: { holder.coordinator?.answer() })
+        let c = controller(mic, answering: { holder.coordinator?.answer(video: $0) })
         let kit = FakeKit()
         let coordinator = CallKitCoordinator(
             machine: c.machine, provider: kit, control: kit, audio: FakeAudio(), tones: FakeTones(), clock: clock,

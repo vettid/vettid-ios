@@ -93,16 +93,19 @@ extension CallMachine {
 
     private func dropVideo(_ s: CallSession) {
         guard canUpdate(s), s.update.media == .video else { return }
+        s.update.dropAsked = true
         want(s, UpdateChange(media: .audio, restart: false, asked: true))
     }
 
     /// The camera permission is asked in a task of the call, and its answer comes back through the queue.
     private func askCamera(_ s: CallSession, _ purpose: CameraPurpose) {
         let seq = s.seq
-        s.launch { [self] in
+        let task = s.launch { [self] in
             let allowed = await cameraAllowed()
-            post(.cameraAsked(seq: seq, purpose, allowed: allowed))
+            // A question cancelled (the call ended, the offer was answered by the time-out or Not now) is no answer.
+            if !Task.isCancelled { post(.cameraAsked(seq: seq, purpose, allowed: allowed)) }
         }
+        if case .accept = purpose { s.cameraAsking = task }
     }
 
     private func onCameraAsked(_ s: CallSession, _ purpose: CameraPurpose, allowed: Bool) {
@@ -148,6 +151,9 @@ extension CallMachine {
     func answerPeer(_ s: CallSession, _ held: PeerUpdate, _ media: CallMediaKind) {
         guard var peer = s.update.peer, peer.seq == held.seq, let sdp = peer.offerSdp else { return }
         cancelTimer(s, .videoAsk)
+        // The question about the camera that may be up goes with the decision (its screen ends, nothing is asked of the system).
+        s.cameraAsking?.cancel()
+        s.cameraAsking = nil
         s.update.asksUntil = nil
         peer.answerMedia = media
         peer.phase = .preparing
@@ -199,7 +205,9 @@ extension CallMachine {
     func answerLost(_ s: CallSession, _ peer: PeerUpdate) {
         guard peer.answerMedia == .audio, peer.phase != .asking, peer.phase != .deciding, s.update.media == .video else { return }
         settle(s, .audio, agreed: false)
-        s.update.wanted = s.update.wanted.map { $0.merged(with: UpdateChange(media: .audio, restart: false, asked: true)) }
-            ?? UpdateChange(media: .audio, restart: false, asked: true)
+        // Not the member's change (they answered the question): a failure of this drop is not said to them, nor of its retries.
+        s.update.dropAsked = false
+        s.update.wanted = s.update.wanted.map { $0.merged(with: UpdateChange(media: .audio, restart: false, asked: false)) }
+            ?? UpdateChange(media: .audio, restart: false, asked: false)
     }
 }

@@ -38,6 +38,8 @@ final class WebRtcMediaCore: @unchecked Sendable {
     /// wrappers at each look, so one is found again by this id.
     var senderId: String?
     var moved = false
+    /// The same for the video: the stack gave the offer's video section to another transceiver than the one made for it.
+    var videoMoved = false
 
     // Video (C4), on the queue only.
     /// What feeds the video sender: the camera, or black frames.
@@ -180,7 +182,7 @@ final class WebRtcMediaCore: @unchecked Sendable {
         try encrypt(transceiver, suite: suite)
         // Answering a video offer with video: the video cryptors exist before the offer's video section is applied.
         offeredMedia = answering
-        if answering == .video { try addVideoTransceiver(pending: false) }
+        if answering == .video { try addVideoTransceiver(pending: false, viaAddTrack: true) }
     }
 
     /// With the offer applied: the checks, the answer, and the answer as the local description. Returns the answer's SDP.
@@ -283,11 +285,13 @@ final class WebRtcMediaCore: @unchecked Sendable {
         localRenderer = nil
         remoteRenderer = nil
         videoTrack = nil
+        connection?.close()
+        // The cryptors are let go after the connection is closed, the video's as the audio's (the stack's own references to the senders
+        // and receivers end with it).
         videoSenderCryptor = nil
         videoReceiverCryptor = nil
         videoSendObserver = nil
         videoReceiveObserver = nil
-        connection?.close()
         senderCryptor = nil
         receiverCryptor = nil
         connection = nil
