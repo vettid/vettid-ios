@@ -188,20 +188,18 @@ extension CallMachineTests {
         #expect(try live(m).updateFailures == 0)
     }
 
-    @Test func theCallerIgnoresThePeersOfferWhileItsOwnIsOpen() async throws {
+    @Test func theCallerAnswersThePeersOfferWhileItsOwnIsOpenAndItsOwnOffersAnswerRestoresTheState() async throws {
         let paths = FakePaths()
         let m = machine(network: paths)
         let e = try await activeCaller(m)
         await networkChanged(paths)
         await advance(2001)
-        let calls = e.calls
         signalling.deliver(peer(.offer, 1))
         await runCurrent()
-        #expect(e.calls == calls && roles(signalling) == ["offer 1"])
-        // Its own offer stands: the peer's answer is applied.
+        #expect(roles(signalling).prefix(2) == ["offer 1", "answer 1"])
         signalling.deliver(peer(.answer, 1))
         await runCurrent()
-        #expect(e.calls.last == "acceptUpdateAnswer(audio)")
+        #expect(!e.calls.contains { $0.hasPrefix("acceptUpdateAnswer") })
     }
 
     @Test func aCallersOfferThatTheVaultRefusedBusyWhileThePeersWasFirstIsSentAgainAfterThirtySeconds() async throws {

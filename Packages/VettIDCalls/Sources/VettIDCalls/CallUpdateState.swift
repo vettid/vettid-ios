@@ -55,6 +55,12 @@ struct PeerUpdate {
     var sdp: String?
 }
 
+/// A peer offer set aside, with when it was received (this device's forward-moving clock, ``CallClock/elapsedMs()``).
+struct SetAside {
+    let update: CallUpdate
+    let receivedAtMs: Int64
+}
+
 /// One call's update bookkeeping. Touched only by the machine's loop.
 struct UpdateState {
     /// The media the call has now.
@@ -75,9 +81,12 @@ struct UpdateState {
     var wanted: UpdateChange?
     /// The 30 s after a `busy` are running: nothing is sent until they are over.
     var holding = false
-    /// A stale `seq` was caught up once for the change in hand (one catch-up per change: chosen; not in the spec). Cleared by an
-    /// accepted offer.
-    var caughtUp = false
+    /// The latest peer offer received while an earlier one was still being answered, kept to be answered as soon as that exchange
+    /// ends (chosen; not in the spec). Whatever becomes of the own offer, it is answered while its window is open; only a newer peer
+    /// offer, or its own `exp` passing, takes it away.
+    var setAside: SetAside?
+    /// The other device's candidates that came after ``setAside``'s offer, for it.
+    var asideCandidates: [CallCandidate] = []
     /// The seqs the running rollback timer and answer wait are for: a timer already queued for another offer does nothing.
     var rollbackFor: Int?
     var answerWaitFor: Int?
@@ -98,7 +107,7 @@ struct UpdateState {
 
     /// The other device's candidates wait while the own offer is unanswered, and are added once its answer is applied; they are
     /// dropped when the offer is rolled back (chosen; not in the spec).
-    var holdsRemoteCandidates: Bool { own != nil }
+    var holdsRemoteCandidates: Bool { own != nil && peer == nil && setAside == nil }
 }
 
 /// What a task of a call's update reports back to the machine's loop.

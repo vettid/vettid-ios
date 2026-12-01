@@ -28,6 +28,20 @@ extension CallMachine {
     /// Sends the wanted change if nothing stands in the way: "a device never sends an offer while it holds an unanswered offer
     /// of the peer, or its own open one", nor in the 30 s after a `busy`.
     func servicePending(_ s: CallSession) {
+        // The peer offer set aside is answered as soon as the exchange that held it is over.
+        if canUpdate(s), let aside = s.update.setAside, s.update.peer == nil || s.update.peer?.phase == .rolledBack {
+            s.update.setAside = nil
+            let late = s.update.asideCandidates
+            s.update.asideCandidates.removeAll()
+            let waited = clock.elapsedMs() - aside.receivedAtMs
+            // Answered while its window is open, whatever became of the own offer meanwhile; only an offer whose `exp` (the
+            // vault's clock, from receipt) has passed is let go.
+            if let exp = aside.update.exp, let now = aside.update.now, exp.timeIntervalSince(now) * 1000 > Double(waited) {
+                beginPeerAnswer(s, aside.update, waitedMs: waited)
+                if !late.isEmpty, let engine = s.engine { s.enqueue { try await engine.addRemoteCandidates(late) } }
+                return
+            }
+        }
         guard canUpdate(s), s.update.own == nil, s.update.peer == nil, !s.update.holding, let change = s.update.wanted else { return }
         s.update.wanted = nil
         sendOffer(s, change)
@@ -118,38 +132,47 @@ extension CallMachine {
     }
 
     private func onPeerOffer(_ s: CallSession, _ u: CallUpdate) {
-        // One offer of the peer at a time (a peer offer is ignored while another is held, and only the `committing` window remains
-        // of it: chosen; not in the spec), with a `seq` above all its offers seen. (While its own offer is open the caller's may
-        // equal or be below the own `seq`: no check against it.) An offer whose answer was rolled back and is only awaited again
-        // (``PeerUpdate/Phase/rolledBack``) gives way to a newer one: the engine is stable, and the older answer's late reply
-        // changes nothing (chosen; not in the spec).
-        guard let exp = u.exp, let now = u.now, u.seq > s.update.peerHighest else { return }
-        if let held = s.update.peer {
-            guard held.phase == .rolledBack else { return }
+        // The seq must be above all the peer's offers seen. (While its own offer is open the caller's may equal or be below the
+        // own `seq`: no check against it.) The vault recorded the seq of any offer it forwarded, so it counts even for one that is
+        // then refused.
+        guard u.exp != nil, u.now != nil, u.seq > s.update.peerHighest else { return }
+        s.update.peerHighest = u.seq
+        s.update.highest = max(s.update.highest, u.seq)
+        // While an earlier one is being answered (not yet rolled back) the offer is set aside, the latest only, and answered when
+        // that ends (chosen; not in the spec). An earlier one whose answer was rolled back and is only awaited again gives way to
+        // it at once: the engine is stable, and the older answer's late reply changes nothing (chosen; not in the spec).
+        if let held = s.update.peer, held.phase != .rolledBack {
+            s.update.setAside = SetAside(update: u, receivedAtMs: clock.elapsedMs())
+            s.update.asideCandidates.removeAll()
+            return
+        }
+        beginPeerAnswer(s, u, waitedMs: 0)
+    }
+
+    /// Answers the peer offer [u], received [waitedMs] ago (set aside meanwhile): the wait for this device's vault is `exp` − `now`
+    /// of the offer from its receipt, on the vault's clock.
+    private func beginPeerAnswer(_ s: CallSession, _ u: CallUpdate, waitedMs: Int64) {
+        guard let exp = u.exp, let now = u.now else { return }
+        if s.update.peer != nil {
             cancelTimer(s, .updateAnswerWait)
             s.update.peer = nil
         }
         if let own = s.update.own {
-            // The caller's offer wins. As the caller, an offer of the peer while this device's own is accepted and open is a
-            // glare the vault drops: it does not reach here, and is not answered if it does. Once the own offer's `exp` is over
-            // (on the vault's clock, from receipt) the vault forwards a peer's offer: the own is rolled back first, then the
-            // peer's is answered (§10.10 "What a device does").
-            let overAt = own.expiresAtMs
-            if s.direction == .outgoing, own.phase == .open, let overAt, clock.elapsedMs() < overAt { return }
-            if own.phase != .applying { supersede(s, own, pastExp: overAt.map { clock.elapsedMs() >= $0 } ?? false) }
+            // The caller's offer wins, and a peer offer that reaches this device was accepted by its vault, which drops a glare
+            // itself: so the own offer is rolled back and its seq is remembered as abandoned, whatever its `exp`, and the peer's
+            // is answered (§10.10 "What a device does"). An offer being applied is left to finish.
+            if own.phase != .applying { supersede(s, own, pastExp: own.phase == .open) }
         }
-        s.update.peerHighest = u.seq
-        s.update.highest = max(s.update.highest, u.seq)
         // "Sections" (rule 2): refused before any of it reaches the media stack. An offer that fails is not answered, and the
-        // offerer ends it at `exp` + 5 s. Its seq counts: the vault recorded it.
+        // offerer ends it at `exp` + 5 s.
         guard (try? CallMedia.requireUpdateSections(u.sdp, media: u.media)) != nil else { return servicePending(s) }
         // (This PR has no video media: a video offer is answered audio, the video section rejected, as "Not now" would. Not a
         // refusal of the update: chosen; not in the spec.)
         let peer = PeerUpdate(seq: u.seq, answerMedia: .audio, innerID: Ulid.new(clock.now()))
         s.update.peer = peer
-        // The wait for this device's vault counts from here, on the vault's clock.
         s.update.answerWaitFor = u.seq
-        timer(s, .updateAnswerWait, .rounded(seconds: max(0, exp.timeIntervalSince(now))))
+        let left = max(0, exp.timeIntervalSince(now)) - Double(waitedMs) / 1000
+        timer(s, .updateAnswerWait, .rounded(seconds: max(0, left)))
         guard let engine = s.engine else { return }
         enqueueUpdate(s, fail: .prepareFailed(peerSeq: u.seq)) { [self] in
             let sdp = try await engine.prepareUpdateAnswer(sdp: u.sdp, answering: peer.answerMedia)
@@ -184,7 +207,9 @@ extension CallMachine {
                   (try? CallMedia.requireUpdateSections(u.sdp, media: u.media)) != nil,
                   let answered = CallMediaKind(rawValue: u.media), let engine = s.engine else {
                 ownOfferOver(s)
-                return updateFailed(s)
+                updateFailed(s)
+                // The peer has applied its side of the answer: an offer that restores the current state follows.
+                return requestRestart(s)
             }
             cancelTimer(s, .updateRollback)
             s.update.own?.phase = .applying
@@ -226,7 +251,6 @@ extension CallMachine {
             s.update.own = nil
             s.update.highest = max(s.update.highest, seq)
             s.update.media = media
-            s.update.caughtUp = false
             s.iceMessages = 0
             // The other device's candidates that waited for the answer go to the stack now.
             releaseRemoteCandidates(s)
@@ -240,6 +264,8 @@ extension CallMachine {
             s.update.rollbackFor = nil
             s.pendingRemote.removeAll()
             updateFailed(s)
+            // The peer applied the answer this device could not: an offer that restores the current state follows.
+            requestRestart(s)
         case .answerPrepared(let seq, let sdp): onAnswerPrepared(s, seq, sdp)
         case .prepareFailed(let seq):
             guard s.update.peer?.seq == seq else { return }
@@ -309,7 +335,6 @@ extension CallMachine {
         switch result {
         case .success(let reply):
             s.update.highest = max(s.update.highest, seq)
-            s.update.caughtUp = false
             guard let exp = reply.exp, let now = reply.now else {
                 ownOfferOver(s)
                 return updateFailed(s)
@@ -369,11 +394,11 @@ extension CallMachine {
             // The peer's offer was accepted first: it is answered first.
             busyThenSend(s, own.change)
         case .badRequest(let highest):
-            // A stale `seq`: caught up from the vault's highest, and the change sent once more with the next one; once per
-            // change, and a `bad_request` without `highest` is a failure (chosen; not in the spec).
+            // A stale `seq`: caught up from the vault's highest, and the change sent again while that raises the seq, which the
+            // vault's cap bounds; a `bad_request` without `highest`, or one that does not raise it, is a failure (chosen; not in
+            // the spec).
             catchUp(s, highest)
-            if highest != nil, !s.update.caughtUp {
-                s.update.caughtUp = true
+            if highest != nil, s.update.highest + 1 > own.seq {
                 want(s, own.change)
             } else {
                 updateFailed(s)
@@ -465,6 +490,7 @@ extension CallMachine {
             rollbackEngine(s)
             scheduleFlush(s, timings.iceBatch)
             sendAnswer(s, peer)
+            servicePending(s)
         case .preparing:
             // The engine is still on it: it is let go as soon as it returns.
             dropPeer(s)

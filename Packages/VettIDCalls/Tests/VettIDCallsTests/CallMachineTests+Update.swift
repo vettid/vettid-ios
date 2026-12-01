@@ -177,7 +177,9 @@ extension CallMachineTests {
         signalling.deliver(peer(.answer, 1, media: "video"))
         await runCurrent()
         #expect(!e.calls.contains { $0.hasPrefix("acceptUpdateAnswer") })
-        #expect(e.calls.last == "rollbackUpdate")
+        // Rolled back, and an offer restoring the state follows: the peer has applied its side of the answer.
+        #expect(e.calls.suffix(2) == ["rollbackUpdate", "createUpdateOffer(audio, restart: true)"])
+        #expect(roles(signalling) == ["offer 1", "offer 2"])
         #expect(try live(m).updateFailures == 1 && live(m).media == .audio)
     }
 
@@ -197,7 +199,9 @@ extension CallMachineTests {
         signalling.deliver(peer(.answer, 1))
         await runCurrent()
         #expect(try live(m).updateFailures == 2 && live(m).phase == .active)
-        #expect(e.calls.last == "rollbackUpdate")
+        // The peer applied the answer: an offer restoring the state follows the rollback.
+        #expect(e.calls.suffix(3) == ["acceptUpdateAnswer(audio)", "rollbackUpdate", "createUpdateOffer(audio, restart: true)"])
+        #expect(roles(signalling) == ["offer 1", "offer 2"])
 
         // An answer with media outside the frame encryption is a failure of the call, as the call's own answer is.
         e.updateFails = []
@@ -209,28 +213,38 @@ extension CallMachineTests {
         #expect(try ended(m).reason == .notEncrypted)
     }
 
-    @Test func aStaleSeqIsCaughtUpFromTheVaultsHighestAndSentOnceMore() async throws {
+    @Test func staleSeqsInARowAreCaughtUpEachTimeWhileTheyRaiseTheSeq() async throws {
         let paths = FakePaths()
         let m = machine(network: paths)
         let e = try await activeCaller(m)
         var refused = 0
         signalling.updateReply = { _ in
             refused += 1
-            if refused <= 2 { throw CallUpdateRefused.badRequest(highest: 7) }
+            if refused == 1 { throw CallUpdateRefused.badRequest(highest: 7) }
+            if refused == 2 { throw CallUpdateRefused.badRequest(highest: 12) }
             return CallUpdateReply(exp: Self.vaultNow.addingTimeInterval(30), now: Self.vaultNow)
         }
         await networkChanged(paths)
         await advance(2001)
-        // The first refusal: caught up, sent again with highest + 1; the second: the change fails, no third.
-        #expect(signalling.updates.map(\.seq) == [1, 8])
-        #expect(try live(m).updateFailures == 1)
-        await advance(120_000)
-        #expect(signalling.updates.count == 2)
-        // The next change uses the highest seen.
+        #expect(signalling.updates.map(\.seq) == [1, 8, 13])
+        #expect(try live(m).updateFailures == 0)
+        #expect(e.calls.filter { $0 == "rollbackUpdate" }.count == 2)
+        signalling.deliver(peer(.answer, 13))
+        await runCurrent()
         paths.send(FakePaths.wifi)
         await advance(2001)
-        #expect(signalling.updates.map(\.seq) == [1, 8, 8])
-        #expect(e.calls.filter { $0 == "rollbackUpdate" }.count == 2)
+        #expect(signalling.updates.map(\.seq) == [1, 8, 13, 14])
+    }
+
+    @Test func aStaleReplyThatDoesNotRaiseTheSeqFailsTheChange() async throws {
+        let paths = FakePaths()
+        let m = machine(network: paths)
+        _ = try await activeCaller(m)
+        signalling.updateReply = { _ in throw CallUpdateRefused.badRequest(highest: 0) }
+        await networkChanged(paths)
+        await advance(120_000)
+        #expect(signalling.updates.map(\.seq) == [1])
+        #expect(try live(m).updateFailures == 1)
     }
 
     @Test func aBusyOfferIsRetriedThirtySecondsAfterAndThePeersIsAnsweredFirst() async throws {
