@@ -1,7 +1,7 @@
 import Foundation
 import VettIDCrypto
-import VettIDVault
 @testable import VettIDCalls
+@testable import VettIDVault
 
 let callId = "01JB2Z6V9K3M4N5P6Q7R8S9T50"
 let glareId = "01JB2Z6V9K3M4N5P6Q7R8S9T4Z"
@@ -102,6 +102,8 @@ final class FakeEngine: MediaEngine {
     /// (C2) Held back until the first decrypted frame (VAULT-MESSAGING "Key confirmation").
     var holding = false
     var streams = 1
+    /// (C4) How many video streams the receiver sees.
+    var videoStreams = 0
     /// The candidate pair the stack reports: relayed, direct, or none yet (nil).
     var relayed: Bool?
 
@@ -115,10 +117,22 @@ final class FakeEngine: MediaEngine {
     /// While set, `createOffer` waits for it (the offer still being made).
     var offerGate: Gate?
 
-    func createOffer(suite: MediaSuite) async throws -> String {
+    /// (C4) What the engine was told about video, apart from ``calls`` (the voice tests compare that whole).
+    var videoCalls: [String] = []
+    var offeredMedia: [CallMediaKind] = []
+    var answeredMedia: [CallMediaKind] = []
+    var sendVideoKey: [UInt8]?
+    var receiveVideoKey: [UInt8]?
+    var cameraWanted = false
+    var cameraPosition = CameraPosition.front
+    var appActive = true
+    var surfaces: [VideoSide: AnyObject] = [:]
+
+    func createOffer(suite: MediaSuite, media: CallMediaKind) async throws -> String {
         precondition(suites.contains(suite), "suite \(suite.id)")
         madeFor = suite
-        calls.append("createOffer")
+        calls.append(media == .video ? "createOffer(video)" : "createOffer")
+        offeredMedia.append(media)
         await offerGate?.wait()
         return "v=0\r\ns=offer\r\nm=audio 9 X 111\r\n"
     }
@@ -130,20 +144,27 @@ final class FakeEngine: MediaEngine {
         try onRemoteSdp()
     }
 
-    func acceptOffer(sdp: String, servers: [CallWire.IceServer], suite: MediaSuite) async throws -> String {
+    func acceptOffer(sdp: String, servers: [CallWire.IceServer], suite: MediaSuite, answering: CallMediaKind) async throws -> String {
         precondition(suites.contains(suite), "suite \(suite.id)")
         madeFor = suite
-        calls.append("acceptOffer")
+        calls.append(answering == .video ? "acceptOffer(video)" : "acceptOffer")
+        answeredMedia.append(answering)
         try onRemoteSdp()
         return "v=0\r\ns=answer\r\nm=audio 9 X 111\r\n"
     }
 
-    func setKeys(_ suite: MediaSuite, send: inout [UInt8], receive: inout [UInt8]) async throws {
+    func setKeys(
+        _ suite: MediaSuite, send: inout [UInt8], receive: inout [UInt8], sendVideo: inout [UInt8], receiveVideo: inout [UInt8]
+    ) async throws {
         calls.append("setKeys")
         defer {
             Bytes.wipe(&send)
             Bytes.wipe(&receive)
+            Bytes.wipe(&sendVideo)
+            Bytes.wipe(&receiveVideo)
         }
+        sendVideoKey = sendVideo
+        receiveVideoKey = receiveVideo
         if suite != madeFor { throw MediaNotEncryptedError("keys for suite \(suite.id), cryptors made for \(madeFor?.id ?? 0)") }
         self.suite = suite
         sendKey = send
@@ -156,7 +177,72 @@ final class FakeEngine: MediaEngine {
         remote += candidates
     }
 
+    /// (C4) What an update's engine steps do: throw for the one named.
+    var updateFails: Set<String> = []
+    /// The SDPs this engine makes for an update (Opus audio, as "Sections" wants).
+    var updateOfferSdp = "v=0\r\ns=update-offer\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\n"
+    var updateAnswerSdp = "v=0\r\ns=update-answer\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\n"
+    /// While set, `prepareUpdateAnswer` waits for it.
+    var prepareGate: Gate?
+
+    private func updateStep(_ name: String, _ log: String) throws {
+        calls.append(log)
+        if updateFails.contains(name) { throw MediaEngineTestError() }
+    }
+
+    /// While set, `createUpdateOffer` waits for it.
+    var updateOfferGate: Gate?
+
+    func createUpdateOffer(media: CallMediaKind, iceRestart: Bool) async throws -> String {
+        await updateOfferGate?.wait()
+        try updateStep("createUpdateOffer", "createUpdateOffer(\(media.rawValue), restart: \(iceRestart))")
+        return updateOfferSdp + Self.videoLines(media)
+    }
+
+    /// While set, `acceptUpdateAnswer` waits for it.
+    var applyGate: Gate?
+
+    func acceptUpdateAnswer(sdp: String, media: CallMediaKind) async throws {
+        await applyGate?.wait()
+        try updateStep("acceptUpdateAnswer", "acceptUpdateAnswer(\(media.rawValue))")
+        try onRemoteSdp()
+    }
+
+    func prepareUpdateAnswer(sdp: String, answering: CallMediaKind) async throws -> String {
+        calls.append("prepareUpdateAnswer(\(answering.rawValue))")
+        await prepareGate?.wait()
+        if updateFails.contains("prepareUpdateAnswer") { throw MediaEngineTestError() }
+        try onRemoteSdp()
+        return updateAnswerSdp + Self.videoLines(answering)
+    }
+
+    /// What the real engine's SDP has for [media]: the video section open for video (the sections check is against the media).
+    static func videoLines(_ media: CallMediaKind) -> String {
+        media == .video ? "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n" : ""
+    }
+
+    func commitUpdateAnswer() async throws { try updateStep("commitUpdateAnswer", "commitUpdateAnswer") }
+
+    func rollbackUpdate() async throws { try updateStep("rollbackUpdate", "rollbackUpdate") }
+
     func setMuted(_ muted: Bool) { micOff = muted }
+
+    func setCamera(_ on: Bool) {
+        cameraWanted = on
+        videoCalls.append("setCamera(\(on))")
+    }
+
+    func setCameraPosition(_ position: CameraPosition) {
+        cameraPosition = position
+        videoCalls.append("setCameraPosition(\(position))")
+    }
+
+    func setAppActive(_ active: Bool) {
+        appActive = active
+        videoCalls.append("setAppActive(\(active))")
+    }
+
+    func setVideoSurface(_ surface: AnyObject?, side: VideoSide) { surfaces[side] = surface }
 
     func setHeld(_ held: Bool) { holding = held }
 
@@ -164,7 +250,8 @@ final class FakeEngine: MediaEngine {
         MediaDiagnostics(
             packetsSent: 1, inboundAudioStreams: streams,
             local: relayed.map { CandidateInfo(type: $0 ? "relay" : "host", protocol: "udp", network: "wifi") },
-            remote: relayed.map { _ in CandidateInfo(type: "host", protocol: "udp", network: "") }
+            remote: relayed.map { _ in CandidateInfo(type: "host", protocol: "udp", network: "") },
+            inboundVideoStreams: videoStreams
         )
     }
 
@@ -173,6 +260,8 @@ final class FakeEngine: MediaEngine {
         calls.append("close")
     }
 }
+
+struct MediaEngineTestError: Error {}
 
 /// Engines in the order the machine asked for them.
 @MainActor
@@ -280,16 +369,20 @@ class FakeSignalling: CallSignalling {
     /// The `call_id` the next start names before it goes (``start(connectionId:sdp:suites:wanted:placing:)``'s [placing]).
     var startCallId: String?
 
-    func start(
-        connectionId: String, sdp: String, suites: [MediaSuite], wanted: @escaping @MainActor () -> Bool,
+    /// (C4) The `media` of each start.
+    var startedMedia: [CallMediaKind] = []
+
+    func start( // swiftlint:disable:this function_parameter_count
+        connectionId: String, sdp: String, suites: [MediaSuite], media: CallMediaKind, wanted: @escaping @MainActor () -> Bool,
         placing: @escaping @MainActor (String) -> Void
     ) async throws -> PlacedCall {
         startWanted = wanted
         if let startCallId { placing(startCallId) }
-        return try await start(connectionId: connectionId, sdp: sdp, suites: suites)
+        return try await start(connectionId: connectionId, sdp: sdp, suites: suites, media: media)
     }
 
-    func start(connectionId: String, sdp: String, suites: [MediaSuite]) async throws -> PlacedCall {
+    func start(connectionId: String, sdp: String, suites: [MediaSuite], media: CallMediaKind) async throws -> PlacedCall {
+        startedMedia.append(media)
         sent.append("start(\(connectionId), \(suites.map(\.id)))")
         if let stream = startGateStream {
             var it = stream.makeAsyncIterator()
@@ -305,6 +398,44 @@ class FakeSignalling: CallSignalling {
 
     func ringing(callId: String) async throws { sent.append("ringing(\(callId))") }
 
+    /// (C4) The `call.update`s sent, and what the vault answers each: an offer `{exp, now}` (30 s on the vault's clock, which
+    /// is not the phone's: the dates are far from the test clock), an answer `{}`.
+    struct SentUpdate: Equatable {
+        let callId: String
+        let seq: Int
+        let role: CallUpdateRole
+        let media: String
+        let sdp: String
+        let innerID: String?
+    }
+
+    var updates: [SentUpdate] = []
+    /// (C4) The form the signalling has for the call (the answer's), which a signature is made under.
+    var callForm2 = true
+    func callIsFormTwo(callId: String) -> Bool { callForm2 }
+    /// How many `call.update` requests are in flight under one inner id at the most: a request that is not finished when its
+    /// retransmission starts shares its id with it (the real device has one waiter per id).
+    private(set) var maxSameIdInFlight = 0
+    private var inFlight: [String: Int] = [:]
+    var updateReply: (SentUpdate) async throws -> CallUpdateReply = { u in
+        u.role == .offer ? CallUpdateReply(exp: Date(timeIntervalSince1970: 4_000_000_030), now: Date(timeIntervalSince1970: 4_000_000_000))
+            : CallUpdateReply(exp: nil, now: nil)
+    }
+
+    func update( // swiftlint:disable:this function_parameter_count
+        callId: String, seq: Int, role: CallUpdateRole, media: String, sdp: String, innerID: String?
+    ) async throws -> CallUpdateReply {
+        let u = SentUpdate(callId: callId, seq: seq, role: role, media: media, sdp: sdp, innerID: innerID)
+        updates.append(u)
+        sent.append("update(\(role.rawValue) \(seq) \(media))")
+        if let innerID {
+            inFlight[innerID, default: 0] += 1
+            maxSameIdInFlight = max(maxSameIdInFlight, inFlight[innerID] ?? 0)
+        }
+        defer { if let innerID { inFlight[innerID, default: 1] -= 1 } }
+        return try await updateReply(u)
+    }
+
     func ice(callId: String, candidates: [CallCandidate]) async throws {
         sent.append("ice(\(candidates.count))")
         ice.append(candidates)
@@ -316,5 +447,36 @@ class FakeSignalling: CallSignalling {
             var it = endGate.stream.makeAsyncIterator()
             _ = await it.next()
         }
+    }
+}
+
+/// (C4) The camera permission the machine asks: allowed or not, counted, and optionally held until the test lets it go (the
+/// permission dialog open).
+@MainActor
+final class FakeCamera {
+    var allowed = true
+    private(set) var asked = 0
+    private var gates: [AsyncStream<Void>.Continuation] = []
+    private var holding = false
+
+    func hold() { holding = true }
+
+    /// The member answers the dialog.
+    func answer(_ allowed: Bool) {
+        self.allowed = allowed
+        holding = false
+        for g in gates { g.yield() }
+        gates.removeAll()
+    }
+
+    func ask() async -> Bool {
+        asked += 1
+        if holding {
+            let (stream, cont) = AsyncStream.makeStream(of: Void.self)
+            gates.append(cont)
+            var it = stream.makeAsyncIterator()
+            _ = await it.next()
+        }
+        return allowed
     }
 }

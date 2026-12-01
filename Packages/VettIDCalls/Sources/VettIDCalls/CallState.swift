@@ -62,6 +62,39 @@ public enum CallEnd: Sendable, CaseIterable {
     case failed
 }
 
+/// (C4) What a call asks about video, for the screen.
+public enum VideoRequest: Equatable, Sendable {
+    case none
+    /// This device's video offer is out and unanswered: "Asking {First} to turn on video…". The camera starts when the answer has
+    /// video.
+    case asking
+    /// The other member asks for video: "{First} wants to turn on video." with **Turn on video** and **Not now**, until [until]
+    /// (the offer's `exp` minus 5 s, counted on the vault's clock from the offer's receipt and expressed on this machine's own
+    /// clock); at that time the device answers `media: "audio"` by itself.
+    case peerAsks(until: Date)
+}
+
+/// (C4) A fact about the call's video for the screen to say once; each has its own ``id``, so that two of the same kind in a row
+/// are two.
+public struct VideoNotice: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        /// This device's video offer was answered without video: "{First} kept the call voice only."
+        case keptVoiceOnly
+        /// The other member dropped video: "{First} switched to a voice call."
+        case switchedToVoice
+        /// The camera is not allowed, so this is a voice call: "The camera isn't allowed. This is a voice call."
+        case cameraNotAllowed
+    }
+
+    public var kind: Kind
+    public var id: Int
+
+    public init(kind: Kind, id: Int) {
+        self.kind = kind
+        self.id = id
+    }
+}
+
 public enum CallState: Equatable, Sendable {
     case idle
     case live(Live)
@@ -86,11 +119,34 @@ public enum CallState: Equatable, Sendable {
         /// (C2) The call is in form 2: placed in form 2, or answering an offer in form 2. That proves the vault C2 for this
         /// call, whatever the `call.list` probe has found yet: keep-alives go on it.
         public var formTwo: Bool
+        /// (C4) The media the call has: what the last accepted `call.update` made it. For a call that rings here it is the media
+        /// of the offer (a video offer: "is video calling", with **Answer with video** and **Voice only**), and for a call being
+        /// placed the media asked for; an answer without video makes it voice only.
+        public var media: CallMediaKind
+        /// (C4) How many times a change **the member asked for** (video asked for or dropped) failed: refused, unanswered in time, or
+        /// answered in a way that cannot be used. The call went on as it was each time. A screen shows "Couldn't change the call.
+        /// It's still going." when this grows. An ICE restart that failed, or an offer that restores a state, is not counted: the
+        /// member did not ask for it (chosen; not in the spec).
+        public var updateFailures: Int
+        /// (C4) The member's camera switch (on at first; no update changes it). Meaningful while ``media`` is video.
+        public var cameraOn: Bool
+        /// (C4) The camera in use (front at first; mirrored in the self-view, a screen's matter).
+        public var camera: CameraPosition
+        /// (C4) A video offer of this device or of the other member that stands unanswered.
+        public var videoRequest: VideoRequest
+        /// (C4) The last thing to say about the call's video, if any.
+        public var videoNotice: VideoNotice?
 
         public init(
             connectionId: String, direction: CallDirection, phase: CallPhase, callId: String? = nil, muted: Bool = false,
-            activeSince: Date? = nil, reconnecting: Bool = false, answerThrough: Bool = false, formTwo: Bool = false
+            activeSince: Date? = nil, reconnecting: Bool = false, answerThrough: Bool = false, formTwo: Bool = false,
+            media: CallMediaKind = .audio, updateFailures: Int = 0, cameraOn: Bool = true, camera: CameraPosition = .front,
+            videoRequest: VideoRequest = .none, videoNotice: VideoNotice? = nil
         ) {
+            self.cameraOn = cameraOn
+            self.camera = camera
+            self.videoRequest = videoRequest
+            self.videoNotice = videoNotice
             self.connectionId = connectionId
             self.direction = direction
             self.phase = phase
@@ -100,6 +156,8 @@ public enum CallState: Equatable, Sendable {
             self.reconnecting = reconnecting
             self.answerThrough = answerThrough
             self.formTwo = formTwo
+            self.media = media
+            self.updateFailures = updateFailures
         }
     }
 
@@ -188,12 +246,24 @@ public struct CallTimings: Sendable {
     public var diagnosticsEvery: Duration
     /// The pause before the vault's call events are listened to again after the listening ended.
     public var relisten: Duration
+    /// (C4, VAULT-MESSAGING §10.10 "What a device does") An offerer rolls its offer back this long after the offer's `exp`
+    /// (counted from the vault's `exp` − `now`), so that a late answer is still usable. 5 s.
+    public var updateGrace: Duration
+    /// (C4) After a `busy` for its own offer (the peer's was accepted first) a device answers the peer's offer and sends its own
+    /// again this long after. 30 s (chosen; not in the spec).
+    public var updateBusyRetry: Duration
+    /// (C4) A change of network sends its ICE restart after this long with no further change. 2 s (chosen; not in the spec).
+    public var networkSettle: Duration
+    /// (C4) An own offer whose request has not returned is rolled back after this, unless `{exp, now}` came (chosen; not in the spec).
+    public var updateReplyWait: Duration
 
     public init(
         gather: Duration = .seconds(8), connect: Duration = .seconds(60), decrypt: Duration = .seconds(20),
         minRing: Duration = .seconds(10), maxRing: Duration = .seconds(60), incomingGrace: Duration = .seconds(3),
         maxIncomingRing: Duration = .seconds(93), iceBatch: Duration = .milliseconds(200), iceInterval: Duration = .milliseconds(300),
-        maxIceMessages: Int = 100, diagnosticsEvery: Duration = .seconds(1), relisten: Duration = .seconds(1)
+        maxIceMessages: Int = 100, diagnosticsEvery: Duration = .seconds(1), relisten: Duration = .seconds(1),
+        updateGrace: Duration = .seconds(5), updateBusyRetry: Duration = .seconds(30), networkSettle: Duration = .seconds(2),
+        updateReplyWait: Duration = .seconds(60)
     ) {
         self.gather = gather
         self.connect = connect
@@ -207,6 +277,10 @@ public struct CallTimings: Sendable {
         self.maxIceMessages = maxIceMessages
         self.diagnosticsEvery = diagnosticsEvery
         self.relisten = relisten
+        self.updateGrace = updateGrace
+        self.updateBusyRetry = updateBusyRetry
+        self.networkSettle = networkSettle
+        self.updateReplyWait = updateReplyWait
     }
 }
 
@@ -216,6 +290,9 @@ extension Duration {
         let c = components
         return c.seconds * 1000 + c.attoseconds / 1_000_000_000_000_000
     }
+
+    /// The span in seconds.
+    var inSeconds: TimeInterval { Double(wholeMilliseconds) / 1000 }
 
     /// The span of [seconds], rounded to the millisecond (two instants of a clock that counts in milliseconds are exact).
     static func rounded(seconds: TimeInterval) -> Duration { .milliseconds(Int64((seconds * 1000).rounded())) }

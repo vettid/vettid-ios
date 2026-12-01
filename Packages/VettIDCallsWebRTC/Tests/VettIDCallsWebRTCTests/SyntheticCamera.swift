@@ -1,0 +1,120 @@
+import CoreVideo
+import Foundation
+import VettIDCalls
+@preconcurrency import WebRTC
+@testable import VettIDCallsWebRTC
+
+/// A camera that makes a bright picture (luma 200) at 15 frames a second: no hardware, so the tests of a machine that has a camera
+/// open none. Counts its starts and stops, and says which position it was last asked for.
+final class SyntheticCamera: CameraCapturing, @unchecked Sendable {
+    private let lock = NSLock()
+    private var timer: DispatchSourceTimer?
+    private var capturer: RTCVideoCapturer?
+    private var asked: [CameraPosition] = []
+    private var stops = 0
+    /// Whether the phone has a rear camera: if not, a rear request gets the front one.
+    var hasRear = true
+    /// The luma of the picture: black is 16.
+    static let luma: UInt8 = 200
+
+    var positions: [CameraPosition] { lock.withLock { asked } }
+    var stopCount: Int { lock.withLock { stops } }
+    var running: Bool { lock.withLock { timer != nil } }
+
+    func start(_ position: CameraPosition, sink: any RTCVideoCapturerDelegate, completion: @escaping @Sendable (CameraPosition?) -> Void) {
+        let actual = position == .rear && !hasRear ? CameraPosition.front : position
+        lock.withLock {
+            asked.append(position)
+            timer?.cancel()
+            let made = RTCVideoCapturer(delegate: sink)
+            capturer = made
+            let source = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "synthetic-camera"))
+            source.schedule(deadline: .now(), repeating: .milliseconds(66))
+            let picture = Self.picture()
+            let push = PictureSink(sink: sink, capturer: made, picture: picture)
+            source.setEventHandler { push.push() }
+            timer = source
+            source.resume()
+        }
+        completion(actual)
+    }
+
+    func stop() {
+        lock.withLock {
+            timer?.cancel()
+            timer = nil
+            capturer = nil
+            stops += 1
+        }
+    }
+
+    private static func picture() -> RTCCVPixelBuffer {
+        var made: CVPixelBuffer?
+        CVPixelBufferCreate(
+            kCFAllocatorDefault, LocalVideoFeed.width, LocalVideoFeed.height, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+            [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary, &made
+        )
+        let buffer = made!
+        CVPixelBufferLockBaseAddress(buffer, [])
+        for (plane, value) in [(0, luma), (1, UInt8(128))] {
+            memset(
+                CVPixelBufferGetBaseAddressOfPlane(buffer, plane), Int32(value),
+                CVPixelBufferGetBytesPerRowOfPlane(buffer, plane) * CVPixelBufferGetHeightOfPlane(buffer, plane)
+            )
+        }
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+        return RTCCVPixelBuffer(pixelBuffer: buffer)
+    }
+}
+
+private final class PictureSink: @unchecked Sendable {
+    let sink: any RTCVideoCapturerDelegate
+    let capturer: RTCVideoCapturer
+    let picture: RTCCVPixelBuffer
+
+    init(sink: any RTCVideoCapturerDelegate, capturer: RTCVideoCapturer, picture: RTCCVPixelBuffer) {
+        self.sink = sink
+        self.capturer = capturer
+        self.picture = picture
+    }
+
+    func push() {
+        let now = Int64(DispatchTime.now().uptimeNanoseconds)
+        sink.capturer(capturer, didCapture: RTCVideoFrame(buffer: picture, rotation: ._0, timeStampNs: now))
+    }
+}
+
+/// A surface that counts what is drawn on it and measures the brightness of the last picture.
+final class FrameSink: NSObject, RTCVideoRenderer, @unchecked Sendable {
+    private let lock = NSLock()
+    private var frames = 0
+    private var luma = 0.0
+    private var size = CGSize.zero
+
+    var count: Int { lock.withLock { frames } }
+    var lastLuma: Double { lock.withLock { luma } }
+    var lastSize: CGSize { lock.withLock { size } }
+
+    func setSize(_ size: CGSize) {}
+
+    func renderFrame(_ frame: RTCVideoFrame?) {
+        guard let frame else { return }
+        let i420 = frame.buffer.toI420()
+        let y = i420.dataY
+        var sum = 0
+        var samples = 0
+        // A sample of the luma plane: enough to tell a picture from black.
+        for row in stride(from: 0, to: Int(i420.height), by: 13) {
+            for column in stride(from: 0, to: Int(i420.width), by: 31) {
+                sum += Int(y[row * Int(i420.strideY) + column])
+                samples += 1
+            }
+        }
+        let mean = Double(sum) / Double(max(samples, 1))
+        lock.withLock {
+            frames += 1
+            luma = mean
+            size = CGSize(width: Int(i420.width), height: Int(i420.height))
+        }
+    }
+}

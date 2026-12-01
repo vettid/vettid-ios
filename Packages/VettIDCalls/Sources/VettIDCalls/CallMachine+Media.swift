@@ -24,6 +24,8 @@ extension CallMachine {
                 cancelTimer(s, .decrypt)
                 s.engine?.setHeld(false)
             }
+        case .videoCryptor(_, let state): if cryptorFailed(s, state) { finish(s, .notEncrypted, CallReason.failed) }
+        case .camera(let position): onCamera(s, position)
         case .failed: finish(s, .failed, CallReason.failed)
         }
     }
@@ -52,6 +54,8 @@ extension CallMachine {
         s.phase = .active
         s.reconnecting = false
         publish(s)
+        // A peer offer held while the media was coming up is answered now.
+        servicePending(s)
     }
 
     /// Frames that do not decrypt are never played, and the call does not go on without them. A missing key is a failure only
@@ -91,6 +95,13 @@ extension CallMachine {
         case .connect: if s.phase == .connecting { finish(s, .couldNotConnect, CallReason.failed) }
         case .decrypt: if s.heldForDecrypt { finish(s, .notEncrypted, CallReason.failed) }
         case .iceFlush: flush(s)
+        case .updateRollback: onRollbackOver(s)
+        case .updateAnswerWait: onAnswerWaitOver(s)
+        case .updateRetry: onRetryOver(s)
+        case .networkSettle: onNetworkSettled(s)
+        case .videoAsk: onAskOver(s)
+        // (VAULT-MESSAGING "Nonce uniqueness of video") The device ends a call that has carried video 12 hours after its answer.
+        case .longVideo: finish(s, .hungUp, CallReason.hangup)
         }
     }
 
@@ -106,7 +117,7 @@ extension CallMachine {
     // MARK: this device's candidates
 
     func scheduleFlush(_ s: CallSession, _ after: Duration) {
-        if s.flushScheduled || !s.canSendIce || s.pendingLocal.isEmpty { return }
+        if s.flushScheduled || !s.canSendIce || s.pendingLocal.isEmpty || s.update.holdsLocalCandidates { return }
         s.flushScheduled = true
         timer(s, .iceFlush, after)
     }
@@ -114,7 +125,7 @@ extension CallMachine {
     /// Sends up to 16 candidates in one `call.ice`, then waits ``CallTimings/iceInterval`` before the next.
     private func flush(_ s: CallSession) {
         s.flushScheduled = false
-        guard let callId = s.callId, s.canSendIce, !s.pendingLocal.isEmpty else { return }
+        guard let callId = s.callId, s.canSendIce, !s.pendingLocal.isEmpty, !s.update.holdsLocalCandidates else { return }
         if s.iceMessages >= timings.maxIceMessages {
             s.pendingLocal.removeAll()
             return
@@ -143,6 +154,8 @@ extension CallMachine {
                 // A second audio stream is RTP on an SSRC nobody announced, in the one section the call has: its frames go
                 // through the same decryption and are dropped, and the call does not go on beside it.
                 if media.inboundAudioStreams > 1 { post(.failed(seq: s.seq, .notEncrypted)) }
+                // The same for video, **at the same time**: a stream that has ended does not count (rule 3).
+                if media.inboundVideoStreams > 1 { post(.failed(seq: s.seq, .notEncrypted)) }
             }
         }
     }

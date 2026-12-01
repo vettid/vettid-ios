@@ -38,6 +38,38 @@ final class WebRtcMediaCore: @unchecked Sendable {
     /// wrappers at each look, so one is found again by this id.
     var senderId: String?
     var moved = false
+
+    // Video (C4), on the queue only.
+    /// What feeds the video sender: the camera, or black frames.
+    let feed: LocalVideoFeed
+    var videoTrack: RTCVideoTrack?
+    var videoSenderCryptor: RTCFrameCryptor?
+    var videoReceiverCryptor: RTCFrameCryptor?
+    var videoSendObserver: CryptorObserver?
+    var videoReceiveObserver: CryptorObserver?
+    /// The sender id of the video transceiver that carries the video cryptors.
+    var videoSenderId: String?
+    /// The video transceiver was made for an update that is not settled: a rollback takes it away.
+    var videoPending = false
+    /// The media this device's own call offer had (an answer is checked against it).
+    var offeredMedia = CallMediaKind.audio
+    /// Every SSRC video was sent under in this call, and the video sender they were last noted for.
+    var videoSsrcsEver = Set<UInt32>()
+    /// Counts the video senders this call has made (each ``encryptVideo(_:)`` is one), and the one the SSRCs were last noted for. The
+    /// stack names a sender after its track, so a sender made again for the same section can have the old one's id: the check
+    /// goes by this count, never by the id.
+    var videoGeneration = 0
+    var ssrcGeneration: Int?
+    // The screens' views (UIKit's, drawn by the stack): the engine's last reference to one must be dropped on the main thread, so
+    // every change of these hands the old one over (``releaseOnMain(_:)``). A renderer is taken off its track before it is let go.
+    var localRenderer: RTCVideoRenderer? { didSet { Self.releaseOnMain(oldValue) } }
+    var remoteRenderer: RTCVideoRenderer? { didSet { Self.releaseOnMain(oldValue) } }
+    var attachedLocal: (RTCVideoTrack, RTCVideoRenderer)? { didSet { Self.releaseOnMain(oldValue?.1) } }
+    var attachedRemote: (RTCVideoTrack, RTCVideoRenderer)? { didSet { Self.releaseOnMain(oldValue?.1) } }
+    let videoSendState = Guarded(CryptorState.new)
+    let videoReceiveState = Guarded(CryptorState.new)
+    /// Which video streams are live: read with the statistics.
+    let streamWatch = VideoStreamWatch()
     /// Set by ``teardown()`` on the queue: nothing is opened after it.
     var closed: Bool {
         get { closedFlag.value }
@@ -53,20 +85,27 @@ final class WebRtcMediaCore: @unchecked Sendable {
 
     /// Read by the statistics and written by the stack's thread.
     let pendingOffer = Guarded<RTCSessionDescription?>(nil)
+    /// An update's answer, made and not yet the local description (the vault has not accepted it).
+    let pendingAnswer = Guarded<RTCSessionDescription?>(nil)
     let sendState = Guarded(CryptorState.new)
     let receiveState = Guarded(CryptorState.new)
 
-    init(config: MediaConfig, switches: any MediaLoggingSwitches, emit: @escaping @Sendable (MediaEvent) -> Void) {
+    init(
+        config: MediaConfig, switches: any MediaLoggingSwitches, camera: any CameraCapturing = DeviceCamera(),
+        emit: @escaping @Sendable (MediaEvent) -> Void
+    ) {
         self.switches = switches
         faults = config.faults
         relayOnly = config.relayOnly
         self.emit = emit
+        feed = LocalVideoFeed(camera: camera) { emit(.camera($0)) }
     }
 
     // MARK: Offer and answer
 
-    func openOffer(suite: MediaSuite) throws {
+    func openOffer(suite: MediaSuite, media: CallMediaKind = .audio) throws {
         try require(suite)
+        offeredMedia = media
         let pc = try open(servers: [])
         let negotiation = RTCRtpTransceiverInit()
         negotiation.direction = .sendRecv
@@ -76,14 +115,20 @@ final class WebRtcMediaCore: @unchecked Sendable {
         }
         try opusOnly(transceiver)
         try encrypt(transceiver, suite: suite)
+        // A video call's offer has its video section second, its cryptors made now like the audio's, before any SDP.
+        if media == .video { try addVideoTransceiver(pending: false) }
     }
 
     func offerDescription() async throws -> String {
         let constraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
-        let box = try await onQueueAsync { core, done in
+        let box: String = try await onQueueAsync { core, done in
             guard let pc = core.connection else { throw MediaEngineError("no offer") }
             pc.offer(for: constraints) { description, error in
                 if let description, error == nil {
+                    do { try core.noteVideoSsrcs(description.sdp) } catch {
+                        done.resume(throwing: error)
+                        return
+                    }
                     core.storeOffer(description)
                     done.resume(returning: description.sdp)
                 } else {
@@ -110,11 +155,19 @@ final class WebRtcMediaCore: @unchecked Sendable {
     }
 
     func acceptAnswer(sdp: String) async throws {
+        // The answer to this call's offer: an audio offer is answered with the one audio section, a video offer with both.
+        do { try CallMedia.requireAnswerSections(sdp, offered: offeredMedia.rawValue) } catch {
+            throw MediaNotEncryptedError("the answer's sections")
+        }
         try await setRemote(.answer, sdp: sdp)
-        try await onQueue { core in try core.requireAllMediaEncrypted() }
+        try await onQueue { core in
+            // The video section may have been rejected (`port 0`): the stack has stopped its transceiver.
+            core.videoSettled()
+            try core.requireAllMediaEncrypted()
+        }
     }
 
-    func prepareAnswer(servers: [CallWire.IceServer], suite: MediaSuite) throws {
+    func prepareAnswer(servers: [CallWire.IceServer], suite: MediaSuite, answering: CallMediaKind = .audio) throws {
         try require(suite)
         let pc = try open(servers: servers)
         // A sender with its track and a receiver exist before the offer is applied (the offer's audio section takes this
@@ -122,7 +175,12 @@ final class WebRtcMediaCore: @unchecked Sendable {
         guard pc.add(try newTrack(), streamIds: [Self.streamId]) != nil,
               let transceiver = pc.transceivers.first(where: { $0.mediaType == .audio })
         else { throw MediaEngineError("the audio sender was refused") }
+        // Opus alone also in the offers this device makes later (an update is offered by either side): the transceiver keeps it.
+        try opusOnly(transceiver)
         try encrypt(transceiver, suite: suite)
+        // Answering a video offer with video: the video cryptors exist before the offer's video section is applied.
+        offeredMedia = answering
+        if answering == .video { try addVideoTransceiver(pending: false) }
     }
 
     /// With the offer applied: the checks, the answer, and the answer as the local description. Returns the answer's SDP.
@@ -131,9 +189,16 @@ final class WebRtcMediaCore: @unchecked Sendable {
         let answer: RTCSessionDescription = try await onQueueAsync { core, done in
             guard let pc = core.connection else { throw MediaEngineError("no offer") }
             try core.adoptOfferedSection()
+            // The video section of the offer is answered with video only if this device chose to; any other is rejected.
+            if core.videoSenderId != nil, core.liveVideo != nil { try core.adoptOfferedVideo() }
+            core.keepOnlyOwnVideo(answering: core.offeredMedia == .video)
             try core.requireAllMediaEncrypted()
             pc.answer(for: constraints) { description, error in
                 if let description, error == nil {
+                    do { try core.noteVideoSsrcs(description.sdp) } catch {
+                        done.resume(throwing: error)
+                        return
+                    }
                     done.resume(returning: description)
                 } else {
                     done.resume(throwing: MediaEngineError("the description could not be made"))
@@ -144,6 +209,7 @@ final class WebRtcMediaCore: @unchecked Sendable {
             guard let pc = core.connection else { throw MediaEngineError("no offer") }
             pc.setLocalDescription(answer) { error in Self.finish(error, done) }
         }
+        try await onQueue { core in core.videoSettled() }
         return answer.sdp
     }
 
@@ -157,9 +223,12 @@ final class WebRtcMediaCore: @unchecked Sendable {
     }
 
     /// This device's SDP as it is sent.
-    func announced(_ sdp: String) -> String { faults.misstateOwnSsrc ? MediaFaultSdp.misstateSsrc(sdp) : sdp }
+    func announced(_ sdp: String) -> String {
+        let trimmed = RejectedVideoSdp.trimmed(sdp)
+        return faults.misstateOwnSsrc ? MediaFaultSdp.misstateSsrc(trimmed) : trimmed
+    }
 
-    private static func finish(_ error: Error?, _ done: CheckedContinuation<Void, Error>) {
+    static func finish(_ error: Error?, _ done: CheckedContinuation<Void, Error>) {
         if error == nil {
             done.resume()
         } else {
@@ -209,6 +278,15 @@ final class WebRtcMediaCore: @unchecked Sendable {
     /// Each step on its own: one that fails must not keep the microphone or the keys from being let go.
     func teardown() {
         closed = true
+        feed.stop()
+        detachRenderers()
+        localRenderer = nil
+        remoteRenderer = nil
+        videoTrack = nil
+        videoSenderCryptor = nil
+        videoReceiverCryptor = nil
+        videoSendObserver = nil
+        videoReceiveObserver = nil
         connection?.close()
         senderCryptor = nil
         receiverCryptor = nil
@@ -217,6 +295,7 @@ final class WebRtcMediaCore: @unchecked Sendable {
         source = nil
         provider = nil
         pendingOffer.update { $0 = nil }
+        pendingAnswer.update { $0 = nil }
         peerObserver = nil
         senderObserver = nil
         receiverObserver = nil
@@ -285,7 +364,7 @@ final class WebRtcMediaCore: @unchecked Sendable {
     }
 
     /// Offers Opus alone: nothing else can be negotiated.
-    private func opusOnly(_ transceiver: RTCRtpTransceiver) throws {
+    func opusOnly(_ transceiver: RTCRtpTransceiver) throws {
         let opus = WebRtcRuntime.factory().rtpSenderCapabilities(forKind: kRTCMediaStreamTrackKindAudio).codecs
             .filter { $0.name.lowercased() == "opus" }
         guard !opus.isEmpty else { throw MediaEngineError("Opus is not available") }

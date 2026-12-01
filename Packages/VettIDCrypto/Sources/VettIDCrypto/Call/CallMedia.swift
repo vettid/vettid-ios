@@ -152,6 +152,112 @@ public enum CallMedia {
         guard payloads.allSatisfy({ opus.contains($0) }) else { throw CryptoError.protocolViolation("sdp: a codec other than Opus") }
     }
 
+    /// (VAULT-MESSAGING 0.98.0 §10.10 "Sections" and "Changing a call", rule 2) What an update's SDP may hold, checked before
+    /// it reaches the media stack: `m=audio` first with every payload type Opus; at most one video section, second, with every
+    /// payload type VP8, H264, rtx, red or ulpfec (a rejected section, port 0, is exempt: chosen; not in the spec);
+    /// no `a=simulcast` or `a=rid`; no other section (a data channel included). With [media] `audio` a video section must
+    /// have port 0. Throws ``CryptoError/protocolViolation(_:)``.
+    public static func requireUpdateSections(_ sdp: String, media: String) throws {
+        guard media == "audio" || media == "video" else { throw CryptoError.protocolViolation("sdp: media") }
+        let sections = try updateSections(sdp)
+        guard (1...2).contains(sections.count), sections[0].kind == "audio" else {
+            throw CryptoError.protocolViolation("sdp: \(sections.count) media sections")
+        }
+        guard sections[0].allPayloads(in: ["opus"]) else { throw CryptoError.protocolViolation("sdp: a codec other than Opus") }
+        guard sections.count == 2 else { return }
+        let video = sections[1]
+        guard video.kind == "video" else { throw CryptoError.protocolViolation("sdp: a second section that is not video") }
+        // A rejected section (port 0): every payload type that has an rtpmap must still be an allowed codec, and one with no rtpmap
+        // is accepted (chosen; not in the spec: libwebrtc itself answers a video section it rejects as `m=video 0 ... 0` with no
+        // rtpmap). An open section needs an allowed rtpmap for every payload type.
+        let rejected = video.port == "0"
+        guard media == "video" || rejected else { throw CryptoError.protocolViolation("sdp: video in an audio update") }
+        guard video.allPayloads(in: ["vp8", "h264", "rtx", "red", "ulpfec"], unlisted: rejected) else {
+            throw CryptoError.protocolViolation("sdp: a video codec that is not allowed")
+        }
+    }
+
+    /// (VAULT-MESSAGING 0.98.0 §10.10 "Sections") The SDP of a call's own offer (`call.start`, the `call.offer` event) for the
+    /// signed [media]: `audio` is the one Opus audio section and nothing else ("The SDP of a `call.start` with `media` `audio` has
+    /// no video section"); `video` is the audio section and an **open** video section after it (a video call with no video in
+    /// its offer would have nothing to answer with video; chosen; not in the spec), with "Sections" for both.
+    public static func requireCallSections(_ sdp: String, media: String) throws {
+        switch media {
+        case "audio": try requireOneOpusAudioSection(sdp)
+        case "video":
+            try requireUpdateSections(sdp, media: media)
+            let sections = try updateSections(sdp)
+            guard sections.count == 2, sections[1].port != "0" else {
+                throw CryptoError.protocolViolation("sdp: a video call without video")
+            }
+        default: throw CryptoError.protocolViolation("sdp: media")
+        }
+    }
+
+    /// The SDP of the answer to a call's offer whose signed media is [offered]: an audio offer is answered with the one audio
+    /// section (an audio offer is never answered with video); a video offer with both sections, the video one open (answered
+    /// with video) or `port 0` (answered without).
+    public static func requireAnswerSections(_ sdp: String, offered: String) throws {
+        switch offered {
+        case "audio": try requireOneOpusAudioSection(sdp)
+        case "video":
+            try requireUpdateSections(sdp, media: offered)
+            guard try updateSections(sdp).count == 2 else {
+                throw CryptoError.protocolViolation("sdp: an answer without the video section")
+            }
+        default: throw CryptoError.protocolViolation("sdp: media")
+        }
+    }
+
+    /// The media an answer's SDP accepts: `video` when it has an open video section, else `audio`. Call the sections check first.
+    public static func answeredMedia(_ sdp: String) -> String {
+        guard let sections = try? updateSections(sdp), sections.count == 2, sections[1].kind == "video", sections[1].port != "0" else {
+            return "audio"
+        }
+        return "video"
+    }
+
+    /// ``requireUpdateSections(_:media:)``, and the SDP says what the signed [media] says: an open video section if it is `video`,
+    /// none (or `port 0`) if it is `audio`. A signed `video` over a rejected or missing video section is a mismatch, as the signed
+    /// media is what the other checks rest on.
+    public static func requireUpdateMedia(_ sdp: String, media: String) throws {
+        try requireUpdateSections(sdp, media: media)
+        guard answeredMedia(sdp) == media else { throw CryptoError.protocolViolation("sdp: the video section does not match the media") }
+    }
+
+    private struct UpdateSection {
+        let kind: String
+        let port: String
+        let payloads: [String]
+        var codecs: [String: String] = [:]
+
+        /// Every payload type has a codec in [allowed]; one with no rtpmap counts only if [unlisted].
+        func allPayloads(in allowed: Set<String>, unlisted: Bool = false) -> Bool {
+            payloads.allSatisfy { codecs[$0].map(allowed.contains) ?? unlisted }
+        }
+    }
+
+    private static func updateSections(_ sdp: String) throws -> [UpdateSection] {
+        var sections: [UpdateSection] = []
+        for l in lines(sdp) {
+            if starts(l, "a=simulcast") || starts(l, "a=rid") { throw CryptoError.protocolViolation("sdp: simulcast") }
+            if starts(l, "m=") {
+                let parts = l.dropFirst(2).split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+                guard parts.count >= mLineMin else { throw CryptoError.protocolViolation("sdp: media line") }
+                sections.append(UpdateSection(kind: parts[0], port: parts[1], payloads: Array(parts.dropFirst(mLineMin - 1))))
+            } else if starts(l, rtpmap), !sections.isEmpty {
+                let kv = l.dropFirst(rtpmap.count).split(separator: " ", maxSplits: 1, omittingEmptySubsequences: false)
+                if kv.count > 1, let name = kv[1].split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).first {
+                    // A payload type has one codec: a second rtpmap for it could change which one the check read.
+                    guard sections[sections.count - 1].codecs.updateValue(name.lowercased(), forKey: String(kv[0])) == nil else {
+                        throw CryptoError.protocolViolation("sdp: a payload type with two rtpmap lines")
+                    }
+                }
+            }
+        }
+        return sections
+    }
+
     private static func number(_ s: String) throws -> Int {
         let u = Array(s.utf8)
         guard !u.isEmpty, u.count <= 5, u[0] != UInt8(ascii: "0"), u.allSatisfy({ (0x30...0x39).contains($0) }), let n = Int(s) else {

@@ -13,12 +13,19 @@ package struct CallsParts {
     package var tones: any CallTones
     package var microphone: any MicrophonePermission
     package var clock: any CallClock
+    /// (C4) The phone's network, for the ICE restart of a call after a change of it; none: no restart is sent.
+    package var network: (any NetworkPathMonitor)?
+    /// (C4) Whether the camera may be used, asked each time video is first used in a call (the app's own screen and the system's
+    /// prompt are behind it). Refusing everything is the default: a build that has not wired it makes voice calls only.
+    package var cameraAllowed: @MainActor () async -> Bool
 
     @MainActor package init(
         engines: any MediaEngineFactory, audio: any CallAudioSession, kit: any CallKitProviding & CallKitControlling,
         attach: @escaping @MainActor (any CallKitEvents) -> Void, tones: any CallTones, microphone: any MicrophonePermission,
-        clock: (any CallClock)? = nil
+        clock: (any CallClock)? = nil, network: (any NetworkPathMonitor)? = nil,
+        cameraAllowed: @escaping @MainActor () async -> Bool = { false }
     ) {
+        self.cameraAllowed = cameraAllowed
         self.engines = engines
         self.audio = audio
         self.kit = kit
@@ -26,6 +33,7 @@ package struct CallsParts {
         self.tones = tones
         self.microphone = microphone
         self.clock = clock ?? SystemCallClock()
+        self.network = network
     }
 }
 
@@ -45,8 +53,8 @@ package final class CallsRuntime {
         let slot = CoordinatorSlot()
         // Answering the ringing call goes through CallKit (which opens the audio), behind the microphone gate.
         let controller = CallsController(
-            vault: vault, engines: parts.engines, microphone: parts.microphone, clock: parts.clock,
-            answering: { slot.coordinator?.answer() }
+            vault: vault, engines: parts.engines, microphone: parts.microphone, clock: parts.clock, network: parts.network,
+            answering: { slot.coordinator?.answer() }, cameraAllowed: parts.cameraAllowed
         )
         let coordinator = CallKitCoordinator(
             machine: controller.machine, provider: parts.kit, control: parts.kit, audio: parts.audio, tones: parts.tones,
@@ -209,6 +217,18 @@ public final class CallsHost {
     public var screenShown: Bool { vault.isOpen && (uiState.showsScreen || microphoneScreen != nil) }
 
     package func answer() { runtime?.controller.answer() }
+
+    /// (C4) The video operations of the call screens (``CallsController``).
+    public func callWithVideo(_ connectionId: String) { runtime?.controller.callWithVideo(connectionId) }
+    package func answerWithVideo() { runtime?.controller.answerWithVideo() }
+    package func requestVideo() { runtime?.controller.requestVideo() }
+    package func dropVideo() { runtime?.controller.dropVideo() }
+    package func acceptVideo() { runtime?.controller.acceptVideo() }
+    package func declineVideo() { runtime?.controller.declineVideo() }
+    package func setCamera(_ on: Bool) { runtime?.controller.setCamera(on) }
+    package func switchCamera() { runtime?.controller.switchCamera() }
+    package func setAppActive(_ active: Bool) { runtime?.controller.setAppActive(active) }
+    package func clearVideoNotice() { runtime?.controller.clearVideoNotice() }
     package func decline() { runtime?.controller.decline() }
     package func hangUp() { runtime?.controller.hangUp() }
     package func dismiss() { runtime?.controller.dismiss() }
@@ -244,7 +264,7 @@ extension CallsHost {
                 let kit = SystemCallKit()
                 return CallsParts(
                     engines: engines(session), audio: session, kit: kit, attach: { kit.attach($0) }, tones: SystemCallTones(),
-                    microphone: SystemMicrophonePermission()
+                    microphone: SystemMicrophonePermission(), network: SystemNetworkPathMonitor()
                 )
             },
             // An incoming call is reported to CallKit while the app is in front, or only inactive (Control Center, a prompt): not

@@ -40,7 +40,8 @@ final class ControllerGateway: CallGateway {
 
     // swiftlint:disable:next function_parameter_count
     func start(
-        connectionId: String, callId: String, pinnedFingerprint: String, sdp: String, suites: [MediaSuite], peerIk: [UInt8]?,
+        connectionId: String, callId: String, pinnedFingerprint: String, sdp: String, suites: [MediaSuite],
+        media: CallMediaKind, peerIk: [UInt8]?,
         timeout: TimeInterval?, mayResend: @escaping @Sendable () async -> Bool
     ) async throws -> OutgoingCall {
         startPeerIks.append(peerIk)

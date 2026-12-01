@@ -40,9 +40,7 @@ extension CallMachine {
                 // after is not rung (call ids are unique, §10.10).
                 rememberEndedOther(callId)
             }
-        case .update:
-            // (C4, VAULT-MESSAGING §10.10 "Changing a call") Ignored for now: part 2 of calls C4 handles an update.
-            break
+        case .update(let u): if let s { onUpdate(s, u) }
         }
     }
 
@@ -72,8 +70,28 @@ extension CallMachine {
         }
     }
 
-    func onIce(_ s: CallSession, _ candidates: [CallCandidate]) {
-        if s.remoteApplied, let engine = s.engine {
+    func onIce(_ s: CallSession, _ all: [CallCandidate]) {
+        var candidates = all
+        // After a peer offer held while the call connects: the candidates of its restart (its ICE credentials) wait for it; every
+        // other one, and one with no `ufrag`, goes on as usual.
+        if let held = s.update.connectingUfrag, s.update.connectingOffer != nil {
+            let mine = candidates.filter { $0.ufrag == held }
+            if !mine.isEmpty, s.update.connectingCandidates.count + mine.count <= Self.maxPendingCandidates {
+                s.update.connectingCandidates += mine
+            }
+            candidates = candidates.filter { $0.ufrag != held }
+            if candidates.isEmpty { return }
+        }
+        // After a set-aside peer offer: its restart's candidates wait for it (bounded as the others are).
+        if s.update.setAside != nil {
+            if s.update.asideCandidates.count + candidates.count <= Self.maxPendingCandidates { s.update.asideCandidates += candidates }
+            return
+        }
+        if let phase = s.update.peer?.phase, phase == .asking || phase == .deciding {
+            if s.update.askCandidates.count + candidates.count <= Self.maxPendingCandidates { s.update.askCandidates += candidates }
+            return
+        }
+        if s.remoteApplied, !s.update.holdsRemoteCandidates, let engine = s.engine {
             s.enqueue { try await engine.addRemoteCandidates(candidates) }
         } else if s.pendingRemote.count + candidates.count <= Self.maxPendingCandidates {
             s.pendingRemote += candidates
@@ -196,12 +214,15 @@ extension CallMachine {
     /// the lost call shows busy at its ring timer.
     private func takeGlare(_ s: CallSession, _ offer: CallOffer) {
         let ice = s.glareIce
+        // (VAULT-MESSAGING §10.10 "Media in an update" and "Glare") Never more media than the lost call had: video only when the
+        // lost call was a video call and so is the winner. The camera permission is asked as for any answer with video.
+        let video = s.update.media == .video && offer.media == .video
         release(s)
         let y = incoming(offer)
         // The winner's candidates that came while this device's lost call was the session: waiting with the offer when it is
         // answered, as a ringing call's own are.
         if !ice.isEmpty { onIce(y, ice) }
-        answerIncoming(y)
+        answerIncoming(y, video: video)
     }
 
     func ring(_ offer: CallOffer) {
@@ -220,6 +241,8 @@ extension CallMachine {
         s.callId = offer.callId
         s.offer = offer
         s.phase = .incoming
+        // What rings is the media asked for: "is video calling". Settled when the call is answered.
+        s.update.media = offer.media
         return s
     }
 
@@ -234,7 +257,16 @@ extension CallMachine {
         s.phase = .connecting
         s.answeredAtMs = clock.elapsedMs()
         s.keysSet = true
+        s.remoteUfrag = Self.ufrag(of: a.sdp)
         s.keys = a.keys
+        // The answer says whether the callee took the video: without it this is a voice call (no notice: the member asked for
+        // video and gets a voice call, as for a refused camera).
+        settle(s, s.update.media == .video ? a.media : .audio)
+        if s.update.media == .audio, s.carriedVideo {
+            // Offered video, answered without: no frame of video was ever sent, so there are no 12 hours of video to keep.
+            s.carriedVideo = false
+            cancelTimer(s, .longVideo)
+        }
         // The keys first, then the answer: no frame is ever sent or played without them.
         s.enqueue { [self] in
             try await give(a.keys, to: engine)

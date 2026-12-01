@@ -135,12 +135,12 @@ package final class CallsController {
     package static let ringWatchEvery: Duration = .milliseconds(500)
     private static let unsupported = "unsupported_type"
 
-    /// [answering]: what answering the ringing call does (the CallKit coordinator's `answer()` in the app); the machine's own
-    /// answer when nil.
+    /// [answering]: what answering the ringing call does (the CallKit coordinator's `answer()` in the app); else the machine's own.
     package init(
         vault: any CallVault, engines: any MediaEngineFactory, microphone: any MicrophonePermission,
         clock: any CallClock = SystemCallClock(), timings: CallTimings = CallTimings(),
-        config: @escaping @MainActor () -> MediaConfig = { MediaConfig() }, answering: (@MainActor () -> Void)? = nil
+        config: @escaping @MainActor () -> MediaConfig = { MediaConfig() }, network: (any NetworkPathMonitor)? = nil,
+        answering: (@MainActor () -> Void)? = nil, cameraAllowed: @escaping @MainActor () async -> Bool = { false }
     ) {
         self.vault = vault
         self.microphone = microphone
@@ -162,7 +162,10 @@ package final class CallsController {
             peerKey: { await vault.identityKey($0) }, vaultIsC2: { flag.vaultC2 },
             clock: clock
         )
-        let m = CallMachine(signalling: signalling, engines: engines, clock: clock, timings: timings, config: config)
+        let m = CallMachine(
+            signalling: signalling, engines: engines, clock: clock, timings: timings, config: config, network: network,
+            cameraAllowed: cameraAllowed
+        )
         machine = m
         performAnswer = answering ?? { m.answer() }
         let transitions = m.transitions()
@@ -277,13 +280,13 @@ package final class CallsController {
         switch p {
         case .explain(let a), .blocked(let a):
             switch a {
-            case .call(let id): return id
-            case .answer: if case .live(let l) = machine.state { return l.connectionId } else { return nil }
+            case .call(let id), .callVideo(let id): return id
+            case .answer, .answerVideo: if case .live(let l) = machine.state { return l.connectionId } else { return nil }
             }
         }
     }
 
-    private func gate(_ action: MicrophoneAction) {
+    func gate(_ action: MicrophoneAction) {
         switch microphone.status {
         case .granted: perform(action)
         case .undetermined: microphonePrompt = .explain(action)
@@ -294,9 +297,10 @@ package final class CallsController {
     private func perform(_ action: MicrophoneAction) {
         switch action {
         case .call(let id): if availability == .ready { machine.call(id) }
-        case .answer(let seq):
+        case .callVideo(let id): if availability == .ready { machine.callWithVideo(id) }
+        case .answer(let seq), .answerVideo(let seq):
             guard let s = machine.session, s.seq == seq, case .live(let l) = machine.state, l.phase == .incoming else { return }
-            performAnswer()
+            if case .answerVideo = action { machine.answerWithVideo() } else { performAnswer() }
         }
     }
 
@@ -511,10 +515,10 @@ package final class CallsController {
         case .explain(let a)?, .blocked(let a)?: held = a
         case nil: break
         }
-        guard case .answer(let seq)? = held ?? microphoneAsking else { return }
+        guard let seq = (held ?? microphoneAsking)?.answerSeq else { return }
         if case .live(let l) = t.state, l.phase == .incoming, t.seq == seq { return }
         if held != nil { microphonePrompt = nil }
-        if case .answer = microphoneAsking {
+        if microphoneAsking?.answerSeq != nil {
             microphoneAsk?.cancel()
             microphoneAsking = nil
         }

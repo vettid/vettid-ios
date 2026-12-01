@@ -25,7 +25,7 @@ extension VaultCallSignallingTests {
         let s = await c2Signalling()
         let parties = formTwo ? try formTwoParties() : nil
         gateway.startResult = { try self.outgoingCall($0, pinned: $1, parties: parties) }
-        _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1])
+        _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1], media: .audio)
         gateway.acceptResult = {
             AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys(), peerDeviceIk: Self.key8, formTwo: formTwo)
         }
@@ -112,7 +112,7 @@ extension VaultCallSignallingTests {
         let s = await c2Signalling(key: { key })
         let parties = try formTwoParties()
         gateway.startResult = { try self.outgoingCall($0, pinned: $1, parties: parties) }
-        _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1])
+        _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1], media: .audio)
         gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys(), peerDeviceIk: Self.key8,
             formTwo: true) }
         gateway.send(answerEvent())
@@ -198,7 +198,7 @@ extension VaultCallSignallingTests {
         let s = await c2Signalling()
         let parties = try formTwoParties()
         gateway.startResult = { try self.outgoingCall($0, pinned: $1, parties: parties) }
-        _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1])
+        _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1], media: .audio)
         let gate = Gate()
         gateway.acceptGate = gate
         gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys(), peerDeviceIk: Self.key8) }
@@ -227,7 +227,7 @@ extension VaultCallSignallingTests {
         let s = await c2Signalling()
         let parties = try formTwoParties()
         gateway.startResult = { try self.outgoingCall($0, pinned: $1, parties: parties) }
-        _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1])
+        _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1], media: .audio)
         // Taken under form 1's rules: the accepted call says so, whatever the offer was.
         gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys(), peerDeviceIk: Self.key8) }
         gateway.send(answerEvent())
@@ -237,5 +237,61 @@ extension VaultCallSignallingTests {
             _ = try await s.update(callId: callId, seq: 1, role: .offer, media: "video", sdp: "v=0", innerID: nil)
         }
         #expect(gateway.asked.isEmpty)
+    }
+
+    @Test func anUpdateForAFormOneCallIsDroppedOnReceiptAndNotVerified() async throws {
+        let s = try await activeAsCaller(formTwo: false)
+        gateway.verifyUpdateResult = { _, _ in self.verifiedUpdate() }
+        gateway.send(update())
+        await settle()
+        #expect(out.isEmpty && gateway.asked.isEmpty && s.refused == 0, "dropped before anything was asked")
+    }
+
+    @Test func aCallThatEndsWhileTheConnectionsIdentityIsReadGetsNoUpdate() async throws {
+        let s = try await activeAsCaller()
+        gateway.verifyUpdateResult = { _, _ in self.verifiedUpdate() }
+        // The identity is not at hand: reading it goes through a refresh, during which the call ends.
+        let known = identities["conn-1"]
+        identities["conn-1"] = nil
+        onRefresh = { [unowned self] in
+            identities["conn-1"] = known
+            Task { try? await s.end(callId: callId, reason: CallReason.hangup) }
+        }
+        gateway.send(update())
+        await settle()
+        await clock.runCurrent()
+        #expect(out.isEmpty && !gateway.asked.contains { $0.hasPrefix("verifyUpdate") }, "\(gateway.asked)")
+    }
+
+    @Test func anUpdateAndItsSignalEventAreRedacted() {
+        let u = verifiedUpdate()
+        for text in [
+            "\(u)", String(reflecting: u), "\(SignalEvent.update(u))", String(reflecting: SignalEvent.update(u)),
+        ] {
+            #expect(!text.contains("v=0") && !text.contains("device") && !text.contains("sig"), "\(text)")
+        }
+        var dumped = ""
+        dump(SignalEvent.update(u), to: &dumped)
+        #expect(!dumped.contains("v=0") && !dumped.contains("deviceIk"))
+    }
+
+    @Test func theCallsFormIsTheAnswersAsTheSignallingHasIt() async throws {
+        let two = try await activeAsCaller()
+        #expect(two.callIsFormTwo(callId: callId))
+        #expect(!two.callIsFormTwo(callId: "other"))
+        gateway.send(.ended(CallEnded(callId: callId, reason: "hangup", supersededBy: nil)))
+        await settle()
+        #expect(!two.callIsFormTwo(callId: callId))
+    }
+
+    @Test func aFormTwoOfferAnsweredInFormOneIsNotFormTwoForTheSignalling() async throws {
+        let s = await c2Signalling()
+        let parties = try formTwoParties()
+        gateway.startResult = { try self.outgoingCall($0, pinned: $1, parties: parties) }
+        _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1], media: .audio)
+        gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys(), peerDeviceIk: Self.key8) }
+        gateway.send(answerEvent())
+        await settle()
+        #expect(!s.callIsFormTwo(callId: callId))
     }
 }

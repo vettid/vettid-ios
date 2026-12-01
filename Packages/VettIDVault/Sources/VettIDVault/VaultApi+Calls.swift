@@ -157,17 +157,30 @@ extension VaultApi {
         return peerIk
     }
 
-    private func sdpOf(_ o: JsonObject) throws -> String {
+    private func sdpOf(_ o: JsonObject, _ shape: SdpShape) throws -> String {
         let sdp = try o.need("sdp")
-        try checkSdp(sdp)
+        try checkSdp(sdp, shape)
         return sdp
     }
 
-    /// The size of §10.10 and the one shape a VettID call has: exactly one media section, audio, Opus alone. Anything
+    /// What a call's SDP may hold (VAULT-MESSAGING §10.10 "Sections"), by its signed media.
+    private enum SdpShape {
+        /// A call's offer with this media: audio is exactly one Opus audio section, video adds an open video section.
+        case offer(media: String)
+        /// The answer to an offer with this media.
+        case answer(offered: String)
+    }
+
+    /// The size of §10.10 and the shapes a VettID call has: the audio section and, for a video call, its video section. Anything
     /// else would be media outside the frame encryption, so it never reaches the media stack.
-    private func checkSdp(_ sdp: String) throws {
+    private func checkSdp(_ sdp: String, _ shape: SdpShape) throws {
         guard !sdp.isEmpty, sdp.utf8.count <= CallLimits.maxSdp else { throw CallMessageError("sdp size") }
-        try checked("sdp") { try CallMedia.requireOneOpusAudioSection(sdp) }
+        try checked("sdp") {
+            switch shape {
+            case .offer(let media): try CallMedia.requireCallSections(sdp, media: media)
+            case .answer(let offered): try CallMedia.requireAnswerSections(sdp, offered: offered)
+            }
+        }
     }
 
     /// `call.start`: places a call to [connectionId] with this device's SDP offer [sdp]; of [suites], what this device's
@@ -203,7 +216,7 @@ extension VaultApi {
         }
         // Form 1's SDP attribute is kept in a form 2 start too: an S10 peer reads it (VAULT-MESSAGING "Call forms").
         let offer = try checked("media suites") { try CallMedia.sdpWithOffer(sdp, offered: offered) }
-        try checkSdp(offer)
+        try checkSdp(offer, .offer(media: media))
         let key = try CallWire.newOfferKey()
         var attempted = false
         do {
@@ -269,7 +282,7 @@ extension VaultApi {
         let callId = try o.callId()
         let media = try o.need("media")
         guard media == CallWire.mediaAudio || media == CallWire.mediaVideo else { throw CallMessageError("media") }
-        let sdp = try sdpOf(o)
+        let sdp = try sdpOf(o, .offer(media: media))
         let ek = try o.b64("ek", Suite.ekSize)
         let exp = try checked("exp") { try Timestamps.parseMillis(try o.need("exp")) }
         // Both times are the vault's: a phone whose clock is behind still rings for the right time. (An offer that has
@@ -324,7 +337,7 @@ extension VaultApi {
         let parties = call.parties
         // (C2) A form 2 answer's SDP carries no VettID attribute: the choice is the signed `suite`.
         let answer = parties == nil ? CallMedia.sdpWithChoice(sdp, chosen: chosen.chosen) : sdp
-        try checkSdp(answer)
+        try checkSdp(answer, .answer(offered: call.media))
         // An offer is answered once: a second answer would be a second share for the same call. Nothing is sent.
         guard call.answerOnce.claim() else { throw CallMessageError("call already answered") }
         var a = try checked("key agreement") {
@@ -366,7 +379,7 @@ extension VaultApi {
     public func callAccept(_ call: OutgoingCall, event: VaultMessage) throws -> AcceptedCall {
         let o = event.object
         guard try o.callId() == call.callId else { throw CallMessageError("answer for another call") }
-        let sdp = try sdpOf(o)
+        let sdp = try sdpOf(o, .answer(offered: call.media))
         let enc = try o.b64("enc", Suite.encSize)
         // (C2) An answer is in exactly one form: part of form 2 is refused, all of it is form 2.
         let form2 = o.count(of: ["suite", "offered", "confirm"])

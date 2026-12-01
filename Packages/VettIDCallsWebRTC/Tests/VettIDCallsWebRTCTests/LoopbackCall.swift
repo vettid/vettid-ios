@@ -59,9 +59,13 @@ final class LoopbackCall {
     private var forwardedToB = 0
     private var forwardedToA = 0
 
+    /// The cameras of the two phones: pictures of their own, no hardware.
+    let cameraA = SyntheticCamera()
+    let cameraB = SyntheticCamera()
+
     init(callerFaults: MediaFaults = MediaFaults(), calleeFaults: MediaFaults = MediaFaults()) throws {
         _ = TestStack.ready
-        let factory = testFactory(testBuild: true)
+        let factory = testFactory(testBuild: true, cameras: [cameraA, cameraB])
         a = try #require(try factory.create(config: MediaConfig(faults: callerFaults)) as? WebRtcMediaEngine)
         b = try #require(try factory.create(config: MediaConfig(faults: calleeFaults)) as? WebRtcMediaEngine)
         for (engine, heard) in [(a, heardA), (b, heardB)] {
@@ -72,14 +76,22 @@ final class LoopbackCall {
 
     /// The call as the two devices make it. The caller's cryptors are made for [suiteA], the callee's for [suiteB]; each
     /// sets its keys for the suite given in [keySuiteA] and [suiteB].
-    func connect(suiteA: MediaSuite, suiteB: MediaSuite, keySuiteA: MediaSuite? = nil, kCaller: [UInt8], kCallee: [UInt8]) async throws {
-        offer = try await a.createOffer(suite: suiteA)
+    /// The video direction keys of the call, as ``connect`` gives them: the caller sends under `videoCaller`.
+    let videoCaller = randomKey()
+    let videoCallee = randomKey()
+
+    /// [media] is what the caller offers; the callee answers [answering] (the same by default).
+    func connect(
+        suiteA: MediaSuite, suiteB: MediaSuite, keySuiteA: MediaSuite? = nil, kCaller: [UInt8], kCallee: [UInt8],
+        media: CallMediaKind = .audio, answering: CallMediaKind? = nil
+    ) async throws {
+        offer = try await a.createOffer(suite: suiteA, media: media)
         try await a.startGathering(servers: [])
-        answer = try await b.acceptOffer(sdp: offer, servers: [], suite: suiteB)
-        var sendB = kCallee, receiveB = kCaller
-        try await b.setKeys(suiteB, send: &sendB, receive: &receiveB)
-        var sendA = kCaller, receiveA = kCallee
-        try await a.setKeys(keySuiteA ?? suiteA, send: &sendA, receive: &receiveA)
+        answer = try await b.acceptOffer(sdp: offer, servers: [], suite: suiteB, answering: answering ?? media)
+        var sendB = kCallee, receiveB = kCaller, sendVideoB = videoCallee, receiveVideoB = videoCaller
+        try await b.setKeys(suiteB, send: &sendB, receive: &receiveB, sendVideo: &sendVideoB, receiveVideo: &receiveVideoB)
+        var sendA = kCaller, receiveA = kCallee, sendVideoA = videoCaller, receiveVideoA = videoCallee
+        try await a.setKeys(keySuiteA ?? suiteA, send: &sendA, receive: &receiveA, sendVideo: &sendVideoA, receiveVideo: &receiveVideoA)
         try await a.acceptAnswer(sdp: answer)
         tasks.append(Task { [weak self] in
             while !Task.isCancelled {
@@ -131,3 +143,26 @@ final class LoopbackCall {
 }
 
 func randomKey() -> [UInt8] { (0..<32).map { _ in UInt8.random(in: 0...255) } }
+
+extension WebRtcMediaEngine {
+    /// A voice call's offer and answer, for the tests that do not care about video.
+    func createOffer(suite: MediaSuite) async throws -> String { try await createOffer(suite: suite, media: .audio) }
+
+    func acceptOffer(sdp: String, servers: [CallWire.IceServer], suite: MediaSuite) async throws -> String {
+        try await acceptOffer(sdp: sdp, servers: servers, suite: suite, answering: .audio)
+    }
+}
+
+extension WebRtcMediaEngine {
+    /// The audio keys, with video keys of the test's own (random: four different keys).
+    func setKeys(_ suite: MediaSuite, send: inout [UInt8], receive: inout [UInt8]) async throws {
+        var sendVideo = randomKey(), receiveVideo = randomKey()
+        try await setKeys(suite, send: &send, receive: &receive, sendVideo: &sendVideo, receiveVideo: &receiveVideo)
+    }
+}
+
+extension WebRtcMediaCore {
+    func takeKeys(_ suite: MediaSuite, send: SecretBytes, receive: SecretBytes) throws {
+        try takeKeys(suite, send: send, receive: receive, sendVideo: SecretBytes(randomKey()), receiveVideo: SecretBytes(randomKey()))
+    }
+}
