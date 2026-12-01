@@ -187,7 +187,9 @@ public enum CallMedia {
         case "video":
             try requireUpdateSections(sdp, media: media)
             let sections = try updateSections(sdp)
-            guard sections.count == 2, sections[1].port != "0" else { throw CryptoError.protocolViolation("sdp: a video call without video") }
+            guard sections.count == 2, sections[1].port != "0" else {
+                throw CryptoError.protocolViolation("sdp: a video call without video")
+            }
         default: throw CryptoError.protocolViolation("sdp: media")
         }
     }
@@ -200,7 +202,9 @@ public enum CallMedia {
         case "audio": try requireOneOpusAudioSection(sdp)
         case "video":
             try requireUpdateSections(sdp, media: offered)
-            guard try updateSections(sdp).count == 2 else { throw CryptoError.protocolViolation("sdp: an answer without the video section") }
+            guard try updateSections(sdp).count == 2 else {
+                throw CryptoError.protocolViolation("sdp: an answer without the video section")
+            }
         default: throw CryptoError.protocolViolation("sdp: media")
         }
     }
