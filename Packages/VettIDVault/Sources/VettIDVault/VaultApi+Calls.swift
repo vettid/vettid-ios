@@ -425,7 +425,7 @@ extension VaultApi {
         return AcceptedCall(
             callId: call.callId, sdp: CallMedia.sdpWithoutSsrc(CallMedia.sdpWithout(sdp)),
             keys: try CallKeys.derive(&kCall, negotiated, callId: call.callId, caller: true),
-            peerDeviceIk: try o.b64("device_ik", Suite.ed25519PublicSize)
+            peerDeviceIk: try o.b64("device_ik", Suite.ed25519PublicSize), formTwo: true
         )
     }
 

@@ -94,6 +94,7 @@ extension VaultDeviceTests {
         let accepted = try api.callAccept(call, event: try await take(try answer()))
         #expect(accepted.sdp == sdp)
         #expect(accepted.peerDeviceIk == peer.device.publicKey, "the device that signed the answer is kept")
+        #expect(accepted.formTwo)
         #expect(try accepted.keys.send() == fromCaller)
         #expect(try accepted.keys.receive() == fromCallee)
     }
@@ -156,6 +157,7 @@ extension VaultDeviceTests {
         }
         let ev3 = try await take(try peer.vouched(JsonBuilder().string("call_id", formTwo.callId).string("sdp", CallMedia.sdpWithChoice(sdp, chosen: .aes128Gcm)).base64("enc", a.enc), m).build())
         let accepted = try api.callAccept(formTwo, event: ev3)
+        #expect(!accepted.formTwo, "a form 1 answer makes a form 1 call, whatever the offer was")
         let n = try CallMedia.Negotiated(chosen: .aes128Gcm, offered: [1])
         #expect(try accepted.keys.send() == CallMedia.directionKey(kCall: a.kCall, negotiated: n, direction: CallMedia.directionCaller, callId: formTwo.callId))
     }

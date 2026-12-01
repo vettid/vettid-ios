@@ -26,7 +26,9 @@ extension VaultCallSignallingTests {
         let parties = formTwo ? try formTwoParties() : nil
         gateway.startResult = { try self.outgoingCall($0, pinned: $1, parties: parties) }
         _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1])
-        gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys(), peerDeviceIk: Self.key8) }
+        gateway.acceptResult = {
+            AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys(), peerDeviceIk: Self.key8, formTwo: formTwo)
+        }
         gateway.send(answerEvent())
         await settle()
         out.removeAll()
@@ -111,7 +113,7 @@ extension VaultCallSignallingTests {
         let parties = try formTwoParties()
         gateway.startResult = { try self.outgoingCall($0, pinned: $1, parties: parties) }
         _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1])
-        gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys(), peerDeviceIk: Self.key8) }
+        gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys(), peerDeviceIk: Self.key8, formTwo: true) }
         gateway.send(answerEvent())
         await settle()
         gateway.asked.removeAll()
@@ -214,9 +216,25 @@ extension VaultCallSignallingTests {
 
     @Test func noUpdateIsSentForAFormOneCall() async throws {
         let s = try await activeAsCaller(formTwo: false)
-        await #expect(throws: CallUpdateRefused.badRequest(highest: nil)) {
+        await #expect(throws: CallUpdateRefused.formOneCall) {
             _ = try await s.update(callId: callId, seq: 1, role: .offer, media: "video", sdp: "v=0", innerID: nil)
         }
         #expect(gateway.asked.isEmpty, "nothing was sent")
+    }
+
+    @Test func aFormOneAnswerToAFormTwoOfferIsAFormOneCall() async throws {
+        let s = await c2Signalling()
+        let parties = try formTwoParties()
+        gateway.startResult = { try self.outgoingCall($0, pinned: $1, parties: parties) }
+        _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1])
+        // Taken under form 1's rules: the accepted call says so, whatever the offer was.
+        gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys(), peerDeviceIk: Self.key8) }
+        gateway.send(answerEvent())
+        await settle()
+        gateway.asked.removeAll()
+        await #expect(throws: CallUpdateRefused.formOneCall) {
+            _ = try await s.update(callId: callId, seq: 1, role: .offer, media: "video", sdp: "v=0", innerID: nil)
+        }
+        #expect(gateway.asked.isEmpty)
     }
 }

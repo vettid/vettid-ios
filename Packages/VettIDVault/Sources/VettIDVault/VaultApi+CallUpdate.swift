@@ -38,6 +38,9 @@ public enum CallUpdateRefused: Error, Equatable, Sendable, CustomStringConvertib
     case limit(max: Int)
     /// A vault release without `call.update`.
     case unsupportedType
+    /// Refused here, nothing sent: the call is in form 1, which has no `caller_ik` and `callee_ik` to sign under (VAULT-MESSAGING
+    /// §10.10 "Who may send it"; the vault would answer `bad_request`).
+    case formOneCall
 
     public var description: String {
         switch self {
@@ -46,6 +49,7 @@ public enum CallUpdateRefused: Error, Equatable, Sendable, CustomStringConvertib
         case .busy: "call.update refused: busy"
         case .limit: "call.update refused: limit"
         case .unsupportedType: "call.update refused: unsupported_type"
+        case .formOneCall: "call.update not sent: a form 1 call cannot be updated"
         }
     }
 

@@ -32,7 +32,7 @@ package final class MediaKeys: @unchecked Sendable, CustomStringConvertible, Cus
     /// A copy of the key for this device's receiver.
     package var receive: [UInt8] { lock.withLock { receiveKey } }
 
-    /// A copy of the key for this device's video sender ; the one who takes it wipes it.
+    /// A copy of the key for this device's video sender; the one who takes it wipes it.
     package var sendVideo: [UInt8] { lock.withLock { sendVideoKey } }
 
     /// A copy of the key for this device's video receiver.

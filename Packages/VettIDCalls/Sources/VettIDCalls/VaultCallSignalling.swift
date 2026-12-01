@@ -233,7 +233,7 @@ package final class VaultCallSignalling: CallSignalling {
             let keys = try handOver(accepted.keys)
             remember(
                 callId: accepted.callId, connectionId: call.connectionId, caller: true, peerDeviceIk: accepted.peerDeviceIk,
-                formTwo: call.formTwo
+                formTwo: accepted.formTwo
             )
             return .answer(CallAnswer(callId: accepted.callId, sdp: accepted.sdp, keys: keys))
         } catch is CancellationError {
@@ -338,7 +338,7 @@ package final class VaultCallSignalling: CallSignalling {
         }
         // A form 1 call has no `caller_ik` and `callee_ik` to sign under: the vault answers `bad_request` (§10.10 "Who may
         // send it"), so nothing is sent.
-        guard call.formTwo else { throw CallUpdateRefused.badRequest(highest: nil) }
+        guard call.formTwo else { throw CallUpdateRefused.formOneCall }
         let fingerprint: String
         do { fingerprint = try await identity(call.connectionId) } catch is CallMessageError {
             throw CallSecurityError("the connection is not known")

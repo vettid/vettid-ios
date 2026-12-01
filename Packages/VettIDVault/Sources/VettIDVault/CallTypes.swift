@@ -214,8 +214,12 @@ public struct AcceptedCall: Sendable, CustomStringConvertible, CustomDebugString
     /// The `device_ik` that signed the answer, verified: the call's peer device (see ``IncomingCall``). Empty for a call made
     /// without one (a test's).
     public let peerDeviceIk: [UInt8]
+    /// Whether the call is in form 2: true only for an answer taken under form 2's rules. (A form 1 answer to a form 2 offer is
+    /// taken under form 1's, and that call cannot be updated.)
+    public let formTwo: Bool
 
-    init(callId: String, sdp: String, keys: CallKeys, peerDeviceIk: [UInt8] = []) {
+    init(callId: String, sdp: String, keys: CallKeys, peerDeviceIk: [UInt8] = [], formTwo: Bool = false) {
+        self.formTwo = formTwo
         self.callId = callId
         self.sdp = sdp
         self.keys = keys
