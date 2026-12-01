@@ -131,6 +131,26 @@ import VettIDVault
         #expect(wait.durations == [DecisionSettle.delay + DecisionSettle.pushAllowance])
     }
 
+    /// The release gate drops the shell and keeps its path: a plain request screen in it comes back settling.
+    @Test func aRequestScreenOpenBeforeTheGateComesBackSettling() async {
+        let wait = ManualWait()
+        let model = ShellModel(account: repo, vault: repo, ownerChecks: repo)
+        model.path = [.approval("connection:p1")]
+        let before = hosted(model.path[0], model: model, wait: wait)
+        let liveShot = await drawn(before)
+        #expect(wait.started == 0, "live while the shell is up")
+        before.isHidden = true
+        // The gate replaces the shell, and marks the screens its path keeps.
+        model.markApprovalsCovered()
+        #expect(model.path == [.approval("connection:p1", afterCover: true)])
+        let after = hosted(model.path[0], model: model, wait: wait)
+        defer { after.isHidden = true }
+        #expect(await eventually(within: .seconds(10)) { wait.started == 1 }, "its second counts")
+        #expect(await drawn(after) != liveShot, "the first render is settling")
+        wait.advance()
+        #expect(await eventually(within: .seconds(10)) { bottom(after) == liveShot }, "live after it")
+    }
+
     /// Whether the app's call window is shown, as the app's calls feed it (`ShellCalls.screenShown`).
     @MainActor @Observable final class CallWindow { var shown = false }
 

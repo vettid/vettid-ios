@@ -125,6 +125,19 @@ import VettIDVault
         #expect(m.path == [.approval("grant:g1")])
     }
 
+    // MARK: The release gate replaces the shell
+
+    @Test func theGateMarksEveryRequestScreenInThePathAfterACover() {
+        let m = model
+        m.path = [.approval("grant:g1"), .conversation("c1"), .approval("grant:g2", swapped: true), .alarm]
+        m.markApprovalsCovered()
+        #expect(m.path == [
+            .approval("grant:g1", afterCover: true), .conversation("c1"), .approval("grant:g2", swapped: true, afterCover: true), .alarm,
+        ], "keys, swapped marks and order stay; the path is not reset")
+        m.markApprovalsCovered()
+        #expect(m.path.count == 4)
+    }
+
     // MARK: A request answered while another screen is in front
 
     @Test func anAnswerLandingWhileAnotherRequestIsInFrontClosesOnlyItsOwnScreen() {

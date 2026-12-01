@@ -275,7 +275,13 @@ import VettIDDataTesting
         notHeld.endRequest = renewal.approval
         var unread = held(.itemUse(itemID: "i9", fieldID: "f2", data: [1]))
         unread.itemsRead = .failed
+        var typed = state(Samples.auth())
+        typed.password = "pw"
+        var typedCritical = state(Samples.critical())
+        typedCritical.password = "pw"
         return [
+            Kind("sign-in with a password typed", typed, primary: true, secondary: true, false),
+            Kind("critical use with a password typed", typedCritical, primary: true, secondary: true, false),
             Kind("items unread", unread, primary: false, secondary: true, true),
             Kind("run", held(.itemRun(run)), primary: true, secondary: true, nil),
             // A request that left, whose failed end offers Try again: Back (its button) stays.
@@ -305,6 +311,21 @@ import VettIDDataTesting
                 #expect(settling.differs(live, rows: Picture.topBar..<Picture.primaryRows.lowerBound) == middle, "\(name): the controls above them")
             }
         }
+    }
+
+    /// An approval's document that failed to load shows Try again: it waits with the rest, and Back stays.
+    @Test func theDocumentsRetryWaits() async {
+        var r = AuthenticationRequest(requestID: "a1", connectionID: "c1", context: "Approve on Example Service", receivedAt: Date(), exp: nil, purpose: .approval)
+        r.documentSha256 = "x"
+        var s = ApprovalDetailState(key: "auth:a1")
+        s.approval = .authentication(r)
+        s.connectionName = "Sam Lee"
+        s.document = .failed(.noResponse)
+        s.documentGeneration = 1
+        let settling = await picture(ApprovalDetailScreen(state: s, actions: DecisionActions(), settling: true))
+        let live = await picture(ApprovalDetailScreen(state: s, actions: DecisionActions(), settling: false))
+        #expect(!settling.differs(live, rows: 0..<Picture.topBar), "Back and the top bar are as they are live")
+        #expect(settling.differs(live, rows: Picture.topBar..<Picture.primaryRows.lowerBound), "the document's Try again")
     }
 
     /// A run's panel has Deny at the left and Approve at the right of one row: each waits.

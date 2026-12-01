@@ -60,6 +60,15 @@ public final class ShellModel {
         if !path.isEmpty { path.removeLast() }
     }
 
+    /// The release gate replaces the shell and keeps its path: every request screen in it comes back as one opened after a
+    /// cover (``ShellRoute/approval(_:swapped:afterCover:)``), so that its decisions wait a second under where the gate's
+    /// button was. Keys, marks and order stay.
+    public func markApprovalsCovered() {
+        path = path.map {
+            if case .approval(let key, let swapped, _) = $0 { .approval(key, swapped: swapped, afterCover: true) } else { $0 }
+        }
+    }
+
     /// Removes [route] itself from the path, whatever is on top (a screen whose answer lands while another screen is in front of
     /// it): the topmost one equal to it when it is there more than once, nothing when the member has left it already.
     public func close(_ route: ShellRoute) {
