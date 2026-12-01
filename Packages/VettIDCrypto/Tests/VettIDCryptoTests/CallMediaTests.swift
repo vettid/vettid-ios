@@ -180,6 +180,38 @@ import Testing
         expectCrypto(.suite) { _ = try CallMedia.chosenIn(CallMedia.sdpWithOffer(offer, offered: [1]), offered: [1]) }
     }
 
+    /// (§10.10 "Sections", "Changing a call") What an update's SDP may hold, rule by rule.
+    @Test func anUpdatesSdpHoldsOpusAudioAndAtMostOneAllowedVideoSectionAndNothingElse() throws {
+        let video = "m=video 9 UDP/TLS/RTP/SAVPF 96 97\r\na=rtpmap:96 VP8/90000\r\na=rtpmap:97 rtx/90000\r\n"
+        let rejected = "m=video 0 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 AV1/90000\r\n"
+        try CallMedia.requireUpdateSections(offer + opus, media: "audio")
+        try CallMedia.requireUpdateSections(offer + opus, media: "video")
+        try CallMedia.requireUpdateSections(offer + opus + video, media: "video")
+        try CallMedia.requireUpdateSections(offer + opus + rejected, media: "audio")
+        try CallMedia.requireUpdateSections((offer + opus + video).replacingOccurrences(of: "\r\n", with: "\n"), media: "video")
+        let bad: [(String, String)] = [
+            ("v=0\r\ns=-\r\n", "audio"), // no media
+            (offer + opus, "text"), // a media that is neither
+            (offer + opus + "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\n", "audio"), // a second audio section
+            (offer + opus + "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n", "audio"),
+            (offer + opus + video + "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n", "video"), // a third section
+            (offer + opus + video + video, "video"), // two video sections
+            (video + offer + opus, "video"), // video first
+            (offer + opus + video, "audio"), // an audio update with live video
+            (offer + opus + "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 AV1/90000\r\n", "video"), // a codec not allowed
+            (offer + opus + "m=video 9 UDP/TLS/RTP/SAVPF 96\r\n", "video"), // a payload type with no codec
+            (offer + opus + video + "a=simulcast:send 1;2\r\n", "video"),
+            (offer + opus + video + "a=rid:1 send\r\n", "video"),
+            (offer + "a=simulcast:send 1\r\n" + opus, "audio"),
+            (offer + "a=rtpmap:111 PCMU/8000\r\n", "audio"), // not Opus
+            ((offer + opus).replacingOccurrences(of: " 111\r\n", with: " 111 0\r\n"), "audio"), // Opus and something else
+        ]
+        for (sdp, media) in bad { expectCrypto(.protocolViolation, "\(sdp)") { try CallMedia.requireUpdateSections(sdp, media: media) } }
+        // A video codec list: H264, red and ulpfec are allowed too.
+        let more = "m=video 9 UDP/TLS/RTP/SAVPF 98 99 100\r\na=rtpmap:98 H264/90000\r\na=rtpmap:99 red/90000\r\na=rtpmap:100 ulpfec/90000\r\n"
+        try CallMedia.requireUpdateSections(offer + opus + more, media: "video")
+    }
+
     /// Media in a section the frame cryptors do not cover would play unencrypted.
     @Test func onlyOneAudioSectionWithOpusAloneIsACall() throws {
         try CallMedia.requireOneOpusAudioSection(offer + opus)

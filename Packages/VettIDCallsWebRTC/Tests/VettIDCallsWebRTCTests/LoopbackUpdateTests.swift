@@ -111,6 +111,28 @@ struct LoopbackUpdateTests {
         try await call.a.rollbackUpdate()
     }
 
+    /// "Sections": a second audio section or a data channel in an update's offer or answer is refused as not encrypted before the
+    /// stack applies it, and the call is as it was.
+    @Test func anUpdateWithASecondAudioSectionOrADataChannelIsRefusedBeforeTheStack() async throws {
+        let call = try await connected()
+        defer { call.close() }
+        let offer = try await call.a.createUpdateOffer(media: .audio, iceRestart: true)
+        let extras = [
+            "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\na=mid:1\r\n",
+            "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=mid:1\r\n",
+        ]
+        for extra in extras {
+            let bad = offer + extra
+            await #expect(throws: MediaNotEncryptedError.self) { _ = try await call.b.prepareUpdateAnswer(sdp: bad, answering: .audio) }
+            await #expect(throws: MediaNotEncryptedError.self) { try await call.a.acceptUpdateAnswer(sdp: bad, media: .audio) }
+            let remote = await call.remoteSdp(of: call.b)
+            #expect(!remote.contains("webrtc-datachannel") && remote.components(separatedBy: "m=audio").count == 2)
+        }
+        let state = try await call.b.core.onQueue { core in core.connection?.signalingState }
+        #expect(state == .stable)
+        try await call.a.rollbackUpdate()
+    }
+
     @Test func videoIsNotOfferedByThisBuild() async throws {
         let call = try await connected()
         defer { call.close() }

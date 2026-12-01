@@ -152,6 +152,55 @@ public enum CallMedia {
         guard payloads.allSatisfy({ opus.contains($0) }) else { throw CryptoError.protocolViolation("sdp: a codec other than Opus") }
     }
 
+    /// (VAULT-MESSAGING 0.98.0 §10.10 "Sections" and "Changing a call", rule 2) What an update's SDP may hold, checked before
+    /// it reaches the media stack: `m=audio` first with every payload type Opus; at most one video section, second, with every
+    /// payload type VP8, H264, rtx, red or ulpfec (a section with port 0 is rejected and its payload types do not matter);
+    /// no `a=simulcast` or `a=rid`; no other section (a data channel included). With [media] `audio` a video section must
+    /// have port 0. Throws ``CryptoError/protocolViolation(_:)``.
+    public static func requireUpdateSections(_ sdp: String, media: String) throws {
+        guard media == "audio" || media == "video" else { throw CryptoError.protocolViolation("sdp: media") }
+        let sections = try updateSections(sdp)
+        guard (1...2).contains(sections.count), sections[0].kind == "audio" else {
+            throw CryptoError.protocolViolation("sdp: \(sections.count) media sections")
+        }
+        guard sections[0].allPayloads(in: ["opus"]) else { throw CryptoError.protocolViolation("sdp: a codec other than Opus") }
+        guard sections.count == 2 else { return }
+        let video = sections[1]
+        guard video.kind == "video" else { throw CryptoError.protocolViolation("sdp: a second section that is not video") }
+        if video.port == "0" { return }
+        guard media == "video" else { throw CryptoError.protocolViolation("sdp: video in an audio update") }
+        guard video.allPayloads(in: ["vp8", "h264", "rtx", "red", "ulpfec"]) else {
+            throw CryptoError.protocolViolation("sdp: a video codec that is not allowed")
+        }
+    }
+
+    private struct UpdateSection {
+        let kind: String
+        let port: String
+        let payloads: [String]
+        var codecs: [String: String] = [:]
+
+        func allPayloads(in allowed: Set<String>) -> Bool { payloads.allSatisfy { codecs[$0].map(allowed.contains) ?? false } }
+    }
+
+    private static func updateSections(_ sdp: String) throws -> [UpdateSection] {
+        var sections: [UpdateSection] = []
+        for l in lines(sdp) {
+            if starts(l, "a=simulcast") || starts(l, "a=rid") { throw CryptoError.protocolViolation("sdp: simulcast") }
+            if starts(l, "m=") {
+                let parts = l.dropFirst(2).split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+                guard parts.count >= mLineMin else { throw CryptoError.protocolViolation("sdp: media line") }
+                sections.append(UpdateSection(kind: parts[0], port: parts[1], payloads: Array(parts.dropFirst(mLineMin - 1))))
+            } else if starts(l, rtpmap), !sections.isEmpty {
+                let kv = l.dropFirst(rtpmap.count).split(separator: " ", maxSplits: 1, omittingEmptySubsequences: false)
+                if kv.count > 1, let name = kv[1].split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).first {
+                    sections[sections.count - 1].codecs[String(kv[0])] = name.lowercased()
+                }
+            }
+        }
+        return sections
+    }
+
     private static func number(_ s: String) throws -> Int {
         let u = Array(s.utf8)
         guard !u.isEmpty, u.count <= 5, u[0] != UInt8(ascii: "0"), u.allSatisfy({ (0x30...0x39).contains($0) }), let n = Int(s) else {

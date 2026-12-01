@@ -1,5 +1,6 @@
 import Foundation
 import VettIDCalls
+import VettIDCrypto
 @preconcurrency import WebRTC
 
 // Changing a call (VAULT-MESSAGING 0.98.0 §10.10 "Changing a call", C4): an ICE restart, as an offer or as the answer to the other
@@ -34,6 +35,7 @@ extension WebRtcMediaCore {
     }
 
     func acceptUpdateAnswer(sdp: String, media: CallMediaKind) async throws {
+        try Self.requireSections(sdp, media)
         try await setRemote(.answer, sdp: sdp)
         try await onQueue { core in try core.requireAllMediaEncrypted() }
     }
@@ -42,6 +44,8 @@ extension WebRtcMediaCore {
     /// made: **not** set as the local description (``commitUpdateAnswer()``).
     func prepareUpdateAnswer(sdp: String, answering: CallMediaKind) async throws -> String {
         guard answering == .audio else { throw MediaEngineError("video is not in this build") }
+        // The rules hold whatever the offer's media (the call machine checks it against the signed `media` before this).
+        try Self.requireSections(sdp, CallMediaKind.video)
         try await onQueue { core in try core.requireStable() }
         try await setRemote(.offer, sdp: sdp)
         let constraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
@@ -78,6 +82,13 @@ extension WebRtcMediaCore {
                 return
             }
             pc.setLocalDescription(RTCSessionDescription(type: .rollback, sdp: "")) { error in Self.finish(error, done) }
+        }
+    }
+
+    /// "Sections" (VAULT-MESSAGING §10.10, rule 2) before the SDP reaches the stack: the second lock behind the call machine's.
+    private static func requireSections(_ sdp: String, _ media: CallMediaKind) throws {
+        do { try CallMedia.requireUpdateSections(sdp, media: media.rawValue) } catch {
+            throw MediaNotEncryptedError("the update's sections")
         }
     }
 
