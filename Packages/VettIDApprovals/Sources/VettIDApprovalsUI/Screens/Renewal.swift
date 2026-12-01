@@ -6,7 +6,7 @@ import VettIDUI
 
 /// A renewal request's part of the decision (VAULT-MESSAGING 0.78.0 §6.8 step 3, texts approved by the owner): the notice
 /// that a deny keeps the current access until the session's end, "Deny and end access now", and why ending access
-/// failed. A renewal is allowed as a new request is, with the same length choice (as on Android), so the notice and the end
+/// failed. A renewal is allowed as a new request is, with the same length choice (as on Android; the owner's decision of 2026-12-01), so the notice and the end
 /// sit beside Allow. "Deny and end access now" sits under the notice rather than beside Deny (chosen; not in the spec).
 /// Mirrors vettid-android `RenewalNotices`.
 struct RenewalNotices: View {

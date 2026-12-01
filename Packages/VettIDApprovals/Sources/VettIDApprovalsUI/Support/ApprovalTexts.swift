@@ -187,12 +187,13 @@ enum ApprovalTexts {
         [kindWord(d), waitingText(d.exp, now: now)].compactMap { $0 }.joined(separator: " · ")
     }
 
-    /// An access-session request's length as the choices say it ("15 minutes", "1 hour", "90 minutes", "45 seconds"): under a
-    /// minute in seconds, a whole number of hours in hours, else in minutes (vettid-android `durationText`).
+    /// An access-session request's length as the choices say it ("15 minutes", "1 hour", "90 minutes", "45 seconds"): a whole number of
+    /// hours in hours, else in minutes, at least one (``DeviceAsks/label(_:)``).
     static func sessionLength(_ seconds: Int) -> String {
-        if seconds < 60 { return ApprovalsStrings.durationSeconds(seconds) }
-        if seconds % 3_600 == 0 { return ApprovalsStrings.durationHours(seconds / 3_600) }
-        return ApprovalsStrings.durationMinutes(seconds / 60)
+        switch DeviceAsks.label(seconds) {
+        case .hours(let h): ApprovalsStrings.durationHours(h)
+        case .minutes(let m): ApprovalsStrings.durationMinutes(m)
+        }
     }
 
     /// A session request's row line: "Agent · for 1 hour · Waiting for 8 more minutes".

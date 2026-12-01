@@ -27,7 +27,7 @@ import Testing
         #expect(ApprovalTexts.sessionLength(900) == "15 minutes" && ApprovalTexts.sessionLength(60) == "1 minute")
         #expect(ApprovalTexts.sessionLength(3_600) == "1 hour" && ApprovalTexts.sessionLength(14_400) == "4 hours")
         #expect(ApprovalTexts.sessionLength(86_400) == "24 hours" && ApprovalTexts.sessionLength(5_400) == "90 minutes")
-        #expect(ApprovalTexts.sessionLength(45) == "45 seconds")
+        #expect(ApprovalTexts.sessionLength(45) == "1 minute" && ApprovalTexts.sessionLength(930) == "15 minutes")
     }
 
     @Test func theTitleAndTheRowSayWhoAsksAndForHowLong() {

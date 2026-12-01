@@ -13,8 +13,20 @@ struct SessionFacts: View {
     let state: ApprovalDetailState
     let actions: DecisionActions
     let now: Date
-    /// The screen's first second in front: the choice is shown disabled, as every decision control is.
-    var settling = false
+
+    /// One row of the length choice as drawn: the length, what it says, and whether it is the one chosen.
+    struct Row: Equatable {
+        let seconds: Int
+        let text: String
+        let selected: Bool
+    }
+
+    /// The rows drawn for [request] on [state]: the choices, the chosen length selected.
+    static func rows(_ request: DeviceRequest, _ state: ApprovalDetailState) -> [Row] {
+        DeviceAsks.choices(requested: request.seconds).map {
+            Row(seconds: $0, text: ApprovalTexts.sessionLength($0), selected: state.allowSeconds == $0)
+        }
+    }
 
     var body: some View {
         let who = ApprovalTexts.deviceSentenceStart(.device(request))
@@ -22,9 +34,7 @@ struct SessionFacts: View {
         if state.canApprove(at: now) {
             Text(ApprovalsStrings.sessionAllowFor(who)).vettIDFont(.bodyLarge).padding(.top, Spacing.l)
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(DeviceAsks.choices(requested: request.seconds), id: \.self) { seconds in
-                    choice(seconds)
-                }
+                ForEach(Self.rows(request, state), id: \.seconds) { choice($0) }
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("session_choices")
@@ -35,21 +45,21 @@ struct SessionFacts: View {
         }
     }
 
-    private func choice(_ seconds: Int) -> some View {
-        let selected = state.allowSeconds == seconds
+    private func choice(_ row: Row) -> some View {
+        let (seconds, selected) = (row.seconds, row.selected)
         return Button { actions.onChooseSeconds(seconds) } label: {
             HStack(spacing: Spacing.m) {
                 (selected ? VettIDSymbol.radioChecked : VettIDSymbol.radioUnchecked).image
                     .foregroundStyle(selected ? colors.primary : colors.onSurfaceVariant)
                     .accessibilityHidden(true)
-                Text(ApprovalTexts.sessionLength(seconds)).vettIDFont(.bodyLarge).foregroundStyle(colors.onSurface)
+                Text(row.text).vettIDFont(.bodyLarge).foregroundStyle(colors.onSurface)
                 Spacer(minLength: 0)
             }
             .frame(minHeight: Spacing.touchTarget)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(state.busy || settling)
+        .disabled(state.busy)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .accessibilityIdentifier("session_\(seconds)")
     }

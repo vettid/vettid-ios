@@ -49,6 +49,34 @@ import VettIDDataTesting
         #expect(DeviceAsks.preselected(requested: 999_999) == 3_600)
     }
 
+    /// No two rows read the same, and none says what it is not.
+    @Test func aRequestedLengthThatReadsLikeARowIsThatRow() {
+        let standard = DeviceAsks.standardChoices
+        #expect(DeviceAsks.choices(requested: 930) == standard && DeviceAsks.preselected(requested: 930) == 900, "15 minutes, as 900")
+        #expect(DeviceAsks.choices(requested: 959) == standard && DeviceAsks.preselected(requested: 959) == 900)
+        #expect(DeviceAsks.choices(requested: 5_400).contains(5_400) && DeviceAsks.preselected(requested: 5_400) == 5_400, "its own 90 minutes")
+        #expect(DeviceAsks.choices(requested: 5_430) == standard, "90 minutes would misstate 5430 seconds")
+        #expect(DeviceAsks.preselected(requested: 5_430) == 3_600)
+        #expect(DeviceAsks.choices(requested: 7_200).contains(7_200) && DeviceAsks.preselected(requested: 7_200) == 7_200, "2 hours")
+        for r in [60, 61, 930, 3_601, 5_400, 5_430, 7_200, 18_000, 86_399] {
+            let labels = DeviceAsks.choices(requested: r).map { DeviceAsks.label($0) }
+            #expect(Set(labels).count == labels.count, "\(r): two rows read the same")
+            #expect(DeviceAsks.choices(requested: r).contains(DeviceAsks.preselected(requested: r)), "\(r)")
+        }
+    }
+
+    @Test func aLateTapAfterTheOutcomeSendsNothing() async {
+        let m = await model(request())
+        let shown = m.shownSession()
+        m.approve(session: shown)
+        await m.settle()
+        #expect(m.state.outcome != nil)
+        fake.calls = []
+        m.approve(session: shown)
+        await m.settle()
+        #expect(fake.calls.isEmpty)
+    }
+
     // MARK: - Allow
 
     @Test(arguments: ["desktop", "agent"]) func aNewRequestIsAllowedForTheLengthChosen(role: String) async {

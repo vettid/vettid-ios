@@ -90,19 +90,33 @@ public enum DeviceAsks {
     public static let defaultSeconds = 3_600
     static let minSeconds = 60
 
-    /// The choices, with [requested] added in order when it is not one of them; a length under a minute, over the longest
-    /// choice or not given adds nothing.
+    /// How a session length reads on a row: whole hours, else minutes (the seconds left over are not said), and at least a minute.
+    public enum Label: Hashable, Sendable {
+        case hours(Int)
+        case minutes(Int)
+    }
+
+    /// The label of [seconds] (what ``Label`` says of it; the screens put it in words).
+    public static func label(_ seconds: Int) -> Label {
+        seconds >= 3_600 && seconds % 3_600 == 0 ? .hours(seconds / 3_600) : .minutes(max(1, seconds / 60))
+    }
+
+    /// The choices, with [requested] added in order when it is not one of them and a row for it would read truthfully and
+    /// differently from every other row: a whole number of minutes (or hours) that no standard row already says. A length under a
+    /// minute, over the longest choice or not given adds nothing; one that reads like a standard row (930 s as "15 minutes") is
+    /// that row.
     public static func choices(requested: Int?) -> [Int] {
-        guard let r = requested, (minSeconds...(standardChoices.last ?? 0)).contains(r), !standardChoices.contains(r) else {
-            return standardChoices
-        }
+        guard let r = requested, (minSeconds...(standardChoices.last ?? 0)).contains(r), !standardChoices.contains(r),
+              r % 60 == 0, !standardChoices.contains(where: { label($0) == label(r) }) else { return standardChoices }
         return (standardChoices + [r]).sorted()
     }
 
-    /// The length preselected: the one requested when it is among the choices, else 1 hour.
+    /// The length preselected: the one requested when it is among the choices, else the standard length that reads the same,
+    /// else 1 hour.
     public static func preselected(requested: Int?) -> Int {
-        let all = choices(requested: requested)
-        return requested.flatMap { all.contains($0) ? $0 : nil } ?? defaultSeconds
+        guard let r = requested, (minSeconds...(standardChoices.last ?? 0)).contains(r) else { return defaultSeconds }
+        if choices(requested: r).contains(r) { return r }
+        return standardChoices.first { label($0) == label(r) } ?? defaultSeconds
     }
 
     /// Whether [d] is an access-session request (`device.session.pending`), a new one or a renewal.

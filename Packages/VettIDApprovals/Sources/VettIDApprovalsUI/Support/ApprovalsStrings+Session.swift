@@ -22,11 +22,6 @@ extension ApprovalsStrings {
         String(localized: "approvals_session_agent_note", defaultValue: "It can use only the permissions you gave it.", bundle: .module)
     }
 
-    /// A length under a minute (vettid-android `approvals_duration_seconds`).
-    static func durationSeconds(_ count: Int) -> String {
-        String(localized: "approvals_duration_seconds", defaultValue: "\(count) seconds", bundle: .module)
-    }
-
     static var sessionAllow: String { String(localized: "approvals_session_allow", defaultValue: "Allow", bundle: .module) }
 
     static func sessionAllowed(_ until: String) -> String {

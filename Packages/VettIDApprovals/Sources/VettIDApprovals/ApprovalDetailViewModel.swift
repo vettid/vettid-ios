@@ -478,7 +478,7 @@ public final class ApprovalDetailViewModel {
         shown: [String]? = nil, held: ShownHeld? = nil, session: ShownSession? = nil
     ) {
         let s = state
-        guard let a = s.approval, s.canApprove() else { return }
+        guard let a = s.approval, s.canApprove(), s.outcome == nil else { return }
         if case .device(let d) = a {
             if DeviceAsks.isSession(d) { return s.confirmEnd ? () : session.map(approveSession) ?? () }
             return held.map(approveHeld) ?? ()
