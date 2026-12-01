@@ -220,7 +220,7 @@ private struct CallsWindowModifier: ViewModifier {
             // and starts again on return if it was on (IOS-PLAN §4 "Calls" (C4), difference 3). Inactive (Control Center, a prompt, the
             // app switcher) is not the background: the camera goes on (chosen; not in the spec).
             .onChange(of: scenePhase, initial: true) { _, phase in
-                host.setAppActive(CallScreenRules.cameraMayRun(inBackground: phase == .background))
+                host.setAppActive(CallsScenePhase.cameraMayRun(phase))
             }
     }
 

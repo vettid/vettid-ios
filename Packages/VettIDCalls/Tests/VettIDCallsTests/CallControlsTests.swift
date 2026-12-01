@@ -91,11 +91,6 @@ import Testing
 }
 
 extension CallControlsTests {
-    @Test func onlyTheBackgroundStopsTheCamera() {
-        #expect(CallScreenRules.cameraMayRun(inBackground: false), "active, and inactive (Control Center, the app switcher) too")
-        #expect(!CallScreenRules.cameraMayRun(inBackground: true))
-    }
-
     @Test func aFailureAlreadyCountedWhenTheScreenAppearsIsNotShownAgain() {
         #expect(!CallScreenRules.showsUpdateFailed(seen: nil, now: 2), "the screen came up with two counted: taken as seen")
         #expect(!CallScreenRules.showsUpdateFailed(seen: 2, now: 2))

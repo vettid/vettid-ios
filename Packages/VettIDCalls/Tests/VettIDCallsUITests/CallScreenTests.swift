@@ -142,6 +142,13 @@ import VettIDUI
         w2.isHidden = true
     }
 
+    /// The camera stops only in the background; inactive (Control Center, a prompt, the app switcher) keeps it.
+    @Test func onlyTheBackgroundStopsTheCamera() {
+        #expect(CallsScenePhase.cameraMayRun(.active))
+        #expect(CallsScenePhase.cameraMayRun(.inactive))
+        #expect(!CallsScenePhase.cameraMayRun(.background))
+    }
+
     @Test func theTimeIsCountedFromTheFirstMedia() {
         #expect(CallElapsed.text(since: Self.since, now: Self.since.addingTimeInterval(252)) == "4:12")
         #expect(CallElapsed.text(since: Self.since, now: Self.since.addingTimeInterval(3852)) == "1:04:12")
