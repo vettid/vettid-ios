@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import VettIDData
 @testable import VettIDCalls
 
 // swiftlint:disable line_length
@@ -119,6 +120,20 @@ import Testing
             #expect(ended(reason).showsScreen == CallTexts.staysOpen(reason), "\(reason)")
             #expect(ended(reason).callOpen, "the shell knows a call screen is over it until the call is dismissed")
         }
+    }
+
+    /// (C4) A ringing video call says so with the full name; the notices and the questions name the first name.
+    @Test func videoLinesNameTheRightName() {
+        #expect(CallTexts.phase(.incoming, reconnecting: false, name: Self.ada, media: .video) == "Ada Lovelace is video calling")
+        #expect(CallTexts.phase(.incoming, reconnecting: false, name: Self.ada, media: .audio) == "Ada Lovelace is calling")
+        // Only a ringing call has the line: a video call in any other phase shows what it always showed.
+        #expect(CallTexts.phase(.ringing, reconnecting: false, name: Self.ada, media: .video) == "Ringing…")
+        #expect(CallTexts.notice(.keptVoiceOnly, firstName: "Ada") == "Ada kept the call voice only.")
+        #expect(CallTexts.notice(.switchedToVoice, firstName: "Ada") == "Ada switched to a voice call.")
+        #expect(CallTexts.notice(.cameraNotAllowed, firstName: "Ada") == "The camera isn't allowed. This is a voice call.")
+        let named = CallUiState(name: "Ada Lovelace", firstName: "Ada")
+        #expect(named.shownFirstName == AccountNames.isolateOrNull("Ada"))
+        #expect(CallUiState().shownFirstName == "Your connection")
     }
 }
 // swiftlint:enable line_length
