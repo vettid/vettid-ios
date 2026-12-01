@@ -133,6 +133,12 @@ final class FakeApprovalOps: ApprovalOps {
         return answer
     }
     func sessionDeny(_ requestID: String) async throws { try call("sessionDeny:\(requestID)") }
+    /// What `device.session.approve` answers as `expires_at`.
+    var sessionExpiresAt: String?
+    func sessionApprove(_ requestID: String, seconds: Int?) async throws -> String? {
+        try call("sessionApprove:\(requestID):\(seconds.map(String.init) ?? "nil")")
+        return sessionExpiresAt
+    }
     func sessionEnd(deviceID: String) async throws { try call("sessionEnd:\(deviceID)") }
     /// What `device.list` answers: each device's id and `session_expires_at`.
     var devices: [(id: String, sessionExpiresAt: String?)] = []

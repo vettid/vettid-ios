@@ -53,8 +53,6 @@ struct Facts: View {
     let name: String?
     /// The requesting connection is a service (VAULT-MESSAGING §6.4): "Service" beside its name.
     var service = false
-    /// A renewal request (0.78.0 §6.8 step 3): its notice says what a deny does instead of the decline-only line.
-    var renewal = false
     /// What an agent's held request shows (AA5), from the member's item list.
     var held: HeldShow?
     var now = Date()
@@ -93,7 +91,6 @@ struct Facts: View {
                     FactLabel(ApprovalsStrings.request)
                     FactValue(t)
                 }
-                if !renewal { Text(ApprovalsStrings.deviceV1).vettIDFont(.bodyMedium) }
             case .grant, .share: EmptyView()
             }
         }

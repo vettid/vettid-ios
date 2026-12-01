@@ -10,6 +10,8 @@ public struct DecisionActions {
     public var onBack: @MainActor () -> Void = {}
     public var onPassword: @MainActor (String) -> Void = { _ in }
     public var onApprove: @MainActor () -> Void = {}
+    /// An access-session request's length chosen, in seconds.
+    public var onChooseSeconds: @MainActor (Int) -> Void = { _ in }
     public var onDeny: @MainActor () -> Void = {}
     public var onAskBlock: @MainActor (Bool) -> Void = { _ in }
     public var onBlock: @MainActor () -> Void = {}
@@ -313,10 +315,12 @@ struct DecisionContent: View {
             case .share(let d):
                 ShareFacts(decision: d, excluded: state.shareExcluded, name: state.connectionName, onToggle: actions.onToggleShareItem)
             case .grant(let g): GrantFacts(request: g, state: state, actions: actions)
+            case .device(let d) where DeviceAsks.isSession(d):
+                SessionFacts(request: d, state: state, actions: actions, now: now)
             default:
                 Facts(
                     approval: approval, name: state.connectionName, service: state.connectionIsService,
-                    renewal: state.renewalUntil(at: now) != nil, held: state.heldShow, now: now
+                    held: state.heldShow, now: now
                 )
             }
             // An approval's document (§10.4), before the password and Approve; Approve waits for its end on screen.

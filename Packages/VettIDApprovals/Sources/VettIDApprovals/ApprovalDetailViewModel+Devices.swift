@@ -12,6 +12,30 @@ extension ApprovalDetailViewModel {
         return ShownHeld(request: d, show: show, generation: repo.forgetCount)
     }
 
+    /// What this render of the screen shows of an access-session request, for Approve to send (``approve(shown:held:session:)``):
+    /// the request, the length chosen and the approvals' ``ApprovalsRepository/forgetCount`` then; nil unless Approve is offered.
+    public func shownSession() -> ShownSession? {
+        let s = state
+        guard case .device(let d)? = s.approval, DeviceAsks.isSession(d), s.canApprove() else { return nil }
+        return ShownSession(request: d, seconds: s.allowSeconds, generation: repo.forgetCount)
+    }
+
+    /// An access-session request, approved for the length shown (`device.session.approve{request_id, seconds}`, §6.8): the
+    /// vault's answer is said before the screen closes. Never from a list entry or a notification: only here, from its own screen.
+    func approveSession(_ shown: ShownSession) {
+        let d = shown.request
+        let still: @MainActor () -> Bool = { [weak self] in
+            guard let self else { return false }
+            let s = state
+            guard case .device(let now)? = s.approval else { return false }
+            return now.sameContent(as: d) && s.canApprove()
+        }
+        decideHeld(key: PendingApproval.device(d).key, generation: shown.generation) { [repo] _ in
+            let decision = try await repo.approveSessionRequest(d, seconds: shown.seconds, generation: shown.generation, stillShown: still)
+            return .allowed(until: decision.expiresAt)
+        }
+    }
+
     /// An agent's held request, approved (`approval.decide{approve: true}`, §6.8): the vault's answer is said before the screen
     /// closes. Never from a list entry or a notification: only here, from its own screen.
     func approveHeld(_ shown: ShownHeld) {
@@ -123,6 +147,13 @@ extension ApprovalDetailViewModel {
         }
     }
 
+    /// The member chose [seconds] for an access-session request; only a length it is offered (``DeviceAsks/choices(requested:)``).
+    public func chooseSeconds(_ seconds: Int) {
+        guard case .device(let d)? = state.approval, DeviceAsks.isSession(d),
+              DeviceAsks.choices(requested: d.seconds).contains(seconds) else { return }
+        local.sessionSeconds = seconds
+    }
+
     /// "Try again" on a request whose item list could not be read: the list is read again, quietly; nothing is approved by it.
     public func retryItems() {
         guard state.offersItemsRetry else { return }
@@ -174,6 +205,21 @@ extension ApprovalDetailViewModel {
             }
         }
     }
+}
+
+// What an access-session request allows on its screen.
+extension ApprovalDetailState {
+    /// The length an access-session request would be allowed for, in seconds: the member's choice, else the length it asked
+    /// for when that is among the choices, else 1 hour (``DeviceAsks/preselected(requested:)``).
+    public var allowSeconds: Int {
+        if let sessionSeconds { return sessionSeconds }
+        guard case .device(let d)? = approval else { return DeviceAsks.defaultSeconds }
+        return DeviceAsks.preselected(requested: d.seconds)
+    }
+
+    /// Whether a session request is offered Approve ("Allow") with its length choice: a new request or a renewal alike (as on
+    /// Android), when it names its request. A renewal's notice and "Deny and end access now" stay beside it.
+    func sessionApprovable(_ d: DeviceRequest) -> Bool { !d.id.isEmpty }
 }
 
 // What a request an agent holds shows and allows on its screen.

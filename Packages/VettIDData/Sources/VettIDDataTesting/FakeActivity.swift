@@ -258,6 +258,26 @@ public final class FakeApprovals: ApprovalsRepository {
         return DeviceDecision(result: deviceResult)
     }
 
+    /// What ``approveSessionRequest(_:seconds:generation:stillShown:)`` answers as the end of the access (`expires_at`); nil: none.
+    public var sessionExpiresAt: Date?
+    /// What the last session approval was given: the request and the length.
+    public var lastSessionApproval: (shown: DeviceRequest, seconds: Int)?
+
+    public func approveSessionRequest(
+        _ shown: DeviceRequest, seconds: Int, generation: Int, stillShown: @escaping @MainActor () -> Bool
+    ) async throws -> DeviceDecision {
+        let key = PendingApproval.device(shown).key
+        let still = stillShown()
+        lastSessionApproval = (shown, seconds)
+        guard generation == forgetCount, still else {
+            calls.append("approveSessionRequest:changed:\(key)")
+            throw VaultFailure(.requestChanged)
+        }
+        try call("approveSessionRequest", key)
+        drop(key)
+        return DeviceDecision(result: nil, expiresAt: sessionExpiresAt)
+    }
+
     /// What ``runCwdRule(agentID:itemID:)`` answers (nil: the read failed), and how many reads were asked.
     public var cwdRule: Bool? = true
     /// Answers to the next reads, in order, before ``cwdRule`` (a failed read then a good one, say).

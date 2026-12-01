@@ -108,7 +108,9 @@ public struct ApprovalDetailRoute: View {
         if case .share(let d)? = m.state.approval { shown = d.items.map(\.itemID) }
         // A request an agent holds as this render shows it: a tap approves that, not one that changed since.
         let held = m.shownHeld()
-        a.onApprove = { m.approve(shown: shown, held: held) }
+        let session = m.shownSession()
+        a.onApprove = { m.approve(shown: shown, held: held, session: session) }
+        a.onChooseSeconds = { m.chooseSeconds($0) }
         a.onDeny = { m.deny(shown: shown) }
         a.onAskBlock = { m.askBlock($0) }
         a.onBlock = { m.block() }

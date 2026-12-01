@@ -118,7 +118,8 @@ public enum ApprovalParser {
             requestType: approval ? VaultJSON.string(o, "type") : nil, receivedAt: at, exp: instant(VaultJSON.string(o, "exp")),
             deviceID: VaultJSON.string(o, "device_id"),
             held: approval ? held(o) : nil,
-            replaces: approval ? replaces(o) : nil
+            replaces: approval ? replaces(o) : nil,
+            seconds: approval ? nil : VaultJSON.int(o, "seconds").flatMap { $0 >= 1 ? Int(exactly: $0) : nil }
         )
     }
 
