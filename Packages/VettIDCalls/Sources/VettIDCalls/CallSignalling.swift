@@ -263,6 +263,10 @@ package protocol CallSignalling: AnyObject {
 
     /// (C2) Whether this device's vault is C2 (`call.list` `v: 2`): form 2, keep-alives.
     var formTwo: Bool { get }
+
+    /// (C4) Whether the call [callId] is in form 2 as the signalling has it: its offer and its answer both were. A form 1 call has
+    /// no keys to sign an update under.
+    func callIsFormTwo(callId: String) -> Bool
 }
 
 extension CallSignalling {
@@ -277,6 +281,7 @@ extension CallSignalling {
     package func keepalive(callId: String) async throws {}
     /// False for a signalling that knows no vault level (the tests' fakes); ``VaultCallSignalling`` has the probe's.
     package var formTwo: Bool { false }
+    package func callIsFormTwo(callId: String) -> Bool { true }
 
     /// A signalling that does not do `call.update` (the tests' fakes).
     package func update( // swiftlint:disable:this function_parameter_count

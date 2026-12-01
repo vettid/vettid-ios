@@ -143,16 +143,25 @@ extension VaultDeviceTests {
     private func updateEvent(
         _ d: VaultDevice, _ v: FakeVault, by peer: CallPeer, callId: String, seq: Int = 1, role: String = "offer", media: String = "video",
         signedRole: String? = nil, signedSeq: Int? = nil, signedMedia: String? = nil, parties: CallWire.Parties, extra: [(String, String)] = [], exp: Bool? = nil,
-        sdp: String = Self.updateSdp, expAhead: TimeInterval = 30, voucher: Ed25519PrivateKey? = nil, peerIk: [UInt8]? = nil
+        sdp: String = Self.updateSdp, expAhead: TimeInterval = 30, voucher: Ed25519PrivateKey? = nil, peerIk: [UInt8]? = nil,
+        rawSeq: String? = nil
     ) async throws -> VaultMessage {
         let mu = try CallWire.updateMessage(
             role: signedRole ?? (role == "offer" ? CallWire.roleUpdateOffer : CallWire.roleUpdateAnswer), callId: callId,
             seq: signedSeq ?? seq, media: signedMedia ?? media, parties: parties
         )
-        var b = JsonBuilder().string("call_id", callId).uint("seq", UInt64(seq)).string("role", role).string("media", media).string("sdp", sdp)
+        // [rawSeq]: the member as it is written (a number written another way, a string), or "" for none.
+        var b = JsonBuilder().string("call_id", callId)
+        if let rawSeq {
+            if !rawSeq.isEmpty { b = b.raw("seq", rawSeq) }
+        } else {
+            b = b.uint("seq", UInt64(seq))
+        }
+        b = b.string("role", role).string("media", media).string("sdp", sdp)
         b = try peer.vouched(b, mu, voucher: voucher, peerIk: peerIk)
         if exp ?? (role == "offer") {
-            b = b.string("exp", ts(try millis(Date().addingTimeInterval(expAhead)))).string("now", ts(try millis(Date())))
+            let base = Date()
+            b = b.string("exp", ts(try millis(base.addingTimeInterval(expAhead)))).string("now", ts(try millis(base)))
         }
         for (k, val) in extra { b = b.raw(k, val) }
         try await d.handle(try v.seal("call.update", b.build()))
@@ -207,7 +216,7 @@ extension VaultDeviceTests {
         let peer = try CallPeer()
         let callId = Ulid.new()
         let parties = try CallWire.Parties(caller: v.ik.publicKey, callee: peer.vault.publicKey)
-        for extra in [("suites", "[1]"), ("suite", "1"), ("confirm", #""AAAA""#), ("ek", #""AAAA""#), ("enc", #""AAAA""#), ("ek_sig", #""AAAA""#), ("device_sig2", #""AAAA""#), ("vault_sig2", #""AAAA""#), ("offered", "[1]"), ("enc_sig", #""AAAA""#), ] {
+        for extra in [("suites", "[1]"), ("suite", "1"), ("confirm", #""AAAA""#), ("ek", #""AAAA""#), ("enc", #""AAAA""#), ("ek_sig", #""AAAA""#), ("device_sig2", #""AAAA""#), ("vault_sig2", #""AAAA""#), ("offered", "[1]"), ("enc_sig", #""AAAA""#), ("ek_sig2", #""AAAA""#)] {
             let event = try await updateEvent(d, v, by: peer, callId: callId, parties: parties, extra: [extra])
             #expect(throws: CallMessageError.self, "\(extra.0)") { try api.callUpdateVerified(event, pinnedFingerprint: peer.pinned, caller: true) }
         }
@@ -233,8 +242,75 @@ extension VaultDeviceTests {
             let event = try await updateEvent(d, v, by: peer, callId: callId, parties: parties, expAhead: ahead)
             #expect(throws: CallMessageError.self, "\(ahead)") { try api.callUpdateVerified(event, pinnedFingerprint: peer.pinned, caller: true) }
         }
-        let ok = try await updateEvent(d, v, by: peer, callId: callId, parties: parties, expAhead: 89)
-        #expect(try api.callUpdateVerified(ok, pinnedFingerprint: peer.pinned, caller: true).exp != nil)
+        for ahead in [89.0, 90] {
+            let ok = try await updateEvent(d, v, by: peer, callId: callId, parties: parties, expAhead: ahead)
+            #expect(try api.callUpdateVerified(ok, pinnedFingerprint: peer.pinned, caller: true).exp != nil, "\(ahead)")
+        }
+    }
+
+    // `seq` is an integer 1 to 65,535 written as one.
+    @Test func aSeqThatIsNotAPlainIntegerIsRefused() async throws {
+        let (d, v) = try await pairedDevice(store: InMemoryDeviceStateStore(), secrets: try DeviceSecrets.generate())
+        let api = VaultApi(device: d)
+        let peer = try CallPeer()
+        let parties = try CallWire.Parties(caller: v.ik.publicKey, callee: peer.vault.publicKey)
+        // ("01" is not JSON at all: nothing of the device layer lets it through, which the last line shows.)
+        #expect(throws: (any Error).self) { _ = try StrictJson.parseObject(Array(#"{"seq":01}"#.utf8)) }
+        for raw in ["1.0", "1e0", "-1", #""1""#, ""] {
+            let event = try await updateEvent(d, v, by: peer, callId: Ulid.new(), parties: parties, rawSeq: raw)
+            #expect(throws: CallMessageError.self, "seq \(raw.isEmpty ? "absent" : raw)") {
+                try api.callUpdateVerified(event, pinnedFingerprint: peer.pinned, caller: true)
+            }
+        }
+    }
+
+    // An answer carries neither `exp` nor `now`: one of them alone is refused as both are.
+    @Test func anAnswerWithOnlyExpOrOnlyNowIsRefused() async throws {
+        let (d, v) = try await pairedDevice(store: InMemoryDeviceStateStore(), secrets: try DeviceSecrets.generate())
+        let api = VaultApi(device: d)
+        let peer = try CallPeer()
+        let parties = try CallWire.Parties(caller: peer.vault.publicKey, callee: v.ik.publicKey)
+        let at = try ts(millis(Date()))
+        for member in ["exp", "now"] {
+            let event = try await updateEvent(d, v, by: peer, callId: Ulid.new(), role: "answer", parties: parties, extra: [(member, #""\#(at)""#)])
+            #expect(throws: CallMessageError.self, "\(member)") { try api.callUpdateVerified(event, pinnedFingerprint: peer.pinned, caller: false) }
+        }
+    }
+
+    // The reply is read as JSON, strictly: an empty or unreadable one is no `{}`. (The device layer refuses most of these itself
+    // before the op sees them; the reading is checked here directly.)
+    @Test func anEmptyOrUnreadableReplyIsNotAnEmptyObject() throws {
+        #expect(try VaultApi.updateReply(Array("{}".utf8), .answer) == CallUpdateReply(exp: nil, now: nil))
+        for reply in ["", "x", "[]", "{", #"{"a":1,"a":2}"#, #"{"a":1}"#, "null", " "] {
+            #expect(throws: CallMessageError.self, "\(reply)") { _ = try VaultApi.updateReply(Array(reply.utf8), .answer) }
+        }
+        #expect(throws: CallMessageError.self) { _ = try VaultApi.updateReply([], .offer) }
+    }
+
+    // An ok reply with no body at all is read as `{}` by `VaultMessage.body`: for call.update it is no reply. (The device layer
+    // refuses such a reply itself; the check is the second lock.)
+    @Test func aReplyWithNoBodyIsNoReply() throws {
+        func reply(_ body: [UInt8], status: String = Inner.statusOK) -> VaultMessage {
+            VaultMessage(inner: Inner(id: Ulid.new(), type: "call.update", ts: Date(), re: Ulid.new(), status: status, body: body))
+        }
+        #expect(throws: CallMessageError.self) { _ = try VaultApi.updateReplyBody(reply([])) }
+        #expect(try VaultApi.updateReplyBody(reply(Array("{}".utf8))) == Array("{}".utf8))
+        #expect(throws: VaultOpError.self) { _ = try VaultApi.updateReplyBody(reply([], status: Inner.statusError)) }
+    }
+
+    // What an update is called in a log line holds neither the SDP nor a key nor a signature.
+    @Test func anUpdateAndItsEventAreRedactedWhateverWayTheyAreWritten() async throws {
+        let (d, v) = try await pairedDevice(store: InMemoryDeviceStateStore(), secrets: try DeviceSecrets.generate())
+        let api = VaultApi(device: d)
+        let peer = try CallPeer()
+        let callId = Ulid.new()
+        let event = try await updateEvent(d, v, by: peer, callId: callId, parties: try CallWire.Parties(caller: v.ik.publicKey, callee: peer.vault.publicKey))
+        let u = try api.callUpdateVerified(event, pinnedFingerprint: peer.pinned, caller: true)
+        let ev = CallEvent.update(event)
+        for text in ["\(u)", String(reflecting: u), "\(ev)", String(reflecting: ev), String(dumping: u), String(dumping: ev)] {
+            #expect(!text.contains("v=0") && !text.contains("opus") && !text.contains("device_sig") && !text.contains("update_sig"), "\(text)")
+            #expect(!text.contains(Base64s.encodeStd(peer.device.publicKey)), "no key")
+        }
     }
 
     @Test func anUpdateEventIsACallEventForItsCall() async throws {
@@ -247,6 +323,14 @@ extension VaultDeviceTests {
         for try await e in events { got.append(e) }
         #expect(got.count == 1 && got[0].updateCallId == callId && "\(got[0])" == "CallEvent(update)")
         #expect(callEventTypes.contains("call.update"))
+    }
+}
+
+private extension String {
+    init(dumping value: some Any) {
+        var out = ""
+        dump(value, to: &out)
+        self = out
     }
 }
 

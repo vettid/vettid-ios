@@ -53,6 +53,8 @@ final class WebRtcMediaCore: @unchecked Sendable {
 
     /// Read by the statistics and written by the stack's thread.
     let pendingOffer = Guarded<RTCSessionDescription?>(nil)
+    /// An update's answer, made and not yet the local description (the vault has not accepted it).
+    let pendingAnswer = Guarded<RTCSessionDescription?>(nil)
     let sendState = Guarded(CryptorState.new)
     let receiveState = Guarded(CryptorState.new)
 
@@ -122,6 +124,8 @@ final class WebRtcMediaCore: @unchecked Sendable {
         guard pc.add(try newTrack(), streamIds: [Self.streamId]) != nil,
               let transceiver = pc.transceivers.first(where: { $0.mediaType == .audio })
         else { throw MediaEngineError("the audio sender was refused") }
+        // Opus alone also in the offers this device makes later (an update is offered by either side): the transceiver keeps it.
+        try opusOnly(transceiver)
         try encrypt(transceiver, suite: suite)
     }
 
@@ -159,7 +163,7 @@ final class WebRtcMediaCore: @unchecked Sendable {
     /// This device's SDP as it is sent.
     func announced(_ sdp: String) -> String { faults.misstateOwnSsrc ? MediaFaultSdp.misstateSsrc(sdp) : sdp }
 
-    private static func finish(_ error: Error?, _ done: CheckedContinuation<Void, Error>) {
+    static func finish(_ error: Error?, _ done: CheckedContinuation<Void, Error>) {
         if error == nil {
             done.resume()
         } else {
@@ -217,6 +221,7 @@ final class WebRtcMediaCore: @unchecked Sendable {
         source = nil
         provider = nil
         pendingOffer.update { $0 = nil }
+        pendingAnswer.update { $0 = nil }
         peerObserver = nil
         senderObserver = nil
         receiverObserver = nil
@@ -285,7 +290,7 @@ final class WebRtcMediaCore: @unchecked Sendable {
     }
 
     /// Offers Opus alone: nothing else can be negotiated.
-    private func opusOnly(_ transceiver: RTCRtpTransceiver) throws {
+    func opusOnly(_ transceiver: RTCRtpTransceiver) throws {
         let opus = WebRtcRuntime.factory().rtpSenderCapabilities(forKind: kRTCMediaStreamTrackKindAudio).codecs
             .filter { $0.name.lowercased() == "opus" }
         guard !opus.isEmpty else { throw MediaEngineError("Opus is not available") }

@@ -52,6 +52,8 @@ extension CallMachine {
         s.phase = .active
         s.reconnecting = false
         publish(s)
+        // A peer offer held while the media was coming up is answered now.
+        servicePending(s)
     }
 
     /// Frames that do not decrypt are never played, and the call does not go on without them. A missing key is a failure only
@@ -91,6 +93,10 @@ extension CallMachine {
         case .connect: if s.phase == .connecting { finish(s, .couldNotConnect, CallReason.failed) }
         case .decrypt: if s.heldForDecrypt { finish(s, .notEncrypted, CallReason.failed) }
         case .iceFlush: flush(s)
+        case .updateRollback: onRollbackOver(s)
+        case .updateAnswerWait: onAnswerWaitOver(s)
+        case .updateRetry: onRetryOver(s)
+        case .networkSettle: onNetworkSettled(s)
         }
     }
 
@@ -106,7 +112,7 @@ extension CallMachine {
     // MARK: this device's candidates
 
     func scheduleFlush(_ s: CallSession, _ after: Duration) {
-        if s.flushScheduled || !s.canSendIce || s.pendingLocal.isEmpty { return }
+        if s.flushScheduled || !s.canSendIce || s.pendingLocal.isEmpty || s.update.holdsLocalCandidates { return }
         s.flushScheduled = true
         timer(s, .iceFlush, after)
     }
@@ -114,7 +120,7 @@ extension CallMachine {
     /// Sends up to 16 candidates in one `call.ice`, then waits ``CallTimings/iceInterval`` before the next.
     private func flush(_ s: CallSession) {
         s.flushScheduled = false
-        guard let callId = s.callId, s.canSendIce, !s.pendingLocal.isEmpty else { return }
+        guard let callId = s.callId, s.canSendIce, !s.pendingLocal.isEmpty, !s.update.holdsLocalCandidates else { return }
         if s.iceMessages >= timings.maxIceMessages {
             s.pendingLocal.removeAll()
             return
