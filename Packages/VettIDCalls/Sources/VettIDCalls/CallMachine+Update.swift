@@ -31,8 +31,10 @@ extension CallMachine {
         guard canUpdate(s), s.update.own == nil, s.update.peer == nil, !s.update.holding, let change = s.update.wanted else { return }
         s.update.wanted = nil
         // A change the call already has (a lost video offer that the peer's video offer then settled) is not sent again.
-        // (Against the media agreed with the peer: a drop is sent until the peer has applied it.)
-        guard change.restart || change.media != s.update.agreedMedia else { return publish(s) }
+        // Skipped only when the call already has the change on both sides: against the media agreed with the peer, a drop is sent
+        // until the peer has applied it, and against this device's own, a video request after a drop is sent as an offer that adds
+        // video again.
+        guard change.restart || change.media != s.update.agreedMedia || change.media != s.update.media else { return publish(s) }
         sendOffer(s, change)
     }
 
@@ -109,6 +111,10 @@ extension CallMachine {
     }
 
     /// The change failed: the call goes on as it was, and the screen is told (``CallState/Live/updateFailures``).
+    /// The final failure of a drop (the retries spent, or a refusal of the vault) is counted here like any other, so the screen says
+    /// "Couldn't change the call. It's still going."; the drop stays pending (``UpdateState/dropPending``), so the next restart or
+    /// update carries audio, and until then the peer can stay in video (chosen; not in the spec).
+    ///
     /// [retryDrop]: a failure that says nothing against sending again (not a refusal of the vault): a drop of video the peer has
     /// not applied is sent once more, up to ``UpdateState/maxDropRetries`` times. Any later offer carries the media this device
     /// has (audio), so the drop is also what the next restart says.

@@ -27,6 +27,8 @@ final class DeviceCamera: CameraCapturing, @unchecked Sendable {
     private var capturer: RTCCameraVideoCapturer?
     /// Starts and stops run one after the other, each only when the one before has completed: the stack's capture session starts
     /// and stops asynchronously, and a start that came before an earlier stop was done would have two sessions at once.
+    /// This relies on the stack calling the completion handler of `startCapture` and `stopCapture` every time, which it does
+    /// (also on an error); a handler that never came would hold every later step back.
     private let steps = DispatchQueue(label: "org.vettid.call-camera")
 
     func start(_ position: CameraPosition, sink: any RTCVideoCapturerDelegate, completion: @escaping @Sendable (CameraPosition?) -> Void) {

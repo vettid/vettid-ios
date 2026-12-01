@@ -204,4 +204,61 @@ extension CallMachineTests {
         await runCurrent()
         #expect(try live(m2).media == .audio && s2.updates.map(\.media) == ["audio"] && s2.updates[0].role == .offer)
     }
+
+    // MARK: a video request while a drop is unconfirmed
+
+    @Test func aVideoRequestAfterADropThatFailedForGoodAddsVideoAgainAndTheFinalFailureIsCounted() async throws {
+        let m = machine()
+        let e = try await activeVideoCaller(m)
+        e.updateFails = ["createUpdateOffer"]
+        m.dropVideo()
+        await runCurrent()
+        // The retries are spent: counted, so the screen says the call could not be changed, and the drop stays pending.
+        #expect(try live(m).updateFailures == 3 && m.session?.update.dropPending == true)
+        e.updateFails = []
+        m.requestVideo()
+        await runCurrent()
+        #expect(sentMedia() == ["video"], "an offer that adds video again, not a cleared request")
+        signalling.deliver(peer(.answer, 1, media: "video", sdp: Self.videoSdp))
+        await runCurrent()
+        let l = try live(m)
+        #expect(l.media == .video && l.videoRequest == .none && e.cameraWanted && m.session?.update.dropPending == false)
+    }
+
+    @Test func aVideoRequestAfterARefusedDropIsSentAndTheRefusalIsCounted() async throws {
+        let m = machine()
+        _ = try await activeVideoCaller(m)
+        var refuse = true
+        signalling.updateReply = { u in
+            if u.role == .offer, refuse {
+                refuse = false
+                throw CallUpdateRefused.notFound
+            }
+            return CallUpdateReply(exp: Self.vaultNow.addingTimeInterval(30), now: Self.vaultNow)
+        }
+        m.dropVideo()
+        await runCurrent()
+        #expect(try live(m).updateFailures == 1 && m.session?.update.dropPending == true && sentMedia() == ["audio"])
+        m.requestVideo()
+        await runCurrent()
+        #expect(sentMedia() == ["audio", "video"])
+    }
+
+    @Test func aVideoRequestQueuedWhileTheDropFailsIsSent() async throws {
+        let m = machine()
+        let e = try await activeVideoCaller(m)
+        let gate = Gate()
+        e.offerGate = nil
+        signalling.updateReply = { _ in
+            await gate.wait()
+            throw CallUpdateRefused.notFound
+        }
+        m.dropVideo()
+        await runCurrent()
+        m.requestVideo()
+        await runCurrent()
+        gate.open()
+        await runCurrent()
+        #expect(sentMedia() == ["audio", "video"])
+    }
 }
