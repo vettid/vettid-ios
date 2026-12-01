@@ -18,9 +18,17 @@ struct NotificationWiringSourceTests {
         return try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
     }
 
+    /// The code lines of [path]: trimmed, with the comment lines left out.
+    private func codeLines(_ path: String) throws -> [String] {
+        try source(path).split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.hasPrefix("//") }
+    }
+
+    /// Each of [lines] is a whole code line of [path] (a comment that quotes it does not count).
     private func pinned(_ path: String, _ lines: [String]) throws {
-        let text = try source(path)
-        for line in lines { #expect(text.contains(line), "\(path) lost: \(line)") }
+        let code = try codeLines(path)
+        for line in lines { #expect(code.contains(line), "\(path) lost the line: \(line)") }
     }
 
     @Test(.enabled(if: NotificationWiringSourceTests.onSimulator, "the sources are not on a phone"))
@@ -28,12 +36,22 @@ struct NotificationWiringSourceTests {
         try pinned("App/Composition/AppComposition.swift", [
             "notifications.lockUp = { lock.state == .locked || lock.state == .pending }",
         ])
+        // Only that one assignment, in the App's sources: no other one can take its place.
+        var assignments = 0
+        let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("App")
+        let files = FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
+        for url in files where url.pathExtension == "swift" {
+            let code = try String(contentsOf: url, encoding: .utf8).split(separator: "\n")
+                .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.hasPrefix("//") }
+            assignments += code.filter { $0.hasPrefix("notifications.lockUp =") || $0.contains(".lockUp = {") }.count
+        }
+        #expect(assignments == 1, "the lock is read from one place: \(assignments)")
     }
 
     @Test(.enabled(if: NotificationWiringSourceTests.onSimulator, "the sources are not on a phone"))
     func theTapsDecisionIsAppliedWithTheCoverAndTheMark() throws {
         try pinned("App/Composition/AppNotifications.swift", [
-            "coverUp: !model.inFront(appLocked: notifications.lockUp())",
+            "d, taps: taps, item: item, coverUp: !model.inFront(appLocked: notifications.lockUp()),",
             "model.openNotified(opening.item, settling: opening.settling)",
             "Self.coverCameUp(locked, taps: notifications.taps)",
             "Self.coverCameUp(asked != nil, taps: notifications.taps)",
@@ -44,7 +62,8 @@ struct NotificationWiringSourceTests {
     @Test(.enabled(if: NotificationWiringSourceTests.onSimulator, "the sources are not on a phone"))
     func theReleaseGateMarksTheShellsPath() throws {
         try pinned("App/VettIDApp.swift", [
-            "GateCoversShell(notifications: notifications) { shell.markApprovalsCovered() }",
+            ".modifier(GateCoversShell(notifications: notifications) { shell.markApprovalsCovered() })",
+            "content.modifier(ShellNotificationsHook(notifications: notifications, model: model, feed: feed, checks: checks))",
         ])
     }
 }

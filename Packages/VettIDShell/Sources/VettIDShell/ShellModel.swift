@@ -100,7 +100,7 @@ public final class ShellModel {
     /// and a share rule open their own screens (the rule editor, IOS-PLAN §8 I3.2). An item opens over the current screen;
     /// ``FeedTarget/sheet`` stays with the Notifications screen's sheet.
     /// [settling]: the tap had to wait for a screen to go away: the app lock, the daily check, the vault unlock, a cold start or
-    /// the release gate (``openApproval(_:settling:)``). The asked check and the account sheet only stop a second from counting.
+    /// the release gate (``openApproval(_:settling:)``). The account sheet only stops a second from counting.
     public func openFeedTarget(_ t: FeedTarget, settling: Bool = false) {
         if let d = Self.drawerDestination(t) {
             navigate(d)

@@ -71,7 +71,7 @@ public final class DecisionSettle {
         }
     }
 
-    /// A cover came up over the screen (the app lock, the daily check, the asked check; the account sheet and a call window only
+    /// A cover came up over the screen (the app lock, the daily check, the asked check, the credential-required cover; the account sheet and a call window only
     /// stop the second from counting): a screen not swapped in settles at once, and counts its second
     /// once it is in front again, so that its first frame after the cover is not live. A swapped screen settles on leaving the front.
     public func arm() {
