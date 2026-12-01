@@ -152,7 +152,9 @@ extension CallMachine {
            u.seq > s.update.peerHighest {
             s.update.peerHighest = u.seq
             s.update.highest = max(s.update.highest, u.seq)
-            s.update.connectingOffer = SetAside(update: u, receivedAtMs: clock.elapsedMs())
+            let held = SetAside(update: u, receivedAtMs: clock.elapsedMs())
+            s.update.connectingOffer = held
+            s.update.connectingUfrag = held.ufrag
             s.update.connectingCandidates.removeAll()
             return
         }

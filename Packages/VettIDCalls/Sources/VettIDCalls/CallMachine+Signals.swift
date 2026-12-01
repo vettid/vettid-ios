@@ -70,13 +70,17 @@ extension CallMachine {
         }
     }
 
-    func onIce(_ s: CallSession, _ candidates: [CallCandidate]) {
-        // After a peer offer held while the call connects: its restart's candidates wait for it.
-        if s.update.connectingOffer != nil {
-            if s.update.connectingCandidates.count + candidates.count <= Self.maxPendingCandidates {
-                s.update.connectingCandidates += candidates
+    func onIce(_ s: CallSession, _ all: [CallCandidate]) {
+        var candidates = all
+        // After a peer offer held while the call connects: the candidates of its restart (its ICE credentials) wait for it; every
+        // other one, and one with no `ufrag`, goes on as usual.
+        if let held = s.update.connectingUfrag, s.update.connectingOffer != nil {
+            let mine = candidates.filter { $0.ufrag == held }
+            if !mine.isEmpty, s.update.connectingCandidates.count + mine.count <= Self.maxPendingCandidates {
+                s.update.connectingCandidates += mine
             }
-            return
+            candidates = candidates.filter { $0.ufrag != held }
+            if candidates.isEmpty { return }
         }
         // After a set-aside peer offer: its restart's candidates wait for it (bounded as the others are).
         if s.update.setAside != nil {

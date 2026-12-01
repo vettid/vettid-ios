@@ -79,40 +79,49 @@ extension CallMachineTests {
 
     // MARK: connecting
 
-    @Test func aPeerOfferWhileTheCallConnectsIsAnsweredOnceItIsActiveIfItsWindowIsOpen() async throws {
+    func iceCandidate(_ n: Int, ufrag: String?) -> CallCandidate {
+        CallCandidate(
+            "candidate:\(n) 1 udp 2122260223 192.0.2.\(n) 50000 typ host generation 0" + (ufrag.map { " ufrag \($0) network-id 1" } ?? ""),
+            sdpMid: "0", sdpMLineIndex: 0
+        )
+    }
+
+    func connectingCaller() async throws -> (CallMachine, FakeEngine) {
         let m = machine()
         signalling.startResult = { PlacedCall(callId: callId, exp: at(45_000), formTwo: true) }
         m.call("conn-1")
         await runCurrent()
         signalling.deliver(answerEvent().0)
         await runCurrent()
-        let e = engines.last
         #expect(try live(m).phase == .connecting)
-        signalling.deliver(peer(.offer, 1, ahead: 30))
+        return (m, engines.last)
+    }
+
+    @Test func aPeerOfferWhileTheCallConnectsIsAnsweredOnceItIsActiveIfItsWindowIsOpen() async throws {
+        let (m, e) = try await connectingCaller()
+        let restart = Self.audioSdp + "a=ice-ufrag:RST\r\n"
+        signalling.deliver(peer(.offer, 1, ahead: 30, sdp: restart))
         await advance(5000)
         #expect(signalling.updates.isEmpty && !e.calls.contains { $0.hasPrefix("prepareUpdate") })
-        // Its restart's candidates wait for it, and go to the engine right after its prepare.
-        signalling.deliver(.ice(callId: callId, candidates: [candidate(5)]))
-        await runCurrent()
-        #expect(!e.calls.contains("addRemoteCandidates(1)") || e.remote.isEmpty)
+        // Its restart's candidates (its ufrag) wait for it; the initial connection's go to the engine at once, so that the call
+        // can become active; one with no ufrag goes on as usual.
         let before = e.remote.count
+        signalling.deliver(.ice(callId: callId, candidates: [iceCandidate(5, ufrag: "RST")]))
+        signalling.deliver(.ice(callId: callId, candidates: [iceCandidate(6, ufrag: "INI"), iceCandidate(7, ufrag: nil)]))
+        await runCurrent()
+        #expect(e.remote.count == before + 2, "the initial connection's candidates are not held")
         await connect(e)
+        #expect(try live(m).phase == .active)
         #expect(roles(signalling) == ["answer 1"])
         #expect(e.calls.filter { $0.hasPrefix("prepareUpdateAnswer") || $0 == "addRemoteCandidates(1)" }.suffix(2)
             == ["prepareUpdateAnswer(audio)", "addRemoteCandidates(1)"])
-        #expect(e.remote.count == before + 1)
+        #expect(e.remote.count == before + 3)
     }
 
     @Test func aPeerOfferHeldWhileTheCallConnectsIsLetGoWhenItsWindowHasPassed() async throws {
-        let m = machine()
-        signalling.startResult = { PlacedCall(callId: callId, exp: at(45_000), formTwo: true) }
-        m.call("conn-1")
-        await runCurrent()
-        signalling.deliver(answerEvent().0)
-        await runCurrent()
-        let e = engines.last
-        signalling.deliver(peer(.offer, 1, ahead: 5))
-        signalling.deliver(.ice(callId: callId, candidates: [candidate(5)]))
+        let (_, e) = try await connectingCaller()
+        signalling.deliver(peer(.offer, 1, ahead: 5, sdp: Self.audioSdp + "a=ice-ufrag:RST\r\n"))
+        signalling.deliver(.ice(callId: callId, candidates: [iceCandidate(5, ufrag: "RST")]))
         await advance(10_000)
         let before = e.remote.count
         await connect(e)
