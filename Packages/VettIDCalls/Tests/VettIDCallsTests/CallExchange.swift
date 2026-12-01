@@ -87,7 +87,8 @@ final class Exchange {
     fileprivate func keys(_ n: CallMedia.Negotiated, caller: Bool) throws -> MediaKeys {
         let a = try CallMedia.directionKey(kCall: kCall, negotiated: n, direction: CallMedia.directionCaller, callId: callId)
         let b = try CallMedia.directionKey(kCall: kCall, negotiated: n, direction: CallMedia.directionCallee, callId: callId)
-        return caller ? MediaKeys(suite: n.chosen, send: a, receive: b) : MediaKeys(suite: n.chosen, send: b, receive: a)
+        return caller ? MediaKeys(suite: n.chosen, send: a, receive: b,
+            sendVideo: a, receiveVideo: b) : MediaKeys(suite: n.chosen, send: b, receive: a, sendVideo: b, receiveVideo: a)
     }
 
     /// What the two media stacks would do once both have their keys: with the same suite and matching keys, media flows;

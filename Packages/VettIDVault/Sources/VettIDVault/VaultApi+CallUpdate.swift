@@ -77,8 +77,8 @@ public struct CallUpdate: Equatable, Sendable, CustomStringConvertible, CustomDe
     /// In an offer the media the call has if the offer is accepted, in an answer the media it accepts.
     public let media: String
     public let sdp: String
-    /// The peer device that signed it: the call's other device (the device logic checks it equals the one that signed the
-    /// call's offer or answer, §10.10 "What a device does").
+    /// The peer device that signed it. It is not yet known to be the call's other device: the caller checks it equals the
+    /// `device_ik` that signed the call's offer or answer (``IncomingCall/peerDeviceIk``, ``AcceptedCall/peerDeviceIk``).
     public let deviceIk: [UInt8]
     /// An offer's `exp` and the vault's `now` (§10.10): both, or neither for an answer.
     public let exp: Date?
@@ -98,17 +98,26 @@ extension CallEvent {
 }
 
 extension VaultApi {
-    /// The members of the request and of the event; any other member (a share, `suites`, `suite`, `confirm`) makes the message
-    /// unusable (§10.10: a device that finds one in an update ignores it and does not use its SDP).
-    private static let updateEventMembers: Set<String> = [
-        "call_id", "seq", "role", "media", "sdp", "device_ik", "device_sig", "vault_sig", "peer_ik", "exp", "now",
+    /// The members an update must not carry (§10.10: no share, no `suites`, no `suite`, no `confirm`): a device that finds one
+    /// ignores the update and does not use its SDP. Any other unknown member is ignored (§10.1).
+    private static let updateForbiddenMembers: Set<String> = [
+        "ek", "enc", "ek_sig", "enc_sig", "ek_sig2", "device_sig2", "vault_sig2", "suites", "suite", "offered", "confirm",
     ]
 
-    private static func checkUpdateFields(_ role: CallUpdateRole, _ seq: Int, _ media: String, _ sdp: String) throws {
+    /// How far ahead an offer's `exp` may be: the 90 s of §10.10 "What a vault checks before it relays", check 3.
+    private static let maxUpdateAhead: TimeInterval = 90
+
+    private static func checkUpdateFields(_ seq: Int, _ media: String, _ sdp: String) throws {
         guard (1...CallWire.maxUpdateSeq).contains(seq) else { throw CallMessageError("update seq") }
         guard media == CallWire.mediaAudio || media == CallWire.mediaVideo else { throw CallMessageError("update media") }
         // 1 byte to 32 KiB; "Sections" limits what it holds, which is the media layer's.
         guard !sdp.isEmpty, sdp.utf8.count <= CallLimits.maxSdp else { throw CallMessageError("update sdp size") }
+    }
+
+    /// `exp` after `now` and at most ``maxUpdateAhead`` after it, both the vault's clock.
+    private static func checkUpdateTimes(_ exp: Date, _ now: Date) throws {
+        let ahead = exp.timeIntervalSince(now)
+        guard ahead > 0, ahead <= maxUpdateAhead else { throw CallMessageError("update exp") }
     }
 
     /// `call.update`: this device's [role] message for the active call [callId], with this device's SDP [sdp]. [peerIk] is the
@@ -123,7 +132,7 @@ extension VaultApi {
         timeout: TimeInterval? = nil, innerID: String? = nil
     ) async throws -> CallUpdateReply {
         guard Ulid.isValid(callId) else { throw CallMessageError("call_id") }
-        try Self.checkUpdateFields(role, seq, media, sdp)
+        try Self.checkUpdateFields(seq, media, sdp)
         let parties = try checked("call parties") {
             let own = try device.vaultIdentityKey()
             return caller ? try CallWire.Parties(caller: own, callee: peerIk) : try CallWire.Parties(caller: peerIk, callee: own)
@@ -145,12 +154,16 @@ extension VaultApi {
     private static func updateReply(_ o: JsonObject, _ role: CallUpdateRole) throws -> CallUpdateReply {
         switch role {
         case .answer:
+            // (chosen; not in the spec) Strictly `{}`.
             guard o.members.isEmpty else { throw CallMessageError("update reply") }
             return CallUpdateReply(exp: nil, now: nil)
         case .offer:
+            // (chosen; not in the spec) The reply is read strictly: exactly `{exp, now}`, and `exp` after `now` by at most 90 s
+            // (the bound of a peer offer's `exp`; the spec gives the reply `exp` as the vault's clock plus 30 s).
             guard Set(o.members.map(\.name)) == ["exp", "now"] else { throw CallMessageError("update reply") }
             let exp = try checked("exp") { try Timestamps.parseMillis(try o.need("exp")) }
             let now = try checked("now") { try Timestamps.parseMillis(try o.need("now")) }
+            try checkUpdateTimes(exp, now)
             return CallUpdateReply(exp: exp, now: now)
         }
     }
@@ -160,19 +173,22 @@ extension VaultApi {
     /// connection's identity as the app shows it, rule 6), the two members of the call from this device's records ([caller]:
     /// whether this device placed the call), and the signatures: `vault_sig` under `peer_ik`, `device_sig` under `device_ik`.
     /// Throws ``CallMessageError`` for an update that must not be used: nothing of it is. That `device_ik` is the call's peer
-    /// device is for the caller of this to check.
+    /// device is for the caller of this to check (``VaultCallSignalling`` does).
     public func callUpdateVerified(_ event: VaultMessage, pinnedFingerprint: String, caller: Bool) throws -> CallUpdate {
         let o = event.object
-        guard o.members.allSatisfy({ Self.updateEventMembers.contains($0.name) }) else { throw CallMessageError("update members") }
+        guard !o.members.contains(where: { Self.updateForbiddenMembers.contains($0.name) }) else {
+            throw CallMessageError("update carries a share, suites, a suite or a confirm")
+        }
         let callId = try o.callId()
         let seq = try checked("update seq") { Int(try o.uint("seq", min: 1, max: UInt64(CallWire.maxUpdateSeq))) }
         guard let role = CallUpdateRole(rawValue: try o.need("role")) else { throw CallMessageError("update role") }
         let media = try o.need("media")
         let sdp = try o.need("sdp")
-        try Self.checkUpdateFields(role, seq, media, sdp)
+        try Self.checkUpdateFields(seq, media, sdp)
         let exp = try o.optTime("exp")
         let now = try o.optTime("now")
         guard (role == .offer) == (exp != nil && now != nil), (exp == nil) == (now == nil) else { throw CallMessageError("update exp") }
+        if let exp, let now { try Self.checkUpdateTimes(exp, now) }
         let deviceIk = try o.b64("device_ik", Suite.ed25519PublicSize)
         try checked("call update") {
             let peerIk = try peerIkOf(o, pinnedFingerprint)

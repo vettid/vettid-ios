@@ -308,7 +308,8 @@ extension VaultApi {
         return IncomingCall(
             callId: callId, connectionId: try o.need("connection_id"), media: media,
             sdp: CallMedia.sdpWithoutSsrc(CallMedia.sdpWithout(sdp)), exp: exp,
-            ringFor: ringFor, ice: ice, negotiated: negotiated, ek: ek, parties: parties
+            ringFor: ringFor, ice: ice, negotiated: negotiated, ek: ek, parties: parties,
+            peerDeviceIk: try o.b64("device_ik", Suite.ed25519PublicSize)
         )
     }
 
@@ -381,7 +382,8 @@ extension VaultApi {
         defer { Bytes.wipe(&kCall) }
         return AcceptedCall(
             callId: call.callId, sdp: CallMedia.sdpWithoutSsrc(CallMedia.sdpWithout(sdp)),
-            keys: try CallKeys.derive(&kCall, chosen, callId: call.callId, caller: true)
+            keys: try CallKeys.derive(&kCall, chosen, callId: call.callId, caller: true),
+            peerDeviceIk: try o.b64("device_ik", Suite.ed25519PublicSize)
         )
     }
 
@@ -422,7 +424,8 @@ extension VaultApi {
         call.destroy()
         return AcceptedCall(
             callId: call.callId, sdp: CallMedia.sdpWithoutSsrc(CallMedia.sdpWithout(sdp)),
-            keys: try CallKeys.derive(&kCall, negotiated, callId: call.callId, caller: true)
+            keys: try CallKeys.derive(&kCall, negotiated, callId: call.callId, caller: true),
+            peerDeviceIk: try o.b64("device_ik", Suite.ed25519PublicSize)
         )
     }
 

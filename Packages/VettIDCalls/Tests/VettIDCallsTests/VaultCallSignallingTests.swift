@@ -38,6 +38,7 @@ final class FakeGateway: CallGateway {
     /// Each start's wait (nil: the default 30 s).
     var startTimeouts: [TimeInterval?] = []
     var answerKeys: CallKeys?
+    var answerGate: Gate?
     var acceptGate: Gate?
 
     init() { (stream, cont) = AsyncStream.makeStream(of: CallEvent.self) }
@@ -71,6 +72,7 @@ final class FakeGateway: CallGateway {
 
     func answer(_ call: IncomingCall, sdp: String, keepalive: Bool) async throws -> CallKeys {
         asked.append("answer(\(call.callId)\(keepalive ? ", keepalive" : ""))")
+        await answerGate?.wait()
         return try #require(answerKeys)
     }
 
@@ -166,19 +168,25 @@ final class FakeGateway: CallGateway {
 
     func answerEvent(_ id: String = callId) -> CallEvent { .answer(message("call.answer", #"{"call_id":"\#(id)"}"#)) }
 
-    func incomingCall(connectionId: String = "conn-1", chosen: MediaSuite? = nil, offered: [Int] = [1]) throws -> IncomingCall {
+    func incomingCall(
+        connectionId: String = "conn-1", chosen: MediaSuite? = nil, offered: [Int] = [1], parties: CallWire.Parties? = nil,
+        peerDeviceIk: [UInt8] = []
+    ) throws -> IncomingCall {
         IncomingCall(
             callId: callId, connectionId: connectionId, media: "audio", sdp: "v=0\r\n", exp: at(45_000), ringFor: 45,
             ice: CallWire.IceConfig(callId: callId, exp: at(600_000), servers: []),
-            negotiated: try CallMedia.Negotiated(chosen: chosen ?? s1, offered: offered), ek: [UInt8](repeating: 0, count: 1216)
+            negotiated: try CallMedia.Negotiated(chosen: chosen ?? s1, offered: offered), ek: [UInt8](repeating: 0, count: 1216),
+            parties: parties, peerDeviceIk: peerDeviceIk
         )
     }
 
-    func outgoingCall(_ connectionId: String = "conn-1", pinned: String = "", id: String = callId) throws -> OutgoingCall {
+    func outgoingCall(
+        _ connectionId: String = "conn-1", pinned: String = "", id: String = callId, parties: CallWire.Parties? = nil
+    ) throws -> OutgoingCall {
         OutgoingCall(
             callId: id, connectionId: connectionId, media: "audio", exp: at(45_000),
             ice: CallWire.IceConfig(callId: callId, exp: at(600_000), servers: []), offered: [1], pinnedFingerprint: pinned,
-            offerKey: try CallWire.newOfferKey()
+            offerKey: try CallWire.newOfferKey(), parties: parties
         )
     }
 

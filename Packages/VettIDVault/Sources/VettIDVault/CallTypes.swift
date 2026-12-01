@@ -22,9 +22,7 @@ public final class CallKeys: @unchecked Sendable, CustomStringConvertible, Custo
     private var sendVideoKey: [UInt8]
     private var receiveVideoKey: [UInt8]
 
-    /// [sendVideo] and [receiveVideo] are empty for keys made without them (a test's); ``derive(_:_:callId:caller:)``
-    /// always makes them.
-    init(suite: MediaSuite, send: [UInt8], receive: [UInt8], sendVideo: [UInt8] = [], receiveVideo: [UInt8] = []) {
+    init(suite: MediaSuite, send: [UInt8], receive: [UInt8], sendVideo: [UInt8], receiveVideo: [UInt8]) {
         self.suite = suite
         sendKey = send
         receiveKey = receive
@@ -171,11 +169,15 @@ public struct IncomingCall: Sendable, CustomStringConvertible, CustomDebugString
     let ek: [UInt8]
     /// (C2) The members as this device names them when the offer carried form 2 (it then answers in form 2); else nil.
     let parties: CallWire.Parties?
+    /// The `device_ik` that signed the offer, verified: the call's peer device. A `call.update` must come from it (VAULT-MESSAGING
+    /// §10.10 "Signature"). Empty for a call made without one (a test's), which no update then matches.
+    public let peerDeviceIk: [UInt8]
 
     /// Made by ``VaultApi/callIncoming(_:pinnedFingerprint:suites:)`` once every check passed (and by tests, `@testable`).
     init(
         callId: String, connectionId: String, media: String, sdp: String, exp: Date, ringFor: TimeInterval,
-        ice: CallWire.IceConfig, negotiated: CallMedia.Negotiated, ek: [UInt8], parties: CallWire.Parties? = nil
+        ice: CallWire.IceConfig, negotiated: CallMedia.Negotiated, ek: [UInt8], parties: CallWire.Parties? = nil,
+        peerDeviceIk: [UInt8] = []
     ) {
         self.callId = callId
         self.connectionId = connectionId
@@ -187,6 +189,7 @@ public struct IncomingCall: Sendable, CustomStringConvertible, CustomDebugString
         self.negotiated = negotiated
         self.ek = ek
         self.parties = parties
+        self.peerDeviceIk = peerDeviceIk
     }
 
     /// (C2) Whether this device answers in form 2.
@@ -208,6 +211,16 @@ public struct AcceptedCall: Sendable, CustomStringConvertible, CustomDebugString
     public let callId: String
     public let sdp: String
     public let keys: CallKeys
+    /// The `device_ik` that signed the answer, verified: the call's peer device (see ``IncomingCall``). Empty for a call made
+    /// without one (a test's).
+    public let peerDeviceIk: [UInt8]
+
+    init(callId: String, sdp: String, keys: CallKeys, peerDeviceIk: [UInt8] = []) {
+        self.callId = callId
+        self.sdp = sdp
+        self.keys = keys
+        self.peerDeviceIk = peerDeviceIk
+    }
 
     public var description: String { "AcceptedCall(\(callId))" }
     public var debugDescription: String { description }

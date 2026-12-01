@@ -324,7 +324,8 @@ extension CallsControllerTests {
     /// through the coordinator. A ringing call is up.
     func ringing(_ mic: FakeMicrophone) async throws -> RingingCall {
         vault.gatewayFake.incomingResult = { _ in try self.incoming() }
-        vault.gatewayFake.answerKeys = CallKeys(suite: .aes128Gcm, send: filled(32, 5), receive: filled(32, 6))
+        vault.gatewayFake.answerKeys = CallKeys(suite: .aes128Gcm, send: filled(32, 5), receive: filled(32, 6),
+            sendVideo: filled(32, 7), receiveVideo: filled(32, 8))
         let holder = Holder()
         let c = controller(mic, answering: { holder.coordinator?.answer() })
         let kit = FakeKit()

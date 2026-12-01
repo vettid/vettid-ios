@@ -109,7 +109,8 @@ extension CallsControllerTests {
                 ice: c.ice, negotiated: c.negotiated, ek: c.ek, parties: parties
             )
         }
-        vault.gatewayFake.answerKeys = CallKeys(suite: .aes128Gcm, send: filled(32, 5), receive: filled(32, 6))
+        vault.gatewayFake.answerKeys = CallKeys(suite: .aes128Gcm, send: filled(32, 5), receive: filled(32, 6),
+            sendVideo: filled(32, 7), receiveVideo: filled(32, 8))
         let c = controller(FakeMicrophone(.granted))
         await unlock()
         vault.gatewayFake.send(offerEvent())

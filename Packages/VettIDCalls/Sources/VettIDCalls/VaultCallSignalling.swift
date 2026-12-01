@@ -44,9 +44,13 @@ package final class VaultCallSignalling: CallSignalling {
 
     private var placed: [(callId: String, call: OutgoingCall)] = []
     private var ringingCalls: [(callId: String, call: IncomingCall)] = []
-    /// (C4) Calls this device is in (its answer was accepted here, or it sent its own): the connection each is with and whether
-    /// this device placed it, which a `call.update` is checked and signed with. Forgotten when the call ends.
+    /// (C4) Calls this device is in (its answer was accepted here, or it sent its own): the connection each is with, whether
+    /// this device placed it and the peer device that signed its offer or answer, which a `call.update` is checked and signed
+    /// with. Forgotten when the call ends. At most ``maxKept`` (chosen; not in the spec: one call at a time is the rule).
     private var activeCalls: [ActiveCall] = []
+    /// (C4) The calls that ended here lately (`call.end` from the vault, or this device's own), so that a call whose answer
+    /// was being handled when it ended is not remembered as active afterwards. Bounded (chosen; not in the spec).
+    private var recentlyEnded: [String] = []
     /// Calls being started whose id is not known here yet (``start(connectionId:sdp:suites:)`` has not returned).
     private var starting = 0
     /// Answers that arrived for no known call while one was being started: looked at again when it is.
@@ -226,8 +230,12 @@ package final class VaultCallSignalling: CallSignalling {
             // The connection must still be one the app knows; the answer is checked against the identity the call was placed to.
             _ = try await identity(call.connectionId)
             let accepted = try await gateway.accept(call, event: message)
-            remember(callId: accepted.callId, connectionId: call.connectionId, caller: true)
-            return .answer(CallAnswer(callId: accepted.callId, sdp: accepted.sdp, keys: try handOver(accepted.keys)))
+            let keys = try handOver(accepted.keys)
+            remember(
+                callId: accepted.callId, connectionId: call.connectionId, caller: true, peerDeviceIk: accepted.peerDeviceIk,
+                formTwo: call.formTwo
+            )
+            return .answer(CallAnswer(callId: accepted.callId, sdp: accepted.sdp, keys: keys))
         } catch is CancellationError {
             return nil
         } catch {
@@ -246,7 +254,10 @@ package final class VaultCallSignalling: CallSignalling {
         defer { keys.destroy() }
         var copies: [[UInt8]] = []
         do {
-            copies = [try keys.send(), try keys.receive(), try keys.sendVideo(), try keys.receiveVideo()]
+            copies.append(try keys.send())
+            copies.append(try keys.receive())
+            copies.append(try keys.sendVideo())
+            copies.append(try keys.receiveVideo())
         } catch {
             for i in copies.indices { Bytes.wipe(&copies[i]) }
             throw error
@@ -271,17 +282,25 @@ package final class VaultCallSignalling: CallSignalling {
         }
         ringingCalls.removeAll { $0.callId == callId }
         activeCalls.removeAll { $0.callId == callId }
+        recentlyEnded.append(callId)
+        if recentlyEnded.count > Self.maxEndedKept { recentlyEnded.removeFirst() }
     }
 
     private struct ActiveCall {
         let callId: String
         let connectionId: String
         let caller: Bool
+        let peerDeviceIk: [UInt8]
+        let formTwo: Bool
     }
 
-    private func remember(callId: String, connectionId: String, caller: Bool) {
+    /// A call that ended while its answer was being handled is not active.
+    private func remember(callId: String, connectionId: String, caller: Bool, peerDeviceIk: [UInt8], formTwo: Bool) {
+        guard !recentlyEnded.contains(callId) else { return }
         activeCalls.removeAll { $0.callId == callId }
-        activeCalls.append(ActiveCall(callId: callId, connectionId: connectionId, caller: caller))
+        activeCalls.append(ActiveCall(
+            callId: callId, connectionId: connectionId, caller: caller, peerDeviceIk: peerDeviceIk, formTwo: formTwo
+        ))
         while activeCalls.count > Self.maxKept { activeCalls.removeFirst() }
     }
 
@@ -296,7 +315,12 @@ package final class VaultCallSignalling: CallSignalling {
         }
         do {
             let fingerprint = try await identity(call.connectionId)
-            return .update(try gateway.verifyUpdate(message, pinnedFingerprint: fingerprint, caller: call.caller))
+            let verified = try gateway.verifyUpdate(message, pinnedFingerprint: fingerprint, caller: call.caller)
+            // `device_ik` must be the device that signed the call's offer or answer (VAULT-MESSAGING §10.10 "Signature").
+            guard !call.peerDeviceIk.isEmpty, Bytes.constantTimeEquals(verified.deviceIk, call.peerDeviceIk) else {
+                throw CallMessageError("update from another device")
+            }
+            return .update(verified)
         } catch is CancellationError {
             return nil
         } catch {
@@ -312,6 +336,9 @@ package final class VaultCallSignalling: CallSignalling {
         guard let call = activeCalls.first(where: { $0.callId == callId }) else {
             throw CallSecurityError("no active call to update")
         }
+        // A form 1 call has no `caller_ik` and `callee_ik` to sign under: the vault answers `bad_request` (§10.10 "Who may
+        // send it"), so nothing is sent.
+        guard call.formTwo else { throw CallUpdateRefused.badRequest(highest: nil) }
         let fingerprint: String
         do { fingerprint = try await identity(call.connectionId) } catch is CallMessageError {
             throw CallSecurityError("the connection is not known")
@@ -484,7 +511,10 @@ package final class VaultCallSignalling: CallSignalling {
         do {
             // An offer in form 2 proves the vault C2 for this call, whatever the probe has found yet.
             let keys = try handOver(try await gateway.answer(call, sdp: sdp, keepalive: formTwo || call.formTwo))
-            remember(callId: call.callId, connectionId: call.connectionId, caller: false)
+            remember(
+                callId: call.callId, connectionId: call.connectionId, caller: false, peerDeviceIk: call.peerDeviceIk,
+                formTwo: call.formTwo
+            )
             return keys
         } catch is CallMessageError {
             throw CallSecurityError("call.answer")

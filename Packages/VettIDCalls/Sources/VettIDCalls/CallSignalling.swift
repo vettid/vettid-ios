@@ -16,7 +16,7 @@ package final class MediaKeys: @unchecked Sendable, CustomStringConvertible, Cus
     private var sendVideoKey: [UInt8]
     private var receiveVideoKey: [UInt8]
 
-    package init(suite: MediaSuite, send: [UInt8], receive: [UInt8], sendVideo: [UInt8] = [], receiveVideo: [UInt8] = []) {
+    package init(suite: MediaSuite, send: [UInt8], receive: [UInt8], sendVideo: [UInt8], receiveVideo: [UInt8]) {
         self.suite = suite
         sendKey = send
         receiveKey = receive
@@ -32,7 +32,7 @@ package final class MediaKeys: @unchecked Sendable, CustomStringConvertible, Cus
     /// A copy of the key for this device's receiver.
     package var receive: [UInt8] { lock.withLock { receiveKey } }
 
-    /// A copy of the key for this device's video sender (empty if none was derived); the one who takes it wipes it.
+    /// A copy of the key for this device's video sender ; the one who takes it wipes it.
     package var sendVideo: [UInt8] { lock.withLock { sendVideoKey } }
 
     /// A copy of the key for this device's video receiver.
@@ -186,8 +186,10 @@ package enum SignalEvent: Sendable, CustomStringConvertible, CustomDebugStringCo
     case ice(callId: String, candidates: [CallCandidate])
     /// [supersededBy] (C2, "Glare"): the call that won over this device's own outgoing call to the same connection.
     case end(callId: String, reason: String, supersededBy: String? = nil)
-    /// (C4) A `call.update` of the peer, **verified** (VAULT-MESSAGING §10.10 "Changing a call"): its signatures check under the
-    /// connection's key as the app shows it. Nothing handles it yet: ``CallMachine`` ignores it (part 2 of calls C4).
+    /// (C4) A `call.update` of the peer for a call this device is in (VAULT-MESSAGING §10.10 "Changing a call"): its signatures
+    /// check under the connection's key as the app shows it, and its `device_ik` is the device that signed the call's offer or
+    /// answer. Its `seq`, `exp` and media are not checked beyond their shape: nothing handles it yet, ``CallMachine`` ignores it
+    /// (part 2 of calls C4).
     case update(CallUpdate)
 
     /// No SDP (it holds addresses), no server credentials, no candidates.

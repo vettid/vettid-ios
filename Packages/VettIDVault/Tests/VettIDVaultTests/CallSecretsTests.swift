@@ -55,7 +55,7 @@ import VettIDCrypto
 
     @Test func noCallTypeShowsASecret() throws {
         let key = (0..<32).map { UInt8(0xA0 + $0 % 16) }
-        let keys = CallKeys(suite: .aes128Gcm, send: key, receive: key.reversed())
+        let keys = CallKeys(suite: .aes128Gcm, send: key, receive: key.reversed(), sendVideo: key, receiveVideo: key)
         let sdp = "v=0\r\na=ice-pwd:ICEPWDSECRET\r\na=fingerprint:sha-256 DTLSFPSECRET\r\nm=audio 9 X 111\r\na=rtpmap:111 opus/48000/2\r\n"
         let ice = CallWire.IceConfig(
             callId: callId, exp: Date(timeIntervalSince1970: 1_800_000_000),

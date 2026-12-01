@@ -17,12 +17,16 @@ extension VaultCallSignallingTests {
         )
     }
 
-    /// A C2 signalling with a call this device placed to "conn-1" and had answered.
-    func activeAsCaller() async throws -> VaultCallSignalling {
+    func formTwoParties() throws -> CallWire.Parties { try CallWire.Parties(caller: Self.key7, callee: Self.key8) }
+
+    /// A C2 signalling with a call this device placed to "conn-1" and had answered (form 2 unless [formTwo] is false), by the
+    /// peer device ``key8``.
+    func activeAsCaller(formTwo: Bool = true) async throws -> VaultCallSignalling {
         let s = await c2Signalling()
-        gateway.startResult = { try self.outgoingCall($0, pinned: $1) }
+        let parties = formTwo ? try formTwoParties() : nil
+        gateway.startResult = { try self.outgoingCall($0, pinned: $1, parties: parties) }
         _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1])
-        gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys()) }
+        gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys(), peerDeviceIk: Self.key8) }
         gateway.send(answerEvent())
         await settle()
         out.removeAll()
@@ -43,7 +47,7 @@ extension VaultCallSignallingTests {
 
     @Test func anUpdateIsCheckedAsTheCalleeForACallThisDeviceAnswered() async throws {
         let s = await c2Signalling()
-        gateway.incomingResult = { _ in try self.incomingCall() }
+        gateway.incomingResult = { _ in try self.incomingCall(parties: try self.formTwoParties(), peerDeviceIk: Self.key8) }
         gateway.send(offerEvent())
         await settle()
         gateway.answerKeys = keys()
@@ -104,9 +108,10 @@ extension VaultCallSignallingTests {
         identities["conn-1"] = try IkFingerprint.format(Self.key7)
         var key: [UInt8]? = Self.key7
         let s = await c2Signalling(key: { key })
-        gateway.startResult = { try self.outgoingCall($0, pinned: $1) }
+        let parties = try formTwoParties()
+        gateway.startResult = { try self.outgoingCall($0, pinned: $1, parties: parties) }
         _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1])
-        gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys()) }
+        gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys(), peerDeviceIk: Self.key8) }
         gateway.send(answerEvent())
         await settle()
         gateway.asked.removeAll()
@@ -117,5 +122,101 @@ extension VaultCallSignallingTests {
             }
         }
         #expect(gateway.asked.isEmpty)
+    }
+
+    @Test func anUpdateFromAnotherDeviceThanTheOneThatSignedTheCallIsNotDelivered() async throws {
+        let caller = try await activeAsCaller()
+        // It verifies, but its `device_ik` is not the one that signed the answer.
+        gateway.verifyUpdateResult = { _, _ in
+            CallUpdate(callId: callId, seq: 1, role: .offer, media: "video", sdp: "v=0", deviceIk: Self.key7, exp: at(30_000), now: at(0))
+        }
+        gateway.send(update())
+        await settle()
+        #expect(out.isEmpty && caller.refused == 1 && caller.errors == 0)
+        gateway.verifyUpdateResult = { _, _ in self.verifiedUpdate() }
+        gateway.send(update())
+        await settle()
+        #expect(out.count == 1, "the call's own device still gets through")
+    }
+
+    @Test func theCalleeChecksTheDeviceThatSignedTheOfferToo() async throws {
+        let s = await c2Signalling()
+        gateway.incomingResult = { _ in try self.incomingCall(parties: try self.formTwoParties(), peerDeviceIk: Self.key8) }
+        gateway.send(offerEvent())
+        await settle()
+        gateway.answerKeys = keys()
+        _ = try await s.answer(callId: callId, sdp: "v=0", suites: [s1])
+        out.removeAll()
+        gateway.verifyUpdateResult = { _, _ in
+            CallUpdate(callId: callId, seq: 1, role: .offer, media: "video", sdp: "v=0", deviceIk: Self.key7, exp: at(30_000), now: at(0))
+        }
+        gateway.send(update())
+        await settle()
+        #expect(out.isEmpty && s.refused == 1)
+    }
+
+    @Test func anOfferMadeWithoutAVerifiedDeviceKeyGivesNoCallAnUpdateCanMatch() async throws {
+        let s = await c2Signalling()
+        gateway.incomingResult = { _ in try self.incomingCall(parties: try self.formTwoParties()) }
+        gateway.send(offerEvent())
+        await settle()
+        gateway.answerKeys = keys()
+        _ = try await s.answer(callId: callId, sdp: "v=0", suites: [s1])
+        out.removeAll()
+        gateway.verifyUpdateResult = { _, _ in self.verifiedUpdate() }
+        gateway.send(update())
+        await settle()
+        #expect(out.isEmpty && s.refused == 1)
+    }
+
+    @Test func aCallThatEndsWhileItsAnswerIsBeingHandledIsNotRememberedAsActive() async throws {
+        // The callee: this device ends the call while its `call.answer` is on its way.
+        let s = await c2Signalling()
+        gateway.incomingResult = { _ in try self.incomingCall(parties: try self.formTwoParties(), peerDeviceIk: Self.key8) }
+        gateway.send(offerEvent())
+        await settle()
+        gateway.answerKeys = keys()
+        let gate = Gate()
+        gateway.answerGate = gate
+        let answering = Task { try await s.answer(callId: callId, sdp: "v=0", suites: [self.s1]) }
+        await settle()
+        try await s.end(callId: callId, reason: CallReason.hangup)
+        gate.open()
+        _ = try await answering.value
+        out.removeAll()
+        gateway.asked.removeAll()
+        gateway.verifyUpdateResult = { _, _ in self.verifiedUpdate() }
+        gateway.send(update())
+        await settle()
+        #expect(out.isEmpty && gateway.asked.isEmpty, "an update for an ended call is nobody's")
+    }
+
+    @Test func aCallerWhoseCallEndsWhileItsAnswerIsBeingCheckedIsNotRememberedEither() async throws {
+        let s = await c2Signalling()
+        let parties = try formTwoParties()
+        gateway.startResult = { try self.outgoingCall($0, pinned: $1, parties: parties) }
+        _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1])
+        let gate = Gate()
+        gateway.acceptGate = gate
+        gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys(), peerDeviceIk: Self.key8) }
+        gateway.send(answerEvent())
+        await settle()
+        try await s.end(callId: callId, reason: CallReason.hangup)
+        gate.open()
+        await settle()
+        gateway.asked.removeAll()
+        gateway.verifyUpdateResult = { _, _ in self.verifiedUpdate() }
+        gateway.send(update())
+        await settle()
+        #expect(gateway.asked.isEmpty)
+        #expect(!out.contains { if case .update = $0 { true } else { false } })
+    }
+
+    @Test func noUpdateIsSentForAFormOneCall() async throws {
+        let s = try await activeAsCaller(formTwo: false)
+        await #expect(throws: CallUpdateRefused.badRequest(highest: nil)) {
+            _ = try await s.update(callId: callId, seq: 1, role: .offer, media: "video", sdp: "v=0", innerID: nil)
+        }
+        #expect(gateway.asked.isEmpty, "nothing was sent")
     }
 }

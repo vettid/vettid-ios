@@ -74,7 +74,11 @@ extension VaultDeviceTests {
         let (d, v) = try await pairedDevice(store: InMemoryDeviceStateStore(), secrets: try DeviceSecrets.generate())
         let api = VaultApi(device: d)
         let peer = try CallPeer()
-        for reply in ["{}", #"{"exp":"2026-11-30T10:00:00.000Z"}"#, #"{"exp":"x","now":"y"}"#, #"{"exp":"2026-11-30T10:00:30.000Z","now":"2026-11-30T10:00:00.000Z","x":1}"#] {
+        let at = try millis(Date())
+        for reply in [
+            #"{"exp":"\#(ts(at))","now":"\#(ts(at))"}"#, #"{"exp":"\#(ts(at.addingTimeInterval(-1)))","now":"\#(ts(at))"}"#,
+            #"{"exp":"\#(ts(at.addingTimeInterval(91)))","now":"\#(ts(at))"}"#,
+            "{}", #"{"exp":"2026-11-30T10:00:00.000Z"}"#, #"{"exp":"x","now":"y"}"#, #"{"exp":"2026-11-30T10:00:30.000Z","now":"2026-11-30T10:00:00.000Z","x":1}"#] {
             let sending = Task {
                 try await api.callUpdate(callId: Ulid.new(), seq: 1, role: .offer, media: "audio", sdp: Self.updateSdp, peerIk: peer.vault.publicKey, caller: true)
             }
@@ -139,7 +143,7 @@ extension VaultDeviceTests {
     private func updateEvent(
         _ d: VaultDevice, _ v: FakeVault, by peer: CallPeer, callId: String, seq: Int = 1, role: String = "offer", media: String = "video",
         signedRole: String? = nil, signedSeq: Int? = nil, signedMedia: String? = nil, parties: CallWire.Parties, extra: [(String, String)] = [], exp: Bool? = nil,
-        sdp: String = Self.updateSdp, voucher: Ed25519PrivateKey? = nil, peerIk: [UInt8]? = nil
+        sdp: String = Self.updateSdp, expAhead: TimeInterval = 30, voucher: Ed25519PrivateKey? = nil, peerIk: [UInt8]? = nil
     ) async throws -> VaultMessage {
         let mu = try CallWire.updateMessage(
             role: signedRole ?? (role == "offer" ? CallWire.roleUpdateOffer : CallWire.roleUpdateAnswer), callId: callId,
@@ -148,7 +152,7 @@ extension VaultDeviceTests {
         var b = JsonBuilder().string("call_id", callId).uint("seq", UInt64(seq)).string("role", role).string("media", media).string("sdp", sdp)
         b = try peer.vouched(b, mu, voucher: voucher, peerIk: peerIk)
         if exp ?? (role == "offer") {
-            b = b.string("exp", ts(try millis(Date().addingTimeInterval(30)))).string("now", ts(try millis(Date())))
+            b = b.string("exp", ts(try millis(Date().addingTimeInterval(expAhead)))).string("now", ts(try millis(Date())))
         }
         for (k, val) in extra { b = b.raw(k, val) }
         try await d.handle(try v.seal("call.update", b.build()))
@@ -203,10 +207,34 @@ extension VaultDeviceTests {
         let peer = try CallPeer()
         let callId = Ulid.new()
         let parties = try CallWire.Parties(caller: v.ik.publicKey, callee: peer.vault.publicKey)
-        for extra in [("suites", "[1]"), ("suite", "1"), ("confirm", #""AAAA""#), ("ek", #""AAAA""#), ("enc", #""AAAA""#), ("ek_sig", #""AAAA""#), ("device_sig2", #""AAAA""#), ("keepalive", "true")] {
+        for extra in [("suites", "[1]"), ("suite", "1"), ("confirm", #""AAAA""#), ("ek", #""AAAA""#), ("enc", #""AAAA""#), ("ek_sig", #""AAAA""#), ("device_sig2", #""AAAA""#), ("vault_sig2", #""AAAA""#), ("offered", "[1]"), ("enc_sig", #""AAAA""#), ] {
             let event = try await updateEvent(d, v, by: peer, callId: callId, parties: parties, extra: [extra])
             #expect(throws: CallMessageError.self, "\(extra.0)") { try api.callUpdateVerified(event, pinnedFingerprint: peer.pinned, caller: true) }
         }
+    }
+
+    @Test func membersThatAreNoneOfTheUpdatesAreIgnored() async throws {
+        let (d, v) = try await pairedDevice(store: InMemoryDeviceStateStore(), secrets: try DeviceSecrets.generate())
+        let api = VaultApi(device: d)
+        let peer = try CallPeer()
+        let callId = Ulid.new()
+        let parties = try CallWire.Parties(caller: v.ik.publicKey, callee: peer.vault.publicKey)
+        let event = try await updateEvent(d, v, by: peer, callId: callId, parties: parties, extra: [("keepalive", "true"), ("future", #"{"a":1}"#)])
+        #expect(try api.callUpdateVerified(event, pinnedFingerprint: peer.pinned, caller: true).callId == callId)
+    }
+
+    @Test func anOffersExpMustBeAfterNowAndAtMostNinetySecondsAhead() async throws {
+        let (d, v) = try await pairedDevice(store: InMemoryDeviceStateStore(), secrets: try DeviceSecrets.generate())
+        let api = VaultApi(device: d)
+        let peer = try CallPeer()
+        let callId = Ulid.new()
+        let parties = try CallWire.Parties(caller: v.ik.publicKey, callee: peer.vault.publicKey)
+        for ahead in [0.0, -5, 91, 3600] {
+            let event = try await updateEvent(d, v, by: peer, callId: callId, parties: parties, expAhead: ahead)
+            #expect(throws: CallMessageError.self, "\(ahead)") { try api.callUpdateVerified(event, pinnedFingerprint: peer.pinned, caller: true) }
+        }
+        let ok = try await updateEvent(d, v, by: peer, callId: callId, parties: parties, expAhead: 89)
+        #expect(try api.callUpdateVerified(ok, pinnedFingerprint: peer.pinned, caller: true).exp != nil)
     }
 
     @Test func anUpdateEventIsACallEventForItsCall() async throws {
