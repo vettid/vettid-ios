@@ -102,6 +102,45 @@ extension TransferBackConfirmTests {
         #expect(await eventually { vm.state.closing && vm.state.cancelNotice == .refused })
     }
 
+    /// Minute 10 reached while the abandon runs: a clean abandon that still reads as waiting says refused, with no clock
+    /// advanced. (The comparison's ticker also takes its first tick as soon as it is taken up, so this cannot tell the
+    /// check in `noteUnfinishedCancel` from that tick.)
+    @Test func minuteTenReachedDuringTheAbandonShowsTheRefusedNoticeWithoutATick() async {
+        let gate = TestDeferred<Void>()
+        vault.abandonGate = gate
+        let vm = await waitingScreen()
+        vault.abandonEffect = nil
+        vm.cancel()
+        vm.confirmCancel()
+        #expect(await eventually { vault.calls.contains("abandonTransferIn") })
+        vault.abandonClosed = true
+        gate.complete(())
+        #expect(await eventually { vm.state.cancelNotice != nil && !vm.state.abandoning })
+        #expect(vm.state.cancelNotice == .refused)
+    }
+
+    /// The question opens on a connecting code; minute 10 passes before the answer: no notice (the screen has none there).
+    @Test func aCancelConfirmedWhileConnectingAsMinuteTenPassesShowsNoNotice() async throws {
+        let hs = TestDeferred<String>()
+        vault.transferHsResp = hs
+        let vm = model()
+        await vm.settle()
+        vm.scan()
+        vm.scanned(try qr())
+        #expect(await eventually { vm.state.step == .connecting && vault.calls.contains("transferIn") })
+        vault.waitingTransferFailure = VaultFailure(.network)
+        vm.cancel()
+        #expect(await eventually { vm.state.confirmCancel })
+        vault.abandonClosed = true
+        vm.confirmCancel()
+        await vm.settle()
+        #expect(vm.state.step == .connecting)
+        hs.complete("553190")
+        #expect(await eventually { vm.state.step == .compare })
+        await vm.settle()
+        #expect(vm.state.cancelNotice == nil && !vault.calls.contains("abandonTransferIn"))
+    }
+
     /// A clean abandon whose transfer still reads as waiting did not take effect either.
     @Test func aCleanAbandonThatStillReadsAsWaitingShowsTheNotReachedNotice() async {
         let vm = await confirmed { _ in vault.abandonEffect = nil }

@@ -203,7 +203,6 @@ extension TransferInViewModel {
             } catch {
                 done = false
                 // Told apart by the repository's refusal code (minute 10 or later); any other failure did not reach the vault.
-                // A lock during the abandon can remap the `transfer_waiting` code: that refusal then reads as not reached.
                 refused = (error as? VaultFailure)?.code == VaultManager.codeTransferWaiting
             }
             let read = await Self.readWaiting(move)

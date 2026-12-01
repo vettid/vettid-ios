@@ -27,4 +27,13 @@ import VettIDDataTesting
         #expect(vault.calls.contains("waitForTransferInBackground"))
     }
 }
+
+/// The notice's text for each kind, and none without one.
+@Suite struct CancelNoticeTextTests {
+    @Test func theTextsFollowTheKind() {
+        #expect(TransferInContent.cancelNoticeText(.refused) == "The move can't be stopped now; it ends in a few minutes.")
+        #expect(TransferInContent.cancelNoticeText(.notReached) == "Couldn't cancel the move. Check your connection and try again.")
+        #expect(TransferInContent.cancelNoticeText(nil) == nil)
+    }
+}
 #endif
