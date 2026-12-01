@@ -91,8 +91,16 @@ extension CallMachineTests {
         signalling.deliver(peer(.offer, 1, ahead: 30))
         await advance(5000)
         #expect(signalling.updates.isEmpty && !e.calls.contains { $0.hasPrefix("prepareUpdate") })
+        // Its restart's candidates wait for it, and go to the engine right after its prepare.
+        signalling.deliver(.ice(callId: callId, candidates: [candidate(5)]))
+        await runCurrent()
+        #expect(!e.calls.contains("addRemoteCandidates(1)") || e.remote.isEmpty)
+        let before = e.remote.count
         await connect(e)
         #expect(roles(signalling) == ["answer 1"])
+        #expect(e.calls.filter { $0.hasPrefix("prepareUpdateAnswer") || $0 == "addRemoteCandidates(1)" }.suffix(2)
+            == ["prepareUpdateAnswer(audio)", "addRemoteCandidates(1)"])
+        #expect(e.remote.count == before + 1)
     }
 
     @Test func aPeerOfferHeldWhileTheCallConnectsIsLetGoWhenItsWindowHasPassed() async throws {
@@ -104,9 +112,11 @@ extension CallMachineTests {
         await runCurrent()
         let e = engines.last
         signalling.deliver(peer(.offer, 1, ahead: 5))
+        signalling.deliver(.ice(callId: callId, candidates: [candidate(5)]))
         await advance(10_000)
+        let before = e.remote.count
         await connect(e)
-        #expect(signalling.updates.isEmpty)
+        #expect(signalling.updates.isEmpty && e.remote.count == before, "its candidates go with it")
         // Its seq counts: an older one is not taken afterwards.
         signalling.deliver(peer(.offer, 1))
         await runCurrent()

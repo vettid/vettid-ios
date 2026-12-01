@@ -88,6 +88,9 @@ struct UpdateState {
     var peerHandledSinceBusy = false
     /// A peer offer that came while the call was `connecting`, answered once it is `active`.
     var connectingOffer: SetAside?
+    /// The other device's candidates that came after ``connectingOffer``, for it (bounded as the others are); given to the engine right
+    /// after that offer's prepare when it is answered, dropped when it is let go (chosen; not in the spec).
+    var connectingCandidates: [CallCandidate] = []
     /// The latest peer offer received while an earlier one was still being answered, kept to be answered as soon as that exchange
     /// ends (chosen; not in the spec). Whatever becomes of the own offer, it is answered while its window is open; only a newer peer
     /// offer, or its own `exp` passing, takes it away.

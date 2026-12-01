@@ -39,6 +39,8 @@ extension CallMachine {
         if canUpdate(s), let held = s.update.connectingOffer, s.update.peer == nil, s.update.setAside == nil {
             s.update.connectingOffer = nil
             s.update.setAside = held
+            s.update.asideCandidates = s.update.connectingCandidates
+            s.update.connectingCandidates.removeAll()
         }
         // The callee's wait after `busy` ends when a peer offer has been handled.
         if s.update.holding, s.update.holdsUntilPeerHandled, s.update.peerHandledSinceBusy, s.update.peer == nil {
@@ -151,6 +153,7 @@ extension CallMachine {
             s.update.peerHighest = u.seq
             s.update.highest = max(s.update.highest, u.seq)
             s.update.connectingOffer = SetAside(update: u, receivedAtMs: clock.elapsedMs())
+            s.update.connectingCandidates.removeAll()
             return
         }
         guard canUpdate(s) else { return }
