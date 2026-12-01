@@ -219,7 +219,9 @@ private struct CallsWindowModifier: ViewModifier {
             // (C4) iOS gives a camera to the foreground app alone: in the background a video call's camera stops and sends black frames,
             // and starts again on return if it was on (IOS-PLAN §4 "Calls" (C4), difference 3). Inactive (Control Center, a prompt, the
             // app switcher) is not the background: the camera goes on (chosen; not in the spec).
-            .onChange(of: scenePhase, initial: true) { _, phase in host.setAppActive(phase != .background) }
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                host.setAppActive(CallScreenRules.cameraMayRun(inBackground: phase == .background))
+            }
     }
 
     private func update(rebuild: Bool = false) {
