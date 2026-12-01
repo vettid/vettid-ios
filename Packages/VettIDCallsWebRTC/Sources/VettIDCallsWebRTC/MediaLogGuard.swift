@@ -33,7 +33,8 @@ public enum MediaLogGuard {
         "RTCSetMinDebugLogLevel", "RTCLogEx", "RTCLogInfo", "RTCLogVerbose", "RTCLogWarning", "RTCLogError", "RTCLogDebug",
         "RTCLogFormat", "RTCLogString", "RTCLog(", "RTCCallbackLogger", "RTCFileLogger", "turnLoggingId",
         // Raw audio: a tap on the decoded (played) or captured sound, or on the processing of it. `addRenderer:` is `add(_:)` in
-        // Swift, so the type a renderer has to conform to is what the scan can see.
+        // Swift and is also how a video track draws (which the app does), so the type an audio tap has to conform to is what the
+        // scan can see; the release check finds that type's name in the binary too.
         "addRenderer", "RTCAudioRenderer", "RTCAudioCustomProcessingDelegate",
         // Tracing.
         "RTCSetupInternalTracer", "RTCStartInternalCapture", "RTCStopInternalCapture", "RTCShutdownInternalTracer",

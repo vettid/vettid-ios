@@ -304,3 +304,36 @@ struct LoopbackVideoTests {
         }
     }
 }
+
+/// A surface that says on which thread it is deallocated: a UIKit view must go on the main thread.
+final class DeinitWatcher: NSObject, RTCVideoRenderer, @unchecked Sendable {
+    let onDeinit: @Sendable (Bool) -> Void
+    init(_ onDeinit: @escaping @Sendable (Bool) -> Void) { self.onDeinit = onDeinit }
+    deinit { onDeinit(Thread.isMainThread) }
+    func setSize(_ size: CGSize) {}
+    func renderFrame(_ frame: RTCVideoFrame?) {}
+}
+
+extension LoopbackVideoTests {
+    @Test func aSurfaceTheEngineLetsGoIsDeallocatedOnTheMainThreadAfterAClearAndAfterTheTeardown() async throws {
+        let call = try await videoCall()
+        let results = Guarded<[Bool]>([])
+        func watcher() -> DeinitWatcher { DeinitWatcher { main in results.update { $0.append(main) } } }
+        // Replaced and cleared while attached.
+        call.a.setVideoSurface(watcher(), side: .remote)
+        call.a.setVideoSurface(watcher(), side: .local)
+        #expect(await call.wait { call.a.core.attachedRemoteIsSet && call.a.core.attachedLocalIsSet })
+        call.a.setVideoSurface(nil, side: .remote)
+        call.a.setVideoSurface(watcher(), side: .local)
+        #expect(await call.wait { results.value.count == 2 })
+        // Still held at the teardown.
+        call.close()
+        #expect(await call.wait { results.value.count == 3 }, "\(results.value)")
+        #expect(results.value.allSatisfy { $0 }, "every surface is let go on the main thread: \(results.value)")
+    }
+}
+
+extension WebRtcMediaCore {
+    var attachedLocalIsSet: Bool { WebRtcRuntime.queue.sync { attachedLocal != nil } }
+    var attachedRemoteIsSet: Bool { WebRtcRuntime.queue.sync { attachedRemote != nil } }
+}
