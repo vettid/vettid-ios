@@ -112,6 +112,7 @@ import VettIDDataTesting
             a.onRetryDocument = { self.hit("onRetryDocument") }
             a.onRetryItems = { self.hit("onRetryItems") }
             a.onRetryCwd = { self.hit("onRetryCwd") }
+            a.onChooseSeconds = { _ in self.hit("onChooseSeconds") }
             return a
         }
 
@@ -134,6 +135,7 @@ import VettIDDataTesting
             a.onRetryDocument()
             a.onRetryItems()
             a.onRetryCwd()
+            a.onChooseSeconds(900)
         }
     }
 
@@ -176,7 +178,9 @@ import VettIDDataTesting
     }
 
     @Test func approveAndDenyOfEveryKindWaitThenGo() async {
-        let kinds: [PendingApproval] = [Samples.auth(), Samples.grant(), Samples.critical(), Samples.share(), Samples.device()]
+        let kinds: [PendingApproval] = [
+            Samples.auth(), Samples.grant(), Samples.critical(), Samples.share(), Samples.device(), Samples.device("device.session.pending"),
+        ]
         for kind in kinds {
             let m = await model(kind)
             let s = settle(swapped: true)
@@ -261,6 +265,8 @@ import VettIDDataTesting
     private func screens() -> [Kind] {
         var renewal = ApprovalDetailState(key: "device:device.session.pending:s1")
         renewal.approval = .device(DeviceRequest(type: "device.session.pending", id: "s1", deviceName: nil, role: "agent", requestType: nil, receivedAt: Samples.t0, exp: nil, deviceID: "dev1"))
+        var session = ApprovalDetailState(key: "device:device.session.pending:s1")
+        session.approval = renewal.approval
         renewal.sessionEnd = Date().addingTimeInterval(3_600)
         var withdrawn = state(Samples.auth())
         withdrawn.withdrawn = true
@@ -293,7 +299,9 @@ import VettIDDataTesting
             Kind("critical", state(Samples.critical()), primary: false, secondary: true, false),
             Kind("share", state(Samples.share()), primary: true, secondary: true, true),
             Kind("agent way", held(.itemGet(itemID: "i1", fieldIDs: ["f1"])), primary: true, secondary: true, nil),
-            Kind("renewal", renewal, primary: false, secondary: true, true),
+            // A session request is allowed for a length (its Allow and its length rows wait); a renewal too, beside its end of access.
+            Kind("new session", session, primary: true, secondary: true, true),
+            Kind("renewal", renewal, primary: true, secondary: true, true),
             // Close stays: only the mute waits.
             Kind("withdrawn", withdrawn, primary: false, secondary: false, true),
         ]

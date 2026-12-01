@@ -214,6 +214,7 @@ public struct ApprovalDetailRoute: View {
         g.onRetryDocument = { if live() { a.onRetryDocument() } }
         g.onRetryItems = { if live() { a.onRetryItems() } }
         g.onRetryCwd = { if live() { a.onRetryCwd() } }
+        g.onChooseSeconds = { if live() { a.onChooseSeconds($0) } }
         return g
     }
 }
