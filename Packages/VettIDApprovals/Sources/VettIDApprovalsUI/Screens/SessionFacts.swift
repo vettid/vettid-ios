@@ -13,6 +13,8 @@ struct SessionFacts: View {
     let state: ApprovalDetailState
     let actions: DecisionActions
     let now: Date
+    /// The screen's first second in front: the choice is shown disabled, as every decision control is.
+    var settling = false
 
     var body: some View {
         let who = ApprovalTexts.deviceSentenceStart(.device(request))
@@ -47,6 +49,7 @@ struct SessionFacts: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(state.busy || settling)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .accessibilityIdentifier("session_\(seconds)")
     }
