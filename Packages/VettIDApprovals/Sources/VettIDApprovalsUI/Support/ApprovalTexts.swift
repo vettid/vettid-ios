@@ -187,7 +187,7 @@ enum ApprovalTexts {
         [kindWord(d), waitingText(d.exp, now: now)].compactMap { $0 }.joined(separator: " · ")
     }
 
-    /// An access-session request's length as the choices say it ("15 minutes", "1 hour", "90 minutes", "45 seconds"): a whole number of
+    /// An access-session request's length as the choices say it ("15 minutes", "1 hour", "90 minutes"): a whole number of
     /// hours in hours, else in minutes, at least one (``DeviceAsks/label(_:)``).
     static func sessionLength(_ seconds: Int) -> String {
         switch DeviceAsks.label(seconds) {
@@ -199,7 +199,8 @@ enum ApprovalTexts {
     /// A session request's row line: "Agent · for 1 hour · Waiting for 8 more minutes".
     static func sessionSupporting(_ d: DeviceRequest, now: Date) -> String {
         let kind = kindWord(d)
-        let first = d.seconds.map { ApprovalsStrings.sessionFor(kind, sessionLength($0)) } ?? kind
+        // The length the choice preselects, so the row and the screen agree; a request under a minute reads "1 minute".
+        let first = d.seconds.map { ApprovalsStrings.sessionFor(kind, sessionLength(DeviceAsks.rowLength($0) ?? $0)) } ?? kind
         return [first, waitingText(d.exp, now: now)].compactMap { $0 }.joined(separator: " · ")
     }
 

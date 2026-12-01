@@ -54,11 +54,14 @@ import VettIDDataTesting
         let standard = DeviceAsks.standardChoices
         #expect(DeviceAsks.choices(requested: 930) == standard && DeviceAsks.preselected(requested: 930) == 900, "15 minutes, as 900")
         #expect(DeviceAsks.choices(requested: 959) == standard && DeviceAsks.preselected(requested: 959) == 900)
+        #expect(DeviceAsks.choices(requested: 899).contains(840) && DeviceAsks.preselected(requested: 899) == 840, "14 minutes")
+        #expect(DeviceAsks.choices(requested: 61).contains(60) && DeviceAsks.preselected(requested: 61) == 60, "1 minute")
+        #expect(DeviceAsks.preselected(requested: 86_399) == 86_340 && DeviceAsks.choices(requested: 86_399).contains(86_340))
         #expect(DeviceAsks.choices(requested: 5_400).contains(5_400) && DeviceAsks.preselected(requested: 5_400) == 5_400, "its own 90 minutes")
-        #expect(DeviceAsks.choices(requested: 5_430) == standard, "90 minutes would misstate 5430 seconds")
-        #expect(DeviceAsks.preselected(requested: 5_430) == 3_600)
+        #expect(DeviceAsks.choices(requested: 5_430).contains(5_400) && DeviceAsks.preselected(requested: 5_430) == 5_400, "90 minutes")
         #expect(DeviceAsks.choices(requested: 7_200).contains(7_200) && DeviceAsks.preselected(requested: 7_200) == 7_200, "2 hours")
-        for r in [60, 61, 930, 3_601, 5_400, 5_430, 7_200, 18_000, 86_399] {
+        for r in [60, 61, 899, 930, 3_601, 5_400, 5_430, 7_200, 18_000, 86_399] {
+            #expect(DeviceAsks.preselected(requested: r) <= r, "\(r): more than was asked")
             let labels = DeviceAsks.choices(requested: r).map { DeviceAsks.label($0) }
             #expect(Set(labels).count == labels.count, "\(r): two rows read the same")
             #expect(DeviceAsks.choices(requested: r).contains(DeviceAsks.preselected(requested: r)), "\(r)")

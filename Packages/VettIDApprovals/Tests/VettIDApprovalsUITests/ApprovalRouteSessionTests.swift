@@ -30,7 +30,7 @@ import VettIDUI
         return SessionFacts.rows(d, m.state)
     }
 
-    @Test(arguments: [3_600, 5_400, 930, nil] as [Int?]) func aTappedRowIsTheLengthAllowSends(requested: Int?) async throws {
+    @Test(arguments: [3_600, 5_430, 899, 930, nil] as [Int?]) func aTappedRowIsTheLengthAllowSends(requested: Int?) async throws {
         fake.listed = [request(seconds: requested)]
         let m = ApprovalDetailViewModel(key: Self.key, approvals: fake, connections: FakeConnections())
         await m.settle()

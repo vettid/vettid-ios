@@ -101,23 +101,24 @@ public enum DeviceAsks {
         seconds >= 3_600 && seconds % 3_600 == 0 ? .hours(seconds / 3_600) : .minutes(max(1, seconds / 60))
     }
 
-    /// The choices, with [requested] added in order when it is not one of them and a row for it would read truthfully and
-    /// differently from every other row: a whole number of minutes (or hours) that no standard row already says. A length under a
-    /// minute, over the longest choice or not given adds nothing; one that reads like a standard row (930 s as "15 minutes") is
-    /// that row.
+    /// [requested] as a row would say it: rounded down to whole minutes, never above what was asked; nil when it is under a minute
+    /// or over the longest choice.
+    public static func rowLength(_ requested: Int?) -> Int? {
+        guard let r = requested, (minSeconds...(standardChoices.last ?? 0)).contains(r) else { return nil }
+        return r - r % 60
+    }
+
+    /// The choices, with [requested] added in order, rounded down to whole minutes (a row says whole minutes, so 899 s is "14
+    /// minutes"), when no standard row says the same. A length under a minute, over the longest choice or not given adds nothing.
     public static func choices(requested: Int?) -> [Int] {
-        guard let r = requested, (minSeconds...(standardChoices.last ?? 0)).contains(r), !standardChoices.contains(r),
-              r % 60 == 0, !standardChoices.contains(where: { label($0) == label(r) }) else { return standardChoices }
+        guard let r = rowLength(requested), !standardChoices.contains(r), !standardChoices.contains(where: { label($0) == label(r) })
+        else { return standardChoices }
         return (standardChoices + [r]).sorted()
     }
 
-    /// The length preselected: the one requested when it is among the choices, else the standard length that reads the same,
-    /// else 1 hour.
-    public static func preselected(requested: Int?) -> Int {
-        guard let r = requested, (minSeconds...(standardChoices.last ?? 0)).contains(r) else { return defaultSeconds }
-        if choices(requested: r).contains(r) { return r }
-        return standardChoices.first { label($0) == label(r) } ?? defaultSeconds
-    }
+    /// The length preselected, never above the one requested: that length rounded down to whole minutes, which is a standard
+    /// row when it reads like one (930 s is the 15 minutes row); 1 hour when nothing was requested.
+    public static func preselected(requested: Int?) -> Int { rowLength(requested) ?? defaultSeconds }
 
     /// Whether [d] is an access-session request (`device.session.pending`), a new one or a renewal.
     public static func isSession(_ d: DeviceRequest) -> Bool { d.type == "device.session.pending" }
