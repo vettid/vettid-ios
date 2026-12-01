@@ -19,7 +19,8 @@ public enum CallTexts {
         case .starting, .calling: CallStrings.stateCalling
         case .ringing: CallStrings.stateRinging
         case .connecting: CallStrings.stateConnecting
-        case .incoming: media == .video ? CallStrings.incomingVideo(name) : CallStrings.incoming(name)
+        case .incoming:
+            if media == .video { CallStrings.incomingVideo(name) } else { CallStrings.incoming(name) }
         case .active: reconnecting ? CallStrings.stateReconnecting : nil
         }
     }

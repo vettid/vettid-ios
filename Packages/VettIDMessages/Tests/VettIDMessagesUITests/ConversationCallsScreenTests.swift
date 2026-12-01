@@ -73,6 +73,21 @@ import VettIDUI
         #expect(ConversationScreen.callAction(inactive, actions) == nil)
     }
 
+    /// (C4) The Video call action is shown on exactly the terms of Call, beside it; its text is the NEW text.
+    @Test func theVideoCallActionIsShownOnTheTermsOfCall() {
+        #expect(MessagesStrings.videoCall == "Video call")
+        var actions = ConversationActions()
+        actions.onCall = {}
+        actions.onVideoCall = {}
+        var inactive = state()
+        inactive.connection?.state = .blocked
+        for s in [state(), state(availability: .inCall), state(availability: .unavailable), inactive] {
+            #expect((ConversationScreen.videoCallAction(s, actions) != nil) == (ConversationScreen.callAction(s, actions) != nil))
+        }
+        #expect(ConversationScreen.videoCallAction(state(), actions) != nil)
+        #expect(ConversationScreen.videoCallAction(state(), ConversationActions()) == nil, "a screen without the action")
+    }
+
     /// The calls' rows are in the list with the messages, by day; a conversation with only a call is not empty.
     @Test func theRowsAreInTheListByDay() {
         var calendar = Calendar(identifier: .gregorian)

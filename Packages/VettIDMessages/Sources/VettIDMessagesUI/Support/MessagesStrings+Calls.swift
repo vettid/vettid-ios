@@ -7,6 +7,8 @@ import VettIDMessages
 extension MessagesStrings {
     /// The Call action's label.
     static var call: String { String(localized: "messages_call", defaultValue: "Call", bundle: .module) }
+    /// (C4) The Video call action beside Call (ANDROID-PLAN §4 "Video in calls (C4)", the NEW texts).
+    static var videoCall: String { String(localized: "messages_video_call", defaultValue: "Video call", bundle: .module) }
 
     static var callsNotShown: String {
         String(localized: "messages_calls_not_shown", defaultValue: "Some calls couldn't be shown.", bundle: .module)

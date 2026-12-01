@@ -57,6 +57,102 @@ import VettIDUI
         }
     }
 
+    // MARK: video (C4)
+
+    static func video(
+        cameraOn: Bool = true, camera: CameraPosition = .front, request: VideoRequest = .none, notice: VideoNotice? = nil,
+        failures: Int = 0,
+        phase: CallPhase = .active, media: CallMediaKind = .video, direction: CallDirection = .outgoing
+    ) -> CallUiState {
+        CallUiState(
+            call: .live(CallState.Live(
+                connectionId: "c1", direction: direction, phase: phase, activeSince: phase == .active ? since : nil, media: media,
+                updateFailures: failures, cameraOn: cameraOn, camera: camera, videoRequest: request, videoNotice: notice
+            )),
+            name: "Ada Lovelace", firstName: "Ada", speaker: false, canSpeaker: true
+        )
+    }
+
+    @MainActor final class Surfaces {
+        var made = 0
+        var set: [VideoSide] = []
+        var gone: [VideoSide] = []
+        var views: [UIView] = []
+        var cleared = 0
+        var actions: CallActions {
+            var a = CallActions()
+            a.onSurface = { _, side in self.set.append(side) }
+            a.onSurfaceGone = { _, side in self.gone.append(side) }
+            a.onClearNotice = { self.cleared += 1 }
+            return a
+        }
+
+        func make() -> UIView {
+            made += 1
+            let v = UIView()
+            views.append(v)
+            return v
+        }
+    }
+
+    func host(_ state: CallUiState, _ surfaces: Surfaces) -> UIWindow {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let screen = CallScreen(
+            state, actions: surfaces.actions, now: { Self.since.addingTimeInterval(252) }, videoView: { surfaces.make() }
+        )
+        window.rootViewController = UIHostingController(rootView: screen.vettIDTheme(.dark))
+        window.isHidden = false
+        window.layoutIfNeeded()
+        return window
+    }
+
+    @Test func everyVideoStateRenders() {
+        let asks = VideoRequest.peerAsks(until: Self.since.addingTimeInterval(300))
+        let states = [
+            Self.video(), Self.video(cameraOn: false), Self.video(camera: .rear), Self.video(phase: .calling),
+            Self.video(phase: .incoming, direction: .incoming), Self.video(request: .asking, phase: .active, media: .audio),
+            Self.video(request: asks, phase: .active, media: .audio), Self.video(failures: 1),
+            Self.video(notice: VideoNotice(kind: .keptVoiceOnly, id: 1)),
+        ]
+        for state in states {
+            let w = host(state)
+            #expect(w.rootViewController?.view.bounds.height == 844)
+            w.isHidden = true
+        }
+    }
+
+    @Test func theRemotePictureAndTheSelfViewAreHandedToTheEngineWhileTheCameraIsOn() {
+        let on = Surfaces()
+        let w = host(Self.video(), on)
+        #expect(on.made == 2 && Set(on.set) == [.remote, .local] && on.set.count == 2)
+        w.isHidden = true
+        let off = Surfaces()
+        let w2 = host(Self.video(cameraOn: false), off)
+        #expect(off.set == [.remote], "the self-view is only there while the camera is on")
+        w2.isHidden = true
+    }
+
+    @Test func aVoiceCallDrawsNoPicture() {
+        let s = Surfaces()
+        host(Self.video(media: .audio), s).isHidden = true
+        host(Self.video(phase: .calling), s).isHidden = true
+        #expect(s.made == 0 && s.set.isEmpty)
+    }
+
+    @Test func aNoticeIsClearedInTheMachineOnceTheScreenHasIt() async throws {
+        let s = Surfaces()
+        let w = host(Self.video(notice: VideoNotice(kind: .switchedToVoice, id: 4)), s)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(s.cleared == 1)
+        w.isHidden = true
+        // Without a notice nothing is cleared, and a failure already there when the screen came up is not news.
+        let quiet = Surfaces()
+        let w2 = host(Self.video(failures: 2), quiet)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(quiet.cleared == 0)
+        w2.isHidden = true
+    }
+
     @Test func theTimeIsCountedFromTheFirstMedia() {
         #expect(CallElapsed.text(since: Self.since, now: Self.since.addingTimeInterval(252)) == "4:12")
         #expect(CallElapsed.text(since: Self.since, now: Self.since.addingTimeInterval(3852)) == "1:04:12")

@@ -103,8 +103,7 @@ package final class CallsController {
     @ObservationIgnored private let signalling: VaultCallSignalling
     @ObservationIgnored private let microphone: any MicrophonePermission
     @ObservationIgnored private let clock: any CallClock
-    @ObservationIgnored private let performAnswer: @MainActor () -> Void
-    @ObservationIgnored private let performAnswerWithVideo: @MainActor () -> Void
+    @ObservationIgnored private let performAnswer: @MainActor (_ video: Bool) -> Void
     @ObservationIgnored private let openFlag: OpenFlag
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private var probeTask: Task<Void, Never>?
@@ -136,14 +135,12 @@ package final class CallsController {
     package static let ringWatchEvery: Duration = .milliseconds(500)
     private static let unsupported = "unsupported_type"
 
-    /// [answering]: what answering the ringing call does (the CallKit coordinator's `answer()` in the app); else the machine's own.
-    /// [answeringWithVideo]: the same for **Answer with video** (the coordinator's `answer(video: true)`).
+    /// [answering]: what answering the ringing call (with video or not) does (CallKit's `answer(video:)` in the app); else the machine's.
     package init(
         vault: any CallVault, engines: any MediaEngineFactory, microphone: any MicrophonePermission,
         clock: any CallClock = SystemCallClock(), timings: CallTimings = CallTimings(),
         config: @escaping @MainActor () -> MediaConfig = { MediaConfig() }, network: (any NetworkPathMonitor)? = nil,
-        answering: (@MainActor () -> Void)? = nil, answeringWithVideo: (@MainActor () -> Void)? = nil,
-        cameraAllowed: @escaping @MainActor () async -> Bool = { false }
+        answering: (@MainActor (_ video: Bool) -> Void)? = nil, cameraAllowed: @escaping @MainActor () async -> Bool = { false }
     ) {
         self.vault = vault
         self.microphone = microphone
@@ -170,8 +167,7 @@ package final class CallsController {
             cameraAllowed: cameraAllowed
         )
         machine = m
-        performAnswer = answering ?? { m.answer() }
-        performAnswerWithVideo = answeringWithVideo ?? { m.answerWithVideo() }
+        performAnswer = answering ?? { if $0 { m.answerWithVideo() } else { m.answer() } }
         let transitions = m.transitions()
         tasks.append(Task { [weak self] in
             for await t in transitions { self?.around(t) }
@@ -304,7 +300,7 @@ package final class CallsController {
         case .callVideo(let id): if availability == .ready { machine.callWithVideo(id) }
         case .answer(let seq), .answerVideo(let seq):
             guard let s = machine.session, s.seq == seq, case .live(let l) = machine.state, l.phase == .incoming else { return }
-            if case .answerVideo = action { performAnswerWithVideo() } else { performAnswer() }
+            if case .answerVideo = action { performAnswer(true) } else { performAnswer(false) }
         }
     }
 

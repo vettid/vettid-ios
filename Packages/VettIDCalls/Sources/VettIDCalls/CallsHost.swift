@@ -54,8 +54,7 @@ package final class CallsRuntime {
         // Answering the ringing call goes through CallKit (which opens the audio), behind the microphone gate.
         let controller = CallsController(
             vault: vault, engines: parts.engines, microphone: parts.microphone, clock: parts.clock, network: parts.network,
-            answering: { slot.coordinator?.answer() }, answeringWithVideo: { slot.coordinator?.answer(video: true) },
-            cameraAllowed: parts.cameraAllowed
+            answering: { slot.coordinator?.answer(video: $0) }, cameraAllowed: parts.cameraAllowed
         )
         let coordinator = CallKitCoordinator(
             machine: controller.machine, provider: parts.kit, control: parts.kit, audio: parts.audio, tones: parts.tones,
@@ -230,6 +229,7 @@ public final class CallsHost {
     package func switchCamera() { runtime?.controller.switchCamera() }
     /// (C4) Whether the app is in the foreground (the camera stops in the background and starts again on return if it was on).
     public func setAppActive(_ active: Bool) { runtime?.controller.setAppActive(active) }
+    package func releaseVideoSurface(_ surface: AnyObject, side: VideoSide) { runtime?.controller.releaseVideoSurface(surface, side: side) }
     package func setVideoSurface(_ surface: AnyObject?, side: VideoSide) { runtime?.controller.setVideoSurface(surface, side: side) }
     package func clearVideoNotice() { runtime?.controller.clearVideoNotice() }
     package func decline() { runtime?.controller.decline() }

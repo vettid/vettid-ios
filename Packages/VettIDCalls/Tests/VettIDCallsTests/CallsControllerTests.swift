@@ -21,13 +21,8 @@ import VettIDCrypto
     /// The call's diagnostics tick once a second; over twelve virtual hours that is 43 200 turns of the clock, so here it is slow.
     static let timings = CallTimings(diagnosticsEvery: .seconds(7200))
 
-    func controller(
-        _ mic: FakeMicrophone, answering: (@MainActor () -> Void)? = nil, answeringWithVideo: (@MainActor () -> Void)? = nil
-    ) -> CallsController {
-        let c = CallsController(
-            vault: vault, engines: engines, microphone: mic, clock: clock, timings: Self.timings, answering: answering,
-            answeringWithVideo: answeringWithVideo
-        )
+    func controller(_ mic: FakeMicrophone, answering: (@MainActor (_ video: Bool) -> Void)? = nil) -> CallsController {
+        let c = CallsController(vault: vault, engines: engines, microphone: mic, clock: clock, timings: Self.timings, answering: answering)
         controllers.append(c)
         return c
     }

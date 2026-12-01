@@ -59,12 +59,16 @@ public struct ConversationCalls: Sendable {
     public var history: @MainActor @Sendable (String) async -> ConversationCallHistory?
     /// A tap on the Call action: through the microphone gate and the machine.
     public var call: @MainActor @Sendable (String) -> Void
+    /// (C4) A tap on the Video call action (ANDROID-PLAN §4 "Video in calls (C4)"); nil: the action is not shown.
+    public var videoCall: (@MainActor @Sendable (String) -> Void)?
 
     public init(
         availability: @escaping @MainActor @Sendable () -> ConversationCallAvailability,
         history: @escaping @MainActor @Sendable (String) async -> ConversationCallHistory?,
-        call: @escaping @MainActor @Sendable (String) -> Void
+        call: @escaping @MainActor @Sendable (String) -> Void,
+        videoCall: (@MainActor @Sendable (String) -> Void)? = nil
     ) {
+        self.videoCall = videoCall
         self.availability = availability
         self.history = history
         self.call = call

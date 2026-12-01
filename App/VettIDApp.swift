@@ -4,6 +4,7 @@ import UIKit
 import VettIDAltChan
 import VettIDCalls
 import VettIDCallsUI
+import VettIDCallsWebRTC
 import VettIDData
 import VettIDOnboarding
 import VettIDOnboardingUI
@@ -87,7 +88,9 @@ struct RootView: View {
         // The calls' own window: the call screen and the microphone dialogs over everything but the app lock (IOS-PLAN §6.6).
         .callsWindow(
             composition.calls, themeMode: themeMode,
-            hiddenFromAccessibility: composition.appLock.state == .locked || composition.appLock.state == .pending
+            hiddenFromAccessibility: composition.appLock.state == .locked || composition.appLock.state == .pending,
+            // (C4) The pictures are the media stack's renderers; the privacy shield's window is above the calls' (IOS-PLAN §6.4).
+            videoView: { CallVideoView.make() }
         )
         // The app lock's settings could not be read at launch (the iPhone not unlocked since it started): read again.
         .onChange(of: scenePhase) { _, now in if now == .active { composition.startAppLock() } }

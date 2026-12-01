@@ -230,6 +230,12 @@ package final class CallMachine {
         session?.engine?.setVideoSurface(surface, side: side)
     }
 
+    /// (C4) A screen that goes away lets go of its surface: nothing changes if another one has been set for [side] meanwhile.
+    package func releaseVideoSurface(_ surface: AnyObject, side: VideoSide) {
+        guard surfaces[side]?.value === surface else { return }
+        setVideoSurface(nil, side: side)
+    }
+
     /// The screen has shown the last video notice.
     package func clearVideoNotice() { post(.clearVideoNotice) }
 

@@ -19,6 +19,8 @@ public enum VettIDSymbol: String, CaseIterable, Sendable {
     case callReceived = "phone.arrow.down.left" // CallReceived (one you received)
     case micOff = "mic.slash" // MicOff
     case volumeUp = "speaker.wave.2" // VolumeUp
+    case video = "video" // Videocam (the Video call button; the Video button; the camera on)
+    case videoOff = "video.slash" // VideocamOff (the camera off)
 
     // Destinations
     case messages = "bubble.left" // ChatBubbleOutline

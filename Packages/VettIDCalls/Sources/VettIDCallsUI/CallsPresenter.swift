@@ -8,25 +8,43 @@ import VettIDUI
 /// nothing, when a Call button asked for the microphone before any call).
 public struct CallsContent: View {
     let host: CallsHost
+    /// Makes the view a video picture is drawn on (the app gives the media stack's renderer); nil: no picture is drawn.
+    let videoView: (@MainActor () -> UIView)?
 
-    public init(host: CallsHost) { self.host = host }
+    public init(host: CallsHost, videoView: (@MainActor () -> UIView)? = nil) {
+        self.host = host
+        self.videoView = videoView
+    }
 
     public var body: some View {
         let state = host.uiState
         ZStack {
             if state.showsScreen {
-                CallScreen(
-                    state,
-                    actions: CallActions(
-                        onAnswer: { host.answer() }, onDecline: { host.decline() }, onHangUp: { host.hangUp() },
-                        onMute: { host.toggleMute() }, onSpeaker: { host.toggleSpeaker() }, onDismiss: { host.dismiss() }
-                    )
-                )
+                CallScreen(state, actions: Self.actions(host), videoView: videoView)
             } else {
                 Color.clear
             }
         }
         .modifier(MicrophoneDialogs(host: host))
+    }
+
+    /// What the screen asks of the calls.
+    static func actions(_ host: CallsHost) -> CallActions {
+        var a = CallActions(
+            onAnswer: { host.answer() }, onDecline: { host.decline() }, onHangUp: { host.hangUp() },
+            onMute: { host.toggleMute() }, onSpeaker: { host.toggleSpeaker() }, onDismiss: { host.dismiss() }
+        )
+        a.onAnswerWithVideo = { host.answerWithVideo() }
+        a.onVideo = { host.requestVideo() }
+        a.onVoiceOnly = { host.dropVideo() }
+        a.onCamera = { host.setCamera($0) }
+        a.onSwitchCamera = { host.switchCamera() }
+        a.onAcceptVideo = { host.acceptVideo() }
+        a.onDeclineVideo = { host.declineVideo() }
+        a.onClearNotice = { host.clearVideoNotice() }
+        a.onSurface = { host.setVideoSurface($0, side: $1) }
+        a.onSurfaceGone = { host.releaseVideoSurface($0, side: $1) }
+        return a
     }
 }
 
@@ -129,8 +147,11 @@ public final class CallsWindow {
 extension View {
     /// Presents the calls' window (the call screen, the microphone dialogs) over the app while [host] has anything to show.
     /// [hiddenFromAccessibility]: the app lock covers the app (its window is over this one): VoiceOver reads only the lock.
-    public func callsWindow(_ host: CallsHost, themeMode: ThemeMode, hiddenFromAccessibility: Bool = false) -> some View {
-        modifier(CallsWindowModifier(host: host, themeMode: themeMode, hidden: hiddenFromAccessibility))
+    /// [videoView]: makes the view a video picture is drawn on (C4).
+    public func callsWindow(
+        _ host: CallsHost, themeMode: ThemeMode, hiddenFromAccessibility: Bool = false, videoView: (@MainActor () -> UIView)? = nil
+    ) -> some View {
+        modifier(CallsWindowModifier(host: host, themeMode: themeMode, hidden: hiddenFromAccessibility, videoView: videoView))
     }
 }
 
@@ -138,7 +159,9 @@ private struct CallsWindowModifier: ViewModifier {
     let host: CallsHost
     let themeMode: ThemeMode
     let hidden: Bool
+    let videoView: (@MainActor () -> UIView)?
     @State private var scene: UIWindowScene?
+    @Environment(\.scenePhase) private var scenePhase
 
     func body(content: Content) -> some View {
         // Read in the body: the window follows the calls' state.
@@ -149,6 +172,10 @@ private struct CallsWindowModifier: ViewModifier {
             .onChange(of: scene) { _, _ in update() }
             .onChange(of: themeMode) { _, _ in update(rebuild: true) }
             .onChange(of: hidden, initial: true) { _, _ in update() }
+            // (C4) iOS gives a camera to the foreground app alone: in the background a video call's camera stops and sends black frames,
+            // and starts again on return if it was on (IOS-PLAN §4 "Calls" (C4), difference 3). Inactive (Control Center, a prompt, the
+            // app switcher) is not the background: the camera goes on (chosen; not in the spec).
+            .onChange(of: scenePhase, initial: true) { _, phase in host.setAppActive(phase != .background) }
     }
 
     private func update(rebuild: Bool = false) {
@@ -156,7 +183,7 @@ private struct CallsWindowModifier: ViewModifier {
         let w = CallsWindow.install(on: scene)
         w.hideFromAccessibility(hidden)
         if host.screenShown {
-            w.show(AnyView(CallsContent(host: host).vettIDTheme(themeMode)), rebuild: rebuild)
+            w.show(AnyView(CallsContent(host: host, videoView: videoView).vettIDTheme(themeMode)), rebuild: rebuild)
         } else {
             w.hide()
         }

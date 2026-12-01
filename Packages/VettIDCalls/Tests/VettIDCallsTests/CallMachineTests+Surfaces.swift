@@ -35,3 +35,17 @@ extension CallMachineTests {
         #expect(gone == nil)
     }
 }
+
+extension CallMachineTests {
+    @Test func aScreenThatGoesAwayLetsGoOfItsSurfaceOnlyIfItIsStillTheCurrentOne() async throws {
+        let m = machine()
+        let old = NSObject()
+        let new = NSObject()
+        m.setVideoSurface(old, side: .remote)
+        m.setVideoSurface(new, side: .remote)
+        m.releaseVideoSurface(old, side: .remote)
+        #expect(m.surfaces[.remote]?.value === new, "the old screen's release does not undo the new surface")
+        m.releaseVideoSurface(new, side: .remote)
+        #expect(m.surfaces[.remote]?.value == nil)
+    }
+}
