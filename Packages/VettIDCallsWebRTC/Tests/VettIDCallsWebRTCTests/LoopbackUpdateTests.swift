@@ -112,6 +112,15 @@ struct LoopbackUpdateTests {
         try await call.a.rollbackUpdate()
     }
 
+    /// A callee's own update offer (an ICE restart that it asks for) has Opus alone in its audio section, as the caller's has.
+    @Test func aCalleesOwnUpdateOfferHasOpusAlone() async throws {
+        let call = try await connected()
+        defer { call.close() }
+        let offer = try await call.b.createUpdateOffer(media: .audio, iceRestart: true)
+        try CallMedia.requireUpdateSections(offer, media: "audio")
+        try await call.b.rollbackUpdate()
+    }
+
     /// "Sections": a second audio section or a data channel in an update's offer or answer is refused as not encrypted before the
     /// stack applies it, and the call is as it was.
     @Test func anUpdateWithASecondAudioSectionOrADataChannelIsRefusedBeforeTheStack() async throws {

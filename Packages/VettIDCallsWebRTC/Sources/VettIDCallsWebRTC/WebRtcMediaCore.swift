@@ -124,6 +124,8 @@ final class WebRtcMediaCore: @unchecked Sendable {
         guard pc.add(try newTrack(), streamIds: [Self.streamId]) != nil,
               let transceiver = pc.transceivers.first(where: { $0.mediaType == .audio })
         else { throw MediaEngineError("the audio sender was refused") }
+        // Opus alone also in the offers this device makes later (an update is offered by either side): the transceiver keeps it.
+        try opusOnly(transceiver)
         try encrypt(transceiver, suite: suite)
     }
 
@@ -288,7 +290,7 @@ final class WebRtcMediaCore: @unchecked Sendable {
     }
 
     /// Offers Opus alone: nothing else can be negotiated.
-    private func opusOnly(_ transceiver: RTCRtpTransceiver) throws {
+    func opusOnly(_ transceiver: RTCRtpTransceiver) throws {
         let opus = WebRtcRuntime.factory().rtpSenderCapabilities(forKind: kRTCMediaStreamTrackKindAudio).codecs
             .filter { $0.name.lowercased() == "opus" }
         guard !opus.isEmpty else { throw MediaEngineError("Opus is not available") }
