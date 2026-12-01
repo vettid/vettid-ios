@@ -1,7 +1,7 @@
 import Foundation
 import VettIDCrypto
-import VettIDVault
 @testable import VettIDCalls
+@testable import VettIDVault
 
 let callId = "01JB2Z6V9K3M4N5P6Q7R8S9T50"
 let glareId = "01JB2Z6V9K3M4N5P6Q7R8S9T4Z"
@@ -156,6 +156,49 @@ final class FakeEngine: MediaEngine {
         remote += candidates
     }
 
+    /// (C4) What an update's engine steps do: throw for the one named.
+    var updateFails: Set<String> = []
+    /// The SDPs this engine makes for an update (Opus audio, as "Sections" wants).
+    var updateOfferSdp = "v=0\r\ns=update-offer\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\n"
+    var updateAnswerSdp = "v=0\r\ns=update-answer\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\n"
+    /// While set, `prepareUpdateAnswer` waits for it.
+    var prepareGate: Gate?
+
+    private func updateStep(_ name: String, _ log: String) throws {
+        calls.append(log)
+        if updateFails.contains(name) { throw MediaEngineTestError() }
+    }
+
+    /// While set, `createUpdateOffer` waits for it.
+    var updateOfferGate: Gate?
+
+    func createUpdateOffer(media: CallMediaKind, iceRestart: Bool) async throws -> String {
+        await updateOfferGate?.wait()
+        try updateStep("createUpdateOffer", "createUpdateOffer(\(media.rawValue), restart: \(iceRestart))")
+        return updateOfferSdp
+    }
+
+    /// While set, `acceptUpdateAnswer` waits for it.
+    var applyGate: Gate?
+
+    func acceptUpdateAnswer(sdp: String, media: CallMediaKind) async throws {
+        await applyGate?.wait()
+        try updateStep("acceptUpdateAnswer", "acceptUpdateAnswer(\(media.rawValue))")
+        try onRemoteSdp()
+    }
+
+    func prepareUpdateAnswer(sdp: String, answering: CallMediaKind) async throws -> String {
+        calls.append("prepareUpdateAnswer(\(answering.rawValue))")
+        await prepareGate?.wait()
+        if updateFails.contains("prepareUpdateAnswer") { throw MediaEngineTestError() }
+        try onRemoteSdp()
+        return updateAnswerSdp
+    }
+
+    func commitUpdateAnswer() async throws { try updateStep("commitUpdateAnswer", "commitUpdateAnswer") }
+
+    func rollbackUpdate() async throws { try updateStep("rollbackUpdate", "rollbackUpdate") }
+
     func setMuted(_ muted: Bool) { micOff = muted }
 
     func setHeld(_ held: Bool) { holding = held }
@@ -173,6 +216,8 @@ final class FakeEngine: MediaEngine {
         calls.append("close")
     }
 }
+
+struct MediaEngineTestError: Error {}
 
 /// Engines in the order the machine asked for them.
 @MainActor
@@ -304,6 +349,44 @@ class FakeSignalling: CallSignalling {
     }
 
     func ringing(callId: String) async throws { sent.append("ringing(\(callId))") }
+
+    /// (C4) The `call.update`s sent, and what the vault answers each: an offer `{exp, now}` (30 s on the vault's clock, which
+    /// is not the phone's: the dates are far from the test clock), an answer `{}`.
+    struct SentUpdate: Equatable {
+        let callId: String
+        let seq: Int
+        let role: CallUpdateRole
+        let media: String
+        let sdp: String
+        let innerID: String?
+    }
+
+    var updates: [SentUpdate] = []
+    /// (C4) The form the signalling has for the call (the answer's), which a signature is made under.
+    var callForm2 = true
+    func callIsFormTwo(callId: String) -> Bool { callForm2 }
+    /// How many `call.update` requests are in flight under one inner id at the most: a request that is not finished when its
+    /// retransmission starts shares its id with it (the real device has one waiter per id).
+    private(set) var maxSameIdInFlight = 0
+    private var inFlight: [String: Int] = [:]
+    var updateReply: (SentUpdate) async throws -> CallUpdateReply = { u in
+        u.role == .offer ? CallUpdateReply(exp: Date(timeIntervalSince1970: 4_000_000_030), now: Date(timeIntervalSince1970: 4_000_000_000))
+            : CallUpdateReply(exp: nil, now: nil)
+    }
+
+    func update( // swiftlint:disable:this function_parameter_count
+        callId: String, seq: Int, role: CallUpdateRole, media: String, sdp: String, innerID: String?
+    ) async throws -> CallUpdateReply {
+        let u = SentUpdate(callId: callId, seq: seq, role: role, media: media, sdp: sdp, innerID: innerID)
+        updates.append(u)
+        sent.append("update(\(role.rawValue) \(seq) \(media))")
+        if let innerID {
+            inFlight[innerID, default: 0] += 1
+            maxSameIdInFlight = max(maxSameIdInFlight, inFlight[innerID] ?? 0)
+        }
+        defer { if let innerID { inFlight[innerID, default: 1] -= 1 } }
+        return try await updateReply(u)
+    }
 
     func ice(callId: String, candidates: [CallCandidate]) async throws {
         sent.append("ice(\(candidates.count))")

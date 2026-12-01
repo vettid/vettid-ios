@@ -140,7 +140,8 @@ package final class CallsController {
     package init(
         vault: any CallVault, engines: any MediaEngineFactory, microphone: any MicrophonePermission,
         clock: any CallClock = SystemCallClock(), timings: CallTimings = CallTimings(),
-        config: @escaping @MainActor () -> MediaConfig = { MediaConfig() }, answering: (@MainActor () -> Void)? = nil
+        config: @escaping @MainActor () -> MediaConfig = { MediaConfig() }, network: (any NetworkPathMonitor)? = nil,
+        answering: (@MainActor () -> Void)? = nil
     ) {
         self.vault = vault
         self.microphone = microphone
@@ -162,7 +163,7 @@ package final class CallsController {
             peerKey: { await vault.identityKey($0) }, vaultIsC2: { flag.vaultC2 },
             clock: clock
         )
-        let m = CallMachine(signalling: signalling, engines: engines, clock: clock, timings: timings, config: config)
+        let m = CallMachine(signalling: signalling, engines: engines, clock: clock, timings: timings, config: config, network: network)
         machine = m
         performAnswer = answering ?? { m.answer() }
         let transitions = m.transitions()

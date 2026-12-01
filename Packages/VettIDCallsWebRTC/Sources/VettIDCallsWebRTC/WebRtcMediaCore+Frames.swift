@@ -91,6 +91,7 @@ extension WebRtcMediaCore {
         offered.setDirection(.sendRecv, error: &failure)
         guard failure == nil else { throw MediaEngineError("the audio track was refused") }
         guard let suite = installed else { throw MediaEngineError("no cryptors yet") }
+        try opusOnly(offered)
         try encrypt(offered, suite: suite)
         stale?.stopInternal()
         moved = true

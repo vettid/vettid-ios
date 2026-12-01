@@ -40,9 +40,7 @@ extension CallMachine {
                 // after is not rung (call ids are unique, §10.10).
                 rememberEndedOther(callId)
             }
-        case .update:
-            // (C4, VAULT-MESSAGING §10.10 "Changing a call") Ignored for now: part 2 of calls C4 handles an update.
-            break
+        case .update(let u): if let s { onUpdate(s, u) }
         }
     }
 
@@ -72,8 +70,24 @@ extension CallMachine {
         }
     }
 
-    func onIce(_ s: CallSession, _ candidates: [CallCandidate]) {
-        if s.remoteApplied, let engine = s.engine {
+    func onIce(_ s: CallSession, _ all: [CallCandidate]) {
+        var candidates = all
+        // After a peer offer held while the call connects: the candidates of its restart (its ICE credentials) wait for it; every
+        // other one, and one with no `ufrag`, goes on as usual.
+        if let held = s.update.connectingUfrag, s.update.connectingOffer != nil {
+            let mine = candidates.filter { $0.ufrag == held }
+            if !mine.isEmpty, s.update.connectingCandidates.count + mine.count <= Self.maxPendingCandidates {
+                s.update.connectingCandidates += mine
+            }
+            candidates = candidates.filter { $0.ufrag != held }
+            if candidates.isEmpty { return }
+        }
+        // After a set-aside peer offer: its restart's candidates wait for it (bounded as the others are).
+        if s.update.setAside != nil {
+            if s.update.asideCandidates.count + candidates.count <= Self.maxPendingCandidates { s.update.asideCandidates += candidates }
+            return
+        }
+        if s.remoteApplied, !s.update.holdsRemoteCandidates, let engine = s.engine {
             s.enqueue { try await engine.addRemoteCandidates(candidates) }
         } else if s.pendingRemote.count + candidates.count <= Self.maxPendingCandidates {
             s.pendingRemote += candidates
