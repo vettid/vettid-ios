@@ -210,7 +210,7 @@ public struct ApprovalDetailState: Equatable, Sendable, CustomStringConvertible,
 @Observable
 public final class ApprovalDetailViewModel {
     @ObservationIgnored let repo: any ApprovalsRepository
-    @ObservationIgnored private let connections: (any ConnectionsRepository)?
+    @ObservationIgnored let connections: (any ConnectionsRepository)?
     @ObservationIgnored let vault: (any ItemsRepository)?
     @ObservationIgnored let work = Work()
     @ObservationIgnored private let follows = TaskBag()
@@ -337,7 +337,7 @@ public final class ApprovalDetailViewModel {
         return s
     }
 
-    private static func connectionID(_ a: PendingApproval) -> String? { a.connectionID }
+    static func connectionID(_ a: PendingApproval) -> String? { a.connectionID }
 
     /// A session request (0.78.0 §6.8 step 3), set up once, when the screen first holds it: whether it renews a live
     /// session comes from the device list, read now; the read never holds the request back, and if it fails the request is
@@ -411,36 +411,6 @@ public final class ApprovalDetailViewModel {
 
     /// Closes every open question (Block, Mute, End access): none stays open over the screen in front of a screen no longer shown.
     public func closeQuestions() { askBlock(false); askMute(false); dismissEndAccess() }
-
-    /// "Mute requests from …" on a withdrawn request (ANDROID-PLAN 0.1.101), only while it is offered
-    /// (``ApprovalDetailState/offersMute(_:)``): a service connection's is confirmed first (superseded sign-ins are routine
-    /// for a service), a person's is muted at once.
-    public func askMute(_ show: Bool) {
-        guard show else { return local.confirmMute = false }
-        let s = state
-        guard let a = s.approval, s.offersMute(a) else { return }
-        if s.connectionIsService { local.confirmMute = true } else { mute() }
-    }
-
-    /// Mutes the requesting connection's asks (`connection.asks.mute`, §10.4.1), as its detail does. Its own progress, not
-    /// the decision's: the withdrawn notice stays meanwhile.
-    public func mute() {
-        local.confirmMute = false
-        let s = state
-        guard let a = s.approval, s.offersMute(a), let id = Self.connectionID(a), let connections, !local.muting else { return }
-        local.muting = true
-        local.muteError = nil
-        work.launch { [weak self] in
-            do {
-                try await connections.setAsksMuted(id, muted: true)
-                self?.local.asksMuted = true
-                self?.local.mutedHere = true
-            } catch {
-                self?.local.muteError = failureKind(error)
-            }
-            self?.local.muting = false
-        }
-    }
 
     private func chosen() -> Set<Int> {
         if let s = local.grantSelected { return s }
