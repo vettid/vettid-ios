@@ -660,6 +660,17 @@
           }
         }
       }
+    },
+    "calls_camera_rationale": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To show your face in a call, VettID needs the camera. It's used only while you're in a video call."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -232,7 +232,7 @@ extension CallMachineTests {
         await networkChanged(paths)
         await advance(2001)
         await advance(35_000)
-        #expect(try live(m).updateFailures == 1)
+        #expect(try live(m).updateFailures == 0)
         #expect(e.calls.last == "rollbackUpdate")
         // Late, within the vault's grace: the peer applied the rolled-back offer.
         signalling.deliver(peer(.answer, 1))

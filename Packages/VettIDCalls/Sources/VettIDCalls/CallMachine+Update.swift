@@ -41,6 +41,7 @@ extension CallMachine {
     private func sendOffer(_ s: CallSession, _ wanted: UpdateChange) {
         guard let engine = s.engine else { return }
         let seq = s.update.highest + 1
+        s.update.lastSent = wanted
         guard seq <= CallWire.maxUpdateSeq else { return updateFailed(s) }
         // A restart that keeps the media carries the call's media now.
         let change = UpdateChange(media: wanted.keepsMedia ? s.update.media : wanted.media, restart: wanted.restart)
@@ -110,7 +111,7 @@ extension CallMachine {
         rollbackEngine(s)
     }
 
-    /// The change failed: the call goes on as it was, and the screen is told (``CallState/Live/updateFailures``).
+    /// The change failed: the call goes on as it was, and the screen is told of the member's own (``CallState/Live/updateFailures``).
     /// The final failure of a drop (the retries spent, or a refusal of the vault) is counted here like any other, so the screen says
     /// "Couldn't change the call. It's still going."; the drop stays pending (``UpdateState/dropPending``), so the next restart or
     /// update carries audio, and until then the peer can stay in video (chosen; not in the spec).
@@ -119,11 +120,14 @@ extension CallMachine {
     /// not applied is sent once more, up to ``UpdateState/maxDropRetries`` times. Any later offer carries the media this device
     /// has (audio), so the drop is also what the next restart says.
     private func updateFailed(_ s: CallSession, retryDrop: Bool = false) {
-        s.update.failures += 1
-        if retryDrop, s.update.dropPending, s.update.wanted == nil, s.update.dropRetries < UpdateState.maxDropRetries {
+        let retrying = retryDrop && s.update.dropPending && s.update.wanted == nil && s.update.dropRetries < UpdateState.maxDropRetries
+        if retrying {
             s.update.dropRetries += 1
             s.update.wanted = UpdateChange(media: .audio, restart: false)
         }
+        // Only the member's own change that failed for good is said (once): not the restart after a change of network, which stays
+        // silent (the call goes on), and not a drop that is being sent again (chosen; not in the spec).
+        if !retrying, s.update.lastSent?.keepsMedia == false { s.update.failures += 1 }
         publish(s)
         scheduleFlush(s, timings.iceBatch)
         servicePending(s)

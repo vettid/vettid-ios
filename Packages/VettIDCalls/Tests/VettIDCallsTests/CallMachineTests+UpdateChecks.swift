@@ -39,7 +39,7 @@ extension CallMachineTests {
         await runCurrent()
         #expect(!e.calls.contains { $0.hasPrefix("acceptUpdateAnswer") })
         #expect(e.calls.last == "rollbackUpdate")
-        #expect(try live(m).updateFailures == 1 && live(m).phase == .active)
+        #expect(try live(m).updateFailures == 0 && live(m).phase == .active)
     }
 
     // After the own offer's exp (the vault's clock, from receipt) the vault forwards a peer's offer: the caller rolls its own
@@ -216,7 +216,7 @@ extension CallMachineTests {
         #expect(updateCalls(e).suffix(4) == [
             "acceptUpdateAnswer(audio)", "rollbackUpdate", "prepareUpdateAnswer(audio)", "commitUpdateAnswer",
         ])
-        #expect(try live(m).updateFailures == 1 && live(m).phase == .active)
+        #expect(try live(m).updateFailures == 0 && live(m).phase == .active)
     }
 
     @Test func aCalleeThatGetsBusySendsItsOfferAgainAtOnce() async throws {
@@ -315,7 +315,7 @@ extension CallMachineTests {
         gate.open()
         await advance(60_000)
         #expect(roles(signalling) == ["offer 1", "answer 1"])
-        #expect(try live(m).updateFailures == 1)
+        #expect(try live(m).updateFailures == 0)
     }
 
     @Test func onAnIpv6OnlyNetworkTheFirstIpv6GatewayIsTheIdentityAndAddedOnesBesideAnIpv4OneAreNot() async throws {

@@ -50,3 +50,48 @@ import Testing
     }
     #endif
 }
+
+/// (ANDROID-PLAN §4 "Video in calls (C4)": the rationale of 0.1.42 before the system's prompt) Our own words come first, only when the
+/// camera was never asked.
+@MainActor
+extension CameraPermissionTests {
+    @Test func theRationaleIsShownFirstAndOnlyWhenNeverAsked() async {
+        var shown = 0
+        let never = Authorizer(.undetermined, answer: true)
+        #expect(await CameraPermission(never, explain: { shown += 1; return true }).allowed())
+        #expect(shown == 1 && never.asked == 1)
+        let granted = Authorizer(.granted)
+        let denied = Authorizer(.denied, answer: true)
+        #expect(await CameraPermission(granted, explain: { shown += 1; return true }).allowed())
+        #expect(await CameraPermission(denied, explain: { shown += 1; return true }).allowed() == false)
+        #expect(shown == 1, "never when already determined")
+    }
+
+    @Test func notNowOnTheRationaleAsksNothingAndLeavesAVoiceCall() async {
+        let a = Authorizer(.undetermined, answer: true)
+        #expect(await CameraPermission(a, explain: { false }).allowed() == false)
+        #expect(a.asked == 0)
+    }
+
+    @Test func theExplainerWaitsForTheMembersAnswer() async {
+        let e = CameraExplainer()
+        let asked = Task { await e.explain() }
+        await Task.yield()
+        #expect(e.asking)
+        e.allow()
+        #expect(await asked.value && !e.asking)
+        let second = Task { await e.explain() }
+        await Task.yield()
+        e.notNow()
+        #expect(await second.value == false && !e.asking)
+        e.allow()
+        e.notNow()
+    }
+
+    @Test func theRationaleIsThePlansTextCharacterForCharacter() {
+        #expect(
+            CallStrings.cameraRationale
+                == "To show your face in a call, VettID needs the camera. " + "It's used only while you're in a video call."
+        )
+    }
+}

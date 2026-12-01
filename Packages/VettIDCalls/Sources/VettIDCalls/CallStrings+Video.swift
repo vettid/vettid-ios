@@ -52,6 +52,16 @@ extension CallStrings {
         String(localized: "calls_camera_not_allowed", defaultValue: "The camera isn't allowed. This is a voice call.", bundle: .module)
     }
 
+    /// Our own words before the system's camera prompt (the draft of ANDROID-PLAN 0.1.42, not a new text: "Not new" in §4 "Video in
+    /// calls (C4)"), with Allow and Not now of the microphone screen.
+    public static var cameraRationale: String {
+        String(
+            localized: "calls_camera_rationale",
+            defaultValue: "To show your face in a call, VettID needs the camera. It's used only while you're in a video call.",
+            bundle: .module
+        )
+    }
+
     /// Spoken for the buttons, with their state.
     public static var cameraOnSpoken: String { String(localized: "calls_cd_camera_on", defaultValue: "Camera, on", bundle: .module) }
     public static var cameraOffSpoken: String { String(localized: "calls_cd_camera_off", defaultValue: "Camera, off", bundle: .module) }

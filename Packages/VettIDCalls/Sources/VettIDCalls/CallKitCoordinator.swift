@@ -138,7 +138,8 @@ package final class CallKitCoordinator: CallKitEvents {
     /// The member answers the ringing call in the app's own screen. A call CallKit carries is answered through CallKit (which
     /// opens the audio); any other is declined.
     package func answer(video: Bool = false) {
-        guard let c = current, !c.over, c.direction == .incoming else { return }
+        // One answer per call: a second tap (Voice only after Answer with video, a double tap) asks CallKit for nothing more.
+        guard let c = current, !c.over, !c.answerTold, c.direction == .incoming else { return }
         if c.kit {
             current?.answerTold = true
             current?.answerWithVideo = video

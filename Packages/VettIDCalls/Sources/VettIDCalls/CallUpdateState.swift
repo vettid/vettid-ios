@@ -107,8 +107,12 @@ struct UpdateState {
     /// The seqs the running rollback timer and answer wait are for: a timer already queued for another offer does nothing.
     var rollbackFor: Int?
     var answerWaitFor: Int?
-    /// Changes that failed (``CallState/Live/updateFailures``).
+    /// Changes of the member's that failed for good (``CallState/Live/updateFailures``): not a restart after a change of network
+    /// (the call goes on and ends by the rules it has), and not a drop that is sent again.
     var failures = 0
+    /// What was wanted when the offer last sent was made: a failure is the member's when it asked for media, not when it was the
+    /// restart after a change of network (a restart that keeps the call's media).
+    var lastSent: UpdateChange?
     /// (C4) When the prompt for the other member's video offer ends, on this machine's own clock (shown by the screen).
     var asksUntil: Date?
 

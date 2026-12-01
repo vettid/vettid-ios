@@ -26,6 +26,8 @@ final class FakeKit: CallKitProviding, CallKitControlling {
     /// Calls whose report is on its way: CallKit does not know them yet, and ignores an end told meanwhile.
     private var unknown: Set<UUID> = []
     var refuseActions = false
+    /// Requested actions are recorded but not performed (CallKit is slow).
+    var holdActions = false
     /// The coordinator, as CallKit's delegate: a requested action is performed, and refused when the coordinator refuses it.
     weak var delegate: (any CallKitEvents)?
 
@@ -51,6 +53,8 @@ final class FakeKit: CallKitProviding, CallKitControlling {
     func request(_ action: CallKitAction) async throws {
         actions.append(action)
         if refuseActions { throw StartFailure() }
+        // The action is requested but CallKit has not performed it yet.
+        if holdActions { return }
         guard let events = delegate else { return }
         let done: Bool
         switch action {

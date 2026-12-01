@@ -50,15 +50,23 @@ public struct CallScreen: View {
     let now: @MainActor () -> Date
     /// Makes a view the media stack draws a video picture on (the app gives the stack's own renderer); nil: no picture is drawn.
     let videoView: (@MainActor () -> UIView)?
+    /// Whether a notice may be spoken now: not while the app lock covers the call and VoiceOver reads only the lock.
+    let announce: @MainActor () -> Bool
 
     public init(
         _ state: CallUiState, actions: CallActions, now: @escaping @MainActor () -> Date = { Date() },
-        videoView: (@MainActor () -> UIView)? = nil
+        videoView: (@MainActor () -> UIView)? = nil, announce: @escaping @MainActor () -> Bool = { true }
     ) {
         self.state = state
         self.actions = actions
         self.now = now
         self.videoView = videoView
+        self.announce = announce
+    }
+
+    /// The width the self-view takes at the top right: the texts of the video screen leave it free, so that it never covers them.
+    private var selfViewInset: CGFloat {
+        if let call = videoCall, call.cameraOn { SelfView.width + Spacing.l } else { 0 }
     }
 
     private var videoCall: CallState.Live? {
@@ -85,10 +93,14 @@ public struct CallScreen: View {
                     .foregroundStyle(ink)
                     .multilineTextAlignment(.center)
                     .accessibilityAddTraits(.isHeader)
+                    .padding(.trailing, selfViewInset)
                     .accessibilityIdentifier("call_name")
                 Spacer().frame(height: Spacing.s)
                 switch state.call {
-                case .live(let call): LiveCall(call: call, state: state, actions: actions, now: now, onVideo: onVideo)
+                case .live(let call):
+                    LiveCall(
+                        call: call, state: state, actions: actions, now: now, onVideo: onVideo, inset: selfViewInset, announce: announce
+                    )
                 case .ended(let call): EndedCall(call: call, state: state, onDismiss: actions.onDismiss)
                 case .idle: Spacer()
                 }
@@ -127,6 +139,7 @@ private struct VideoBackdrop: View {
 /// The phone's own camera, small in a corner, only while the camera is on; the front camera is mirrored, the rear one is not
 /// (ANDROID-PLAN §4 "Video in calls (C4)": chosen; not in the spec).
 private struct SelfView: View {
+    static let width: CGFloat = 108
     let call: CallState.Live
     let make: (@MainActor () -> UIView)?
     let actions: CallActions
@@ -144,7 +157,7 @@ private struct SelfView: View {
                         }
                     }
                     .scaleEffect(x: call.camera == .front ? -1 : 1, y: 1)
-                    .frame(width: 108, height: 144)
+                    .frame(width: Self.width, height: 144)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.6), lineWidth: 1))
                     .accessibilityHidden(true)
@@ -166,6 +179,9 @@ private struct LiveCall: View {
     let now: @MainActor () -> Date
     /// The video screen: text over the picture.
     let onVideo: Bool
+    /// What the top lines leave free at the right for the self-view.
+    let inset: CGFloat
+    let announce: @MainActor () -> Bool
     /// The transient line (a video notice, a failed change) and the number of failures already seen.
     @State private var line: Line?
     @State private var seenFailures: Int?
@@ -181,47 +197,50 @@ private struct LiveCall: View {
     var body: some View {
         let name = state.shownFirstName
         let phaseLine = CallTexts.phase(call.phase, reconnecting: call.reconnecting, name: state.shownName, media: call.media)
-        Group {
-            if let phaseLine {
-                // What is happening is read out when it changes (calling, ringing, connecting, reconnecting).
-                Text(phaseLine)
-                    .accessibilityAddTraits(.updatesFrequently)
-                    .accessibilityIdentifier("call_status")
-            } else {
-                // The ticking time is not announced (it would speak every second): read as "Call time ..." when reached.
-                TimelineView(.periodic(from: .now, by: 1)) { _ in
-                    let clock = CallElapsed.text(since: call.activeSince, now: now())
-                    Text(clock)
-                        .monospacedDigit()
-                        .accessibilityLabel(CallStrings.durationSpoken(clock))
+        VStack(spacing: 0) {
+            Group {
+                if let phaseLine {
+                    // What is happening is read out when it changes (calling, ringing, connecting, reconnecting).
+                    Text(phaseLine)
+                        .accessibilityAddTraits(.updatesFrequently)
                         .accessibilityIdentifier("call_status")
+                } else {
+                    // The ticking time is not announced (it would speak every second): read as "Call time ..." when reached.
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        let clock = CallElapsed.text(since: call.activeSince, now: now())
+                        Text(clock)
+                            .monospacedDigit()
+                            .accessibilityLabel(CallStrings.durationSpoken(clock))
+                            .accessibilityIdentifier("call_status")
+                    }
                 }
             }
-        }
-        .vettIDFont(.titleMedium)
-        .foregroundStyle(ink)
-        .multilineTextAlignment(.center)
-        if call.phase == .active {
-            Spacer().frame(height: Spacing.l)
-            HStack(spacing: Spacing.s) {
-                VettIDSymbol.lock.image.scaledIcon(size: 18, weight: .regular)
-                    .foregroundStyle(onVideo ? Color.white : colors.primary.color).accessibilityHidden(true)
-                Text(CallStrings.encryption(state.shownName)).vettIDFont(.bodyMedium).foregroundStyle(ink)
+            .vettIDFont(.titleMedium)
+            .foregroundStyle(ink)
+            .multilineTextAlignment(.center)
+            if call.phase == .active {
+                Spacer().frame(height: Spacing.l)
+                HStack(spacing: Spacing.s) {
+                    VettIDSymbol.lock.image.scaledIcon(size: 18, weight: .regular)
+                        .foregroundStyle(onVideo ? Color.white : colors.primary.color).accessibilityHidden(true)
+                    Text(CallStrings.encryption(state.shownName)).vettIDFont(.bodyMedium).foregroundStyle(ink)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("call_encryption")
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("call_encryption")
+            if call.videoRequest == .asking {
+                Spacer().frame(height: Spacing.m)
+                Text(CallStrings.videoAsking(name))
+                    .vettIDFont(.bodyMedium).foregroundStyle(ink).multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.updatesFrequently)
+                    .accessibilityIdentifier("call_video_asking")
+            }
+            if let line {
+                Spacer().frame(height: Spacing.m)
+                CallNoticeLine(text: line.text)
+            }
         }
-        if call.videoRequest == .asking {
-            Spacer().frame(height: Spacing.m)
-            Text(CallStrings.videoAsking(name))
-                .vettIDFont(.bodyMedium).foregroundStyle(ink).multilineTextAlignment(.center)
-                .accessibilityAddTraits(.updatesFrequently)
-                .accessibilityIdentifier("call_video_asking")
-        }
-        if let line {
-            Spacer().frame(height: Spacing.m)
-            CallNoticeLine(text: line.text)
-        }
+        .padding(.trailing, inset)
         Spacer()
         if case .peerAsks(let until) = call.videoRequest {
             VideoPrompt(name: name, until: until, now: now, onAccept: actions.onAcceptVideo, onDecline: actions.onDeclineVideo)
@@ -254,13 +273,28 @@ private struct LiveCall: View {
     private func show(_ text: String) {
         lines += 1
         line = Line(text: text, token: lines)
-        UIAccessibility.post(notification: .announcement, argument: text)
+        if announce() { UIAccessibility.post(notification: .announcement, argument: text) }
     }
 }
 
 private struct IncomingButtons: View {
     let call: CallState.Live
     let actions: CallActions
+    /// An answer was just tapped: the answers wait a moment (one answer per call), so that a second tap is not a second answer. The
+    /// microphone's own screen may have stopped the first, so they come back.
+    @State private var answered = false
+
+    private func answer(_ action: @MainActor @escaping () -> Void) -> @MainActor () -> Void {
+        {
+            guard !answered else { return }
+            answered = true
+            action()
+            Task {
+                try? await Task.sleep(for: .seconds(1.5))
+                answered = false
+            }
+        }
+    }
 
     var body: some View {
         HStack {
@@ -280,10 +314,13 @@ private struct IncomingButtons: View {
         case .answer:
             RoundAction(
                 .call, label: label, id: call.media == .video ? "call_answer_voice" : "call_answer", destructive: false,
-                action: actions.onAnswer
+                disabled: answered, action: answer(actions.onAnswer)
             )
         case .answerWithVideo:
-            RoundAction(.video, label: label, id: "call_answer_video", destructive: false, action: actions.onAnswerWithVideo)
+            RoundAction(
+                .video, label: label, id: "call_answer_video", destructive: false, disabled: answered,
+                action: answer(actions.onAnswerWithVideo)
+            )
         }
     }
 }

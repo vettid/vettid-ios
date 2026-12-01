@@ -146,7 +146,7 @@ extension CallMachineTests {
         #expect(try live(m).updateFailures == 0)
         await advance(20)
         #expect(e.calls.last == "rollbackUpdate")
-        #expect(try live(m).updateFailures == 1)
+        #expect(try live(m).updateFailures == 0)
         #expect(try live(m).phase == .active, "the call goes on")
         #expect(noEnd(signalling))
     }
@@ -161,7 +161,7 @@ extension CallMachineTests {
         await networkChanged(paths)
         await advance(2001)
         #expect(e.calls.last == "rollbackUpdate")
-        #expect(try live(m).updateFailures == 1 && live(m).phase == .active)
+        #expect(try live(m).updateFailures == 0 && live(m).phase == .active)
         // Not worked around: no retry, whatever the time.
         await advance(120_000)
         #expect(signalling.updates.count == 1)
@@ -178,7 +178,7 @@ extension CallMachineTests {
         await runCurrent()
         #expect(!e.calls.contains { $0.hasPrefix("acceptUpdateAnswer") })
         #expect(e.calls.last == "rollbackUpdate")
-        #expect(try live(m).updateFailures == 1 && live(m).media == .audio)
+        #expect(try live(m).updateFailures == 0 && live(m).media == .audio)
     }
 
     @Test func anOfferTheEngineCannotMakeOrAnAnswerItCannotApplyFailsTheChangeNotTheCall() async throws {
@@ -189,14 +189,14 @@ extension CallMachineTests {
         await networkChanged(paths)
         await advance(2001)
         #expect(signalling.updates.isEmpty)
-        #expect(try live(m).updateFailures == 1 && live(m).phase == .active)
+        #expect(try live(m).updateFailures == 0 && live(m).phase == .active)
 
         e.updateFails = ["acceptUpdateAnswer"]
         paths.send(FakePaths.wifi)
         await advance(2001)
         signalling.deliver(peer(.answer, 1))
         await runCurrent()
-        #expect(try live(m).updateFailures == 2 && live(m).phase == .active)
+        #expect(try live(m).updateFailures == 0 && live(m).phase == .active)
         #expect(e.calls.last == "rollbackUpdate")
 
         // An answer with media outside the frame encryption is a failure of the call, as the call's own answer is.
@@ -223,7 +223,7 @@ extension CallMachineTests {
         await advance(2001)
         // The first refusal: caught up, sent again with highest + 1; the second: the change fails, no third.
         #expect(signalling.updates.map(\.seq) == [1, 8])
-        #expect(try live(m).updateFailures == 1)
+        #expect(try live(m).updateFailures == 0)
         await advance(120_000)
         #expect(signalling.updates.count == 2)
         // The next change uses the highest seen.

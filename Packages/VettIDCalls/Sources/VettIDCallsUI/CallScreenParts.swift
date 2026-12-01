@@ -13,12 +13,14 @@ struct RoundAction: View {
     /// The text under the button is white: it sits on the video.
     var onVideo = false
     var size: CGFloat = 64
+    var disabled = false
     let action: @MainActor () -> Void
 
     init(
         _ symbol: VettIDSymbol, label: String, id: String, destructive: Bool, onVideo: Bool = false, size: CGFloat = 64,
-        action: @escaping @MainActor () -> Void
+        disabled: Bool = false, action: @escaping @MainActor () -> Void
     ) {
+        self.disabled = disabled
         self.symbol = symbol
         self.label = label
         self.id = id
@@ -37,6 +39,8 @@ struct RoundAction: View {
                     .background(Circle().fill(destructive ? colors.error.color : colors.primary.color))
             }
             .buttonStyle(.plain)
+            .disabled(disabled)
+            .opacity(disabled ? 0.38 : 1)
             .accessibilityLabel(label)
             .accessibilityIdentifier(id)
             Text(label).vettIDFont(.labelMedium).foregroundStyle(onVideo ? Color.white : colors.onSurface.color)
@@ -84,9 +88,9 @@ struct ToggleAction: View {
             .buttonStyle(.plain)
             .disabled(!enabled)
             .opacity(enabled ? 1 : 0.38)
-            // Spoken with its state (vettid-android: contentDescription = if (on) onLabel else label; C4: "Camera, on").
+            // Spoken with its state in the label (vettid-android: contentDescription = if (on) onLabel else label; C4: "Camera, on"): no
+            // "selected" trait on top, which would say it twice.
             .accessibilityLabel(spoken)
-            .accessibilityAddTraits(on ? .isSelected : [])
             .accessibilityIdentifier(id)
             Text(label).vettIDFont(.labelMedium).foregroundStyle(onVideo ? Color.white : colors.onSurface.color)
                 .multilineTextAlignment(.center).accessibilityHidden(true)

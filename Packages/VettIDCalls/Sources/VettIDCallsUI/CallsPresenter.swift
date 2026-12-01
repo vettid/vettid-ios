@@ -10,22 +10,26 @@ public struct CallsContent: View {
     let host: CallsHost
     /// Makes the view a video picture is drawn on (the app gives the media stack's renderer); nil: no picture is drawn.
     let videoView: (@MainActor () -> UIView)?
+    /// Whether a notice may be spoken now (not while the app lock covers the call).
+    let announce: @MainActor () -> Bool
 
-    public init(host: CallsHost, videoView: (@MainActor () -> UIView)? = nil) {
+    public init(host: CallsHost, videoView: (@MainActor () -> UIView)? = nil, announce: @escaping @MainActor () -> Bool = { true }) {
         self.host = host
         self.videoView = videoView
+        self.announce = announce
     }
 
     public var body: some View {
         let state = host.uiState
         ZStack {
             if state.showsScreen {
-                CallScreen(state, actions: Self.actions(host), videoView: videoView)
+                CallScreen(state, actions: Self.actions(host), videoView: videoView, announce: announce)
             } else {
                 Color.clear
             }
         }
         .modifier(MicrophoneDialogs(host: host))
+        .modifier(CameraDialog(host: host))
     }
 
     /// What the screen asks of the calls.
@@ -72,6 +76,20 @@ struct MicrophoneDialogs: ViewModifier {
                     if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                 }
             )
+    }
+}
+
+/// (C4) Our own words before the system's camera prompt (the rationale of 0.1.42), with the microphone screen's buttons: **Allow**
+/// goes on to the system's prompt, **Not now** leaves a voice call. Shown only when the camera was never asked.
+struct CameraDialog: ViewModifier {
+    let host: CallsHost
+
+    func body(content: Content) -> some View {
+        content.confirmDialog(
+            isPresented: Binding(get: { host.cameraPrompt }, set: { if !$0 { host.refuseCamera() } }),
+            title: "", message: CallStrings.cameraRationale, confirmLabel: CallStrings.microphoneAllow,
+            dismissLabel: CallStrings.microphoneNotNow, onConfirm: { host.allowCamera() }
+        )
     }
 }
 
@@ -137,6 +155,9 @@ public final class CallsWindow {
     /// While the app lock covers the app VoiceOver does not read the call screen either (as the shell under the lock is not read).
     public func hideFromAccessibility(_ hidden: Bool) { controller.view.accessibilityElementsHidden = hidden }
 
+    /// Whether VoiceOver may be told something from the call screen: not while the app lock covers it.
+    public var mayAnnounce: Bool { !controller.view.accessibilityElementsHidden }
+
     public func hide() {
         guard !window.isHidden else { return }
         window.isHidden = true
@@ -183,7 +204,13 @@ private struct CallsWindowModifier: ViewModifier {
         let w = CallsWindow.install(on: scene)
         w.hideFromAccessibility(hidden)
         if host.screenShown {
-            w.show(AnyView(CallsContent(host: host, videoView: videoView).vettIDTheme(themeMode)), rebuild: rebuild)
+            w.show(
+                AnyView(
+                    CallsContent(host: host, videoView: videoView, announce: { [weak w] in w?.mayAnnounce ?? false })
+                        .vettIDTheme(themeMode)
+                ),
+                rebuild: rebuild
+            )
         } else {
             w.hide()
         }

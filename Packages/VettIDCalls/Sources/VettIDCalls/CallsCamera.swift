@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 #if canImport(AVFoundation)
 import AVFoundation
 #endif
@@ -30,15 +31,52 @@ package protocol CameraAuthorizer: AnyObject {
 @MainActor
 package struct CameraPermission {
     private let authorizer: any CameraAuthorizer
+    private let explain: @MainActor () async -> Bool
 
-    package init(_ authorizer: any CameraAuthorizer) { self.authorizer = authorizer }
+    /// [explain]: our own words before the system's prompt (``CameraExplainer``); false (Not now) leaves a voice call and asks nothing.
+    /// It is shown only when the camera was never asked.
+    package init(_ authorizer: any CameraAuthorizer, explain: @escaping @MainActor () async -> Bool = { true }) {
+        self.authorizer = authorizer
+        self.explain = explain
+    }
 
     package func allowed() async -> Bool {
         switch authorizer.status {
-        case .granted: true
-        case .undetermined: await authorizer.request()
-        case .denied: false
+        case .granted: return true
+        case .undetermined:
+            guard await explain() else { return false }
+            return await authorizer.request()
+        case .denied: return false
         }
+    }
+}
+
+/// The screen before the system's camera prompt (ANDROID-PLAN §4 "Video in calls (C4)": the rationale of 0.1.42), as the microphone
+/// gate has its own: ``asking`` while it is up; **Allow** goes on to the system's prompt, **Not now** (or anything that closes it)
+/// leaves a voice call.
+@MainActor
+@Observable
+package final class CameraExplainer {
+    package private(set) var asking = false
+    @ObservationIgnored private var waiting: CheckedContinuation<Bool, Never>?
+
+    package init() {}
+
+    /// Shows the screen and waits for the member's answer.
+    package func explain() async -> Bool {
+        finish(false)
+        asking = true
+        return await withCheckedContinuation { waiting = $0 }
+    }
+
+    package func allow() { finish(true) }
+    package func notNow() { finish(false) }
+
+    private func finish(_ allowed: Bool) {
+        asking = false
+        let w = waiting
+        waiting = nil
+        w?.resume(returning: allowed)
     }
 }
 

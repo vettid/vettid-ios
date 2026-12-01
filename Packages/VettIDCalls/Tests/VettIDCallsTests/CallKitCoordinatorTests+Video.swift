@@ -135,3 +135,27 @@ extension CallKitCoordinatorTests {
         c.stop()
     }
 }
+
+extension CallKitCoordinatorTests {
+    /// A second answer (Voice only after Answer with video, or a double tap) before CallKit has performed the first is not sent.
+    @Test func theSecondAnswerOfACallIsNotSentToCallKit() async throws {
+        let m = CallMachine(signalling: signalling, engines: engines, clock: clock, cameraAllowed: { true })
+        let c = coordinator(m)
+        c.start()
+        signalling.deliver(videoOffer())
+        await clock.runCurrent()
+        await settle()
+        let uuid = try #require(kit.uuid)
+        kit.holdActions = true
+        c.answer(video: true)
+        c.answer(video: false)
+        c.answer(video: true)
+        await settle()
+        #expect(kit.actions == [.answer(uuid)], "one answer action, whatever was tapped after")
+        kit.holdActions = false
+        #expect(c.performAnswer(uuid: uuid))
+        await clock.runCurrent()
+        #expect(engines.last.answeredMedia == [.video], "the first answer's choice stands")
+        c.stop()
+    }
+}
