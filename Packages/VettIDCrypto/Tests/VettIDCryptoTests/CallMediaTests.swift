@@ -183,7 +183,7 @@ import Testing
     /// (§10.10 "Sections", "Changing a call") What an update's SDP may hold, rule by rule.
     @Test func anUpdatesSdpHoldsOpusAudioAndAtMostOneAllowedVideoSectionAndNothingElse() throws {
         let video = "m=video 9 UDP/TLS/RTP/SAVPF 96 97\r\na=rtpmap:96 VP8/90000\r\na=rtpmap:97 rtx/90000\r\n"
-        let rejected = "m=video 0 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 AV1/90000\r\n"
+        let rejected = "m=video 0 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n"
         try CallMedia.requireUpdateSections(offer + opus, media: "audio")
         try CallMedia.requireUpdateSections(offer + opus, media: "video")
         try CallMedia.requireUpdateSections(offer + opus + video, media: "video")
@@ -202,6 +202,8 @@ import Testing
             (offer + opus + video, "audio"), // an audio update with live video
             (offer + opus + "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 AV1/90000\r\n", "video"), // a codec not allowed
             (offer + opus + "m=video 9 UDP/TLS/RTP/SAVPF 96\r\n", "video"), // a payload type with no codec
+            (offer + opus + "m=video 0 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP9/90000\r\n", "audio"), // rejected, but a codec not allowed
+            (offer + opus + "m=video 0 UDP/TLS/RTP/SAVPF 96 0\r\na=rtpmap:96 AV1/90000\r\n", "audio"),
             (offer + opus + video + "a=simulcast:send 1;2\r\n", "video"),
             (offer + opus + video + "a=rid:1 send\r\n", "video"),
             (offer + "a=simulcast:send 1\r\n" + opus, "audio"),

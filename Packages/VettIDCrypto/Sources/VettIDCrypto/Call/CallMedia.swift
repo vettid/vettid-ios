@@ -167,12 +167,12 @@ public enum CallMedia {
         guard sections.count == 2 else { return }
         let video = sections[1]
         guard video.kind == "video" else { throw CryptoError.protocolViolation("sdp: a second section that is not video") }
-        // A rejected section (port 0) is exempt from the codec check: libwebrtc itself answers a video section it rejects as
-        // `m=video 0 UDP/TLS/RTP/SAVPF 0` with no rtpmap, which the check would refuse (not an exemption the spec gives:
-        // chosen; not in the spec).
-        if video.port == "0" { return }
-        guard media == "video" else { throw CryptoError.protocolViolation("sdp: video in an audio update") }
-        guard video.allPayloads(in: ["vp8", "h264", "rtx", "red", "ulpfec"]) else {
+        // A rejected section (port 0): every payload type that has an rtpmap must still be an allowed codec, and one with no rtpmap
+        // is accepted (chosen; not in the spec: libwebrtc itself answers a video section it rejects as `m=video 0 ... 0` with no
+        // rtpmap). An open section needs an allowed rtpmap for every payload type.
+        let rejected = video.port == "0"
+        guard media == "video" || rejected else { throw CryptoError.protocolViolation("sdp: video in an audio update") }
+        guard video.allPayloads(in: ["vp8", "h264", "rtx", "red", "ulpfec"], unlisted: rejected) else {
             throw CryptoError.protocolViolation("sdp: a video codec that is not allowed")
         }
     }
@@ -183,7 +183,10 @@ public enum CallMedia {
         let payloads: [String]
         var codecs: [String: String] = [:]
 
-        func allPayloads(in allowed: Set<String>) -> Bool { payloads.allSatisfy { codecs[$0].map(allowed.contains) ?? false } }
+        /// Every payload type has a codec in [allowed]; one with no rtpmap counts only if [unlisted].
+        func allPayloads(in allowed: Set<String>, unlisted: Bool = false) -> Bool {
+            payloads.allSatisfy { codecs[$0].map(allowed.contains) ?? unlisted }
+        }
     }
 
     private static func updateSections(_ sdp: String) throws -> [UpdateSection] {
