@@ -202,6 +202,26 @@ import Testing
         try CallMedia.requireUpdateSections(offer + opus + "m=video 0 UDP/TLS/RTP/SAVPF 0\r\na=inactive\r\n", media: "audio")
     }
 
+    /// A direction is read as the media stack reads it: the name followed by the end of the line, a colon or a space.
+    @Test func aDirectionWithATrailingSpaceOrAColonIsOneWayToo() throws {
+        let video = "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n"
+        for line in ["a=recvonly ", "a=sendonly:x", "a=inactive ", "a=recvonly:"] {
+            expectCrypto(.protocolViolation, "section \(line)") {
+                try CallMedia.requireUpdateSections(offer + opus + video + line + "\r\n", media: "video")
+            }
+            #expect(CallMedia.answeredMedia(offer + opus + video + line + "\r\n") == "audio", "\(line)")
+            let session = offer.replacingOccurrences(of: "a=group", with: "\(line)\r\na=group")
+            expectCrypto(.protocolViolation, "session \(line)") { try CallMedia.requireUpdateSections(session + opus + video, media: "video") }
+            expectCrypto(.protocolViolation, "session audio \(line)") { try CallMedia.requireOneOpusAudioSection(session + opus) }
+        }
+        // Not a direction: another attribute that starts with the name.
+        for line in ["a=sendonlyx", "a=inactive-x"] {
+            try CallMedia.requireUpdateSections(offer + opus + video + line + "\r\n", media: "video")
+        }
+        // `sendrecv` with a space or a colon is still sendrecv.
+        try CallMedia.requireUpdateSections(offer + opus + video + "a=sendrecv \r\n", media: "video")
+    }
+
     /// A direction before the first media section is the whole description's: one-way is refused there too, in every check.
     @Test func aSessionLevelOneWayDirectionIsRefused() throws {
         let video = "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n"

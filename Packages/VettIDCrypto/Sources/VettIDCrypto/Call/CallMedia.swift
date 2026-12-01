@@ -251,7 +251,19 @@ public enum CallMedia {
     }
 
     /// A `sendonly`, `recvonly` or `inactive` line (one-way media is not in C4: owner decision a, Ground Control #21162).
-    private static func oneWayDirection(_ line: String) -> Bool { ["a=sendonly", "a=recvonly", "a=inactive"].contains(line) }
+    private static func oneWayDirection(_ line: String) -> Bool { direction(of: line).map { $0 != "sendrecv" } ?? false }
+
+    /// The direction a line names, read as the media stack reads an attribute: `a=<direction>` followed by the end of the line, a colon
+    /// or a space (so `a=recvonly ` and `a=sendonly:x` are directions too, and `a=sendonlyx` is not).
+    private static func direction(of line: String) -> String? {
+        for name in ["sendrecv", "sendonly", "recvonly", "inactive"] {
+            let prefix = "a=\(name)"
+            guard starts(line, prefix) else { continue }
+            let rest = line.utf8.dropFirst(prefix.utf8.count)
+            if rest.isEmpty || rest.first == UInt8(ascii: ":") || rest.first == UInt8(ascii: " ") { return name }
+        }
+        return nil
+    }
 
     private static func updateSections(_ sdp: String) throws -> [UpdateSection] {
         var sections: [UpdateSection] = []
@@ -263,7 +275,7 @@ public enum CallMedia {
                 let parts = l.dropFirst(2).split(separator: " ", omittingEmptySubsequences: false).map(String.init)
                 guard parts.count >= mLineMin else { throw CryptoError.protocolViolation("sdp: media line") }
                 sections.append(UpdateSection(kind: parts[0], port: parts[1], payloads: Array(parts.dropFirst(mLineMin - 1))))
-            } else if let direction = ["sendrecv", "sendonly", "recvonly", "inactive"].first(where: { l == "a=\($0)" }), !sections.isEmpty {
+            } else if let direction = direction(of: l), !sections.isEmpty {
                 sections[sections.count - 1].directions.append(direction)
             } else if starts(l, rtpmap), !sections.isEmpty {
                 let kv = l.dropFirst(rtpmap.count).split(separator: " ", maxSplits: 1, omittingEmptySubsequences: false)
