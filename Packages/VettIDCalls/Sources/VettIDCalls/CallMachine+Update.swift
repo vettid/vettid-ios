@@ -38,7 +38,12 @@ extension CallMachine {
             // vault's clock, from receipt) has passed is let go.
             if let exp = aside.update.exp, let now = aside.update.now, exp.timeIntervalSince(now) * 1000 > Double(waited) {
                 beginPeerAnswer(s, aside.update, waitedMs: waited)
-                if !late.isEmpty, let engine = s.engine { s.enqueue { try await engine.addRemoteCandidates(late) } }
+                // Behind the member's prompt the offer is not applied yet: its candidates wait for it.
+                if let phase = s.update.peer?.phase, phase == .asking || phase == .deciding {
+                    s.update.askCandidates += late
+                } else if !late.isEmpty, let engine = s.engine {
+                    s.enqueue { try await engine.addRemoteCandidates(late) }
+                }
                 return
             }
         }
@@ -354,6 +359,7 @@ extension CallMachine {
         cancelTimer(s, .updateAnswerWait)
         cancelTimer(s, .videoAsk)
         s.update.asksUntil = nil
+        s.update.askCandidates.removeAll()
         if let peer = s.update.peer { answerLost(s, peer) }
         s.update.peer = nil
         publish(s)

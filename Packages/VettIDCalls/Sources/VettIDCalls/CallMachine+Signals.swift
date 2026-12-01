@@ -76,6 +76,10 @@ extension CallMachine {
             if s.update.asideCandidates.count + candidates.count <= Self.maxPendingCandidates { s.update.asideCandidates += candidates }
             return
         }
+        if let phase = s.update.peer?.phase, phase == .asking || phase == .deciding {
+            if s.update.askCandidates.count + candidates.count <= Self.maxPendingCandidates { s.update.askCandidates += candidates }
+            return
+        }
         if s.remoteApplied, !s.update.holdsRemoteCandidates, let engine = s.engine {
             s.enqueue { try await engine.addRemoteCandidates(candidates) }
         } else if s.pendingRemote.count + candidates.count <= Self.maxPendingCandidates {

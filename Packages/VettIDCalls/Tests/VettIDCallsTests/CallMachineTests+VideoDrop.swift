@@ -281,4 +281,64 @@ extension CallMachineTests {
         #expect(prepared == ["prepareUpdateAnswer(audio)", "prepareUpdateAnswer(audio)"])
         #expect(try live(m).media == .audio && live(m).videoRequest == .none)
     }
+
+    // MARK: candidates behind the member's prompt
+
+    @Test func theRestartCandidatesOfAPromptedVideoOfferReachTheEngineOnlyAfterTheOfferIsApplied() async throws {
+        for decision in ["turn on", "not now", "time out"] {
+            let s = FakeSignalling()
+            let m = machine(s, FakeEngines())
+            s.startResult = { PlacedCall(callId: callId, exp: at(45_000), formTwo: true) }
+            s.deliver(offer(formTwo: true))
+            await runCurrent()
+            m.answer()
+            await runCurrent()
+            let e = try #require(m.session?.engine as? FakeEngine)
+            await connect(e)
+            let before = e.calls.count
+            s.deliver(peer(.offer, 1, media: "video", sdp: Self.videoSdp))
+            await runCurrent()
+            s.deliver(.ice(callId: callId, candidates: [candidate(1), candidate(2)]))
+            await runCurrent()
+            let early = e.calls.dropFirst(before).contains { $0.hasPrefix("addRemoteCandidates") }
+            #expect(!early, "held while the member decides: \(decision)")
+            switch decision {
+            case "turn on": m.acceptVideo()
+            case "not now": m.declineVideo()
+            default: await advance(25_001)
+            }
+            await runCurrent()
+            let after = Array(e.calls.dropFirst(before))
+            let prepared = try #require(after.firstIndex { $0.hasPrefix("prepareUpdateAnswer") })
+            let added = try #require(after.firstIndex { $0 == "addRemoteCandidates(2)" })
+            #expect(added > prepared, "after the offer is applied: \(decision)")
+            // Candidates after the decision follow the offer as usual.
+            s.deliver(.ice(callId: callId, candidates: [candidate(3)]))
+            await runCurrent()
+            #expect(e.calls.last == "addRemoteCandidates(1)")
+        }
+    }
+
+    @Test func candidatesOfASetAsideOfferThatIsPromptedAreHeldToo() async throws {
+        let m = machine()
+        let e = try await activeCallee(m)
+        let gate = Gate()
+        e.prepareGate = gate
+        // A first offer is being answered; the video offer is set aside behind it, and its candidates come.
+        signalling.deliver(peer(.offer, 1, media: "audio", sdp: Self.audioSdp))
+        await runCurrent()
+        signalling.deliver(peer(.offer, 2, media: "video", sdp: Self.videoSdp))
+        await runCurrent()
+        signalling.deliver(.ice(callId: callId, candidates: [candidate(1)]))
+        await runCurrent()
+        e.prepareGate = nil
+        gate.open()
+        await runCurrent()
+        #expect(try live(m).videoRequest != .none)
+        #expect(!e.calls.contains { $0.hasPrefix("addRemoteCandidates") }, "held behind the prompt")
+        m.declineVideo()
+        await runCurrent()
+        let prepared = e.calls.lastIndex { $0.hasPrefix("prepareUpdateAnswer") } ?? 0
+        #expect(e.calls.lastIndex { $0 == "addRemoteCandidates(1)" } ?? 0 > prepared)
+    }
 }

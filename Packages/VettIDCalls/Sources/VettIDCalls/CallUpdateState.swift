@@ -116,6 +116,9 @@ struct UpdateState {
     var catchUps = 0
     /// The other device's candidates that came after ``setAside``'s offer, for it.
     var asideCandidates: [CallCandidate] = []
+    /// (C4) The other device's candidates that came while its video offer waits for the member (not applied yet, so the engine still
+    /// has the old credentials and would drop them): given to the engine right after the offer is applied.
+    var askCandidates: [CallCandidate] = []
     /// The seqs the running rollback timer and answer wait are for: a timer already queued for another offer does nothing.
     var rollbackFor: Int?
     var answerWaitFor: Int?

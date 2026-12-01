@@ -150,6 +150,11 @@ extension CallMachine {
         s.update.peer = peer
         publish(s)
         prepareAnswer(s, peer, sdp: sdp)
+        // The restart's candidates that came during the prompt follow the offer into the engine (answered audio, it is applied all
+        // the same).
+        let held = s.update.askCandidates
+        s.update.askCandidates.removeAll()
+        if !held.isEmpty, let engine = s.engine { s.enqueue { try await engine.addRemoteCandidates(held) } }
     }
 
     func prepareAnswer(_ s: CallSession, _ peer: PeerUpdate, sdp: String) {
