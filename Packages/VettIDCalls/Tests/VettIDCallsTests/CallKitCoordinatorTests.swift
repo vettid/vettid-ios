@@ -54,7 +54,7 @@ final class FakeKit: CallKitProviding, CallKitControlling {
         guard let events = delegate else { return }
         let done: Bool
         switch action {
-        case .start(let uuid, _): done = events.performStart(uuid: uuid)
+        case .start(let uuid, _, _): done = events.performStart(uuid: uuid)
         case .answer(let uuid): done = events.performAnswer(uuid: uuid)
         case .end(let uuid): done = events.performEnd(uuid: uuid)
         case .mute(let uuid, let muted): done = events.performMute(uuid: uuid, muted: muted)
@@ -64,7 +64,7 @@ final class FakeKit: CallKitProviding, CallKitControlling {
 
     var uuid: UUID? {
         for case .incoming(let u, _) in events { return u }
-        for action in actions { if case .start(let u, _) = action { return u } }
+        for action in actions { if case .start(let u, _, _) = action { return u } }
         return nil
     }
 }
@@ -520,11 +520,11 @@ private final class Player {}
         #expect(loud > 10_000 && silent == 0)
     }
 
-    @Test func theSettingsKeepCallsOutOfRecentsAndAreAudioOnly() {
+    @Test func theSettingsKeepCallsOutOfRecents() {
         let s = CallKitSettings.standard
         #expect(!s.includesCallsInRecents)
         #expect(s.maximumCallGroups == 1 && s.maximumCallsPerCallGroup == 1)
-        #expect(!s.supportsVideo && s.supportsGenericHandles)
+        #expect(s.supportsVideo && s.supportsGenericHandles, "the provider supports video only so that hasVideo and isVideo are honored")
         #expect(s.ringtoneSound == "vettid_ringtone.caf")
     }
 
@@ -533,7 +533,7 @@ private final class Player {}
         let c = CallKitSettings.standard.configuration()
         #expect(!c.includesCallsInRecents)
         #expect(c.maximumCallGroups == 1 && c.maximumCallsPerCallGroup == 1)
-        #expect(!c.supportsVideo)
+        #expect(c.supportsVideo)
         #expect(c.supportedHandleTypes == [.generic])
         // `ringtoneSound` reads back nil while the sound is not in the test bundle: only the settings' value is asserted (above).
         #expect(c.iconTemplateImageData == nil)

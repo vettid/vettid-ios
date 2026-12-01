@@ -60,6 +60,11 @@ package final class CallKitCoordinator: CallKitEvents {
         var refused = false
         /// CallKit's answer was refused by the microphone gate: the call keeps ringing, unless iOS ends its screen meanwhile.
         var answerRefused = false
+        /// (C4) The call is a video call as CallKit has been told (`CXCallUpdate.hasVideo`).
+        var video = false
+        /// (C4) The answer given in the app's own screen is **Answer with video**: CallKit's answer action then answers with video.
+        /// CallKit's own screen never sets it, so its answer is voice only (the camera never starts from the lock screen).
+        var answerWithVideo = false
     }
 
     @ObservationIgnored private var current: Tracked?
@@ -132,10 +137,11 @@ package final class CallKitCoordinator: CallKitEvents {
 
     /// The member answers the ringing call in the app's own screen. A call CallKit carries is answered through CallKit (which
     /// opens the audio); any other is declined.
-    package func answer() {
+    package func answer(video: Bool = false) {
         guard let c = current, !c.over, c.direction == .incoming else { return }
         if c.kit {
             current?.answerTold = true
+            current?.answerWithVideo = video
             send(.answer(c.uuid)) { [weak self] in self?.machine.end(.failed, seq: c.seq) }
         }
         // A call CallKit does not carry cannot be answered: nothing else happens, and it rings out as missed.
@@ -163,6 +169,7 @@ package final class CallKitCoordinator: CallKitEvents {
             refuse()
         } else if c.kit {
             phaseReports(l, c)
+            videoReports(l, c)
             current?.ringing = l.phase == .ringing
             muteReports(l, c)
         }
@@ -187,11 +194,12 @@ package final class CallKitCoordinator: CallKitEvents {
 
     private func begin(_ l: CallState.Live, seq: Int) {
         var c = Tracked(seq: seq, connectionId: l.connectionId, direction: l.direction)
+        c.video = l.media == .video
         audio.prepare()
         switch l.direction {
         case .outgoing:
             let uuid = c.uuid
-            send(.start(uuid, handle: c.handle)) { [weak self] in
+            send(.start(uuid, handle: c.handle, video: c.video)) { [weak self] in
                 // CallKit refused the call: it has no audio, so it is not placed.
                 guard self?.current?.uuid == uuid else { return }
                 self?.current?.kit = false
@@ -204,18 +212,22 @@ package final class CallKitCoordinator: CallKitEvents {
     }
 
     private func report(_ c: Tracked) {
-        let update = update(c)
+        let told = update(c)
         let uuid = c.uuid
         reporting.insert(uuid)
         launch { [weak self] in
             guard let self else { return }
-            let result = await provider.reportNewIncomingCall(uuid: uuid, update: update)
+            let result = await provider.reportNewIncomingCall(uuid: uuid, update: told)
             reporting.remove(uuid)
             let endReason = endReasons.removeValue(forKey: uuid)
             // Refused (Do Not Disturb, a block list, an error): respected. The call carries no audio and rings out as missed.
             if result != .reported {
                 if current?.uuid == uuid, current?.over == false { current?.kit = false }
                 return
+            }
+            // The media changed while the report was on its way: CallKit has the old one.
+            if let now = current, now.uuid == uuid, !now.over, now.video != c.video {
+                provider.reportCall(uuid: uuid, updated: update(now))
             }
             // Reported, but the call ended or was replaced while the report was on its way: CallKit dropped the end it was told
             // meanwhile (it did not know the call yet), so it is told again, or the phone rings with nothing to answer.
@@ -230,7 +242,19 @@ package final class CallKitCoordinator: CallKitEvents {
 
     /// The call as CallKit is told: the generic name (``CallKitName/generic``; the member's name is shown only in the app's own
     /// screens) and the call's own opaque handle.
-    private func update(_ c: Tracked) -> CallKitUpdate { CallKitUpdate(handle: c.handle, name: CallKitName.generic) }
+    private func update(_ c: Tracked) -> CallKitUpdate { CallKitUpdate(handle: c.handle, name: CallKitName.generic, hasVideo: c.video) }
+
+    /// (C4) The call's media as CallKit has it: `hasVideo` follows ``CallState/Live/media`` (video turned on or dropped, a video offer
+    /// answered voice only), reported only when it changes and only for a call CallKit carries and knows.
+    private func videoReports(_ l: CallState.Live, _ c: Tracked) {
+        let video = l.media == .video
+        guard video != c.video else { return }
+        current?.video = video
+        // A report still on its way is followed up when it is answered (``report(_:)``).
+        guard !reporting.contains(c.uuid), var updated = current else { return }
+        updated.video = video
+        provider.reportCall(uuid: c.uuid, updated: update(updated))
+    }
 
     private func phaseReports(_ l: CallState.Live, _ c: Tracked) {
         switch l.phase {
@@ -330,7 +354,8 @@ package final class CallKitCoordinator: CallKitEvents {
             return false
         }
         current?.answerTold = true
-        machine.answer()
+        // CallKit's own screen answers voice only; the app's own **Answer with video** answers with video (``answer(video:)``).
+        if c.answerWithVideo { machine.answerWithVideo() } else { machine.answer() }
         return true
     }
 

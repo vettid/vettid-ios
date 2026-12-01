@@ -109,6 +109,39 @@ extension CallsControllerTests {
         #expect(!body.contains("\u{202E}") && body.contains(AccountNames.isolate("Sam")))
     }
 
+    /// (C4) **Answer with video** is behind the same microphone gate, and goes the way the app's answer goes (through CallKit), never
+    /// the plain answer's; only a video offer is answered with video.
+    @Test func answerWithVideoIsHeldBackForTheMicrophoneAndGoesItsOwnWay() async throws {
+        vault.gatewayFake.incomingResult = { _ in try self.incoming(media: "video") }
+        var voice = 0
+        var video = 0
+        let mic = FakeMicrophone(.undetermined)
+        let c = controller(mic, answering: { voice += 1 }, answeringWithVideo: { video += 1 })
+        await unlock()
+        vault.gatewayFake.send(offerEvent())
+        await settle()
+        guard case .live(let l) = c.state, l.phase == .incoming, l.media == .video else { throw WrongState(state: c.state) }
+        let seq = try #require(c.machine.session?.seq)
+        c.answerWithVideo()
+        #expect(c.microphonePrompt == .explain(.answerVideo(seq: seq)))
+        #expect(video == 0 && voice == 0)
+        c.allowMicrophone()
+        await settle()
+        #expect(video == 1 && voice == 0)
+    }
+
+    @Test func answerWithVideoOfAVoiceCallDoesNothing() async throws {
+        vault.gatewayFake.incomingResult = { _ in try self.incoming() }
+        var video = 0
+        let c = controller(FakeMicrophone(.granted), answeringWithVideo: { video += 1 })
+        await unlock()
+        vault.gatewayFake.send(offerEvent())
+        await settle()
+        c.answerWithVideo()
+        await settle()
+        #expect(video == 0 && c.microphonePrompt == nil)
+    }
+
     @Test func theAnswerIsHeldBackForTheMicrophoneToo() async throws {
         vault.gatewayFake.incomingResult = { _ in try self.incoming() }
         var answered = 0

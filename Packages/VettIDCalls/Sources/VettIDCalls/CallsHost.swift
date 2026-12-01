@@ -54,7 +54,8 @@ package final class CallsRuntime {
         // Answering the ringing call goes through CallKit (which opens the audio), behind the microphone gate.
         let controller = CallsController(
             vault: vault, engines: parts.engines, microphone: parts.microphone, clock: parts.clock, network: parts.network,
-            answering: { slot.coordinator?.answer() }, cameraAllowed: parts.cameraAllowed
+            answering: { slot.coordinator?.answer() }, answeringWithVideo: { slot.coordinator?.answer(video: true) },
+            cameraAllowed: parts.cameraAllowed
         )
         let coordinator = CallKitCoordinator(
             machine: controller.machine, provider: parts.kit, control: parts.kit, audio: parts.audio, tones: parts.tones,
