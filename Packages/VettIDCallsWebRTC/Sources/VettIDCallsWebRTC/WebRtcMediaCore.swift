@@ -60,10 +60,12 @@ final class WebRtcMediaCore: @unchecked Sendable {
     /// goes by this count, never by the id.
     var videoGeneration = 0
     var ssrcGeneration: Int?
-    var localRenderer: RTCVideoRenderer?
-    var remoteRenderer: RTCVideoRenderer?
-    var attachedLocal: (RTCVideoTrack, RTCVideoRenderer)?
-    var attachedRemote: (RTCVideoTrack, RTCVideoRenderer)?
+    // The screens' views (UIKit's, drawn by the stack): the engine's last reference to one must be dropped on the main thread, so
+    // every change of these hands the old one over (``releaseOnMain(_:)``). A renderer is taken off its track before it is let go.
+    var localRenderer: RTCVideoRenderer? { didSet { Self.releaseOnMain(oldValue) } }
+    var remoteRenderer: RTCVideoRenderer? { didSet { Self.releaseOnMain(oldValue) } }
+    var attachedLocal: (RTCVideoTrack, RTCVideoRenderer)? { didSet { Self.releaseOnMain(oldValue?.1) } }
+    var attachedRemote: (RTCVideoTrack, RTCVideoRenderer)? { didSet { Self.releaseOnMain(oldValue?.1) } }
     let videoSendState = Guarded(CryptorState.new)
     let videoReceiveState = Guarded(CryptorState.new)
     /// Which video streams are live: read with the statistics.
@@ -277,8 +279,7 @@ final class WebRtcMediaCore: @unchecked Sendable {
     func teardown() {
         closed = true
         feed.stop()
-        attachedLocal = nil
-        attachedRemote = nil
+        detachRenderers()
         localRenderer = nil
         remoteRenderer = nil
         videoTrack = nil
