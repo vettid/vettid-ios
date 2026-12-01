@@ -38,4 +38,57 @@ extension CallMachineTests {
         await advance(2001)
         #expect(try live(m).updateFailures >= 1, "the video request was in it: the member is told")
     }
+
+    /// A late refusal of an earlier offer that was lost is judged by that offer's change, not by the latest offer sent.
+    @Test func aLostVideoRequestRefusedAfterARestartWasSentIsTheMembersFailure() async throws {
+        let paths = FakePaths()
+        let m = machine(network: paths)
+        _ = try await activeCaller(m)
+        let gate = Gate()
+        var first = true
+        signalling.updateReply = { u in
+            if u.role == .offer, first {
+                first = false
+                await gate.wait()
+                throw CallUpdateRefused.limit(max: 10)
+            }
+            return u.role == .offer ? self.offerReply() : CallUpdateReply(exp: nil, now: nil)
+        }
+        m.requestVideo()
+        await advance(100)
+        signalling.deliver(peer(.offer, 1))
+        await runCurrent()
+        await networkChanged(paths)
+        await advance(2001)
+        #expect(roles(signalling).contains("offer 2"), "the restart was the latest offer sent")
+        gate.open()
+        await advance(100)
+        #expect(try live(m).updateFailures == 1, "the lost offer was the member's video request")
+    }
+
+    @Test func aLostRestartRefusedAfterAVideoRequestWasSentIsNotTheMembersFailure() async throws {
+        let paths = FakePaths()
+        let m = machine(network: paths)
+        _ = try await activeCaller(m)
+        let gate = Gate()
+        var first = true
+        signalling.updateReply = { u in
+            if u.role == .offer, first {
+                first = false
+                await gate.wait()
+                throw CallUpdateRefused.limit(max: 10)
+            }
+            return u.role == .offer ? self.offerReply() : CallUpdateReply(exp: nil, now: nil)
+        }
+        await networkChanged(paths)
+        await advance(2001)
+        signalling.deliver(peer(.offer, 1))
+        await runCurrent()
+        m.requestVideo()
+        await advance(100)
+        #expect(roles(signalling).contains("offer 2"), "the video request was the latest offer sent")
+        gate.open()
+        await advance(100)
+        #expect(try live(m).updateFailures == 0, "the lost offer was the restart: silent")
+    }
 }

@@ -41,8 +41,7 @@ extension CallMachine {
     private func sendOffer(_ s: CallSession, _ wanted: UpdateChange) {
         guard let engine = s.engine else { return }
         let seq = s.update.highest + 1
-        s.update.lastSent = wanted
-        guard seq <= CallWire.maxUpdateSeq else { return updateFailed(s) }
+        guard seq <= CallWire.maxUpdateSeq else { return updateFailed(s, wanted) }
         // A restart that keeps the media carries the call's media now.
         let change = UpdateChange(media: wanted.keepsMedia ? s.update.media : wanted.media, restart: wanted.restart)
         s.update.own = OwnUpdate(seq: seq, change: change, wished: wanted)
@@ -119,7 +118,7 @@ extension CallMachine {
     /// [retryDrop]: a failure that says nothing against sending again (not a refusal of the vault): a drop of video the peer has
     /// not applied is sent once more, up to ``UpdateState/maxDropRetries`` times. Any later offer carries the media this device
     /// has (audio), so the drop is also what the next restart says.
-    private func updateFailed(_ s: CallSession, retryDrop: Bool = false) {
+    private func updateFailed(_ s: CallSession, _ wished: UpdateChange?, retryDrop: Bool = false) {
         let retrying = retryDrop && s.update.dropPending && s.update.wanted == nil && s.update.dropRetries < UpdateState.maxDropRetries
         if retrying {
             s.update.dropRetries += 1
@@ -127,7 +126,7 @@ extension CallMachine {
         }
         // Only the member's own change that failed for good is said (once): not the restart after a change of network, which stays
         // silent (the call goes on), and not a drop that is being sent again (chosen; not in the spec).
-        if !retrying, s.update.lastSent?.keepsMedia == false { s.update.failures += 1 }
+        if !retrying, wished?.keepsMedia == false { s.update.failures += 1 }
         publish(s)
         scheduleFlush(s, timings.iceBatch)
         servicePending(s)
@@ -235,7 +234,7 @@ extension CallMachine {
                   (try? CallMedia.requireUpdateMedia(u.sdp, media: u.media)) != nil,
                   let answered = CallMediaKind(rawValue: u.media), let engine = s.engine else {
                 ownOfferOver(s)
-                return updateFailed(s)
+                return updateFailed(s, own.wished)
             }
             cancelTimer(s, .updateRollback)
             s.update.own?.phase = .applying
@@ -267,10 +266,10 @@ extension CallMachine {
         switch r {
         case .offerMade(let seq, let sdp): onOfferMade(s, seq, sdp)
         case .offerFailed(let seq):
-            guard s.update.own?.seq == seq else { return }
+            guard let own = s.update.own, own.seq == seq else { return }
             s.update.own = nil
             s.pendingRemote.removeAll()
-            updateFailed(s, retryDrop: true)
+            updateFailed(s, own.wished, retryDrop: true)
         case .offerReply(let seq, let result): onOfferReply(s, seq, result)
         case .answerApplied(let seq, let media):
             guard let own = s.update.own, own.seq == seq else { return }
@@ -287,11 +286,11 @@ extension CallMachine {
             servicePending(s)
         case .applyFailed(let seq):
             // The lane rolled the engine back before this.
-            guard s.update.own?.seq == seq else { return }
+            guard let own = s.update.own, own.seq == seq else { return }
             s.update.own = nil
             s.update.rollbackFor = nil
             s.pendingRemote.removeAll()
-            updateFailed(s, retryDrop: true)
+            updateFailed(s, own.wished, retryDrop: true)
         case .answerPrepared(let seq, let sdp): onAnswerPrepared(s, seq, sdp)
         case .prepareFailed(let seq):
             guard let peer = s.update.peer, peer.seq == seq else { return }
@@ -380,7 +379,7 @@ extension CallMachine {
             s.update.caughtUp = false
             guard let exp = reply.exp, let now = reply.now else {
                 ownOfferOver(s)
-                return updateFailed(s)
+                return updateFailed(s, own.wished)
             }
             // The rollback counts from now, on the vault's clock: `exp` − `now` + 5 s.
             let untilExp = Duration.rounded(seconds: max(0, exp.timeIntervalSince(now)))
@@ -421,7 +420,7 @@ extension CallMachine {
                     return servicePending(s)
                 }
                 // A cap, an unknown call or a vault without updates: the change fails, and no request is spent against the cap.
-                updateFailed(s)
+                updateFailed(s, change)
             }
         }
     }
@@ -433,7 +432,7 @@ extension CallMachine {
             // (chosen; not in the spec).
             s.update.highest = max(s.update.highest, own.seq)
             abandon(s, own.seq)
-            return updateFailed(s, retryDrop: true)
+            return updateFailed(s, own.wished, retryDrop: true)
         }
         switch refused {
         case .busy:
@@ -448,11 +447,11 @@ extension CallMachine {
                 requeue(s, own.wished)
                 servicePending(s)
             } else {
-                updateFailed(s)
+                updateFailed(s, own.wished)
             }
         case .notFound, .limit, .unsupportedType, .formOneCall:
             // Not worked around: no retry of a cap or of a vault that does not do updates.
-            updateFailed(s)
+            updateFailed(s, own.wished)
         }
     }
 
@@ -551,7 +550,7 @@ extension CallMachine {
         // Unanswered by `exp` + 5 s: rolled back and the call goes on. An answer that still comes is met with a restoring offer.
         abandon(s, own.seq)
         ownOfferOver(s)
-        updateFailed(s, retryDrop: true)
+        updateFailed(s, own.wished, retryDrop: true)
     }
 
     func onRetryOver(_ s: CallSession) {
