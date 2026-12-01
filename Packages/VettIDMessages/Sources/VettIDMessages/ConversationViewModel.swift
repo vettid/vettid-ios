@@ -257,6 +257,12 @@ public final class ConversationViewModel {
         calls?.call(connectionID)
     }
 
+    /// (C4) The Video call action: shown and gated exactly as Call, then the same way through the microphone gate and the machine.
+    public func videoCall() {
+        guard state.callShown else { return }
+        calls?.videoCall?(connectionID)
+    }
+
     /// The incoming messages not read yet.
     private var unreadIDs: [String] { messages.messages(connectionID).filter { !$0.outgoing && !$0.read }.map(\.messageID) }
 

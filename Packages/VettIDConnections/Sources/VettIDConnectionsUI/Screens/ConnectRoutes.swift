@@ -33,6 +33,8 @@ public struct ConnectHost {
     public var onOpenVotes: (@MainActor (String) -> Void)?
     /// Calls a connection (the microphone gate, then the call); nil while the app has no calls.
     public var onCall: (@MainActor (String) -> Void)?
+    /// (C4) Video calls a connection (the microphone gate, then the call with video); nil while the app has no calls.
+    public var onVideoCall: (@MainActor (String) -> Void)?
     /// Whether the Call button shows now: true only when the vault's probe said it has calls and no call is going on. Read in
     /// the page's body, so that the button follows the answer.
     public var canCall: @MainActor () -> Bool = { false }
@@ -249,7 +251,10 @@ public struct ConnectionDetailRoute: View {
         a.onMessage = opening(host.onOpenConversation, connectionID)
         a.onHistory = opening(host.onOpenHistory, connectionID)
         a.onOpenVotes = opening(host.onOpenVotes, connectionID)
-        if host.canCall() { a.onCall = opening(host.onCall, connectionID) }
+        if host.canCall() {
+            a.onCall = opening(host.onCall, connectionID)
+            a.onVideoCall = opening(host.onVideoCall, connectionID)
+        }
         if hasSharing {
             let id = connectionID
             a.onSharing = opening(host.onOpenSharing, id)

@@ -13,14 +13,24 @@ public enum CallTexts {
     public static func staysOpen(_ reason: CallEnd) -> Bool { staysOpenSet.contains(reason) }
 
     /// The state line of a live call before media flows; nil once it does (the screen then shows the time). [name] is the
-    /// connection's name, isolated.
-    public static func phase(_ phase: CallPhase, reconnecting: Bool, name: String) -> String? {
+    /// connection's name, isolated. (C4) [media]: a ringing video call says so.
+    public static func phase(_ phase: CallPhase, reconnecting: Bool, name: String, media: CallMediaKind = .audio) -> String? {
         switch phase {
         case .starting, .calling: CallStrings.stateCalling
         case .ringing: CallStrings.stateRinging
         case .connecting: CallStrings.stateConnecting
-        case .incoming: CallStrings.incoming(name)
+        case .incoming:
+            if media == .video { CallStrings.incomingVideo(name) } else { CallStrings.incoming(name) }
         case .active: reconnecting ? CallStrings.stateReconnecting : nil
+        }
+    }
+
+    /// (C4) What a video notice says; [firstName] is the other member's first name as the screen shows it (``CallUiState/shownFirstName``).
+    public static func notice(_ kind: VideoNotice.Kind, firstName: String) -> String {
+        switch kind {
+        case .keptVoiceOnly: CallStrings.videoKeptVoice(firstName)
+        case .switchedToVoice: CallStrings.videoSwitchedToVoice(firstName)
+        case .cameraNotAllowed: CallStrings.cameraNotAllowed
         }
     }
 
@@ -70,6 +80,9 @@ public struct CallUiState: Equatable, Sendable {
 
     /// The name in the screen's sentences: isolated, "Your connection" when none is known.
     public var shownName: String { AccountNames.isolateOrNull(name) ?? CallStrings.nameUnknown }
+
+    /// The first name in the lines that use it (video), isolated; "Your connection" when none is known.
+    public var shownFirstName: String { AccountNames.isolateOrNull(firstName) ?? CallStrings.nameUnknown }
 
     /// The name on the tile and the heading's initial: cleaned, without the isolation.
     public var tileName: String { AccountNames.cleaned(name) ?? CallStrings.nameUnknown }

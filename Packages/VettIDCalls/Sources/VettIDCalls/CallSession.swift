@@ -144,6 +144,8 @@ final class CallSession {
     var camera = CameraPosition.front
     var notice: VideoNotice?
     var noticeCount = 0
+    /// (C4) The camera question put to the member for the other member's video offer (cancelled when the offer is answered).
+    var cameraAsking: Task<Void, Never>?
     /// (C4) Video was in this call (the 12 hours of VAULT-MESSAGING "Nonce uniqueness of video" count from the answer).
     var carriedVideo = false
     var timers: [TimerKind: Task<Void, Never>] = [:]

@@ -29,6 +29,8 @@ import VettIDVotesUI
 public struct ShellCalls {
     public var canCall: @MainActor () -> Bool
     public var call: @MainActor (String) -> Void
+    /// (C4) A tap on a Video call button; nil: none.
+    public var videoCall: (@MainActor (String) -> Void)?
     /// The calls' availability for a conversation: ready, going on, or not (the default follows [canCall]).
     public var availability: @MainActor () -> ConversationCallAvailability
     /// The calls with a connection (the default has none); nil when they could not be read.
@@ -38,12 +40,14 @@ public struct ShellCalls {
 
     public init(
         canCall: @escaping @MainActor () -> Bool, call: @escaping @MainActor (String) -> Void,
+        videoCall: (@MainActor (String) -> Void)? = nil,
         availability: (@MainActor () -> ConversationCallAvailability)? = nil,
         history: @escaping @MainActor (String) async -> ConversationCallHistory? = { _ in ConversationCallHistory() },
         screenShown: @escaping @MainActor () -> Bool = { false }
     ) {
         self.canCall = canCall
         self.call = call
+        self.videoCall = videoCall
         self.availability = availability ?? { canCall() ? .ready : .unavailable }
         self.history = history
         self.screenShown = screenShown
@@ -51,7 +55,7 @@ public struct ShellCalls {
 
     /// The calls as a conversation uses them.
     var conversation: ConversationCalls {
-        ConversationCalls(availability: availability, history: history, call: call)
+        ConversationCalls(availability: availability, history: history, call: call, videoCall: videoCall)
     }
 }
 

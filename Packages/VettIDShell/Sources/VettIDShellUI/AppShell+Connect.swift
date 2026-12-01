@@ -23,6 +23,7 @@ extension AppShell {
         if let calls {
             h.canCall = calls.canCall
             h.onCall = calls.call
+            h.onVideoCall = calls.videoCall
         }
         // The sharing cards of a connection's page, once the Vault's sharing screens are there (IOS-PLAN §8 I3.2).
         if items != nil, sharing != nil {

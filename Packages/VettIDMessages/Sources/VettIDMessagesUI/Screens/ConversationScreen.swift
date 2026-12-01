@@ -29,6 +29,8 @@ public struct ConversationActions {
     public var photos = PhotoActions()
     /// The Call action; nil: the screen has none (the state's ``ConversationState/callShown`` decides when it shows).
     public var onCall: (@MainActor () -> Void)?
+    /// (C4) The Video call action, shown beside Call on the same terms; nil: the screen has none.
+    public var onVideoCall: (@MainActor () -> Void)?
 
     public init() {}
 }
@@ -81,6 +83,10 @@ public struct ConversationScreen: View {
                 IconButton(.call, label: MessagesStrings.call, action: onCall)
                     .accessibilityIdentifier("conversation_call")
             }
+            if let onVideoCall = Self.videoCallAction(state, actions) {
+                IconButton(.video, label: MessagesStrings.videoCall, action: onVideoCall)
+                    .accessibilityIdentifier("conversation_video_call")
+            }
             IconButton(.info, label: MessagesStrings.details(isolated), action: actions.onDetails)
                 .accessibilityIdentifier("conversation_details")
         }
@@ -115,6 +121,11 @@ public struct ConversationScreen: View {
     /// vault's probe says it has calls, no call going on) and the screen has the action.
     static func callAction(_ state: ConversationState, _ actions: ConversationActions) -> (@MainActor () -> Void)? {
         state.callShown ? actions.onCall : nil
+    }
+
+    /// (C4) The Video call action: shown on exactly the terms of Call.
+    static func videoCallAction(_ state: ConversationState, _ actions: ConversationActions) -> (@MainActor () -> Void)? {
+        state.callShown ? actions.onVideoCall : nil
     }
 
     /// The camera, or the prepared photos waiting for Send or Cancel.

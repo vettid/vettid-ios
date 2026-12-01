@@ -175,6 +175,11 @@ public enum CallMedia {
         guard video.allPayloads(in: ["vp8", "h264", "rtx", "red", "ulpfec"], unlisted: rejected) else {
             throw CryptoError.protocolViolation("sdp: a video codec that is not allowed")
         }
+        // One-way video is not in C4 (owner decision a, Ground Control #21162): an open video section is `sendrecv`, or has no
+        // direction attribute (which is `sendrecv`); `sendonly`, `recvonly` and `inactive` on it are refused. A rejected section is exempt.
+        guard rejected || !video.directions.contains(where: { $0 != "sendrecv" }) else {
+            throw CryptoError.protocolViolation("sdp: one-way video")
+        }
     }
 
     /// (VAULT-MESSAGING 0.98.0 §10.10 "Sections") The SDP of a call's own offer (`call.start`, the `call.offer` event) for the
@@ -211,7 +216,9 @@ public enum CallMedia {
 
     /// The media an answer's SDP accepts: `video` when it has an open video section, else `audio`. Call the sections check first.
     public static func answeredMedia(_ sdp: String) -> String {
-        guard let sections = try? updateSections(sdp), sections.count == 2, sections[1].kind == "video", sections[1].port != "0" else {
+        // An open section that is one-way is no video of this protocol (``requireUpdateSections(_:media:)`` refuses it).
+        guard let sections = try? updateSections(sdp), sections.count == 2, sections[1].kind == "video", sections[1].port != "0",
+              !sections[1].directions.contains(where: { $0 != "sendrecv" }) else {
             return "audio"
         }
         return "video"
@@ -230,6 +237,8 @@ public enum CallMedia {
         let port: String
         let payloads: [String]
         var codecs: [String: String] = [:]
+        /// The `a=sendrecv`, `a=sendonly`, `a=recvonly` and `a=inactive` lines of the section.
+        var directions: [String] = []
 
         /// Every payload type has a codec in [allowed]; one with no rtpmap counts only if [unlisted].
         func allPayloads(in allowed: Set<String>, unlisted: Bool = false) -> Bool {
@@ -245,6 +254,8 @@ public enum CallMedia {
                 let parts = l.dropFirst(2).split(separator: " ", omittingEmptySubsequences: false).map(String.init)
                 guard parts.count >= mLineMin else { throw CryptoError.protocolViolation("sdp: media line") }
                 sections.append(UpdateSection(kind: parts[0], port: parts[1], payloads: Array(parts.dropFirst(mLineMin - 1))))
+            } else if let direction = ["sendrecv", "sendonly", "recvonly", "inactive"].first(where: { l == "a=\($0)" }), !sections.isEmpty {
+                sections[sections.count - 1].directions.append(direction)
             } else if starts(l, rtpmap), !sections.isEmpty {
                 let kv = l.dropFirst(rtpmap.count).split(separator: " ", maxSplits: 1, omittingEmptySubsequences: false)
                 if kv.count > 1, let name = kv[1].split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).first {

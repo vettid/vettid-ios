@@ -153,6 +153,9 @@ struct UpdateState {
 
     /// This device has dropped video and the peer has not applied it.
     var dropPending: Bool { agreedMedia == .video && media == .audio }
+    /// Whether the drop that is pending was the member's (**Voice only**) and not the follow-up of an answer that was lost: a drop sent
+    /// again keeps it, so only the member's own failed drop is told to them.
+    var dropAsked = false
     static let maxCatchUps = 16
 
     /// New local candidates wait while the own offer is not yet accepted by the vault (its `{exp, now}` releases them), and while

@@ -119,6 +119,7 @@ public struct ConversationRoute: View {
         a.onDismissLink = { m.dismissLink() }
         a.photos = Self.photoActions(m, id, host)
         if calls != nil { a.onCall = { m.call() } }
+        if calls?.videoCall != nil { a.onVideoCall = { m.videoCall() } }
         return a
     }
 

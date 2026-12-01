@@ -10,6 +10,8 @@ extension ConnectStrings {
 
     /// The Call button of a connection's page (vettid-android `connections_detail_call`).
     static var detailCall: String { String(localized: "connections_detail_call", defaultValue: "Call", bundle: .module) }
+    /// (C4) The Video call button beside Call (ANDROID-PLAN §4 "Video in calls (C4)", the NEW texts).
+    static var detailVideoCall: String { String(localized: "connections_detail_video_call", defaultValue: "Video call", bundle: .module) }
 
     static var detailHistory: String { String(localized: "connections_detail_history", defaultValue: "History", bundle: .module) }
 

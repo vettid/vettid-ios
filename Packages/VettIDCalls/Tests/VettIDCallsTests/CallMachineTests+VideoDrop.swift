@@ -87,9 +87,9 @@ extension CallMachineTests {
         e.updateFails = ["createUpdateOffer"]
         m.dropVideo()
         await runCurrent()
-        // The first attempt and two more, then it is left (the member was told each time).
+        // The first attempt and two more, then it is left (the member is told once, at the final failure).
         #expect(updateCalls(e).filter { $0.hasPrefix("createUpdateOffer(audio") }.count == 3)
-        #expect(try live(m).updateFailures == 3 && live(m).media == .audio)
+        #expect(try live(m).updateFailures == 1 && live(m).media == .audio)
         #expect(signalling.updates.isEmpty)
         // A change of network later: the restart carries the media this device has, so it is the drop as well.
         e.updateFails = []
@@ -213,8 +213,8 @@ extension CallMachineTests {
         e.updateFails = ["createUpdateOffer"]
         m.dropVideo()
         await runCurrent()
-        // The retries are spent: counted, so the screen says the call could not be changed, and the drop stays pending.
-        #expect(try live(m).updateFailures == 3 && m.session?.update.dropPending == true)
+        // The retries are spent: counted once, so the screen says the call could not be changed, and the drop stays pending.
+        #expect(try live(m).updateFailures == 1 && m.session?.update.dropPending == true)
         e.updateFails = []
         m.requestVideo()
         await runCurrent()

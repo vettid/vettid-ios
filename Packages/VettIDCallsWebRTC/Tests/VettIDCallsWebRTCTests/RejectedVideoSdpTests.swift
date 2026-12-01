@@ -38,6 +38,19 @@ struct RejectedVideoSdpTests {
         try CallMedia.requireUpdateSections(trimmed, media: "audio")
     }
 
+    /// A section with exactly one payload type, and that one not allowed, is trimmed as well (the list had to have two to be looked at).
+    @Test func aRejectedSectionWithExactlyOneDisallowedCodecIsTrimmedToo() throws {
+        let one = Self.audio + "m=video 0 UDP/TLS/RTP/SAVPF 98\r\na=mid:1\r\na=inactive\r\n"
+            + "a=rtpmap:98 VP9/90000\r\na=fmtp:98 profile-id=0\r\n"
+        #expect(throws: CryptoError.self) { try CallMedia.requireUpdateSections(one, media: "audio") }
+        let trimmed = RejectedVideoSdp.trimmed(one)
+        #expect(trimmed == Self.audio + "m=video 0 UDP/TLS/RTP/SAVPF 0\r\na=mid:1\r\na=inactive\r\n")
+        try CallMedia.requireUpdateSections(trimmed, media: "audio")
+        // One allowed codec stays as it is.
+        let kept = Self.audio + "m=video 0 UDP/TLS/RTP/SAVPF 100\r\na=mid:1\r\na=rtpmap:100 VP8/90000\r\n"
+        #expect(RejectedVideoSdp.trimmed(kept) == kept)
+    }
+
     @Test func anOpenSectionAnAudioOnlySdpAndASectionRejectedAtOnceAreLeftAsTheyAre() {
         let open = Self.audio + "m=video 9 UDP/TLS/RTP/SAVPF 98\r\na=rtpmap:98 VP9/90000\r\n"
         #expect(RejectedVideoSdp.trimmed(open) == open)

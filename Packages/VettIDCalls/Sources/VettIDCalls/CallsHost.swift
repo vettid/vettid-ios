@@ -18,13 +18,16 @@ package struct CallsParts {
     /// (C4) Whether the camera may be used, asked each time video is first used in a call (the app's own screen and the system's
     /// prompt are behind it). Refusing everything is the default: a build that has not wired it makes voice calls only.
     package var cameraAllowed: @MainActor () async -> Bool
+    /// (C4) The screen before the system's camera prompt, if the build asks (``CameraPermission``); none: no screen.
+    package var cameraExplainer: CameraExplainer?
 
     @MainActor package init(
         engines: any MediaEngineFactory, audio: any CallAudioSession, kit: any CallKitProviding & CallKitControlling,
         attach: @escaping @MainActor (any CallKitEvents) -> Void, tones: any CallTones, microphone: any MicrophonePermission,
         clock: (any CallClock)? = nil, network: (any NetworkPathMonitor)? = nil,
-        cameraAllowed: @escaping @MainActor () async -> Bool = { false }
+        cameraAllowed: @escaping @MainActor () async -> Bool = { false }, cameraExplainer: CameraExplainer? = nil
     ) {
+        self.cameraExplainer = cameraExplainer
         self.cameraAllowed = cameraAllowed
         self.engines = engines
         self.audio = audio
@@ -42,6 +45,7 @@ package struct CallsParts {
 package final class CallsRuntime {
     package let controller: CallsController
     package let coordinator: CallKitCoordinator
+    private let explainer: CameraExplainer?
     private var tasks: [Task<Void, Never>] = []
 
     /// [vault]: what the controller asks of the app's vault. [isForeground]: whether an incoming call may be reported to CallKit.
@@ -54,7 +58,7 @@ package final class CallsRuntime {
         // Answering the ringing call goes through CallKit (which opens the audio), behind the microphone gate.
         let controller = CallsController(
             vault: vault, engines: parts.engines, microphone: parts.microphone, clock: parts.clock, network: parts.network,
-            answering: { slot.coordinator?.answer() }, cameraAllowed: parts.cameraAllowed
+            answering: { slot.coordinator?.answer(video: $0) }, cameraAllowed: parts.cameraAllowed
         )
         let coordinator = CallKitCoordinator(
             machine: controller.machine, provider: parts.kit, control: parts.kit, audio: parts.audio, tones: parts.tones,
@@ -63,6 +67,7 @@ package final class CallsRuntime {
             mayAnswer: { controller.answerFromCallKit(seq: $0) }
         )
         slot.coordinator = coordinator
+        explainer = parts.cameraExplainer
         self.controller = controller
         self.coordinator = coordinator
         parts.attach(coordinator)
@@ -91,6 +96,8 @@ package final class CallsRuntime {
     /// Ends a live call and waits (at most ``CallsController/lockWait``) until its hang-up is with the relay, then stops it all: the
     /// machine, the controller, the coordinator (CallKit is told nothing stays "in call"; the audio is let go).
     package func close() async {
+        // A question about the camera that is up goes with the call.
+        explainer?.notNow()
         await controller.endCallBeforeLock()
         for t in tasks { t.cancel() }
         tasks.removeAll()
@@ -113,6 +120,7 @@ public final class CallsHost {
     @ObservationIgnored private var parts: CallsParts?
     @ObservationIgnored private let isForeground: @MainActor () -> Bool
     @ObservationIgnored private var following: Task<Void, Never>?
+    @ObservationIgnored private var appActive = true
     /// Runtimes built, for the tests of the wiring.
     @ObservationIgnored package private(set) var started = 0
 
@@ -153,6 +161,7 @@ public final class CallsHost {
             vault: vault, parts: p, isForeground: isForeground, notLive: { [weak vault] in vault?.collectionHoldEnded() }
         )
         started += 1
+        if !appActive { runtime?.controller.setAppActive(false) }
     }
 
     private func closeRuntime() async {
@@ -213,8 +222,13 @@ public final class CallsHost {
     /// The microphone gate's screen with its texts, or nil.
     package var microphoneScreen: MicrophoneScreen? { runtime?.controller.microphoneScreen }
 
+    /// (C4) Whether the screen before the system's camera prompt is up.
+    package var cameraPrompt: Bool { parts?.cameraExplainer?.asking ?? false }
+    package func allowCamera() { parts?.cameraExplainer?.allow() }
+    package func refuseCamera() { parts?.cameraExplainer?.notNow() }
+
     /// Whether anything of calls is on the screen: a call (or an ending that stays) or the microphone gate.
-    public var screenShown: Bool { vault.isOpen && (uiState.showsScreen || microphoneScreen != nil) }
+    public var screenShown: Bool { vault.isOpen && (uiState.showsScreen || microphoneScreen != nil || cameraPrompt) }
 
     package func answer() { runtime?.controller.answer() }
 
@@ -227,7 +241,14 @@ public final class CallsHost {
     package func declineVideo() { runtime?.controller.declineVideo() }
     package func setCamera(_ on: Bool) { runtime?.controller.setCamera(on) }
     package func switchCamera() { runtime?.controller.switchCamera() }
-    package func setAppActive(_ active: Bool) { runtime?.controller.setAppActive(active) }
+    /// (C4) Whether the app is in the foreground (the camera stops in the background and starts again on return if it was on).
+    /// Kept for a runtime built later (a vault opened while the app is in the background): it starts with the last value told.
+    public func setAppActive(_ active: Bool) {
+        appActive = active
+        runtime?.controller.setAppActive(active)
+    }
+    package func releaseVideoSurface(_ surface: AnyObject, side: VideoSide) { runtime?.controller.releaseVideoSurface(surface, side: side) }
+    package func setVideoSurface(_ surface: AnyObject?, side: VideoSide) { runtime?.controller.setVideoSurface(surface, side: side) }
     package func clearVideoNotice() { runtime?.controller.clearVideoNotice() }
     package func decline() { runtime?.controller.decline() }
     package func hangUp() { runtime?.controller.hangUp() }
@@ -262,9 +283,13 @@ extension CallsHost {
             parts: {
                 let session = audio()
                 let kit = SystemCallKit()
+                let explainer = CameraExplainer()
                 return CallsParts(
                     engines: engines(session), audio: session, kit: kit, attach: { kit.attach($0) }, tones: SystemCallTones(),
-                    microphone: SystemMicrophonePermission(), network: SystemNetworkPathMonitor()
+                    microphone: SystemMicrophonePermission(), network: SystemNetworkPathMonitor(),
+                    // Asked only when the member has chosen video (CameraPermission).
+                    cameraAllowed: { await CameraPermission(SystemCameraAuthorizer(), explain: explainer.explain).allowed() },
+                    cameraExplainer: explainer
                 )
             },
             // An incoming call is reported to CallKit while the app is in front, or only inactive (Control Center, a prompt): not
