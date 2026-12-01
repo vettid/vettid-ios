@@ -23,19 +23,31 @@ extension WebRtcMediaCore {
     /// A video transceiver with its track, codec preferences, bitrate cap and cryptors, enabled before any SDP with a video section
     /// is applied or made (rule 2). The call's audio cryptors exist first: the key provider and the suite are theirs. [pending]:
     /// made for an update whose SDP is not settled yet, so that a rollback takes it away again.
+    /// [viaAddTrack]: made as `addTrack` makes a sender, which is what lets `setRemoteDescription` give an offer's video section to this
+    /// transceiver (the stack gives a section only to a transceiver made that way, as the audio's), so that the cryptors are on the
+    /// transceiver that carries the offered section before the offer is applied (rule 2). Used where an offer is to be answered.
     @discardableResult
-    func addVideoTransceiver(pending: Bool) throws -> RTCRtpTransceiver {
+    func addVideoTransceiver(pending: Bool, viaAddTrack: Bool = false) throws -> RTCRtpTransceiver {
         guard let pc = connection, installed != nil else { throw MediaEngineError("no call to add video to") }
         let factory = WebRtcRuntime.factory()
         let video = feed.makeSource(factory)
         // A track id of its own for each sender, so that a sender made again is told apart from the one before it.
         let track = factory.videoTrack(with: video, trackId: "\(Self.videoTrackId)\(videoGeneration + 1)")
         track.isEnabled = true
-        let negotiation = RTCRtpTransceiverInit()
-        negotiation.direction = .sendRecv
-        negotiation.streamIds = [Self.streamId]
-        guard let transceiver = pc.addTransceiver(with: track, init: negotiation) else {
-            throw MediaEngineError("the video transceiver was refused")
+        let transceiver: RTCRtpTransceiver
+        if viaAddTrack {
+            guard pc.add(track, streamIds: [Self.streamId]) != nil,
+                  let added = pc.transceivers.first(where: { $0.mediaType == .video && $0.sender.track?.trackId == track.trackId })
+            else { throw MediaEngineError("the video transceiver was refused") }
+            transceiver = added
+        } else {
+            let negotiation = RTCRtpTransceiverInit()
+            negotiation.direction = .sendRecv
+            negotiation.streamIds = [Self.streamId]
+            guard let made = pc.addTransceiver(with: track, init: negotiation) else {
+                throw MediaEngineError("the video transceiver was refused")
+            }
+            transceiver = made
         }
         videoTrack = track
         try videoCodecsOnly(transceiver)
@@ -126,6 +138,7 @@ extension WebRtcMediaCore {
             throw MediaEngineError("the offer has no video")
         }
         if offered.sender.senderId == videoSenderId { return }
+        videoMoved = true
         offered.sender.track = videoTrack
         var failure: NSError?
         offered.setDirection(.sendRecv, error: &failure)

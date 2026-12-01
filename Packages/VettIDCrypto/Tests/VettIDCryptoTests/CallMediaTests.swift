@@ -180,6 +180,28 @@ import Testing
         expectCrypto(.suite) { _ = try CallMedia.chosenIn(CallMedia.sdpWithOffer(offer, offered: [1]), offered: [1]) }
     }
 
+    /// One-way video is not in C4 (owner decision a, Ground Control #21162): an open video section is `sendrecv` or has no direction.
+    @Test func anOpenVideoSectionIsSendrecvOrHasNoDirection() throws {
+        let video = "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n"
+        for direction in ["", "a=sendrecv\r\n"] {
+            try CallMedia.requireUpdateSections(offer + opus + video + direction, media: "video")
+            try CallMedia.requireUpdateMedia(offer + opus + video + direction, media: "video")
+            #expect(CallMedia.answeredMedia(offer + opus + video + direction) == "video")
+        }
+        for direction in ["a=sendonly", "a=recvonly", "a=inactive"] {
+            let sdp = offer + opus + video + direction + "\r\n"
+            expectCrypto(.protocolViolation, "\(direction)") { try CallMedia.requireUpdateSections(sdp, media: "video") }
+            expectCrypto(.protocolViolation, "\(direction)") { try CallMedia.requireUpdateMedia(sdp, media: "video") }
+            expectCrypto(.protocolViolation, "\(direction)") { try CallMedia.requireAnswerSections(sdp, offered: "video") }
+            #expect(CallMedia.answeredMedia(sdp) == "audio", "\(direction): no video of this protocol")
+            // A line of the audio section is not the video section's.
+            let audioOnly = (offer + opus).replacingOccurrences(of: "a=rtpmap", with: "\(direction)\r\na=rtpmap") + video
+            try CallMedia.requireUpdateSections(audioOnly, media: "video")
+        }
+        // A rejected section keeps the exemption (libwebrtc answers `a=inactive` there).
+        try CallMedia.requireUpdateSections(offer + opus + "m=video 0 UDP/TLS/RTP/SAVPF 0\r\na=inactive\r\n", media: "audio")
+    }
+
     /// (§10.10 "Sections", "Changing a call") What an update's SDP may hold, rule by rule.
     @Test func anUpdatesSdpHoldsOpusAudioAndAtMostOneAllowedVideoSectionAndNothingElse() throws {
         let video = "m=video 9 UDP/TLS/RTP/SAVPF 96 97\r\na=rtpmap:96 VP8/90000\r\na=rtpmap:97 rtx/90000\r\n"
