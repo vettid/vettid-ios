@@ -236,7 +236,8 @@ class FakeSignalling: CallSignalling {
     private var startGateStream: AsyncStream<Void>?
     /// (C2) As if the vault were C2.
     var c2 = false
-    var answerResult: () -> MediaKeys = { MediaKeys(suite: .aes128Gcm, send: filled(32, 1), receive: filled(32, 2)) }
+    var answerResult: () -> MediaKeys = { MediaKeys(suite: .aes128Gcm, send: filled(32, 1), receive: filled(32, 2),
+            sendVideo: filled(32, 7), receiveVideo: filled(32, 8)) }
 
     init() { (channel, deliveries) = AsyncStream.makeStream(of: SignalEvent.self) }
 

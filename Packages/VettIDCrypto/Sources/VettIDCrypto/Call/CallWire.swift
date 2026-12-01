@@ -206,6 +206,39 @@ public enum CallWire {
         guard deviceOk, vaultOk else { throw CryptoError.signature("call share") }
     }
 
+    /// (C4, VAULT-MESSAGING 0.98.0 §10.10 "Changing a call") The roles of `call.update`'s transcript. A role is followed by
+    /// 0x00 and none of the shares' roles starts with `update-`, so a signature never verifies across the two kinds.
+    public static let roleUpdateOffer = "update-offer"
+    public static let roleUpdateAnswer = "update-answer"
+    /// `seq` of an update: 1 to 65,535.
+    public static let maxUpdateSeq = 65535
+
+    /// (C4) An update's signed bytes: `role || 0x00 || call_id || 0x00 || seq || 0x00 || media || 0x00 || caller_ik ||
+    /// callee_ik` (`mu`), `seq` in decimal ASCII without leading zeros. The SDP is not signed, nor is `exp`.
+    public static func updateMessage(role: String, callId: String, seq: Int, media: String, parties: Parties) throws -> [UInt8] {
+        guard role == roleUpdateOffer || role == roleUpdateAnswer else { throw CryptoError.format("update role") }
+        guard !callId.isEmpty, callId.utf8.count <= maxCallId, !callId.utf8.contains(0) else { throw CryptoError.format("update call id") }
+        guard (1...maxUpdateSeq).contains(seq) else { throw CryptoError.format("update seq") }
+        guard media == mediaAudio || media == mediaVideo else { throw CryptoError.format("update media") }
+        return Array(role.utf8) + [0] + Array(callId.utf8) + [0] + Array(String(seq).utf8) + [0] + Array(media.utf8) + [0]
+            + parties.caller + parties.callee
+    }
+
+    /// (C4) The device's signature over an update (`update_sig`, then `device_sig`): the share's label and signature
+    /// over ``updateMessage(role:callId:seq:media:parties:)``.
+    public static func signUpdate(deviceIk: Ed25519PrivateKey, message: [UInt8]) throws -> [UInt8] {
+        try signShare(deviceIk: deviceIk, message: message)
+    }
+
+    /// (C4) The other side's check of an update: `vault_sig` under [vaultIk] (the connection's identity key, `peer_ik`,
+    /// rule 6) and `device_sig` under [deviceIk]; the vouch is the share's. An update that fails MUST NOT be used. That
+    /// [deviceIk] is the call's peer device is for the caller of this to check.
+    public static func verifyUpdate(
+        vaultIk: [UInt8], deviceIk: [UInt8], message: [UInt8], deviceSig: [UInt8], vaultSig: [UInt8]
+    ) throws {
+        try verifyShare(vaultIk: vaultIk, deviceIk: deviceIk, message: message, deviceSig: deviceSig, vaultSig: vaultSig)
+    }
+
     /// One entry of an ICE configuration; [username] and [credential] are both set or both nil.
     public struct IceServer: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
         public let urls: [String]

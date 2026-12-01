@@ -5,8 +5,10 @@ import VettIDCrypto
 // the call's keys, a placed and an incoming call, an accepted answer, candidates, ends and the call history. Mirrors the
 // types of vettid-android `CallApi`.
 
-/// The two frame keys of a call on this device (``CallMedia``): ``send()`` encrypts the frames this device sends,
-/// ``receive()`` decrypts the other device's. They exist only on the two devices of the call. ``destroy()`` wipes them.
+/// The frame keys of a call on this device (``CallMedia``): ``send()`` encrypts the audio frames this device sends,
+/// ``receive()`` decrypts the other device's. The video direction keys (VAULT-MESSAGING §10.10 "Video frames") are
+/// derived at the same moment, from the same `k_call`, and held with them: ``sendVideo()`` and ``receiveVideo()``. Nothing
+/// uses the video keys yet. They exist only on the two devices of the call. ``destroy()`` wipes all four.
 ///
 /// Only ``VaultApi/callAnswer(_:sdp:)`` and ``VaultApi/callAccept(_:event:)`` make these in the app
 /// (vettid-android marks the constructor `MadeByCallApi`: an `AcceptedCall` or `CallKeys` says "every signature was
@@ -17,28 +19,35 @@ public final class CallKeys: @unchecked Sendable, CustomStringConvertible, Custo
     private var live = true
     private var sendKey: [UInt8]
     private var receiveKey: [UInt8]
+    private var sendVideoKey: [UInt8]
+    private var receiveVideoKey: [UInt8]
 
-    init(suite: MediaSuite, send: [UInt8], receive: [UInt8]) {
+    init(suite: MediaSuite, send: [UInt8], receive: [UInt8], sendVideo: [UInt8], receiveVideo: [UInt8]) {
         self.suite = suite
         sendKey = send
         receiveKey = receive
+        sendVideoKey = sendVideo
+        receiveVideoKey = receiveVideo
     }
 
     deinit { destroy() }
 
     /// A copy of the key for this device's sender; the caller wipes it after handing it to the media stack.
-    public func send() throws -> [UInt8] {
-        try lock.withLock {
-            guard live else { throw VaultStateError(message: "call keys destroyed") }
-            return sendKey
-        }
-    }
+    public func send() throws -> [UInt8] { try copy(\.sendKey) }
 
     /// A copy of the key for this device's receiver.
-    public func receive() throws -> [UInt8] {
+    public func receive() throws -> [UInt8] { try copy(\.receiveKey) }
+
+    /// A copy of the key for this device's video sender (not used yet).
+    public func sendVideo() throws -> [UInt8] { try copy(\.sendVideoKey) }
+
+    /// A copy of the key for this device's video receiver (not used yet).
+    public func receiveVideo() throws -> [UInt8] { try copy(\.receiveVideoKey) }
+
+    private func copy(_ key: KeyPath<CallKeys, [UInt8]>) throws -> [UInt8] {
         try lock.withLock {
             guard live else { throw VaultStateError(message: "call keys destroyed") }
-            return receiveKey
+            return self[keyPath: key]
         }
     }
 
@@ -47,6 +56,8 @@ public final class CallKeys: @unchecked Sendable, CustomStringConvertible, Custo
             live = false
             Bytes.wipe(&sendKey)
             Bytes.wipe(&receiveKey)
+            Bytes.wipe(&sendVideoKey)
+            Bytes.wipe(&receiveVideoKey)
         }
     }
 
@@ -54,14 +65,29 @@ public final class CallKeys: @unchecked Sendable, CustomStringConvertible, Custo
     public var debugDescription: String { description }
     public var customMirror: Mirror { Mirror(self, children: [:]) }
 
-    /// Derives both direction keys from [kCall] and wipes it in place: the caller's own buffer, not a copy of it.
+    /// Derives all four direction keys (audio and video, from the caller and from the callee) from [kCall] and wipes it
+    /// in place: the caller's own buffer, not a copy of it.
     static func derive(_ kCall: inout [UInt8], _ n: CallMedia.Negotiated, callId: String, caller: Bool) throws -> CallKeys {
         defer { Bytes.wipe(&kCall) }
-        let fromCaller = try CallMedia.directionKey(kCall: kCall, negotiated: n, direction: CallMedia.directionCaller, callId: callId)
-        let fromCallee = try CallMedia.directionKey(kCall: kCall, negotiated: n, direction: CallMedia.directionCallee, callId: callId)
+        func key(_ video: Bool, _ direction: String) throws -> [UInt8] {
+            video
+                ? try CallMedia.videoDirectionKey(kCall: kCall, negotiated: n, direction: direction, callId: callId)
+                : try CallMedia.directionKey(kCall: kCall, negotiated: n, direction: direction, callId: callId)
+        }
+        var made: [[UInt8]] = []
+        do {
+            for video in [false, true] {
+                made.append(try key(video, CallMedia.directionCaller))
+                made.append(try key(video, CallMedia.directionCallee))
+            }
+        } catch {
+            for i in made.indices { Bytes.wipe(&made[i]) }
+            throw error
+        }
+        let (fromCaller, fromCallee, videoFromCaller, videoFromCallee) = (made[0], made[1], made[2], made[3])
         return caller
-            ? CallKeys(suite: n.chosen, send: fromCaller, receive: fromCallee)
-            : CallKeys(suite: n.chosen, send: fromCallee, receive: fromCaller)
+            ? CallKeys(suite: n.chosen, send: fromCaller, receive: fromCallee, sendVideo: videoFromCaller, receiveVideo: videoFromCallee)
+            : CallKeys(suite: n.chosen, send: fromCallee, receive: fromCaller, sendVideo: videoFromCallee, receiveVideo: videoFromCaller)
     }
 }
 
@@ -143,11 +169,15 @@ public struct IncomingCall: Sendable, CustomStringConvertible, CustomDebugString
     let ek: [UInt8]
     /// (C2) The members as this device names them when the offer carried form 2 (it then answers in form 2); else nil.
     let parties: CallWire.Parties?
+    /// The `device_ik` that signed the offer, verified: the call's peer device. A `call.update` must come from it (VAULT-MESSAGING
+    /// §10.10 "Signature"). Empty for a call made without one (a test's), which no update then matches.
+    public let peerDeviceIk: [UInt8]
 
     /// Made by ``VaultApi/callIncoming(_:pinnedFingerprint:suites:)`` once every check passed (and by tests, `@testable`).
     init(
         callId: String, connectionId: String, media: String, sdp: String, exp: Date, ringFor: TimeInterval,
-        ice: CallWire.IceConfig, negotiated: CallMedia.Negotiated, ek: [UInt8], parties: CallWire.Parties? = nil
+        ice: CallWire.IceConfig, negotiated: CallMedia.Negotiated, ek: [UInt8], parties: CallWire.Parties? = nil,
+        peerDeviceIk: [UInt8] = []
     ) {
         self.callId = callId
         self.connectionId = connectionId
@@ -159,6 +189,7 @@ public struct IncomingCall: Sendable, CustomStringConvertible, CustomDebugString
         self.negotiated = negotiated
         self.ek = ek
         self.parties = parties
+        self.peerDeviceIk = peerDeviceIk
     }
 
     /// (C2) Whether this device answers in form 2.
@@ -180,6 +211,20 @@ public struct AcceptedCall: Sendable, CustomStringConvertible, CustomDebugString
     public let callId: String
     public let sdp: String
     public let keys: CallKeys
+    /// The `device_ik` that signed the answer, verified: the call's peer device (see ``IncomingCall``). Empty for a call made
+    /// without one (a test's).
+    public let peerDeviceIk: [UInt8]
+    /// Whether the call is in form 2: true only for an answer taken under form 2's rules. (A form 1 answer to a form 2 offer is
+    /// taken under form 1's, and that call cannot be updated.)
+    public let formTwo: Bool
+
+    init(callId: String, sdp: String, keys: CallKeys, peerDeviceIk: [UInt8] = [], formTwo: Bool = false) {
+        self.formTwo = formTwo
+        self.callId = callId
+        self.sdp = sdp
+        self.keys = keys
+        self.peerDeviceIk = peerDeviceIk
+    }
 
     public var description: String { "AcceptedCall(\(callId))" }
     public var debugDescription: String { description }
