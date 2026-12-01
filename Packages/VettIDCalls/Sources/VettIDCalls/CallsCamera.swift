@@ -44,7 +44,8 @@ package struct CameraPermission {
         switch authorizer.status {
         case .granted: return true
         case .undetermined:
-            guard await explain() else { return false }
+            // A question that was cancelled (the call is over) asks nothing of the system, whatever the member tapped.
+            guard await explain(), !Task.isCancelled else { return false }
             return await authorizer.request()
         case .denied: return false
         }
@@ -63,10 +64,18 @@ package final class CameraExplainer {
     package init() {}
 
     /// Shows the screen and waits for the member's answer.
+    /// Cancelling the task that asks ends it as **Not now**: the screen goes with the call or the question.
     package func explain() async -> Bool {
         finish(false)
-        asking = true
-        return await withCheckedContinuation { waiting = $0 }
+        guard !Task.isCancelled else { return false }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { c in
+                waiting = c
+                asking = true
+            }
+        } onCancel: {
+            Task { @MainActor in self.notNow() }
+        }
     }
 
     package func allow() { finish(true) }
