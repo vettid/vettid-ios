@@ -367,7 +367,7 @@ STACK_LOGGING_SYMBOLS=(_RTCSetMinDebugLogLevel _RTCLogEx _RTCSetupInternalTracer
 # the protocol check below catches, and the source scan (MediaLogGuard.forbidden) forbids the name in every source file
 # (chosen; not in the spec).
 STACK_RAW_AUDIO_PROTOCOLS=(RTCAudioRenderer RTCAudioCustomProcessingDelegate RTCAudioDevice)
-STACK_LOGGING_SELECTORS=(startRtcEventLogWithFilePath: startAecDumpWithFilePath: TurnLoggingId turnLoggingId)
+STACK_LOGGING_SELECTORS=(startRtcEventLogWithFilePath: startAecDumpWithFilePath: renderPCMBuffer: audioProcessingProcess: audioProcessingInitializeWithSampleRate:channels: TurnLoggingId turnLoggingId)
 # Fails closed: a tool that fails on an image is a failure, not "nothing found".
 check_no_stack_logging() {
   local app=$1 f symbol selector section names checked=0
