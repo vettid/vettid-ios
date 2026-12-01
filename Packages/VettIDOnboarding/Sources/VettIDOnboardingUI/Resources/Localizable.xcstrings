@@ -2202,6 +2202,28 @@
         }
       }
     },
+    "ios_transfer_in_cancel_not_reached": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't cancel the move. Check your connection and try again."
+          }
+        }
+      }
+    },
+    "ios_transfer_in_cancel_refused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The move can't be stopped now; it ends in a few minutes."
+          }
+        }
+      }
+    },
     "ios_transfer_in_relay_busy": {
       "extractionState": "manual",
       "localizations": {

@@ -159,7 +159,10 @@ extension TransferInViewModel {
         guard step == .compare || step == .connecting || (next != nil && step == pendingFrom) else { return }
         guard !move.abandonClosed else {
             // Minute 10 passed as the button was pressed: nothing is dropped, and the waiting or checking screen stays.
-            if next != nil { work.launch { [weak self] in await self?.backToWaiting() } }
+            work.launch { [weak self] in
+                if next != nil { await self?.backToWaiting() }
+                if self?.state.step == .compare { self?.state.cancelNotice = .refused }
+            }
             return
         }
         // Also a connecting code's (its transfer not known to be gone): through the same abandon, never a drop that ignores its result.
@@ -185,16 +188,20 @@ extension TransferInViewModel {
         ticker?.cancel()
         state.busy = true
         state.abandoning = true
+        state.cancelNotice = nil
         // Not the model's own work: the abandon is not cut short when the screen goes meanwhile (``TransferInRoute/leave``).
         Task { @MainActor [weak self, move, vault] in
             // A refused abandon (minute 10 reached meanwhile) or one that failed (no session, or its drop could not be saved)
             // is not done: the transfer is read back below, and what is left is shown.
             let done: Bool
+            var refused = false
             do {
                 try await move.abandonTransferIn()
                 done = true
             } catch {
                 done = false
+                // Told apart by the repository's refusal code (minute 10 or later); any other failure did not reach the vault.
+                refused = (error as? VaultFailure)?.code == VaultManager.codeTransferWaiting
             }
             let read = await Self.readWaiting(move)
             // Nothing left to read, done or not: an approval that landed meanwhile may already have paired the transfer (a
@@ -211,6 +218,7 @@ extension TransferInViewModel {
             }
             guard case .success(nil) = read else {
                 apply(read)
+                noteUnfinishedCancel(done: done, refused: refused, read: read)
                 return
             }
             if paired {
@@ -232,6 +240,17 @@ extension TransferInViewModel {
                 apply(read)
                 state.error = .network
             }
+        }
+    }
+
+    /// Still on the comparison after a confirmed cancel: it did not take effect, and the member is told why. An abandon done
+    /// whose transfer still reads as waiting has no reason to give.
+    private func noteUnfinishedCancel(done: Bool, refused: Bool, read: WaitingRead) {
+        guard state.step == .compare else { return }
+        if !done {
+            state.cancelNotice = refused ? .refused : .notReached
+        } else if case .failure = read {
+            state.cancelNotice = .notReached
         }
     }
 

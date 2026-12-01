@@ -27,9 +27,17 @@ public enum TransferInStep: Equatable, Sendable {
 /// The state of the transfer on the new phone. The pasted code is the member's own text and is not printed. Mirrors
 /// vettid-android `TransferInUiState` (`errorShown` is not needed: an unknown vault code is already
 /// ``FailureKind/vaultCode(_:)``).
+/// A confirmed cancel that did not take effect (chosen; not in the spec: the owner approves the texts).
+public enum CancelNotice: Equatable, Sendable {
+    /// The vault refuses the abandon from minute 10 (VAULT-MESSAGING §11.14.10 rule 5).
+    case refused
+    /// The abandon did not reach the vault (no session, a drop that could not be saved), or the read-back after it failed.
+    case notReached
+}
+
 public struct TransferInState: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     public var step: TransferInStep = .intro {
-        didSet { if step != .compare { relayBusy = false } }
+        didSet { if step != .compare { relayBusy = false; cancelNotice = nil } }
     }
     /// In ``TransferInStep/compare``: the relay holds this phone's pairing message for a quota, so the vault has not got it
     /// yet (VAULT-MESSAGING 0.88.8 §8.6). False in every other step.
@@ -60,6 +68,9 @@ public struct TransferInState: Equatable, Sendable, CustomStringConvertible, Cus
     public var pendingCode: String?
     /// The confirmed cancel's abandon is on its way: the screen stays, and Back and Cancel do nothing meanwhile.
     public var abandoning = false
+    /// Why a confirmed cancel left the transfer waiting, shown on the comparison; cleared when the transfer ends (any step
+    /// but the comparison), when the screen is left, and when the next cancel starts.
+    public var cancelNotice: CancelNotice?
     public var error: FailureKind?
     public var errorCode: String?
 

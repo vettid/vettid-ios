@@ -263,6 +263,24 @@ enum MoveStrings {
         )
     }
 
+    /// On the comparison: the confirmed cancel was refused, from minute 10 on (iOS only; VAULT-MESSAGING §11.14.10 rule 5).
+    static var transferInCancelRefused: String {
+        String(
+            localized: "ios_transfer_in_cancel_refused",
+            defaultValue: "The move can't be stopped now; it ends in a few minutes.",
+            bundle: .module
+        )
+    }
+
+    /// On the comparison: the confirmed cancel did not reach the vault, or could not be read back.
+    static var transferInCancelNotReached: String {
+        String(
+            localized: "ios_transfer_in_cancel_not_reached",
+            defaultValue: "Couldn't cancel the move. Check your connection and try again.",
+            bundle: .module
+        )
+    }
+
     /// After the deadline, while the vault is checked for an approval that came in time.
     static var transferInChecking: String {
         String(localized: "transfer_in_checking", defaultValue: "Checking whether your old phone approved in time…", bundle: .module)

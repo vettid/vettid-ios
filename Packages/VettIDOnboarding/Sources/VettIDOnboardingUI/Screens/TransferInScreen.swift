@@ -208,6 +208,14 @@ public struct TransferInContent: View {
                         timeLeft: (state.secondsLeft, MoveStrings.transferInWaiting(spokenDuration(state.secondsLeft)))
                     )
                 }
+                // Under the code and the wait, above Cancel (chosen; not in the spec): why a confirmed cancel did not take effect.
+                if let notice = state.cancelNotice {
+                    NoticeCard(
+                        .warning, title: notice == .refused ? MoveStrings.transferInCancelRefused : MoveStrings.transferInCancelNotReached,
+                        message: "", announce: .assertive
+                    )
+                    .accessibilityIdentifier(notice == .refused ? "cancel_refused_notice" : "cancel_not_reached_notice")
+                }
             }
         }
         .accessibilityElement(children: .contain)

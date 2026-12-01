@@ -33,6 +33,8 @@ import VettIDUI
         #expect(OnboardingStrings.finishMoveTitle == "Finish the move")
         #expect(MoveStrings.cancelMoveTitle == "Cancel the move?" && MoveStrings.cancelMoveKeep == "Keep waiting")
         #expect(MoveStrings.cancelMoveConfirm == "Cancel the move")
+        #expect(MoveStrings.transferInCancelRefused == "The move can't be stopped now; it ends in a few minutes.")
+        #expect(MoveStrings.transferInCancelNotReached == "Couldn't cancel the move. Check your connection and try again.")
         #expect(MoveStrings.cancelMoveBody == "If you already approved the move on your old phone, don't cancel: your vault is moving to this phone, and canceling here loses it. Cancel only if you did not approve it.")
     }
 
