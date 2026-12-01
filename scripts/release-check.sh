@@ -805,6 +805,24 @@ if [[ ${SELF_TEST} -eq 1 ]]; then
 final class Tap: NSObject, RTCAudioRenderer {
     func renderPCMBuffer(_ buffer: Any) { _ = buffer }
 }' Frameworks/Planted.framework swift
+    # A tap that implements the method without declaring the protocol (Objective-C does not check conformance at run time,
+    # so the stack would call it all the same): no protocol name is left, only the method's selector.
+    plant_logging "${config}" "a class implementing renderPCMBuffer: without adopting RTCAudioRenderer" \
+      '#import <Foundation/Foundation.h>
+@interface Tap : NSObject
+- (void)renderPCMBuffer:(id)buffer;
+@end
+@implementation Tap
+- (void)renderPCMBuffer:(id)buffer { (void)buffer; }
+@end' Frameworks/Planted.framework m
+    plant_logging "${config}" "a class implementing audioProcessingProcess: without adopting the processing delegate" \
+      '#import <Foundation/Foundation.h>
+@interface Proc : NSObject
+- (void)audioProcessingProcess:(id)buffer;
+@end
+@implementation Proc
+- (void)audioProcessingProcess:(id)buffer { (void)buffer; }
+@end' Frameworks/Planted.framework m
     plant_logging "${config}" "a class adopting RTCAudioDevice (a custom audio device)" \
       '#import <Foundation/Foundation.h>
 @protocol RTCAudioDevice <NSObject>
