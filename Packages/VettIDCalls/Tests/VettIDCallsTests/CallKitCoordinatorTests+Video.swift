@@ -116,7 +116,7 @@ extension CallKitCoordinatorTests {
     }
 
     @Test func theAppsAnswerWithVideoGoesThroughCallKitAndAnswersWithVideo() async throws {
-        let m = CallMachine(signalling: signalling, engines: engines, clock: clock, cameraAllowed: { true })
+        let m = CallMachine(signalling: signalling, engines: engines, clock: clock, cameraAllowed: { true }, cameras: { .both })
         let c = CallKitCoordinator(
             machine: m, provider: kit, control: kit, audio: audio, tones: tones, clock: clock, isForeground: { true },
             mayAnswer: { _ in true }
@@ -139,7 +139,7 @@ extension CallKitCoordinatorTests {
 extension CallKitCoordinatorTests {
     /// A second answer (Voice only after Answer with video, or a double tap) before CallKit has performed the first is not sent.
     @Test func theSecondAnswerOfACallIsNotSentToCallKit() async throws {
-        let m = CallMachine(signalling: signalling, engines: engines, clock: clock, cameraAllowed: { true })
+        let m = CallMachine(signalling: signalling, engines: engines, clock: clock, cameraAllowed: { true }, cameras: { .both })
         let c = coordinator(m)
         c.start()
         signalling.deliver(videoOffer())

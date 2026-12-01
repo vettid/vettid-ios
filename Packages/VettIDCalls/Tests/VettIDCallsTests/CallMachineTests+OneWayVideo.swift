@@ -44,7 +44,7 @@ extension CallMachineTests {
             suite: .aes128Gcm, send: filled(32, 1), receive: filled(32, 2), sendVideo: filled(32, 3), receiveVideo: filled(32, 4)
         )
         signalling.answerResult = { keys }
-        let m = CallMachine(signalling: signalling, engines: engines, clock: clock, cameraAllowed: { true })
+        let m = CallMachine(signalling: signalling, engines: engines, clock: clock, cameraAllowed: { true }, cameras: { .both })
         signalling.deliver(videoOffer())
         await runCurrent()
         m.answerWithVideo()

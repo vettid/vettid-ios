@@ -25,7 +25,7 @@ extension CallMachine {
                 s.engine?.setHeld(false)
             }
         case .videoCryptor(_, let state): if cryptorFailed(s, state) { finish(s, .notEncrypted, CallReason.failed) }
-        case .camera(let position): onCamera(s, position)
+        case .camera, .cameraFailed: onCameraEvent(s, e)
         case .failed: finish(s, .failed, CallReason.failed)
         }
     }

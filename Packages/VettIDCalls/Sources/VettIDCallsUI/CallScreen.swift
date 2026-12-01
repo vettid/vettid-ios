@@ -268,11 +268,14 @@ private struct LiveCall: View {
         .padding(.trailing, inset)
         Spacer()
         if case .peerAsks(let until) = call.videoRequest {
-            VideoPrompt(name: name, until: until, now: now, onAccept: actions.onAcceptVideo, onDecline: actions.onDeclineVideo)
+            VideoPrompt(
+                name: name, until: until, now: now, onAccept: state.cameras.hasCamera ? actions.onAcceptVideo : nil,
+                onDecline: actions.onDeclineVideo
+            )
             Spacer().frame(height: Spacing.l)
         }
         if call.phase == .incoming {
-            IncomingButtons(call: call, actions: actions)
+            IncomingButtons(call: call, cameras: state.cameras, actions: actions)
         } else {
             ActiveButtons(call: call, state: state, actions: actions, onVideo: onVideo)
         }
@@ -304,6 +307,7 @@ private struct LiveCall: View {
 
 private struct IncomingButtons: View {
     let call: CallState.Live
+    let cameras: CameraAvailability
     let actions: CallActions
     /// An answer was just tapped: the answers wait a moment (one answer per call), so that a second tap is not a second answer. The
     /// microphone's own screen may have stopped the first, so they come back.
@@ -323,7 +327,7 @@ private struct IncomingButtons: View {
 
     var body: some View {
         HStack {
-            ForEach(Array(CallControls.incoming(call).enumerated()), id: \.offset) { _, control in
+            ForEach(Array(CallControls.incoming(call, cameras: cameras).enumerated()), id: \.offset) { _, control in
                 Spacer()
                 button(control)
             }
@@ -359,7 +363,7 @@ private struct ActiveButtons: View {
     var body: some View {
         let size: CGFloat = onVideo ? 56 : 64
         VStack(spacing: Spacing.l) {
-            ForEach(Array(CallControls.rows(call).enumerated()), id: \.offset) { _, row in
+            ForEach(Array(CallControls.rows(call, cameras: state.cameras).enumerated()), id: \.offset) { _, row in
                 HStack {
                     ForEach(Array(row.enumerated()), id: \.offset) { _, control in
                         Spacer()

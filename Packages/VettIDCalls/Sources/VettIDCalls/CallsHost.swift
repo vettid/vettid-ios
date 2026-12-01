@@ -52,13 +52,13 @@ package final class CallsRuntime {
     /// [notLive]: told whenever the call is not live any more (an ending, an idle machine).
     package init(
         vault: any CallVault, parts: CallsParts, isForeground: @escaping @MainActor () -> Bool,
-        notLive: @escaping @MainActor () -> Void = {}
+        notLive: @escaping @MainActor () -> Void = {}, cameras: @escaping @MainActor () -> CameraAvailability = { .noCamera }
     ) {
         let slot = CoordinatorSlot()
         // Answering the ringing call goes through CallKit (which opens the audio), behind the microphone gate.
         let controller = CallsController(
             vault: vault, engines: parts.engines, microphone: parts.microphone, clock: parts.clock, network: parts.network,
-            answering: { slot.coordinator?.answer(video: $0) }, cameraAllowed: parts.cameraAllowed
+            answering: { slot.coordinator?.answer(video: $0) }, cameraAllowed: parts.cameraAllowed, cameras: cameras
         )
         let coordinator = CallKitCoordinator(
             machine: controller.machine, provider: parts.kit, control: parts.kit, audio: parts.audio, tones: parts.tones,
@@ -119,6 +119,7 @@ public final class CallsHost {
     @ObservationIgnored private let makeParts: @MainActor () -> CallsParts
     @ObservationIgnored private var parts: CallsParts?
     @ObservationIgnored private let isForeground: @MainActor () -> Bool
+    @ObservationIgnored private let cameraDevices: @MainActor () -> CameraAvailability
     @ObservationIgnored private var following: Task<Void, Never>?
     @ObservationIgnored private var appActive = true
     /// Runtimes built, for the tests of the wiring.
@@ -127,8 +128,10 @@ public final class CallsHost {
     /// [makeParts]: the engine, CallKit and the rest, made when the vault is first opened.
     package init(
         vault: any CallsAppVault, parts makeParts: @escaping @MainActor () -> CallsParts,
-        isForeground: @escaping @MainActor () -> Bool = { true }
+        isForeground: @escaping @MainActor () -> Bool = { true },
+        cameras: @escaping @MainActor () -> CameraAvailability = { .noCamera }
     ) {
+        self.cameraDevices = cameras
         self.vault = vault
         self.makeParts = makeParts
         self.isForeground = isForeground
@@ -158,7 +161,8 @@ public final class CallsHost {
         let p = parts ?? makeParts()
         parts = p
         runtime = CallsRuntime(
-            vault: vault, parts: p, isForeground: isForeground, notLive: { [weak vault] in vault?.collectionHoldEnded() }
+            vault: vault, parts: p, isForeground: isForeground, notLive: { [weak vault] in vault?.collectionHoldEnded() },
+            cameras: cameraDevices
         )
         started += 1
         if !appActive { runtime?.controller.setAppActive(false) }
@@ -215,9 +219,13 @@ public final class CallsHost {
             call: call,
             // The name as it is known for the screen: never hidden here by the notification setting.
             name: id.flatMap { r.controller.screenName($0) }, firstName: id.flatMap { r.controller.screenFirstName($0) },
-            speaker: audio.route == .speaker, canSpeaker: audio.available.contains(.speaker)
+            speaker: audio.route == .speaker, canSpeaker: audio.available.contains(.speaker), cameras: cameras
         )
     }
+
+    /// (C4) The phone's cameras: none hides **Video call**, **Video**, **Answer with video** and **Turn on video**, and the camera
+    /// permission is never asked; **Switch camera** is offered with two.
+    public var cameras: CameraAvailability { cameraDevices() }
 
     /// The microphone gate's screen with its texts, or nil.
     package var microphoneScreen: MicrophoneScreen? { runtime?.controller.microphoneScreen }
@@ -294,7 +302,8 @@ extension CallsHost {
             },
             // An incoming call is reported to CallKit while the app is in front, or only inactive (Control Center, a prompt): not
             // from the background (no PushKit yet).
-            isForeground: { UIApplication.shared.applicationState != .background }
+            isForeground: { UIApplication.shared.applicationState != .background },
+            cameras: { SystemCameraDevices.availability() }
         )
     }
 }

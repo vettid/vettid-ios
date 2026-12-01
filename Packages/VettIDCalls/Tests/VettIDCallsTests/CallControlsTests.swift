@@ -98,3 +98,59 @@ extension CallControlsTests {
         #expect(!CallScreenRules.showsUpdateFailed(seen: 3, now: 0), "a count that went down says nothing")
     }
 }
+
+/// (IOS-PLAN §4 "Calls" (C4)) What the phone's cameras take away from the screens, and when the screen stays on.
+extension CallControlsTests {
+    @Test func aPhoneWithNoCameraHasNoVideoButtonAndNoAnswerWithVideo() {
+        let none = CameraAvailability.noCamera
+        #expect(CallControls.rows(live(.active), cameras: none) == [[.mute, .speaker], [.end]])
+        #expect(CallControls.rows(live(.active), cameras: .both) == [[.mute, .speaker, .video], [.end]])
+        let ringing = live(.incoming, .incoming, media: .video)
+        #expect(CallControls.incoming(ringing, cameras: none) == [.decline, .answer], "Voice only, and Decline")
+        #expect(CallControls.incoming(ringing, cameras: .both) == [.decline, .answer, .answerWithVideo])
+    }
+
+    @Test func switchCameraIsOnlyOfferedWithTwoCameras() {
+        let video = live(.active, media: .video)
+        let one = CameraAvailability(positions: [.front])
+        #expect(CallControls.rows(video, cameras: one).flatMap { $0 } == [.mute, .speaker, .camera, .voiceOnly, .end])
+        #expect(CallControls.rows(video, cameras: .both).flatMap { $0 }.contains(.switchCamera))
+    }
+
+    @Test func theScreenStaysOnOnlyWhileAVideoCallIsOnIt() {
+        func keeps(_ state: CallState) -> Bool { CallControls.keepsScreenOn(state) }
+        #expect(keeps(.live(live(.active, media: .video))))
+        #expect(keeps(.live(live(.active, media: .video, cameraOn: false))), "the other member's picture is watched all the same")
+        #expect(!keeps(.live(live(.active, media: .audio))), "a voice call is unchanged")
+        #expect(!keeps(.live(live(.calling, media: .video))))
+        #expect(!keeps(.live(live(.incoming, .incoming, media: .video))))
+        #expect(!keeps(.idle))
+        #expect(!keeps(.ended(CallState.Ended(connectionId: "c1", direction: .outgoing, reason: .hungUp))))
+    }
+
+    @MainActor @Test func theIdleTimerIsHeldInAVideoCallAndLetGoOnEveryEnding() {
+        let ended: [CallEnd] = [.hungUp, .peerHungUp, .connectionLost, .locked, .failed, .notEncrypted]
+        for reason in ended {
+            var states: [Bool] = []
+            let lock = ScreenWakeLock { states.append($0) }
+            lock.follow(.live(live(.calling, media: .video)))
+            #expect(states.isEmpty, "a call not yet on video leaves the timer alone")
+            lock.follow(.live(live(.active, media: .video)))
+            lock.follow(.live(live(.active, media: .video, cameraOn: false)))
+            #expect(states == [true] && lock.held, "told once")
+            lock.follow(.ended(CallState.Ended(connectionId: "c1", direction: .outgoing, reason: reason)))
+            #expect(states == [true, false] && !lock.held, "\(reason)")
+        }
+        // Dropping video, the call going idle and the window going away let it go too.
+        var states: [Bool] = []
+        let lock = ScreenWakeLock { states.append($0) }
+        lock.follow(.live(live(.active, media: .video)))
+        lock.follow(.live(live(.active, media: .audio)))
+        lock.follow(.live(live(.active, media: .video)))
+        lock.follow(.idle)
+        lock.follow(.live(live(.active, media: .video)))
+        lock.release()
+        lock.release()
+        #expect(states == [true, false, true, false, true, false] && !lock.held)
+    }
+}

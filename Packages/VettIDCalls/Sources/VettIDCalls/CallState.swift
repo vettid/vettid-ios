@@ -84,6 +84,8 @@ public struct VideoNotice: Equatable, Sendable {
         case switchedToVoice
         /// The camera is not allowed, so this is a voice call: "The camera isn't allowed. This is a voice call."
         case cameraNotAllowed
+        /// The phone's camera failed in the call: "Your camera stopped. The call is still going."
+        case cameraStopped
     }
 
     public var kind: Kind

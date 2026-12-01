@@ -247,6 +247,45 @@ struct LoopbackVideoTests {
         #expect(await call.wait { call.heardA.events.contains { if case .camera(.front) = $0 { true } else { false } } })
     }
 
+    @Test func aCameraThatFailsWhileTheAppIsInFrontStopsAndBlackFramesGoOnAndTheCallToo() async throws {
+        let call = try await videoCall()
+        defer { call.close() }
+        let seenByB = FrameSink()
+        call.b.setVideoSurface(seenByB, side: .remote)
+        call.a.setCamera(true)
+        #expect(await call.wait { seenByB.lastLuma > 150 })
+        call.cameraA.fail()
+        #expect(await call.wait { call.heardA.events.contains { if case .cameraFailed = $0 { true } else { false } } })
+        // The camera is stopped, the other side sees black, and the call's media goes on with its cryptors.
+        #expect(await call.wait { seenByB.lastLuma < 40 })
+        #expect(!call.cameraA.running)
+        let reading = try #require(await call.a.diagnostics())
+        #expect(reading.videoSendCryptor == .ok)
+        // It stays off until the member turns it on: a return from the background does not start it.
+        call.a.setAppActive(false)
+        call.a.setAppActive(true)
+        call.a.setCamera(true)
+        #expect(await call.wait { seenByB.lastLuma > 150 })
+    }
+
+    @Test func aCameraThatStoppedInTheBackgroundIsNoFailure() async throws {
+        let call = try await videoCall()
+        defer { call.close() }
+        let seenByB = FrameSink()
+        call.b.setVideoSurface(seenByB, side: .remote)
+        call.a.setCamera(true)
+        #expect(await call.wait { seenByB.lastLuma > 150 })
+        call.a.setAppActive(false)
+        #expect(await call.wait { !call.cameraA.running })
+        // The interruption that comes with the background reaches the feed late: the app is not in front.
+        call.cameraA.fail(whileStopped: true)
+        call.a.setAppActive(true)
+        // The camera starts again by itself (still wanted), which the failure did not change: and nothing was said.
+        #expect(await call.wait { seenByB.lastLuma > 150 })
+        #expect(call.cameraA.running)
+        #expect(!call.heardA.events.contains { if case .cameraFailed = $0 { true } else { false } })
+    }
+
     /// Rule 3: the other side's `a=ssrc:` and `a=ssrc-group:` lines are removed from the video section too, so that the receiver's
     /// decryption is the section's default and covers every stream.
     @Test func theOtherSidesVideoSsrcLinesNeverReachTheStack() async throws {

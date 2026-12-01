@@ -52,6 +52,11 @@ extension CallStrings {
         String(localized: "calls_camera_not_allowed", defaultValue: "The camera isn't allowed. This is a voice call.", bundle: .module)
     }
 
+    /// The phone's camera failed in the call (owner-approved, word for word).
+    public static var cameraStopped: String {
+        String(localized: "calls_camera_stopped", defaultValue: "Your camera stopped. The call is still going.", bundle: .module)
+    }
+
     /// Our own words before the system's camera prompt (the draft of ANDROID-PLAN 0.1.42, not a new text: "Not new" in §4 "Video in
     /// calls (C4)"), with Allow and Not now of the microphone screen.
     public static var cameraRationale: String {

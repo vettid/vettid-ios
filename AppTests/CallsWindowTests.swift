@@ -22,6 +22,32 @@ struct CallsWindowTests {
         #expect(AppLockWindow.level < PrivacyShield.windowLevel)
     }
 
+    /// The screen stays on while a video call is on screen and sleeps again with every ending (`isIdleTimerDisabled` itself).
+    @Test func theScreenStaysOnInAVideoCallAndSleepsAgainAfterEachEnding() {
+        let was = UIApplication.shared.isIdleTimerDisabled
+        defer { UIApplication.shared.isIdleTimerDisabled = was }
+        UIApplication.shared.isIdleTimerDisabled = false
+        let wake = ScreenWakeLock(set: { UIApplication.shared.isIdleTimerDisabled = $0 })
+        let video = CallState.Live(connectionId: "c1", direction: .outgoing, phase: .active, media: .video)
+        let voice = CallState.Live(connectionId: "c1", direction: .outgoing, phase: .active, media: .audio)
+        wake.follow(.live(voice))
+        #expect(!UIApplication.shared.isIdleTimerDisabled, "a voice call is unchanged")
+        let endings: [CallState] = [
+            .ended(CallState.Ended(connectionId: "c1", direction: .outgoing, reason: .hungUp)),
+            .ended(CallState.Ended(connectionId: "c1", direction: .outgoing, reason: .connectionLost)),
+            .live(voice), .idle,
+        ]
+        for ending in endings {
+            wake.follow(.live(video))
+            #expect(UIApplication.shared.isIdleTimerDisabled)
+            wake.follow(ending)
+            #expect(!UIApplication.shared.isIdleTimerDisabled)
+        }
+        wake.follow(.live(video))
+        wake.release()
+        #expect(!UIApplication.shared.isIdleTimerDisabled, "the window going away")
+    }
+
     @Test func itIsOnePerSceneAndShowsAndHides() throws {
         let scene = try scene()
         let calls = CallsWindow.install(on: scene)

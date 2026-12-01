@@ -140,8 +140,8 @@ package final class CallsController {
         vault: any CallVault, engines: any MediaEngineFactory, microphone: any MicrophonePermission,
         clock: any CallClock = SystemCallClock(), timings: CallTimings = CallTimings(),
         config: @escaping @MainActor () -> MediaConfig = { MediaConfig() }, network: (any NetworkPathMonitor)? = nil,
-        answering: (@MainActor (_ video: Bool) -> Void)? = nil, cameraAllowed: @escaping @MainActor () async -> Bool = { false }
-    ) {
+        answering: (@MainActor (_ video: Bool) -> Void)? = nil, cameraAllowed: @escaping @MainActor () async -> Bool = { false },
+        cameras: @escaping @MainActor () -> CameraAvailability = { .noCamera }) {
         self.vault = vault
         self.microphone = microphone
         self.clock = clock
@@ -164,7 +164,7 @@ package final class CallsController {
         )
         let m = CallMachine(
             signalling: signalling, engines: engines, clock: clock, timings: timings, config: config, network: network,
-            cameraAllowed: cameraAllowed
+            cameraAllowed: cameraAllowed, cameras: cameras
         )
         machine = m
         performAnswer = answering ?? { if $0 { m.answerWithVideo() } else { m.answer() } }

@@ -18,6 +18,26 @@ public enum CameraStatus: Equatable, Sendable {
     case denied
 }
 
+/// Which cameras the phone has for a call (IOS-PLAN §4 "Calls" (C4)): none hides every way to video and asks for nothing, and the
+/// **Switch camera** button needs both the front and the rear one.
+public struct CameraAvailability: Equatable, Sendable {
+    public var hasCamera: Bool
+    public var canSwitch: Bool
+
+    public init(hasCamera: Bool, canSwitch: Bool) {
+        self.hasCamera = hasCamera
+        self.canSwitch = hasCamera && canSwitch
+    }
+
+    /// The cameras at [positions]: usable if there is one, switchable if there are the front and the rear.
+    public init(positions: Set<CameraPosition>) {
+        self.init(hasCamera: !positions.isEmpty, canSwitch: positions.contains(.front) && positions.contains(.rear))
+    }
+
+    public static let noCamera = CameraAvailability(positions: [])
+    public static let both = CameraAvailability(positions: [.front, .rear])
+}
+
 /// The system's camera authorization, as a protocol so that the logic can be tested.
 @MainActor
 package protocol CameraAuthorizer: AnyObject {
@@ -90,6 +110,36 @@ package final class CameraExplainer {
 }
 
 #if canImport(AVFoundation)
+/// The phone's video capture devices as ``CameraAvailability``: none when the phone has none (the simulator) or the camera is
+/// restricted (parental controls; iOS never allows it, so it is as if there were none: chosen; not in the spec).
+@MainActor
+package enum SystemCameraDevices {
+    /// The devices do not change while the process runs (an external camera is not a phone camera), so they are listed once.
+    private static let positions: Set<CameraPosition> = {
+        #if os(iOS)
+        let types: [AVCaptureDevice.DeviceType] = [
+            .builtInWideAngleCamera, .builtInUltraWideCamera, .builtInTelephotoCamera, .builtInDualCamera, .builtInDualWideCamera,
+            .builtInTripleCamera, .builtInTrueDepthCamera,
+        ]
+        let found = AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video, position: .unspecified).devices
+        return Set(found.compactMap { d -> CameraPosition? in
+            switch d.position {
+            case .front: .front
+            case .back: .rear
+            default: nil
+            }
+        })
+        #else
+        return []
+        #endif
+    }()
+
+    package static func availability() -> CameraAvailability {
+        if AVCaptureDevice.authorizationStatus(for: .video) == .restricted { return .noCamera }
+        return CameraAvailability(positions: positions)
+    }
+}
+
 /// ``CameraAuthorizer`` on `AVCaptureDevice`.
 @MainActor
 package final class SystemCameraAuthorizer: CameraAuthorizer {

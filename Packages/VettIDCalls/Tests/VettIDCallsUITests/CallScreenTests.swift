@@ -113,6 +113,7 @@ import VettIDUI
             Self.video(phase: .incoming, direction: .incoming), Self.video(request: .asking, phase: .active, media: .audio),
             Self.video(request: asks, phase: .active, media: .audio), Self.video(failures: 1),
             Self.video(notice: VideoNotice(kind: .keptVoiceOnly, id: 1)),
+            Self.video(cameraOn: false, notice: VideoNotice(kind: .cameraStopped, id: 2)),
         ]
         for state in states {
             let w = host(state)
@@ -147,6 +148,25 @@ import VettIDUI
         #expect(CallsScenePhase.cameraMayRun(.active))
         #expect(CallsScenePhase.cameraMayRun(.inactive))
         #expect(!CallsScenePhase.cameraMayRun(.background))
+    }
+
+    /// A phone with no camera, and one with a single camera, have the same screens without the buttons that need them (which buttons:
+    /// ``CallControls``, tested without a view).
+    @Test func screensWithoutACameraOrWithOneRender() {
+        let asks = VideoRequest.peerAsks(until: Self.since.addingTimeInterval(300))
+        let one = CameraAvailability(positions: [.front])
+        let states = [
+            Self.video(phase: .active, media: .audio), Self.video(phase: .incoming, direction: .incoming),
+            Self.video(request: asks, phase: .active, media: .audio), Self.video(),
+        ]
+        for cameras in [CameraAvailability.noCamera, one] {
+            for var state in states {
+                state.cameras = cameras
+                let w = host(state)
+                #expect(w.rootViewController?.view.bounds.height == 844)
+                w.isHidden = true
+            }
+        }
     }
 
     @Test func theTimeIsCountedFromTheFirstMedia() {

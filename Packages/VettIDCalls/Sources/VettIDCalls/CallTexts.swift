@@ -31,6 +31,7 @@ public enum CallTexts {
         case .keptVoiceOnly: CallStrings.videoKeptVoice(firstName)
         case .switchedToVoice: CallStrings.videoSwitchedToVoice(firstName)
         case .cameraNotAllowed: CallStrings.cameraNotAllowed
+        case .cameraStopped: CallStrings.cameraStopped
         }
     }
 
@@ -69,8 +70,14 @@ public struct CallUiState: Equatable, Sendable {
     public var speaker: Bool
     /// Whether this phone can switch to its speaker right now.
     public var canSpeaker: Bool
+    /// (C4) The phone's cameras: what the screen offers of video follows them (every way to video is hidden without one).
+    public var cameras: CameraAvailability
 
-    public init(call: CallState = .idle, name: String? = nil, firstName: String? = nil, speaker: Bool = false, canSpeaker: Bool = false) {
+    public init(
+        call: CallState = .idle, name: String? = nil, firstName: String? = nil, speaker: Bool = false, canSpeaker: Bool = false,
+        cameras: CameraAvailability = .both
+    ) {
+        self.cameras = cameras
         self.call = call
         self.name = name
         self.firstName = firstName

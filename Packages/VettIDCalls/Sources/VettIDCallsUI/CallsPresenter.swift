@@ -205,12 +205,19 @@ private struct CallsWindowModifier: ViewModifier {
     let videoView: (@MainActor () -> UIView)?
     let screenshots: ScreenshotAllowance?
     @State private var scene: UIWindowScene?
+    /// Keeps the screen on while a video call is on it (``CallControls/keepsScreenOn(_:)``).
+    @State private var wake = ScreenWakeLock(set: { UIApplication.shared.isIdleTimerDisabled = $0 })
     @Environment(\.scenePhase) private var scenePhase
 
     func body(content: Content) -> some View {
         // Read in the body: the window follows the calls' state.
         let shown = host.screenShown
+        let state = host.uiState.call
         content
+            // Follows the call's state itself, so every ending (a hang-up, the other member's, a lock, a failure) lets the screen
+            // sleep again with the call; the window going away does too.
+            .onChange(of: CallControls.keepsScreenOn(state), initial: true) { _, _ in wake.follow(state) }
+            .onDisappear { wake.release() }
             .background(SceneProbe { scene = $0 }.frame(width: 0, height: 0))
             .onChange(of: shown, initial: true) { _, _ in update() }
             .onChange(of: scene) { _, _ in update() }

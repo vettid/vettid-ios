@@ -38,15 +38,25 @@ public enum CallControls {
     /// The buttons of the in-call screen, in rows. Before media flows they are the voice call's three (Mute, End, Speaker); in an
     /// active voice call Mute, Speaker and **Video**, then End; in a video call Mute, Speaker, **Camera**, **Switch camera**,
     /// **Voice only** and End.
-    public static func rows(_ call: CallState.Live) -> [[CallControl]] {
-        if isVideoScreen(call) { return [[.mute, .speaker, .camera], [.switchCamera, .voiceOnly, .end]] }
-        if call.phase == .active { return [[.mute, .speaker, .video], [.end]] }
+    /// [cameras]: without a camera there is no **Video**; **Switch camera** needs the front and the rear one.
+    public static func rows(_ call: CallState.Live, cameras: CameraAvailability = .both) -> [[CallControl]] {
+        if isVideoScreen(call) {
+            return [[.mute, .speaker, .camera], cameras.canSwitch ? [.switchCamera, .voiceOnly, .end] : [.voiceOnly, .end]]
+        }
+        if call.phase == .active { return [cameras.hasCamera ? [.mute, .speaker, .video] : [.mute, .speaker], [.end]] }
         return [[.mute, .end, .speaker]]
     }
 
     /// The buttons of the screen of a ringing call: a video call offers **Answer with video** and **Voice only**, with Decline.
-    public static func incoming(_ call: CallState.Live) -> [IncomingControl] {
-        call.media == .video ? [.decline, .answer, .answerWithVideo] : [.decline, .answer]
+    /// Without a camera there is no **Answer with video**.
+    public static func incoming(_ call: CallState.Live, cameras: CameraAvailability = .both) -> [IncomingControl] {
+        call.media == .video && cameras.hasCamera ? [.decline, .answer, .answerWithVideo] : [.decline, .answer]
+    }
+
+    /// Whether the screen stays on: while a video call is on the screen with video active (the picture is watched, and the member
+    /// touches nothing for a long while). A voice call, a ringing call, an ending and no call let the phone sleep as it does.
+    public static func keepsScreenOn(_ state: CallState) -> Bool {
+        if case .live(let call) = state { isVideoScreen(call) } else { false }
     }
 
     /// Whether **Video** can be tapped: not while an offer of either side is unanswered (the machine ignores it then).
@@ -106,5 +116,27 @@ public enum VideoPromptCountdown {
         let total = until.timeIntervalSince(start)
         guard total > 0 else { return 0 }
         return min(1, max(0, until.timeIntervalSince(now) / total))
+    }
+}
+
+/// Holds the screen on while [keep] says so and lets it go the moment it does not (`UIApplication.isIdleTimerDisabled`, given as
+/// [set]). It tells [set] only when the value changes, and ``release()`` lets it go from every ending that does not go through the
+/// state (the window going away).
+@MainActor
+public final class ScreenWakeLock {
+    private let set: @MainActor (Bool) -> Void
+    public private(set) var held = false
+
+    public init(set: @escaping @MainActor (Bool) -> Void) { self.set = set }
+
+    /// Follows [state]: on while ``CallControls/keepsScreenOn(_:)``.
+    public func follow(_ state: CallState) { update(CallControls.keepsScreenOn(state)) }
+
+    public func release() { update(false) }
+
+    private func update(_ on: Bool) {
+        guard on != held else { return }
+        held = on
+        set(on)
     }
 }

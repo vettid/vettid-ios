@@ -17,6 +17,17 @@ final class SyntheticCamera: CameraCapturing, @unchecked Sendable {
     /// The luma of the picture: black is 16.
     static let luma: UInt8 = 200
 
+    private var failure: (@Sendable () -> Void)?
+
+    func setFailureHandler(_ handler: @escaping @Sendable () -> Void) { lock.withLock { failure = handler } }
+
+    /// The camera fails while it runs (a capture error): the handler of the feed is told, as ``DeviceCamera`` would.
+    /// [whileStopped]: tells it although the camera is stopped (a notification that comes late).
+    func fail(whileStopped: Bool = false) {
+        let handler = lock.withLock { timer != nil || whileStopped ? failure : nil }
+        handler?()
+    }
+
     var positions: [CameraPosition] { lock.withLock { asked } }
     var stopCount: Int { lock.withLock { stops } }
     var running: Bool { lock.withLock { timer != nil } }

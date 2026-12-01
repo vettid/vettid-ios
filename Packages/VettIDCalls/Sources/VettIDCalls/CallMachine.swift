@@ -44,6 +44,9 @@ package final class CallMachine {
     /// the call (or the answer) voice only and says so (``VideoNotice/Kind/cameraNotAllowed``). The machine never asks the system
     /// itself.
     @ObservationIgnored let cameraAllowed: @MainActor () async -> Bool
+    /// (C4) The phone's cameras. None: nothing of video is offered or asked for, and the camera permission is never asked; one
+    /// camera: no **Switch camera**.
+    @ObservationIgnored let cameras: @MainActor () -> CameraAvailability
     /// (C4) Whether the app is in the foreground, as last told (``setAppActive(_:)``), for each call's engine.
     @ObservationIgnored var appActive = true
     /// (C4) Where the screens draw the pictures (weakly: a screen that goes away is not kept alive), for each call's engine.
@@ -81,9 +84,11 @@ package final class CallMachine {
     package init(
         signalling: any CallSignalling, engines: any MediaEngineFactory, clock: any CallClock = SystemCallClock(),
         timings: CallTimings = CallTimings(), config: @escaping @MainActor () -> MediaConfig = { MediaConfig() },
-        network: (any NetworkPathMonitor)? = nil, cameraAllowed: @escaping @MainActor () async -> Bool = { false }
+        network: (any NetworkPathMonitor)? = nil, cameraAllowed: @escaping @MainActor () async -> Bool = { false },
+        cameras: @escaping @MainActor () -> CameraAvailability = { .noCamera }
     ) {
         self.cameraAllowed = cameraAllowed
+        self.cameras = cameras
         self.signalling = signalling
         self.engines = engines
         self.clock = clock

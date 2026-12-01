@@ -101,7 +101,7 @@ extension CallMachine {
     private func askCamera(_ s: CallSession, _ purpose: CameraPurpose) {
         let seq = s.seq
         let task = s.launch { [self] in
-            let allowed = await cameraAllowed()
+            let allowed = await mayUseCamera()
             // A question cancelled (the call ended, the offer was answered by the time-out or Not now) is no answer.
             if !Task.isCancelled { post(.cameraAsked(seq: seq, purpose, allowed: allowed)) }
         }
@@ -187,9 +187,36 @@ extension CallMachine {
     }
 
     private func switchCamera(_ s: CallSession) {
+        guard cameras().canSwitch else { return }
         s.camera = s.camera.other
         s.engine?.setCameraPosition(s.camera)
         publish(s)
+    }
+
+    /// What the engine says of the phone's camera: the one in use, or that it failed.
+    func onCameraEvent(_ s: CallSession, _ e: MediaEvent) {
+        switch e {
+        case .camera(let position): onCamera(s, position)
+        case .cameraFailed: onCameraFailed(s)
+        default: break
+        }
+    }
+
+    /// Whether the camera may be used: there is one, and the member allows it (the permission is asked only when there is one).
+    func mayUseCamera() async -> Bool {
+        guard cameras().hasCamera else { return false }
+        return await cameraAllowed()
+    }
+
+    /// The engine says the phone's camera failed and stopped it (a capture error, or an interruption that did not end on its own). Only
+    /// a failure while the app is in front counts: the camera that stops in the background is stopped by the app, by design. The
+    /// camera goes off as the member's own switch does (no update: the call's media is video all the same, with black frames), and
+    /// the screen says so once, for this call only.
+    func onCameraFailed(_ s: CallSession) {
+        guard appActive, s.update.media == .video, s.cameraOn else { return }
+        s.cameraOn = false
+        s.engine?.setCamera(false)
+        say(s, .cameraStopped)
     }
 
     /// The engine says which camera it is using (a rear camera the phone does not have leaves the front one).
