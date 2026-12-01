@@ -38,29 +38,25 @@ extension CallMachineTests {
         signalling.deliver(peer(.answer, 1, sdp: Self.audioSdp + "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n"))
         await runCurrent()
         #expect(!e.calls.contains { $0.hasPrefix("acceptUpdateAnswer") })
-        #expect(e.calls.last == "rollbackUpdate")
+        #expect(e.calls.suffix(2) == ["rollbackUpdate", "createUpdateOffer(audio, restart: true)"])
         #expect(try live(m).updateFailures == 0 && live(m).phase == .active)
     }
 
-    // After the own offer's exp (the vault's clock, from receipt) the vault forwards a peer's offer: the caller rolls its own
-    // back first, then answers; before it, the peer's offer is ignored.
-    @Test func theCallerAnswersAPeerOfferThatComesAfterItsOwnExpAndAnAnswerForTheOwnOneRestoresTheState() async throws {
+    // A peer offer that reaches the caller was accepted by its vault, which drops a glare itself: the caller rolls its own offer
+    // back and answers, before the own offer's exp as after it, and an answer for the own one restores the state.
+    @Test(arguments: [29_000, 31_500]) func theCallerAnswersAPeerOfferWheneverItComes(afterMs: Int64) async throws {
         let paths = FakePaths()
         let m = machine(network: paths)
         let e = try await activeCaller(m)
         await networkChanged(paths)
         await advance(2001)
-        await advance(29_000)
-        signalling.deliver(peer(.offer, 1))
-        await runCurrent()
-        #expect(roles(signalling) == ["offer 1"], "before exp: ignored")
-        await advance(1500)
+        await advance(afterMs)
         signalling.deliver(peer(.offer, 1))
         await runCurrent()
         #expect(roles(signalling).prefix(2) == ["offer 1", "answer 1"])
         #expect(updateCalls(e).contains("prepareUpdateAnswer(audio)"))
         #expect(updateCalls(e).filter { $0 == "rollbackUpdate" }.count >= 1)
-        // Its own offer was past exp: the peer's answer for it, if it comes, is met with an offer restoring the state.
+        // Its own offer is abandoned: the peer's answer for it, if it comes, is met with an offer restoring the state.
         signalling.deliver(peer(.answer, 1))
         await runCurrent()
         #expect(!e.calls.contains { $0.hasPrefix("acceptUpdateAnswer") })
@@ -213,8 +209,9 @@ extension CallMachineTests {
         await runCurrent()
         gate.open()
         await runCurrent()
-        #expect(updateCalls(e).suffix(4) == [
+        #expect(updateCalls(e).suffix(5) == [
             "acceptUpdateAnswer(audio)", "rollbackUpdate", "prepareUpdateAnswer(audio)", "commitUpdateAnswer",
+            "createUpdateOffer(audio, restart: true)",
         ])
         #expect(try live(m).updateFailures == 0 && live(m).phase == .active)
     }
@@ -331,5 +328,140 @@ extension CallMachineTests {
         paths.send(v6(["fe80::9"]))
         await advance(2001)
         #expect(signalling.updates.count == 1, "another IPv6 gateway on an IPv6-only network")
+    }
+
+    // The peer's candidates that come while an own answer is being applied belong to the peer's offer now being answered: a failed
+    // apply does not drop them.
+    @Test func theCandidatesOfAPeerOfferAnsweredWhileAnAnswerIsBeingAppliedSurviveItsFailure() async throws {
+        let paths = FakePaths()
+        let m = machine(network: paths)
+        let e = try await activeCaller(m)
+        await networkChanged(paths)
+        await advance(2001)
+        let gate = Gate()
+        e.applyGate = gate
+        e.updateFails = ["acceptUpdateAnswer"]
+        signalling.deliver(peer(.answer, 1))
+        await runCurrent()
+        signalling.deliver(peer(.offer, 2))
+        await runCurrent()
+        signalling.deliver(.ice(callId: callId, candidates: [candidate(5)]))
+        await runCurrent()
+        let before = e.remote.count
+        gate.open()
+        await runCurrent()
+        #expect(e.remote.count == before + 1)
+        #expect(e.calls.contains("addRemoteCandidates(1)"))
+    }
+
+    // MARK: a peer offer set aside while another is being answered
+
+    func answerGate() -> Gate {
+        let gate = Gate()
+        signalling.updateReply = { u in
+            if u.role == .answer, u.seq == 1 { await gate.wait() }
+            return u.role == .offer ? self.offerReply() : CallUpdateReply(exp: nil, now: nil)
+        }
+        return gate
+    }
+
+    @Test func aPeerOfferThatComesWhileTheEngineIsPreparingTheEarlierAnswerIsAnsweredAfterIt() async throws {
+        let m = machine()
+        let e = try await activeCallee(m)
+        let gate = Gate()
+        e.prepareGate = gate
+        signalling.deliver(peer(.offer, 1))
+        await runCurrent()
+        signalling.deliver(peer(.offer, 2))
+        await runCurrent()
+        #expect(signalling.updates.isEmpty)
+        gate.open()
+        gate.open()
+        await runCurrent()
+        #expect(roles(signalling) == ["answer 1", "answer 2"])
+        #expect(e.calls.filter { $0 == "commitUpdateAnswer" }.count == 2)
+    }
+
+    @Test func aPeerOfferThatComesWhileTheVaultHasTheEarlierAnswerIsAnsweredAfterIt() async throws {
+        let m = machine()
+        let e = try await activeCallee(m)
+        let gate = answerGate()
+        signalling.deliver(peer(.offer, 1))
+        await runCurrent()
+        signalling.deliver(peer(.offer, 2))
+        signalling.deliver(.ice(callId: callId, candidates: [candidate(5)]))
+        await runCurrent()
+        #expect(roles(signalling) == ["answer 1"])
+        #expect(!e.remote.contains { _ in true }, "its candidates wait for its offer")
+        gate.open()
+        await runCurrent()
+        #expect(roles(signalling) == ["answer 1", "answer 2"])
+        #expect(e.calls.suffix(4) == ["commitUpdateAnswer", "prepareUpdateAnswer(audio)", "addRemoteCandidates(1)", "commitUpdateAnswer"])
+    }
+
+    @Test(arguments: ["refused", "prepareFails", "commitFails"])
+    func aPeerOfferSetAsideIsAnsweredWhateverBecomesOfTheEarlierExchange(how: String) async throws {
+        let m = machine()
+        let e = try await activeCallee(m)
+        let gate = Gate()
+        if how == "prepareFails" {
+            e.prepareGate = gate
+            var first = true
+            e.onRemoteSdp = {
+                if first {
+                    first = false
+                    throw MediaEngineTestError()
+                }
+            }
+        } else {
+            signalling.updateReply = { u in
+                if how == "refused", u.seq == 1 {
+                    await gate.wait()
+                    throw CallUpdateRefused.badRequest(highest: 1)
+                }
+                if u.seq == 1 { await gate.wait() }
+                return CallUpdateReply(exp: nil, now: nil)
+            }
+            if how == "commitFails" { e.updateFails = ["commitUpdateAnswer"] }
+        }
+        signalling.deliver(peer(.offer, 1))
+        await runCurrent()
+        signalling.deliver(peer(.offer, 2))
+        await runCurrent()
+        e.updateFails = how == "commitFails" ? ["commitUpdateAnswer"] : []
+        gate.open()
+        gate.open()
+        await runCurrent()
+        #expect(roles(signalling).contains("answer 2"), "\(roles(signalling))")
+    }
+
+    @Test func aPeerOfferSetAsideIsAnsweredWhenTheEarlierAnswerGetsNoResponseByExp() async throws {
+        let m = machine()
+        _ = try await activeCallee(m)
+        signalling.updateReply = { u in
+            if u.seq == 1 { await Gate().wait() }
+            return CallUpdateReply(exp: nil, now: nil)
+        }
+        signalling.deliver(peer(.offer, 1))
+        await runCurrent()
+        signalling.deliver(peer(.offer, 2, ahead: 60))
+        await advance(30_001)
+        #expect(roles(signalling).contains("answer 2"), "\(roles(signalling))")
+    }
+
+    // Only an offer whose own exp has passed is let go; otherwise it is answered whatever happened to the rest.
+    @Test func aSetAsideOfferWhoseExpHasPassedIsLetGoAndOneInsideItsWindowIsAnswered() async throws {
+        let m = machine()
+        let e = try await activeCallee(m)
+        let gate = answerGate()
+        signalling.deliver(peer(.offer, 1))
+        await runCurrent()
+        signalling.deliver(peer(.offer, 2, ahead: 5))
+        await runCurrent()
+        await advance(10_000)
+        gate.open()
+        await runCurrent()
+        #expect(roles(signalling) == ["answer 1"], "its exp passed while it waited")
+        #expect(e.calls.filter { $0.hasPrefix("prepareUpdateAnswer") }.count == 1)
     }
 }

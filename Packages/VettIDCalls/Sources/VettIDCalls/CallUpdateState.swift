@@ -75,6 +75,12 @@ struct PeerUpdate {
     var offerSdp: String?
 }
 
+/// A peer offer set aside, with when it was received (this device's forward-moving clock, ``CallClock/elapsedMs()``).
+struct SetAside {
+    let update: CallUpdate
+    let receivedAtMs: Int64
+}
+
 /// One call's update bookkeeping. Touched only by the machine's loop.
 struct UpdateState {
     /// The media the call has now **as this device has it**: what it sends and shows. A drop of video is local at once (the engine
@@ -101,9 +107,18 @@ struct UpdateState {
     var wanted: UpdateChange?
     /// The 30 s after a `busy` are running: nothing is sent until they are over.
     var holding = false
-    /// A stale `seq` was caught up once for the change in hand (one catch-up per change: chosen; not in the spec). Cleared by an
-    /// accepted offer.
-    var caughtUp = false
+    /// The latest peer offer received while an earlier one was still being answered, kept to be answered as soon as that exchange
+    /// ends (chosen; not in the spec). Whatever becomes of the own offer, it is answered while its window is open; only a newer peer
+    /// offer, or its own `exp` passing, takes it away.
+    var setAside: SetAside?
+    /// Stale-seq catch-ups for the change in hand, at most 16: the spec's window of seqs above the highest (chosen; not in the
+    /// spec). Stale offers are not rate-capped, so this bounds a vault that keeps answering `bad_request`.
+    var catchUps = 0
+    /// The other device's candidates that came after ``setAside``'s offer, for it.
+    var asideCandidates: [CallCandidate] = []
+    /// (C4) The other device's candidates that came while its video offer waits for the member (not applied yet, so the engine still
+    /// has the old credentials and would drop them): given to the engine right after the offer is applied.
+    var askCandidates: [CallCandidate] = []
     /// The seqs the running rollback timer and answer wait are for: a timer already queued for another offer does nothing.
     var rollbackFor: Int?
     var answerWaitFor: Int?
@@ -120,6 +135,7 @@ struct UpdateState {
 
     /// This device has dropped video and the peer has not applied it.
     var dropPending: Bool { agreedMedia == .video && media == .audio }
+    static let maxCatchUps = 16
 
     /// New local candidates wait while the own offer is not yet accepted by the vault (its `{exp, now}` releases them), and while
     /// this device's answer is not yet the local description: a candidate of the restart must not reach the peer before its offer or
@@ -132,7 +148,7 @@ struct UpdateState {
 
     /// The other device's candidates wait while the own offer is unanswered, and are added once its answer is applied; they are
     /// dropped when the offer is rolled back (chosen; not in the spec).
-    var holdsRemoteCandidates: Bool { own != nil }
+    var holdsRemoteCandidates: Bool { own != nil && peer == nil && setAside == nil }
 }
 
 /// What a task of a call's update reports back to the machine's loop.
