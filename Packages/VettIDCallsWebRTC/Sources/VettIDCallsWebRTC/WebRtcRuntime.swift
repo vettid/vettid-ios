@@ -87,16 +87,20 @@ enum WebRtcRuntime {
         if let shared { return shared }
 #if DEBUG
         if let testAudioDevice {
-            let made = RTCPeerConnectionFactory(encoderFactory: nil, decoderFactory: nil, audioDevice: testAudioDevice)
+            let made = RTCPeerConnectionFactory(
+                encoderFactory: RTCDefaultVideoEncoderFactory(), decoderFactory: RTCDefaultVideoDecoderFactory(),
+                audioDevice: testAudioDevice
+            )
             if let testFactoryOptions { made.setOptions(testFactoryOptions) }
             shared = made
             return made
         }
 #endif
-        // Audio only: no video encoder or decoder factory, the platform's default audio device module.
+        // The platform's default audio device module and the stack's default video codecs: the codecs a call may use are limited
+        // per section by codec preferences (``WebRtcMediaCore/videoCodecsOnly(_:)``), so VP9 and AV1 are never negotiated.
         let made = RTCPeerConnectionFactory(
-            audioDeviceModuleType: .platformDefault, bypassVoiceProcessing: false, encoderFactory: nil, decoderFactory: nil,
-            audioProcessingModule: nil
+            audioDeviceModuleType: .platformDefault, bypassVoiceProcessing: false, encoderFactory: RTCDefaultVideoEncoderFactory(),
+            decoderFactory: RTCDefaultVideoDecoderFactory(), audioProcessingModule: nil
         )
         shared = made
         return made

@@ -134,11 +134,22 @@ struct LoopbackUpdateTests {
         try await call.a.rollbackUpdate()
     }
 
-    @Test func videoIsNotOfferedByThisBuild() async throws {
+    /// Answering with video never applies an SDP that "Sections" refuses: no video transceiver is left behind either.
+    @Test func anOfferThatIsNotSectionsIsRefusedBeforeAnyVideoIsMadeForIt() async throws {
         let call = try await connected()
         defer { call.close() }
-        await #expect(throws: MediaEngineError.self) { _ = try await call.a.createUpdateOffer(media: .video, iceRestart: false) }
-        await #expect(throws: MediaEngineError.self) { _ = try await call.b.prepareUpdateAnswer(sdp: "v=0", answering: .video) }
+        await #expect(throws: MediaNotEncryptedError.self) { _ = try await call.b.prepareUpdateAnswer(sdp: "v=0", answering: .video) }
+        let live = try await call.b.core.onQueue { core in (core.connection?.transceivers ?? []).filter { $0.mediaType == .video }.count }
+        #expect(live == 0)
+    }
+
+    /// A callee's own offer (an ICE restart that it asks for) has Opus alone in its audio section, as the caller's has.
+    @Test func aCalleesOwnUpdateOfferHasOpusAlone() async throws {
+        let call = try await connected()
+        defer { call.close() }
+        let offer = try await call.b.createUpdateOffer(media: .audio, iceRestart: true)
+        try CallMedia.requireUpdateSections(offer, media: "audio")
+        try await call.b.rollbackUpdate()
     }
 
     /// [sdp] with a VP8 video section after its audio section, in the same bundle and under the audio section's credentials.

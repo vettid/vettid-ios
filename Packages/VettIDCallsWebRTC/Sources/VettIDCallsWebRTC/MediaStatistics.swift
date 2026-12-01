@@ -34,6 +34,7 @@ enum MediaStatistics {
         var byId: [String: StatEntry] = [:]
         for entry in entries { byId[entry.id] = entry }
         func audio(_ type: String) -> StatEntry? { entries.first { $0.type == type && $0.text("kind") == "audio" } }
+        func video(_ type: String) -> StatEntry? { entries.last { $0.type == type && $0.text("kind") == "video" } }
         let source = audio("media-source")
         let inbound = audio("inbound-rtp")
         let outbound = audio("outbound-rtp")
@@ -56,7 +57,49 @@ enum MediaStatistics {
             receiveCodec: codec(inbound),
             local: candidate("localCandidateId"),
             remote: candidate("remoteCandidateId"),
-            roundTripMs: pair?.number("currentRoundTripTime").map { $0 * 1000 }
+            roundTripMs: pair?.number("currentRoundTripTime").map { $0 * 1000 },
+            inboundVideoStreams: entries.filter { $0.type == "inbound-rtp" && $0.text("kind") == "video" }.count,
+            videoPacketsSent: Int64(video("outbound-rtp")?.number("packetsSent") ?? 0),
+            videoPacketsReceived: Int64(video("inbound-rtp")?.number("packetsReceived") ?? 0),
+            videoSendCodec: codec(video("outbound-rtp")),
+            videoReceiveCodec: codec(video("inbound-rtp"))
         )
+    }
+}
+
+/// Which of the received video streams are live **at the same time** (VAULT-MESSAGING rule 3: a stream that has ended does not count).
+/// A stream is live while it is new or its packet count still grows, within ``liveFor``; the statistics keep an ended stream for
+/// a while, with its count standing still. Fed with every reading of the statistics.
+final class VideoStreamWatch: @unchecked Sendable {
+    /// How long a stream whose count does not grow still counts (chosen; not in the spec).
+    static let liveFor: TimeInterval = 3
+
+    private struct Seen {
+        var packets: Double
+        var changedAt: Date
+    }
+
+    private let lock = NSLock()
+    private var seen: [String: Seen] = [:]
+
+    func update(_ entries: [StatEntry], now: Date) -> Int {
+        lock.withLock {
+            let streams = entries.filter { $0.type == "inbound-rtp" && $0.text("kind") == "video" }
+            var kept: [String: Seen] = [:]
+            for stream in streams {
+                let packets = stream.number("packetsReceived") ?? 0
+                if var before = seen[stream.id] {
+                    if packets > before.packets {
+                        before.packets = packets
+                        before.changedAt = now
+                    }
+                    kept[stream.id] = before
+                } else {
+                    kept[stream.id] = Seen(packets: packets, changedAt: now)
+                }
+            }
+            seen = kept
+            return kept.values.filter { now.timeIntervalSince($0.changedAt) <= Self.liveFor }.count
+        }
     }
 }

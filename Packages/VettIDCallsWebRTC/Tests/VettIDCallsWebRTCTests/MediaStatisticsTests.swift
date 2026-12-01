@@ -95,3 +95,41 @@ struct MediaStatisticsTests {
         #expect(WebRtcMediaCore.configuration(servers: servers, relayOnly: true).iceTransportPolicy == .relay)
     }
 }
+
+/// (C4, VAULT-MESSAGING rule 3) Received video streams at the same time: a stream that has ended does not count.
+struct VideoStreamWatchTests {
+    private func stream(_ id: String, packets: Double) -> StatEntry {
+        StatEntry(id: id, type: "inbound-rtp", members: ["kind": .text("video"), "packetsReceived": .number(packets)])
+    }
+
+    @Test func aStreamCountsWhileItsPacketsGrowAndNotOnceItHasEnded() {
+        let watch = VideoStreamWatch()
+        let start = Date(timeIntervalSince1970: 1_000)
+        #expect(watch.update([stream("a", packets: 5)], now: start) == 1)
+        #expect(watch.update([stream("a", packets: 50)], now: start + 1) == 1)
+        // A second stream while the first still grows: two at the same time.
+        #expect(watch.update([stream("a", packets: 90), stream("b", packets: 0)], now: start + 2) == 2)
+        // The first has ended (its count stands still and the statistics keep it for a while): only the second counts.
+        #expect(watch.update([stream("a", packets: 90), stream("b", packets: 30)], now: start + 4) == 2)
+        #expect(watch.update([stream("a", packets: 90), stream("b", packets: 60)], now: start + 6) == 1)
+        // The ended one is gone from the statistics: nothing to count. Audio streams are not video's.
+        let audio = StatEntry(id: "x", type: "inbound-rtp", members: ["kind": .text("audio"), "packetsReceived": .number(1)])
+        #expect(watch.update([stream("b", packets: 90), audio], now: start + 7) == 1)
+        #expect(watch.update([], now: start + 8) == 0)
+    }
+
+    @Test func theStatisticsReadingHasTheVideoNumbers() {
+        let entries = [
+            StatEntry(id: "o", type: "outbound-rtp", members: ["kind": .text("video"), "packetsSent": .number(12), "codecId": .text("c")]),
+            StatEntry(
+                id: "i", type: "inbound-rtp", members: ["kind": .text("video"), "packetsReceived": .number(34), "codecId": .text("d")]
+            ),
+            StatEntry(id: "c", type: "codec", members: ["mimeType": .text("video/VP8")]),
+            StatEntry(id: "d", type: "codec", members: ["mimeType": .text("video/H264")]),
+        ]
+        let reading = MediaStatistics.diagnostics(from: entries)
+        #expect(reading.videoPacketsSent == 12 && reading.videoPacketsReceived == 34 && reading.inboundVideoStreams == 1)
+        #expect(reading.videoSendCodec == "video/VP8" && reading.videoReceiveCodec == "video/H264")
+        #expect(reading.packetsSent == 0 && reading.inboundAudioStreams == 0, "video is not audio")
+    }
+}
