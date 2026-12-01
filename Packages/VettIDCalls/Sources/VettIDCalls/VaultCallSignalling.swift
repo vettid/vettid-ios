@@ -317,8 +317,12 @@ package final class VaultCallSignalling: CallSignalling {
             // Not a call this device is in: no more is said of it.
             return nil
         }
+        // A form 1 call has no `caller_ik` and `callee_ik` to sign under (§10.10 "Who may send it"): an update for one is dropped.
+        guard call.formTwo else { return nil }
         do {
             let fingerprint = try await identity(call.connectionId)
+            // The call may have ended while the identity was read: nothing is delivered to a call that is no longer active.
+            guard activeCalls.contains(where: { $0.callId == callId && $0.formTwo }) else { return nil }
             let verified = try gateway.verifyUpdate(message, pinnedFingerprint: fingerprint, caller: call.caller)
             // `device_ik` must be the device that signed the call's offer or answer (VAULT-MESSAGING §10.10 "Signature").
             guard !call.peerDeviceIk.isEmpty, Bytes.constantTimeEquals(verified.deviceIk, call.peerDeviceIk) else {
