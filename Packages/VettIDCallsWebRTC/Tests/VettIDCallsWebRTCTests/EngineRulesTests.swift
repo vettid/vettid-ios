@@ -220,4 +220,24 @@ struct EngineRulesTests {
         caller.close()
         callee.close()
     }
+
+    /// The premise of the direction check (CallMedia): the stack reads `a=recvonly ` (a trailing space) as recvonly, so an SDP like it is
+    /// one-way media and must be refused before it gets here. The stack's own answer to such an offer is `sendonly` for that section.
+    @Test func theStackReadsADirectionWithATrailingSpaceAsThatDirection() async throws {
+        let caller = try engine()
+        let callee = try engine()
+        let offer = try await caller.createOffer(suite: .aes128Gcm, media: .video)
+        let video = try #require(offer.range(of: "m=video"))
+        let tail = offer[video.lowerBound...]
+        let sendrecv = try #require(tail.range(of: "a=sendrecv"))
+        let changed = offer[..<sendrecv.lowerBound] + "a=recvonly " + tail[sendrecv.upperBound...]
+        #expect(throws: (any Error).self) { try CallMedia.requireUpdateSections(String(changed), media: "video") }
+        try await callee.core.onQueue { core in try core.prepareAnswer(servers: [], suite: .aes128Gcm, answering: .video) }
+        try await callee.core.setRemote(.offer, sdp: String(changed))
+        let answer = try await callee.core.answerDescription()
+        let block = try #require(answer.range(of: "m=video")).lowerBound
+        #expect(answer[block...].contains("a=sendonly"), "the stack answered a recvonly section with sendonly")
+        caller.close()
+        callee.close()
+    }
 }

@@ -89,3 +89,12 @@ import Testing
         #expect([CallMediaKind.audio, .video, .audio].map { protected(.live(live(.active, media: $0))) } == [false, true, false])
     }
 }
+
+extension CallControlsTests {
+    @Test func aFailureAlreadyCountedWhenTheScreenAppearsIsNotShownAgain() {
+        #expect(!CallScreenRules.showsUpdateFailed(seen: nil, now: 2), "the screen came up with two counted: taken as seen")
+        #expect(!CallScreenRules.showsUpdateFailed(seen: 2, now: 2))
+        #expect(CallScreenRules.showsUpdateFailed(seen: 2, now: 3), "a new one is shown")
+        #expect(!CallScreenRules.showsUpdateFailed(seen: 3, now: 0), "a count that went down says nothing")
+    }
+}

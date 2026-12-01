@@ -91,6 +91,13 @@ public enum CallControls {
     public static let noticeLasts: Duration = .seconds(5)
 }
 
+/// What the call screens do with a failure already counted, as a rule without a view.
+public enum CallScreenRules {
+    /// Whether "Couldn't change the call. It's still going." is shown now: when the count of failures has grown since the screen last
+    /// saw it. A screen that comes up with failures already counted ([seen] nil) takes them as seen.
+    public static func showsUpdateFailed(seen: Int?, now: Int) -> Bool { seen.map { now > $0 } ?? false }
+}
+
 /// The countdown of the other member's video question, drawn without a number (no new text): the share of the time still left.
 public enum VideoPromptCountdown {
     /// 1 when the question arrived, 0 at [until] (the offer's `exp` minus 5 s on the vault's clock, expressed on this device's
