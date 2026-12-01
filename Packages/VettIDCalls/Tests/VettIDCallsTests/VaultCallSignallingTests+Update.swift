@@ -238,4 +238,40 @@ extension VaultCallSignallingTests {
         }
         #expect(gateway.asked.isEmpty)
     }
+
+    @Test func anUpdateForAFormOneCallIsDroppedOnReceiptAndNotVerified() async throws {
+        let s = try await activeAsCaller(formTwo: false)
+        gateway.verifyUpdateResult = { _, _ in self.verifiedUpdate() }
+        gateway.send(update())
+        await settle()
+        #expect(out.isEmpty && gateway.asked.isEmpty && s.refused == 0, "dropped before anything was asked")
+    }
+
+    @Test func aCallThatEndsWhileTheConnectionsIdentityIsReadGetsNoUpdate() async throws {
+        let s = try await activeAsCaller()
+        gateway.verifyUpdateResult = { _, _ in self.verifiedUpdate() }
+        // The identity is not at hand: reading it goes through a refresh, during which the call ends.
+        let known = identities["conn-1"]
+        identities["conn-1"] = nil
+        onRefresh = { [unowned self] in
+            identities["conn-1"] = known
+            Task { try? await s.end(callId: callId, reason: CallReason.hangup) }
+        }
+        gateway.send(update())
+        await settle()
+        await clock.runCurrent()
+        #expect(out.isEmpty && !gateway.asked.contains { $0.hasPrefix("verifyUpdate") }, "\(gateway.asked)")
+    }
+
+    @Test func anUpdateAndItsSignalEventAreRedacted() {
+        let u = verifiedUpdate()
+        for text in [
+            "\(u)", String(reflecting: u), "\(SignalEvent.update(u))", String(reflecting: SignalEvent.update(u)),
+        ] {
+            #expect(!text.contains("v=0") && !text.contains("device") && !text.contains("sig"), "\(text)")
+        }
+        var dumped = ""
+        dump(SignalEvent.update(u), to: &dumped)
+        #expect(!dumped.contains("v=0") && !dumped.contains("deviceIk"))
+    }
 }

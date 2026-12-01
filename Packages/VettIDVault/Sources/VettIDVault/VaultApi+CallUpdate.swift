@@ -152,7 +152,12 @@ extension VaultApi {
         } catch let e as VaultOpError {
             throw CallUpdateRefused(e) ?? e
         }
-        return try Self.updateReply(VaultJSON.object(reply), role)
+        return try Self.updateReply(reply, role)
+    }
+
+    /// The vault's reply, read strictly: an empty or unreadable one is no `{}`.
+    static func updateReply(_ reply: [UInt8], _ role: CallUpdateRole) throws -> CallUpdateReply {
+        try updateReply(try checked("update reply") { try StrictJson.parseObject(reply) }, role)
     }
 
     private static func updateReply(_ o: JsonObject, _ role: CallUpdateRole) throws -> CallUpdateReply {
