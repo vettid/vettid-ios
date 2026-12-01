@@ -90,6 +90,9 @@ private struct FrontHarness: View {
             wait.advance()
             #expect(await eventually(within: .seconds(10)) { !s.settling }, "\(name) gone: live after it")
         }
+        // Only the first second, from the push, adds the slide-in; one armed again by a cover or a call is a plain second.
+        #expect(wait.durations.first == DecisionSettle.delay + DecisionSettle.pushAllowance)
+        #expect(wait.durations.dropFirst().allSatisfy { $0 == DecisionSettle.delay })
         // The background (and the inactive scene of a call's system screen) takes it off the front too.
         flags.phase = .background
         #expect(await eventually(within: .seconds(10)) { s.settling }, "the background takes the decisions away at once")

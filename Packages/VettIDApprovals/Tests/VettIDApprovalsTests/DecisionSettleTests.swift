@@ -75,6 +75,31 @@ final class ManualWait: @unchecked Sendable {
         #expect(ran == 1)
     }
 
+    /// A screen that came to the front by a push counts its second from the end of the slide-in; the next one is plain.
+    @Test func aPushedScreensFirstSecondAddsTheSlideIn() async {
+        let s = settle(swapped: true)
+        s.front(true, pushed: true)
+        #expect(await eventually { wait.started == 1 })
+        #expect(wait.durations == [.milliseconds(1350)] && s.settling)
+        wait.advance()
+        #expect(await eventually { !s.settling })
+        s.front(false)
+        s.front(true)
+        #expect(await eventually { wait.started == 2 })
+        #expect(wait.durations.last == .seconds(1))
+    }
+
+    /// A sleep given with ``DecisionSettle/front(_:pushed:sleep:)`` waits the second instead of the one given at init.
+    @Test func aSleepGivenAtTheFrontIsTheOneWaited() async {
+        let s = settle(swapped: true)
+        let other = ManualWait()
+        s.front(true, sleep: { await other.sleep($0) })
+        #expect(await eventually { other.started == 1 })
+        #expect(wait.started == 0)
+        other.advance()
+        #expect(await eventually { !s.settling })
+    }
+
     @Test func leavingTheFrontTakesTheDecisionsAwayAtOnceAndArmsTheSecondAgain() async {
         let s = settle(swapped: true)
         s.front(true)

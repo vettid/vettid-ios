@@ -70,7 +70,10 @@ public struct ApprovalDetailRoute: View {
     @State private var model: ApprovalDetailViewModel?
     @State private var settle: DecisionSettle
     @State private var shown = false
+    /// The screen has just been pushed and not yet been in front: its first second adds the slide-in.
+    @State private var pushed = false
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.vettIDDecisionSettleSleep) private var settleSleep
     @Environment(\.vettIDCovered) private var covered
     @Environment(\.vettIDLocked) private var locked
     @Environment(\.vettIDCallScreenShown) private var callShown
@@ -96,6 +99,7 @@ public struct ApprovalDetailRoute: View {
     public var body: some View {
         ApprovalDetailScreen(state: model?.state ?? ApprovalDetailState(key: key), actions: actions, settling: settle.settling)
             .onAppear {
+                pushed = true
                 shown = true
                 guard model == nil else { return }
                 model = ApprovalDetailViewModel(key: key, approvals: approvals, connections: connections, vault: items)
@@ -108,7 +112,8 @@ public struct ApprovalDetailRoute: View {
                 ),
                 initial: true
             ) { _, front in
-                settle.front(front)
+                settle.front(front, pushed: front && pushed, sleep: settleSleep)
+                if front { pushed = false }
                 // No question stays open, drawn live, over decisions that wait again.
                 if !front, settle.swapped { model?.closeQuestions() }
             }
@@ -187,5 +192,9 @@ public struct ApprovalDetailRoute: View {
         g.onRetryCwd = { if live() { a.onRetryCwd() } }
         return g
     }
+}
+public extension EnvironmentValues {
+    /// How a request screen's ``DecisionSettle`` waits its second; nil: the clock. The tests' virtual time.
+    @Entry var vettIDDecisionSettleSleep: (@Sendable (Duration) async throws -> Void)?
 }
 #endif

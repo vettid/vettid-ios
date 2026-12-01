@@ -23,11 +23,13 @@ public final class DecisionSettle {
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
 
-    /// How the second is waited by default; the tests replace it with virtual time where a screen makes its own.
-    public nonisolated(unsafe) static var defaultSleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    /// What a screen that has just been pushed adds to its first second: the navigation's slide-in (UIKit's push takes about
+    /// 0.35 s), so that the second counts with the screen fully shown, as an Android screen's does from the end of its
+    /// transition (chosen; not in the spec).
+    public static let pushAllowance: Duration = .milliseconds(350)
 
     /// [sleep]: how the second is waited (the tests' virtual time).
-    public init(swapped: Bool, sleep: @escaping @Sendable (Duration) async throws -> Void = DecisionSettle.defaultSleep) {
+    public init(swapped: Bool, sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.swapped = swapped
         self.sleep = sleep
     }
@@ -36,7 +38,11 @@ public final class DecisionSettle {
     public var settling: Bool { swapped && !passed }
 
     /// Whether the screen is in front now. Coming to the front starts the second; leaving it cancels it and arms it again.
-    public func front(_ now: Bool) {
+    /// [pushed]: the screen came to the front by being pushed, so ``pushAllowance`` is added to this second. [sleep]: how this
+    /// second is waited, instead of the one given at init (the tests' virtual time, from a screen's environment).
+    public func front(
+        _ now: Bool, pushed: Bool = false, sleep override: (@Sendable (Duration) async throws -> Void)? = nil
+    ) {
         guard now != inFront else { return }
         inFront = now
         timer?.cancel()
@@ -44,9 +50,10 @@ public final class DecisionSettle {
         guard swapped else { return }
         passed = false
         guard now else { return }
-        let sleep = sleep
+        let sleep = override ?? sleep
+        let wait = pushed ? Self.delay + Self.pushAllowance : Self.delay
         timer = Task { [weak self] in
-            do { try await sleep(Self.delay) } catch { return }
+            do { try await sleep(wait) } catch { return }
             guard !Task.isCancelled else { return }
             self?.finished()
         }
