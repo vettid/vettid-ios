@@ -175,6 +175,50 @@ import Testing
              try CallFrames.frameKey(kDir2, suite: s2))
     }
 
+    /// §16 (0.98.0, §10.10 "Video frames"): the video direction keys and their frame keys, and that audio and video
+    /// frames open under their own keys only.
+    @Test func videoDirectionAndFrameKeys() throws {
+        let k2 = try CallWire.accept2(offerKey: offerKey, enc: enc, callId: callId, parties: parties)
+        let s1 = MediaSuite.aes128Gcm
+        let s2 = MediaSuite.aes256Gcm
+        #expect(s1.videoMediaLabel == "vettid/vms/2/call-media-video" && s2.videoMediaLabel == s1.videoMediaLabel)
+        // swiftlint:disable:next large_tuple
+        let rows: [(MediaSuite, [Int], String, String, String)] = [
+            (s1, [1], CallMedia.directionCaller, "58ebe47acaf91ab3221a0bb0f8b3a11a93965015d18d061733210dc7c3173ad0", "16a200a892d61f3462150688f4dfc6db"),
+            (s1, [1], CallMedia.directionCallee, "0a1d01f9bdbf0b1aedd1b4b052f23662244b16fea5b1ea9b3c9692fae942fc9e", "096d8d41165d153be6e4cd5011f8ab21"),
+            (s2, [2, 1], CallMedia.directionCaller, "c3fd343f5dcaf9590ea57150015f658e6efbde12e4dad698902e74d13f28f572",
+             "31d85acf0965608614a065dc931b04f27b2a9a80756ca1b0f2f1869c5901bd66"),
+            (s2, [2, 1], CallMedia.directionCallee, "27b5902cbd0ec7f59ec29ae7a57e3a1e9dd532388c677c3db36d6e02a3990dff",
+             "07b35d960d4932cafe103c366c58ebb10984b47829b006a96195c2f0821ae83c"),
+            (s1, [2, 1], CallMedia.directionCaller, "c1fab1d6be18302437291d492dc21644faa17383e518150cc13004aaf5360d4c", ""),
+        ]
+        for (suite, offered, direction, dirHex, frameHex) in rows {
+            let n = try CallMedia.Negotiated(chosen: suite, offered: offered)
+            let video = try CallMedia.videoDirectionKey(kCall: k2, negotiated: n, direction: direction, callId: callId)
+            same("k_dir_video \(offered) \(suite.id) \(direction)", try Bytes.unhex(dirHex), video)
+            let audio = try CallMedia.directionKey(kCall: k2, negotiated: n, direction: direction, callId: callId)
+            #expect(audio != video, "a video key is never an audio key")
+            if frameHex.isEmpty { continue }
+            let videoFrame = try CallFrames.frameKey(video, suite: suite)
+            same("video frame key \(suite.id) \(direction)", try Bytes.unhex(frameHex), videoFrame)
+            #expect(videoFrame.count == suite.frameKeySize)
+            // MUST: a frame opens only under the key of its own media.
+            let audioFrame = try CallFrames.frameKey(audio, suite: suite)
+            let plain = Array("frame bytes".utf8)
+            let iv = CallFrames.iv(ssrc: 1, timestamp: 2, sendCount: 3)
+            let sealedAudio = try CallFrames.seal(frameKey: audioFrame, frame: plain, clearBytes: 1, iv: iv)
+            let sealedVideo = try CallFrames.seal(frameKey: videoFrame, frame: plain, clearBytes: 1, iv: iv)
+            #expect(CallFrames.open(frameKey: audioFrame, sealed: sealedAudio, clearBytes: 1) == plain)
+            #expect(CallFrames.open(frameKey: videoFrame, sealed: sealedVideo, clearBytes: 1) == plain)
+            #expect(CallFrames.open(frameKey: videoFrame, sealed: sealedAudio, clearBytes: 1) == nil)
+            #expect(CallFrames.open(frameKey: audioFrame, sealed: sealedVideo, clearBytes: 1) == nil)
+        }
+        let n11 = try CallMedia.Negotiated(chosen: s1, offered: [1])
+        #expect(throws: CryptoError.self) { try CallMedia.videoDirectionKey(kCall: k2, negotiated: n11, direction: "x", callId: callId) }
+        #expect(throws: CryptoError.self) { try CallMedia.videoDirectionKey(kCall: [1], negotiated: n11, direction: "caller", callId: callId) }
+        #expect(throws: CryptoError.self) { try CallMedia.videoDirectionKey(kCall: k2, negotiated: n11, direction: "caller", callId: "") }
+    }
+
     /// §16 (0.88.16): the two confirms that MUST NOT verify, the two keys swapped ("2 1", "1").
     @Test func swappedPartiesNeverConfirm() throws {
         let k2 = try CallWire.accept2(offerKey: offerKey, enc: enc, callId: callId, parties: parties)

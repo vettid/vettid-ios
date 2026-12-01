@@ -93,6 +93,8 @@ extension VaultDeviceTests {
         // None of that spent the call's key, and the right answer gives the form 2 keys.
         let accepted = try api.callAccept(call, event: try await take(try answer()))
         #expect(accepted.sdp == sdp)
+        #expect(accepted.peerDeviceIk == peer.device.publicKey, "the device that signed the answer is kept")
+        #expect(accepted.formTwo)
         #expect(try accepted.keys.send() == fromCaller)
         #expect(try accepted.keys.receive() == fromCallee)
     }
@@ -155,6 +157,7 @@ extension VaultDeviceTests {
         }
         let ev3 = try await take(try peer.vouched(JsonBuilder().string("call_id", formTwo.callId).string("sdp", CallMedia.sdpWithChoice(sdp, chosen: .aes128Gcm)).base64("enc", a.enc), m).build())
         let accepted = try api.callAccept(formTwo, event: ev3)
+        #expect(!accepted.formTwo, "a form 1 answer makes a form 1 call, whatever the offer was")
         let n = try CallMedia.Negotiated(chosen: .aes128Gcm, offered: [1])
         #expect(try accepted.keys.send() == CallMedia.directionKey(kCall: a.kCall, negotiated: n, direction: CallMedia.directionCaller, callId: formTwo.callId))
     }
@@ -217,6 +220,7 @@ extension VaultDeviceTests {
         // The SDP attribute is ignored in form 2: it says 2, the signed list says 1.
         let call = try api.callIncoming(try await take(try offer(sdpSuites: [2])), pinnedFingerprint: peer.pinned, suites: MediaSuite.allCases)
         #expect(call.formTwo)
+        #expect(call.peerDeviceIk == peer.device.publicKey, "the device that signed the offer is kept")
         #expect(call.negotiated == (try CallMedia.Negotiated(chosen: .aes128Gcm, offered: [1])))
         #expect(call.sdp == sdp, "no VettID attribute reaches the media stack")
 

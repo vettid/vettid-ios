@@ -61,7 +61,8 @@ import VettIDCrypto
     func activeCall(_ c: CallsController) async throws {
         vault.gatewayFake.startResult = { _, _ in try self.outgoing() }
         vault.gatewayFake.acceptResult = { _ in
-            let keys = CallKeys(suite: .aes128Gcm, send: filled(32, 5), receive: filled(32, 6))
+            let keys = CallKeys(suite: .aes128Gcm, send: filled(32, 5), receive: filled(32, 6),
+            sendVideo: filled(32, 7), receiveVideo: filled(32, 8))
             return AcceptedCall(callId: callId, sdp: "v=0\r\ns=answer\r\n", keys: keys)
         }
         let before = engines.created.count

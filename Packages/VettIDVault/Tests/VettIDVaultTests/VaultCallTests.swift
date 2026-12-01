@@ -116,6 +116,7 @@ extension VaultDeviceTests {
         #expect(throws: CallMessageError.self) { try api.callAccept(call, event: elsewhere) }
         // None of that spent the call's key: the right answer still works.
         let accepted = try api.callAccept(call, event: try await take(try answer()))
+        #expect(accepted.peerDeviceIk == peer.device.publicKey)
         #expect(accepted.sdp == sdp, "the media stack gets the SDP without VettID's attribute")
         #expect(accepted.keys.suite == .aes128Gcm)
         #expect(try accepted.keys.send() == fromCaller)

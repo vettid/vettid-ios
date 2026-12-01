@@ -30,6 +30,7 @@ extension VaultManager: MoveRepository {
         if moveFlags.book.redeeming > 0 { throw VaultFailure(.enrollmentStarted, code: Self.codeRedeemUnderWay) }
         // A new move: the notice of how the last one ended goes, whatever this one does.
         transferEnd = nil
+        moveFlags.book.lastEnd = nil
         // A refresh while this runs resumes nothing: the start may be written before its handshake is saved, and a start
         // that nothing pinned is cleared at a resume (``resumeTransferIn(_:)``).
         moveFlags.book.startingIn += 1
@@ -135,18 +136,6 @@ extension VaultManager: MoveRepository {
         }
     }
 
-    /// The SAS, or nil when none came within ``MoveCodes/hsRespWait``. A cancelled task stops the wait with
-    /// ``CancellationError``.
-    private func sasWithinLimit(_ d: VaultDevice) async throws -> String? {
-        let sleep = config.transferSleep
-        return try await withThrowingTaskGroup(of: String?.self) { group in
-            group.addTask { () async throws -> String? in try await d.awaitPairingSas() }
-            group.addTask { try await sleep(MoveCodes.hsRespWait); return nil }
-            defer { group.cancelAll() }
-            return try await group.next() ?? nil
-        }
-    }
-
     /// Waits for the old phone's approval, then takes the credential over (§6.7.1 step 5). ``FailureKind/rejected`` when
     /// rejected; ``FailureKind/noResponse`` at the deadline, 11 minutes after the `hs.init` (§11.14.10 rule 5), when the
     /// settlement window's collects (``collectBeforeDrop(_:)``, 0.85.2) bring no `device.paired` or rejection; a session
@@ -155,9 +144,9 @@ extension VaultManager: MoveRepository {
     /// for good (``PairingNotCompleted``) before the deadline drops the transfer too. Any other failure before the deadline
     /// is rethrown and the transfer kept. True once completed, always with the member's `user_guid`. The screen's wait is
     /// ``awaitTransferIn()``; the background's calls this.
-    func awaitTransferInWaiting() async throws -> Bool {
+    func awaitTransferInWaiting(background: Bool = false) async throws -> Bool {
         do {
-            return try await awaitTransferInOnce()
+            return try await awaitTransferInOnce(background: background)
         } catch {
             // A failure that keeps the transfer (one before the deadline, rethrown): something must still wait for it, the
             // background's wait when this was the screen's (a same-code scan stopped the background's, ``sameCodeMove(_:)``).
@@ -175,9 +164,12 @@ extension VaultManager: MoveRepository {
         }
     }
 
-    private func awaitTransferInOnce() async throws -> Bool {
+    /// [background]: see ``refuseIfOver(_:background:)``.
+    private func awaitTransferInOnce(background: Bool) async throws -> Bool {
         try await guarded {
             let s = try await openSession()
+            let started = record.value.transferStartedMs
+            try refuseIfOver(s, background: background)
             // One device per transfer: a foreground after a background takes this session back (``takeBackTransferSession()``).
             moveFlags.book.transferSession = s
             moveFlags.book.waitingIn += 1
@@ -199,6 +191,7 @@ extension VaultManager: MoveRepository {
             } catch let rejected as PairingRejected {
                 // Rejected: nothing was approved, so nothing changes; the handshake state is dropped.
                 await dropTransfer(s.device)
+                noteEnd(.declined, of: started)
                 throw rejected
             } catch let notCompleted as PairingNotCompleted {
                 // The fin was refused for good at its first deposit: the pairing cannot finish; the same.
@@ -264,8 +257,10 @@ extension VaultManager: MoveRepository {
     func settleTransfer(_ s: VaultSession, collect: Bool, guid: String?) async -> TransferSettled {
         if let running = moveFlags.book.settling { return await running.value }
         let task = Task { @MainActor [self] in
+            let started = record.value.transferStartedMs
             let result = await runSettle(s, collect: collect, guid: guid)
             moveFlags.book.settling = nil
+            noteEnd(Self.transferEnd(of: result), of: started)
             // Its session is held no longer than its transfer is waited for.
             if moveFlags.book.waitingIn == 0 { moveFlags.book.transferSession = nil }
             return result

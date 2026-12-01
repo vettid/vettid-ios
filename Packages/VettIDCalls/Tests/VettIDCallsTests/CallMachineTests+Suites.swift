@@ -122,7 +122,8 @@ extension CallMachineTests {
         let s = FakeSignalling()
         let e = FakeEngines(suites: both)
         let m = machine(s, e)
-        s.answerResult = { MediaKeys(suite: .aes256Gcm, send: filled(32, 1), receive: filled(32, 2)) }
+        s.answerResult = { MediaKeys(suite: .aes256Gcm, send: filled(32, 1), receive: filled(32, 2),
+            sendVideo: filled(32, 7), receiveVideo: filled(32, 8)) }
         s.deliver(offer())
         await runCurrent()
         m.answer()
@@ -143,7 +144,8 @@ extension CallMachineTests {
     }
 
     @Test func noSecretIsPrinted() {
-        let keys = MediaKeys(suite: .aes128Gcm, send: filled(16, 0xAB), receive: filled(16, 0xCD))
+        let keys = MediaKeys(suite: .aes128Gcm, send: filled(16, 0xAB), receive: filled(16, 0xCD),
+            sendVideo: filled(32, 7), receiveVideo: filled(32, 8))
         let offer = CallOffer(
             callId: callId, connectionId: "c", sdp: "v=0 SDPSECRET", exp: t0, ringFor: .seconds(1),
             servers: [CallWire.IceServer(urls: ["turn:x"], username: "USERSECRET", credential: "CREDSECRET")], suite: .aes128Gcm

@@ -44,7 +44,8 @@ struct StartFailure: Error {}
     }
 
     func answerEvent() -> (SignalEvent, MediaKeys) {
-        let keys = MediaKeys(suite: .aes128Gcm, send: filled(32, 5), receive: filled(32, 6))
+        let keys = MediaKeys(suite: .aes128Gcm, send: filled(32, 5), receive: filled(32, 6),
+            sendVideo: filled(32, 7), receiveVideo: filled(32, 8))
         return (.answer(CallAnswer(callId: callId, sdp: "v=0\r\ns=answer\r\n", keys: keys)), keys)
     }
 

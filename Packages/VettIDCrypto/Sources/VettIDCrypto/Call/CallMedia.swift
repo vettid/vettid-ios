@@ -54,12 +54,23 @@ public enum CallMedia {
     /// direction || 0x00 || call_id, L = 32)`: `chosen` in decimal, `offered` as decimal numbers joined by one space,
     /// [direction] ``directionCaller`` or ``directionCallee`` (who sends the frames). All ASCII.
     public static func directionKey(kCall: [UInt8], negotiated n: Negotiated, direction: String, callId: String) throws -> [UInt8] {
+        try derive(kCall, n, direction, callId, salt: n.chosen.mediaLabel)
+    }
+
+    /// `k_dir_video`: ``directionKey(kCall:negotiated:direction:callId:)`` with the suite's video label as the salt and
+    /// everything else the same (VAULT-MESSAGING §10.10 "Video frames"). The frame key is made from it as audio's is
+    /// (``CallFrames/frameKey(_:suite:)``).
+    public static func videoDirectionKey(kCall: [UInt8], negotiated n: Negotiated, direction: String, callId: String) throws -> [UInt8] {
+        try derive(kCall, n, direction, callId, salt: n.chosen.videoMediaLabel)
+    }
+
+    private static func derive(_ kCall: [UInt8], _ n: Negotiated, _ direction: String, _ callId: String, salt: String) throws -> [UInt8] {
         guard kCall.count == CallWire.keySize else { throw CryptoError.key("k_call size") }
         guard direction == directionCaller || direction == directionCallee else { throw CryptoError.key("direction") }
         guard !callId.isEmpty else { throw CryptoError.key("call id") }
         let offered = n.offered.map(String.init).joined(separator: " ")
         let info = Array("\(n.chosen.id)\u{0}\(offered)\u{0}\(direction)\u{0}\(callId)".utf8)
-        return try Hkdf.derive(ikm: kCall, salt: Array(n.chosen.mediaLabel.utf8), info: info, length: directionKeySize)
+        return try Hkdf.derive(ikm: kCall, salt: Array(salt.utf8), info: info, length: directionKeySize)
     }
 
     /// The list a caller sends: [supported] in the registry's order of preference.

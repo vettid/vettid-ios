@@ -55,6 +55,7 @@ extension VaultManager {
     private func detachForWipe() async {
         // A settlement window ends here, before anything is erased: a long poll that wakes after it writes nothing.
         moveFlags.book.sessionEnds += 1
+        moveFlags.book.lastEnd = nil
         moveFlags.book.transferSession = nil
         // A session being opened is stopped and waited for: none outlives the wipe.
         _ = await cancelOpening()
@@ -112,6 +113,7 @@ extension VaultManager {
     /// writes nothing to the store from then on.
     func forgetEveryDevice() async {
         moveFlags.book.sessionEnds += 1
+        moveFlags.book.lastEnd = nil
         moveFlags.book.transferSession = nil
         // One registered while another is being forgotten is forgotten too: until none is left.
         while let d = devicesMade.alive.first {

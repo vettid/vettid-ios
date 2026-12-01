@@ -12,6 +12,11 @@ extension VaultDevice {
         try CallWire.signShare(deviceIk: secrets.identity, message: message)
     }
 
+    /// (C4) This device's signature over a `call.update` (VAULT-MESSAGING §10.10 "Changing a call"; ``CallWire/signUpdate(deviceIk:message:)``).
+    func signCallUpdate(_ message: [UInt8]) throws -> [UInt8] {
+        try CallWire.signUpdate(deviceIk: secrets.identity, message: message)
+    }
+
     /// The vault's current identity key (followed through `identity.rotate`).
     func vaultIdentityKey() throws -> [UInt8] {
         try mem.withLock { try Base64s.decodeStd(requireVault().ik) }

@@ -40,6 +40,12 @@ stop-and-report item, never a skip.
   9f23d2c0cb23eb6fae04263213544e578186ff57, vettid-vault #262): copied 2026-11-16 from that commit. `JcsTests.swift`
   checks its document's canonical form, hash and document-form signature; VettIDData's `ApprovalDocumentTests.swift`
   reads the same file for the app's checks.
+- (C4) No file was added or changed for calls C4. The values VAULT-MESSAGING 0.98.0 §16 gives for the video direction
+  keys and frame keys, and for `call.update`'s `mu`, `update_sig` and `vault_sig` (seq 1 offer and answer, seq 2,
+  seq 12 with media "audio"), are written into `CallForm2VectorsTests.swift` and `CallUpdateVectorsTests.swift` from
+  the specification text (vettid/vettid.org commit 58df40c; they are computed from `calls.json`'s `k_call2_hex`,
+  `call_id`, identity keys and seeds, unchanged above). `calls.json` does not carry them yet; when the vault's file
+  does, copy it, update its hash above and the tests read it.
 - Each later PR adds the files it checks.
 
 To refresh: copy the files again from a newer vettid-vault commit, update the commits

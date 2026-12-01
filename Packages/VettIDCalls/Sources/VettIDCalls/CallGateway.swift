@@ -43,6 +43,29 @@ package protocol CallGateway: AnyObject {
     func end(_ callId: String, reason: String) async throws
 
     func list(limit: Int) async throws -> CallList
+
+    // swiftlint:disable function_parameter_count
+    /// (C4) `call.update`, signed: [peerIk] is the connection's identity key, [caller] whether this device placed the call.
+    func update(
+        callId: String, seq: Int, role: CallUpdateRole, media: String, sdp: String, peerIk: [UInt8], caller: Bool, innerID: String?
+    ) async throws -> CallUpdateReply
+    // swiftlint:enable function_parameter_count
+
+    /// (C4) Verifies a `call.update` event against the identity of the connection the call is with, or throws.
+    func verifyUpdate(_ event: VaultMessage, pinnedFingerprint: String, caller: Bool) throws -> CallUpdate
+}
+
+extension CallGateway {
+    // swiftlint:disable:next function_parameter_count
+    package func update(
+        callId: String, seq: Int, role: CallUpdateRole, media: String, sdp: String, peerIk: [UInt8], caller: Bool, innerID: String?
+    ) async throws -> CallUpdateReply {
+        throw CallMessageError("call.update is not available")
+    }
+
+    package func verifyUpdate(_ event: VaultMessage, pinnedFingerprint: String, caller: Bool) throws -> CallUpdate {
+        throw CallMessageError("call.update is not available")
+    }
 }
 
 /// `VaultApi.callStart` exactly, every argument named, so that what ``VaultCallGateway`` passes to it can be tested.
@@ -121,4 +144,17 @@ package final class VaultCallGateway: CallGateway {
     }
 
     package func list(limit: Int) async throws -> CallList { try await api().callList(limit: limit) }
+
+    // swiftlint:disable:next function_parameter_count
+    package func update(
+        callId: String, seq: Int, role: CallUpdateRole, media: String, sdp: String, peerIk: [UInt8], caller: Bool, innerID: String?
+    ) async throws -> CallUpdateReply {
+        try await api().callUpdate(
+            callId: callId, seq: seq, role: role, media: media, sdp: sdp, peerIk: peerIk, caller: caller, innerID: innerID
+        )
+    }
+
+    package func verifyUpdate(_ event: VaultMessage, pinnedFingerprint: String, caller: Bool) throws -> CallUpdate {
+        try api().callUpdateVerified(event, pinnedFingerprint: pinnedFingerprint, caller: caller)
+    }
 }
