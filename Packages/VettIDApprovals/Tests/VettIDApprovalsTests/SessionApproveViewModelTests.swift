@@ -143,6 +143,88 @@ import VettIDDataTesting
         #expect(m.state.done)
     }
 
+    // MARK: - What the render showed is what is sent
+
+    @Test func aFailureThatIsNotNotFoundKeepsTheRequestAndAllowIsOfferedAgain() async {
+        let m = await model(request())
+        fake.fail["approveSessionRequest"] = VaultFailure(.network)
+        m.approve(session: m.shownSession())
+        await m.settle()
+        #expect(m.state.error == .network && m.state.outcome == nil && m.state.approval != nil && !m.state.busy && !m.state.done)
+        #expect(m.state.canApprove(at: now) && m.shownSession() != nil, "Allow is offered again")
+        m.approve(session: m.shownSession())
+        await m.settle()
+        #expect(m.state.outcome == .allowed(until: nil))
+    }
+
+    @Test func aRequestThatChangesBetweenTheRenderAndTheTapSendsNothing() async {
+        let m = await model(request())
+        let shown = m.shownSession()
+        var changed = request()
+        changed.deviceName = "Another"
+        fake.listed = [.device(changed)]
+        m.approve(session: shown)
+        await m.settle()
+        #expect(fake.calls.contains("approveSessionRequest:changed:\(key)") && !fake.calls.contains("approveSessionRequest:\(key)"))
+        #expect(m.state.outcome == nil)
+    }
+
+    @Test func aRequestThatLeavesBetweenTheRenderAndTheTapSendsNothing() async {
+        let m = await model(request())
+        let shown = m.shownSession()
+        fake.listed = []
+        m.approve(session: shown)
+        await m.settle()
+        #expect(!fake.calls.contains { $0.hasPrefix("approveSessionRequest") } && m.state.outcome == nil)
+    }
+
+    @Test func aRenderFromBeforeAChangeOfLengthSendsNothing() async {
+        let m = await model(request())
+        let stale = m.shownSession()
+        #expect(stale?.seconds == 900)
+        m.chooseSeconds(14_400)
+        m.approve(session: stale)
+        await m.settle()
+        #expect(fake.calls.contains("approveSessionRequest:changed:\(key)") && fake.lastSessionApproval?.seconds == 900)
+        #expect(!fake.calls.contains("approveSessionRequest:\(key)") && m.state.outcome == nil)
+        m.approve(session: m.shownSession())
+        await m.settle()
+        #expect(fake.lastSessionApproval?.seconds == 14_400 && m.state.outcome != nil)
+    }
+
+    @Test func aDoubleTapSendsOnce() async {
+        let m = await model(request())
+        let shown = m.shownSession()
+        m.approve(session: shown)
+        m.approve(session: shown)
+        await m.settle()
+        #expect(fake.calls.filter { $0 == "approveSessionRequest:\(key)" }.count == 1)
+    }
+
+    @Test func aChoiceThatIsNotOfferedIsNotKept() async {
+        let m = await model(request(seconds: 900))
+        m.local.sessionSeconds = 1_234
+        #expect(m.state.allowSeconds == 900, "not among this request's choices: the preselected length")
+        m.local.sessionSeconds = 28_800
+        #expect(m.state.allowSeconds == 28_800)
+        // The same choice is not kept for a request that offers other lengths.
+        m.local.sessionSeconds = 5_400
+        #expect(m.state.allowSeconds == 900)
+    }
+
+    @Test func allowWaitsWhileTheEndOfAccessIsBeingConfirmed() async {
+        let m = await model(request(), live: now.addingTimeInterval(1_800))
+        m.askEndAccess()
+        #expect(m.state.confirmEnd)
+        m.approve(session: m.shownSession())
+        await m.settle()
+        #expect(!fake.calls.contains { $0.hasPrefix("approveSessionRequest") })
+        m.dismissEndAccess()
+        m.approve(session: m.shownSession())
+        await m.settle()
+        #expect(fake.calls.contains("approveSessionRequest:\(key)"))
+    }
+
     // MARK: - What cannot be approved
 
     @Test func aRequestWithoutAnIDIsDeclineOnly() async {

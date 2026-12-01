@@ -992,6 +992,17 @@
         }
       }
     },
+    "approvals_duration_seconds": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld seconds"
+          }
+        }
+      }
+    },
     "approvals_session_allow": {
       "extractionState": "manual",
       "localizations": {

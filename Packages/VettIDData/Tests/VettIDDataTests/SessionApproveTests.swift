@@ -112,6 +112,39 @@ import VettIDDataTesting
         #expect(ops.calls.isEmpty && m.approvals.map(\.key) == [key], "nothing was sent")
     }
 
+    /// `decide` awaits the vault's session before it sends: what happens to the request meanwhile is judged at the send.
+    @Test func aRequestThatGoesOrChangesWhileTheSessionIsOpenedIsNotSent() async throws {
+        for change in ["goes", "changes"] {
+            let gate = TestDeferred<Void>(), reached = GateMark()
+            let (ops, connOps, now) = (ops, connOps, now)
+            let m = ApprovalsManager(
+                connections: ConnectionsManager(ops: { connOps }, now: { now }),
+                ops: {
+                    reached.reached = true
+                    try await gate.value()
+                    return ops
+                }, now: { now }
+            )
+            m.onEvent(session())
+            let shown = try request(m)
+            let task = Task { try await m.approveSessionRequest(shown, seconds: 900, generation: m.forgetCount, stillShown: { true }) }
+            #expect(await eventually { reached.reached }, Comment(rawValue: change))
+            if change == "goes" {
+                m.dropAsks(ofDevice: "d1")
+            } else {
+                m.onEvent(event("device.session.pending", #"{"request_id":"s1","device_id":"d1","name":"Other","role":"desktop","exp":"\#(exp)","seconds":900}"#))
+            }
+            gate.complete(())
+            do {
+                _ = try await task.value
+                Issue.record("\(change): sent")
+            } catch let f as VaultFailure {
+                #expect(f.kind == (change == "goes" ? .notFound : .requestChanged), Comment(rawValue: change))
+            }
+            #expect(ops.calls.isEmpty, Comment(rawValue: change))
+        }
+    }
+
     @Test func aRequestTheVaultDoesNotKnowLeaves() async throws {
         let m = manager()
         m.onEvent(session())

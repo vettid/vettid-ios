@@ -84,6 +84,7 @@ struct Facts: View {
                 }
                 expires(x.exp)
             case .critical(let c): CriticalFacts(use: c, name: name, service: service)
+            // A fallback: held approvals show ``HeldFacts`` and session requests ``SessionFacts``.
             case .device(let d):
                 FactLabel(ApprovalsStrings.device)
                 FactValue(ApprovalTexts.deviceLine(d))

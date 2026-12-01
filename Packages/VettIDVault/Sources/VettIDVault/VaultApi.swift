@@ -156,8 +156,9 @@ public struct VaultApi: Sendable {
 
     /// `device.session.approve{request_id, seconds?}` (§6.8): the answer's `expires_at` (RFC 3339), or nil when it has none.
     public func sessionApprove(_ requestID: String, seconds: Int? = nil) async throws -> String? {
+        if let seconds, seconds < 0 { throw VaultStateError(message: "negative session length") }
         let b = JsonBuilder().string("request_id", requestID)
-        if let s = seconds { b.uint("seconds", UInt64(max(s, 0))) }
+        if let s = seconds { b.uint("seconds", UInt64(s)) }
         return VaultJSON.string(VaultJSON.object(try await op("device.session.approve", b)), "expires_at")
     }
 

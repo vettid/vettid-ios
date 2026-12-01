@@ -48,6 +48,8 @@ final class DepositCounter: @unchecked Sendable {
         req = try await ops.answer(v, d, "device.session.approve", "{}")
         #expect(body(req) == #"{"request_id":"s2","seconds":900}"#)
         #expect(try await plain.value == nil, "an answer without a time has none")
+        // A negative length is refused, never sent as 0.
+        await #expect(throws: VaultStateError.self) { try await api.sessionApprove("s4", seconds: -5) }
         let deny = Task { try await api.sessionDeny("s3") }
         req = try await ops.answer(v, d, "device.session.deny", "{}")
         #expect(body(req) == #"{"request_id":"s3"}"#)

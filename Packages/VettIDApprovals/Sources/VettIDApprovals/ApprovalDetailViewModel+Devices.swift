@@ -28,7 +28,8 @@ extension ApprovalDetailViewModel {
             guard let self else { return false }
             let s = state
             guard case .device(let now)? = s.approval else { return false }
-            return now.sameContent(as: d) && s.canApprove()
+            // The length shown is the length now: a render from before a change of the choice sends nothing.
+            return now.sameContent(as: d) && s.canApprove() && s.allowSeconds == shown.seconds
         }
         decideHeld(key: PendingApproval.device(d).key, generation: shown.generation) { [repo] _ in
             let decision = try await repo.approveSessionRequest(d, seconds: shown.seconds, generation: shown.generation, stillShown: still)
@@ -212,8 +213,9 @@ extension ApprovalDetailState {
     /// The length an access-session request would be allowed for, in seconds: the member's choice, else the length it asked
     /// for when that is among the choices, else 1 hour (``DeviceAsks/preselected(requested:)``).
     public var allowSeconds: Int {
-        if let sessionSeconds { return sessionSeconds }
         guard case .device(let d)? = approval else { return DeviceAsks.defaultSeconds }
+        // A choice kept from before only while it is still among this request's choices.
+        if let sessionSeconds, DeviceAsks.choices(requested: d.seconds).contains(sessionSeconds) { return sessionSeconds }
         return DeviceAsks.preselected(requested: d.seconds)
     }
 

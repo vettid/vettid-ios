@@ -179,7 +179,7 @@ public struct ApprovalDetailState: Equatable, Sendable, CustomStringConvertible,
         // A catalog, or a desktop's block or removal (named from the connection list), names no item: approved without the
         // item list (``HeldApprovals/nameable(_:_:)`` holds for them whatever the list).
         // A run's `cwd` only once its rule allows it (``cwdCheck``).
-        case .device(let d)? where DeviceAsks.isSession(d): sessionApprovable(d)
+        case .device(let d)? where DeviceAsks.isSession(d): !gone && !notHeld && sessionApprovable(d)
         case .device?: heldShow?.approvable == true && (itemsRead == .read || heldShow?.namesNoItem == true) && cwdCheck == nil
         case .grant?: !grantIndexes.isEmpty
         // 0.10.3: only once the safety code is known, and only once per member.
@@ -480,7 +480,7 @@ public final class ApprovalDetailViewModel {
         let s = state
         guard let a = s.approval, s.canApprove() else { return }
         if case .device(let d) = a {
-            if DeviceAsks.isSession(d) { return session.map(approveSession) ?? () }
+            if DeviceAsks.isSession(d) { return s.confirmEnd ? () : session.map(approveSession) ?? () }
             return held.map(approveHeld) ?? ()
         }
         let (repo, pw) = (repo, s.password)

@@ -190,7 +190,7 @@ enum ApprovalTexts {
     /// An access-session request's length as the choices say it ("15 minutes", "1 hour", "90 minutes", "45 seconds"): under a
     /// minute in seconds, a whole number of hours in hours, else in minutes (vettid-android `durationText`).
     static func sessionLength(_ seconds: Int) -> String {
-        if seconds < 60 { return ApprovalsStrings.waySeconds(seconds) }
+        if seconds < 60 { return ApprovalsStrings.durationSeconds(seconds) }
         if seconds % 3_600 == 0 { return ApprovalsStrings.durationHours(seconds / 3_600) }
         return ApprovalsStrings.durationMinutes(seconds / 60)
     }
