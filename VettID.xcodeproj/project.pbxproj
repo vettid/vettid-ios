@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		0037DD7A8EFC27D0801DC7AC /* VettIDCalls in Frameworks */ = {isa = PBXBuildFile; productRef = B76B12BEDBC1EB9066999B04 /* VettIDCalls */; };
+		0114F589FE03C4A53FFA161B /* CallScreenSurfacesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65EB9005AC2A9B7450B243F2 /* CallScreenSurfacesTests.swift */; };
 		01AF98BA1A9A48F4D0B40B20 /* VettIDNotifications in Frameworks */ = {isa = PBXBuildFile; productRef = 14A670CF662E7189011EDFDB /* VettIDNotifications */; };
 		01B22EFC531F1254BBFF19EC /* VettIDMedia in Frameworks */ = {isa = PBXBuildFile; productRef = 119A448A26B03C3DFE1408E4 /* VettIDMedia */; };
 		0312DA9D2B04CA6C9CCBA677 /* StagingTests+SignIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E64F5D58939E907529DC4FA /* StagingTests+SignIn.swift */; };
@@ -226,6 +227,7 @@
 		6026316F2864710BB7DFBBCB /* CanaryManifestFilesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanaryManifestFilesTests.swift; sourceTree = "<group>"; };
 		6267FF9D6FABF958007A6A90 /* VettIDItems */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VettIDItems; path = Packages/VettIDItems; sourceTree = SOURCE_ROOT; };
 		651F1FB251573B18571FE4F0 /* OpenedLinks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenedLinks.swift; sourceTree = "<group>"; };
+		65EB9005AC2A9B7450B243F2 /* CallScreenSurfacesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallScreenSurfacesTests.swift; sourceTree = "<group>"; };
 		6811EFFD31D5D0CCE485BD70 /* VettIDShell */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VettIDShell; path = Packages/VettIDShell; sourceTree = SOURCE_ROOT; };
 		68A8C5609514F8561E9D7D9F /* VettID.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = VettID.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		6C6C0629F89076708C2976C6 /* NotificationsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationsTests.swift; sourceTree = "<group>"; };
@@ -422,6 +424,7 @@
 				EB1D13186B27047D3E39486C /* AppLockWindowTests.swift */,
 				379BF99947832400DA30D6DC /* ApprovalDocumentDrawingTests.swift */,
 				487FDD5894FCC86CC8623FF7 /* CallsConversationTests.swift */,
+				65EB9005AC2A9B7450B243F2 /* CallScreenSurfacesTests.swift */,
 				E7DE72A8BEA6545C60125D53 /* CallsWindowTests.swift */,
 				0FE633DD8FFE64A6E2D63CF4 /* CallsWiringTests.swift */,
 				6026316F2864710BB7DFBBCB /* CanaryManifestFilesTests.swift */,
@@ -865,6 +868,7 @@
 				926662D958BB0CF0087EB183 /* AppEnvironmentTests.swift in Sources */,
 				48C14D9734DD1B7FCF3CF6B0 /* AppLockWindowTests.swift in Sources */,
 				DC8BA911DDB115121A2BB306 /* ApprovalDocumentDrawingTests.swift in Sources */,
+				0114F589FE03C4A53FFA161B /* CallScreenSurfacesTests.swift in Sources */,
 				C1A6EB8D1D12BC24A07C1957 /* CallsConversationTests.swift in Sources */,
 				A8F7BF4C8B3342DC23AF52B0 /* CallsWindowTests.swift in Sources */,
 				C16277EC80296B2350B60276 /* CallsWiringTests.swift in Sources */,

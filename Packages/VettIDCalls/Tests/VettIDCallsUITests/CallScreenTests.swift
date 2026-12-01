@@ -121,17 +121,6 @@ import VettIDUI
         }
     }
 
-    @Test func theRemotePictureAndTheSelfViewAreHandedToTheEngineWhileTheCameraIsOn() {
-        let on = Surfaces()
-        let w = host(Self.video(), on)
-        #expect(on.made == 2 && Set(on.set) == [.remote, .local] && on.set.count == 2)
-        w.isHidden = true
-        let off = Surfaces()
-        let w2 = host(Self.video(cameraOn: false), off)
-        #expect(off.set == [.remote], "the self-view is only there while the camera is on")
-        w2.isHidden = true
-    }
-
     @Test func aVoiceCallDrawsNoPicture() {
         let s = Surfaces()
         host(Self.video(media: .audio), s).isHidden = true
