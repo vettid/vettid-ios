@@ -113,7 +113,8 @@ extension VaultCallSignallingTests {
         let parties = try formTwoParties()
         gateway.startResult = { try self.outgoingCall($0, pinned: $1, parties: parties) }
         _ = try await s.start(connectionId: "conn-1", sdp: "v=0", suites: [s1])
-        gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys(), peerDeviceIk: Self.key8, formTwo: true) }
+        gateway.acceptResult = { AcceptedCall(callId: $0.callId, sdp: "v=0 answer", keys: self.keys(), peerDeviceIk: Self.key8,
+            formTwo: true) }
         gateway.send(answerEvent())
         await settle()
         gateway.asked.removeAll()
