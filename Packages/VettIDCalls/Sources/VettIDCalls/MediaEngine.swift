@@ -6,6 +6,13 @@ import VettIDVault
 // `MediaEngine.kt` and `MediaDiagnostics.kt` (the statistics reading is with the WebRTC engine, a later change).
 
 /// Where the media connection of a call stands.
+/// (C4) The media a call has: voice only, or voice and video. The raw value is the wire's `media` (`CallWire.mediaAudio`,
+/// `CallWire.mediaVideo`).
+public enum CallMediaKind: String, Sendable, Equatable {
+    case audio
+    case video
+}
+
 public enum MediaConnection: Sendable { case new, connecting, connected, disconnected, failed, closed }
 
 /// The frame encryption of one direction, as the media stack reports it.
@@ -217,6 +224,29 @@ public protocol MediaEngine: AnyObject {
     /// answering device sends no media until its receiver first decrypts a frame. The track sends only when it is neither
     /// muted nor held.
     func setHeld(_ held: Bool)
+
+    /// (C4, VAULT-MESSAGING §10.10 "Changing a call") A new local offer for an update of the running call: [media] is the media
+    /// the call has if the offer is accepted, [iceRestart] a restart of ICE. The offer is the local description once this
+    /// returns (the restart gathers anew from then on), until ``acceptUpdateAnswer(sdp:media:)`` or ``rollbackUpdate()``.
+    /// Throws if the call is not in a state to be changed (an offer already open, or a peer's offer applied). The cryptors,
+    /// the keys and the suite are those of the call and are not touched.
+    func createUpdateOffer(media: CallMediaKind, iceRestart: Bool) async throws -> String
+
+    /// The other device's answer to the offer of ``createUpdateOffer(media:iceRestart:)``, checked and applied as the call's own
+    /// answer is (no media outside the frame encryption). [media] is what the answer says it accepts.
+    func acceptUpdateAnswer(sdp: String, media: CallMediaKind) async throws
+
+    /// The other device's update offer: applied as the remote description, and the answer made, **not yet** set as the local
+    /// description (``commitUpdateAnswer()`` does that once the vault has accepted it). [answering] is the media the answer
+    /// carries; `.audio` answers a video section with `port 0`. Returns the answer's SDP.
+    func prepareUpdateAnswer(sdp: String, answering: CallMediaKind) async throws -> String
+
+    /// The answer made by ``prepareUpdateAnswer(sdp:answering:)`` becomes the local description.
+    func commitUpdateAnswer() async throws
+
+    /// Rolls the local description back (an own offer, or a peer's offer applied and not answered): the call is as it was. Does
+    /// nothing if there is nothing to roll back.
+    func rollbackUpdate() async throws
 
     /// A reading of the stack's statistics, or nil while there are none.
     func diagnostics() async -> MediaDiagnostics?

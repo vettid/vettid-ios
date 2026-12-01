@@ -26,9 +26,18 @@ enum CallMessage: Sendable {
     case startReturned
     case timer(seq: Int, TimerKind)
     case path(seq: Int, relayed: Bool)
+    /// (C4) Something of a `call.update` of the call [seq].
+    case update(seq: Int, UpdateReport)
+    /// The phone's default network is now this.
+    case network(NetworkPath)
 }
 
-enum TimerKind: Sendable { case ringOut, ringIn, gather, connect, decrypt, iceFlush }
+enum TimerKind: Sendable {
+    case ringOut, ringIn, gather, connect, decrypt, iceFlush
+    /// (C4) The own offer's rollback, the wait for this device's vault's answer to its answer, the 30 s retry after `busy`, and
+    /// the 2 s with no further change of network.
+    case updateRollback, updateAnswerWait, updateRetry, networkSettle
+}
 
 /// One piece of the engine's work, run in order with the others of its call.
 typealias LaneWork = @MainActor () async throws -> Void
@@ -99,6 +108,8 @@ final class CallSession {
     var early: [SignalEvent] = []
     var pendingRemote: [CallCandidate] = []
     var pendingLocal: [CallCandidate] = []
+    /// (C4) What a `call.update` of this call has in hand.
+    var update = UpdateState()
     var timers: [TimerKind: Task<Void, Never>] = [:]
 
     private var tasks: [Task<Void, Never>] = []

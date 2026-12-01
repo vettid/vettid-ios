@@ -148,11 +148,24 @@ extension VaultApi {
             .string("sdp", sdp).base64("update_sig", try device.signCallUpdate(mu))
         let reply: [UInt8]
         do {
-            reply = try await device.op("call.update", body: body.bytes(), timeout: timeout, innerID: innerID)
+            let r = try await device.request("call.update", body: body.bytes(), timeout: timeout, innerID: innerID)
+            reply = try Self.updateReplyBody(r)
         } catch let e as VaultOpError {
             throw CallUpdateRefused(e) ?? e
         }
-        return try Self.updateReply(VaultJSON.object(reply), role)
+        return try Self.updateReply(reply, role)
+    }
+
+    /// The body of an ok reply, or the refusal. An empty body is read as `{}` by `VaultMessage.body`: for this request it is no reply.
+    static func updateReplyBody(_ r: VaultMessage) throws -> [UInt8] {
+        let body = try VaultDevice.okBody("call.update", r)
+        guard !r.inner.body.isEmpty else { throw CallMessageError("update reply") }
+        return body
+    }
+
+    /// The vault's reply, read strictly: an empty or unreadable one is no `{}`.
+    static func updateReply(_ reply: [UInt8], _ role: CallUpdateRole) throws -> CallUpdateReply {
+        try updateReply(try checked("update reply") { try StrictJson.parseObject(reply) }, role)
     }
 
     private static func updateReply(_ o: JsonObject, _ role: CallUpdateRole) throws -> CallUpdateReply {

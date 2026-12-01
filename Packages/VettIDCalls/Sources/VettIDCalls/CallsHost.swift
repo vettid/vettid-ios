@@ -13,11 +13,13 @@ package struct CallsParts {
     package var tones: any CallTones
     package var microphone: any MicrophonePermission
     package var clock: any CallClock
+    /// (C4) The phone's network, for the ICE restart of a call after a change of it; none: no restart is sent.
+    package var network: (any NetworkPathMonitor)?
 
     @MainActor package init(
         engines: any MediaEngineFactory, audio: any CallAudioSession, kit: any CallKitProviding & CallKitControlling,
         attach: @escaping @MainActor (any CallKitEvents) -> Void, tones: any CallTones, microphone: any MicrophonePermission,
-        clock: (any CallClock)? = nil
+        clock: (any CallClock)? = nil, network: (any NetworkPathMonitor)? = nil
     ) {
         self.engines = engines
         self.audio = audio
@@ -26,6 +28,7 @@ package struct CallsParts {
         self.tones = tones
         self.microphone = microphone
         self.clock = clock ?? SystemCallClock()
+        self.network = network
     }
 }
 
@@ -45,7 +48,7 @@ package final class CallsRuntime {
         let slot = CoordinatorSlot()
         // Answering the ringing call goes through CallKit (which opens the audio), behind the microphone gate.
         let controller = CallsController(
-            vault: vault, engines: parts.engines, microphone: parts.microphone, clock: parts.clock,
+            vault: vault, engines: parts.engines, microphone: parts.microphone, clock: parts.clock, network: parts.network,
             answering: { slot.coordinator?.answer() }
         )
         let coordinator = CallKitCoordinator(
@@ -244,7 +247,7 @@ extension CallsHost {
                 let kit = SystemCallKit()
                 return CallsParts(
                     engines: engines(session), audio: session, kit: kit, attach: { kit.attach($0) }, tones: SystemCallTones(),
-                    microphone: SystemMicrophonePermission()
+                    microphone: SystemMicrophonePermission(), network: SystemNetworkPathMonitor()
                 )
             },
             // An incoming call is reported to CallKit while the app is in front, or only inactive (Control Center, a prompt): not
