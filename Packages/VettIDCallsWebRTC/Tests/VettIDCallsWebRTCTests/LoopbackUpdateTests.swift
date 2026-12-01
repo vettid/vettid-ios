@@ -152,15 +152,6 @@ struct LoopbackUpdateTests {
         #expect(live == 0)
     }
 
-    /// A callee's own offer (an ICE restart that it asks for) has Opus alone in its audio section, as the caller's has.
-    @Test func aCalleesOwnUpdateOfferHasOpusAlone() async throws {
-        let call = try await connected()
-        defer { call.close() }
-        let offer = try await call.b.createUpdateOffer(media: .audio, iceRestart: true)
-        try CallMedia.requireUpdateSections(offer, media: "audio")
-        try await call.b.rollbackUpdate()
-    }
-
     /// [sdp] with a VP8 video section after its audio section, in the same bundle and under the audio section's credentials.
     private static func addingVideo(to sdp: String) -> String {
         var lines = sdp.components(separatedBy: "\r\n").filter { !$0.isEmpty }

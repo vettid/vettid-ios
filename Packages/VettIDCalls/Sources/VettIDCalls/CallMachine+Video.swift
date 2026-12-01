@@ -38,9 +38,15 @@ extension CallMachine {
     /// The media the call has is [media] now: from the start or the answer, from an accepted update, or this device's own drop of
     /// video. Says what the screen is to say, starts or stops the camera's use, and keeps the 12 hours of a call that carried
     /// video. The member's camera switch is on again after video was dropped.
-    func settle(_ s: CallSession, _ media: CallMediaKind, notice: VideoNotice.Kind? = nil) {
+    /// [agreed]: the peer has applied it too (false only for this device's own drop of video, which is local at once and agreed
+    /// when the peer has applied it: ``UpdateState/dropPending``).
+    func settle(_ s: CallSession, _ media: CallMediaKind, notice: VideoNotice.Kind? = nil, agreed: Bool = true) {
         let was = s.update.media
         s.update.media = media
+        if agreed {
+            s.update.agreedMedia = media
+            if media == .audio { s.update.dropRetries = 0 }
+        }
         if let notice {
             s.noticeCount += 1
             s.notice = VideoNotice(kind: notice, id: s.noticeCount)

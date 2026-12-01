@@ -217,6 +217,14 @@ public enum CallMedia {
         return "video"
     }
 
+    /// ``requireUpdateSections(_:media:)``, and the SDP says what the signed [media] says: an open video section if it is `video`,
+    /// none (or `port 0`) if it is `audio`. A signed `video` over a rejected or missing video section is a mismatch, as the signed
+    /// media is what the other checks rest on.
+    public static func requireUpdateMedia(_ sdp: String, media: String) throws {
+        try requireUpdateSections(sdp, media: media)
+        guard answeredMedia(sdp) == media else { throw CryptoError.protocolViolation("sdp: the video section does not match the media") }
+    }
+
     private struct UpdateSection {
         let kind: String
         let port: String

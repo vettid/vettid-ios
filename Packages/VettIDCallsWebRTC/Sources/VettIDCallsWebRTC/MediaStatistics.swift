@@ -71,7 +71,10 @@ enum MediaStatistics {
 /// A stream is live while it is new or its packet count still grows, within ``liveFor``; the statistics keep an ended stream for
 /// a while, with its count standing still. Fed with every reading of the statistics.
 final class VideoStreamWatch: @unchecked Sendable {
-    /// How long a stream whose count does not grow still counts (chosen; not in the spec).
+    /// How long a stream whose count does not grow still counts (chosen; not in the spec). The window is why "at the same time" is
+    /// a window: a video section dropped and added again within it has its old stream and its new one counted together, and the
+    /// call ends as not encrypted. The drop and the re-add are each an update that takes a round trip and the member's tap, so
+    /// that is not met in practice; the cost of meeting it is a call ended, never media played in the clear.
     static let liveFor: TimeInterval = 3
 
     private struct Seen {

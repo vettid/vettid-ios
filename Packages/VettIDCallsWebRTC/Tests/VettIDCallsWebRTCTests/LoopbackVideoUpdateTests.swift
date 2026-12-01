@@ -114,6 +114,13 @@ struct LoopbackVideoUpdateTests {
         let newSsrcs = WebRtcMediaCore.videoSsrcs(in: again.offer)
         #expect(!newSsrcs.isEmpty && newSsrcs.isDisjoint(with: firstSsrcs), "\(firstSsrcs) then \(newSsrcs)")
         try CallMedia.requireUpdateSections(again.offer, media: "video")
+        // The 2 Mbit/s cap is on the sender made again, on both sides, as after the first negotiation.
+        for engine in [call.a, call.b] {
+            let limit = try await engine.core.onQueue { core in
+                core.liveVideo?.sender.parameters.encodings.map { $0.maxBitrateBps?.intValue }
+            }
+            #expect(limit == [2_000_000])
+        }
         call.a.setCamera(true)
         call.b.setCamera(true)
         let readA = try #require(await call.a.diagnostics()).videoPacketsReceived
@@ -189,6 +196,18 @@ struct LoopbackVideoUpdateTests {
 
     // MARK: the SSRC check
 
+    /// The sender made again on the same side after a drop: the stack may give it the old sender's id, so the check goes by the sender
+    /// made, not its id. With the test fault the new sender says it sends under the old SSRCs: the update fails as not encrypted
+    /// (the machine ends such a call with `call.end{failed}`).
+    @Test func aVideoSenderMadeAgainUnderTheOldSsrcsEndsTheCall() async throws {
+        let call = try LoopbackCall(callerFaults: MediaFaults(reuseVideoSsrc: true))
+        defer { call.close() }
+        try await call.connect(suiteA: .aes128Gcm, suiteB: .aes128Gcm, kCaller: randomKey(), kCallee: randomKey())
+        _ = try await exchange(call.a, call.b, media: .video, answering: .video)
+        _ = try await exchange(call.a, call.b, media: .audio, answering: .audio)
+        await #expect(throws: MediaNotEncryptedError.self) { _ = try await call.a.createUpdateOffer(media: .video, iceRestart: false) }
+    }
+
     /// "A newly created video sender's SSRC differs from every SSRC video was earlier sent under in this call"; the same sender
     /// continuing is fine.
     @Test func aNewVideoSenderUnderAnEarlierSsrcIsRefusedAndTheSameSenderContinuingIsNot() throws {
@@ -199,16 +218,17 @@ struct LoopbackVideoUpdateTests {
         }
         #expect(WebRtcMediaCore.videoSsrcs(in: sdp([1, 2])) == [1, 2], "the audio's SSRC is not video's")
         #expect(WebRtcMediaCore.videoSsrcs(in: sdp([1, 2], port: "0")).isEmpty, "a rejected section has none")
-        core.videoSenderId = "sender-1"
+        core.videoSenderId = "video0"
+        core.videoGeneration = 1
         try core.noteVideoSsrcs(sdp([1, 2]))
         try core.noteVideoSsrcs(sdp([1, 2])) // the same sender, again: fine
         try core.noteVideoSsrcs(sdp([1, 2]).replacingOccurrences(of: "X 96", with: "X 96 97"))
-        core.videoSenderId = "sender-2"
+        core.videoGeneration = 2 // a sender made again, under the same id
         #expect(throws: MediaNotEncryptedError.self) { try core.noteVideoSsrcs(sdp([2, 3])) }
         #expect(throws: MediaNotEncryptedError.self) { try core.noteVideoSsrcs(sdp([1])) }
         try core.noteVideoSsrcs(sdp([3, 4]))
         try core.noteVideoSsrcs(sdp([3, 4]))
-        core.videoSenderId = "sender-3"
+        core.videoGeneration = 3
         #expect(throws: MediaNotEncryptedError.self) { try core.noteVideoSsrcs(sdp([4, 5])) }
         // No section, no check.
         try core.noteVideoSsrcs("v=0\r\nm=audio 9 X 111\r\n")

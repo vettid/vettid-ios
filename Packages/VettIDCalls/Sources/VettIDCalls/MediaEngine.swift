@@ -164,15 +164,21 @@ public struct MediaFaults: Equatable, Sendable {
     public var sendUnencrypted = false
     /// Sending: encrypt under a key that is not the call's.
     public var wrongSendKey = false
+    /// (C4) Sending: a video sender made again for the call says it sends under the SSRCs of the first, which the SSRC check must end.
+    public var reuseVideoSsrc = false
 
-    public init(keepRemoteSsrc: Bool = false, misstateOwnSsrc: Bool = false, sendUnencrypted: Bool = false, wrongSendKey: Bool = false) {
+    public init(
+        keepRemoteSsrc: Bool = false, misstateOwnSsrc: Bool = false, sendUnencrypted: Bool = false, wrongSendKey: Bool = false,
+        reuseVideoSsrc: Bool = false
+    ) {
+        self.reuseVideoSsrc = reuseVideoSsrc
         self.keepRemoteSsrc = keepRemoteSsrc
         self.misstateOwnSsrc = misstateOwnSsrc
         self.sendUnencrypted = sendUnencrypted
         self.wrongSendKey = wrongSendKey
     }
 
-    public var any: Bool { keepRemoteSsrc || misstateOwnSsrc || sendUnencrypted || wrongSendKey }
+    public var any: Bool { keepRemoteSsrc || misstateOwnSsrc || sendUnencrypted || wrongSendKey || reuseVideoSsrc }
 }
 
 /// How an engine is set up.

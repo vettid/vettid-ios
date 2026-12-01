@@ -1,0 +1,207 @@
+import Foundation
+import Testing
+import VettIDCrypto
+@testable import VettIDCalls
+@testable import VettIDVault
+
+/// (C4, VAULT-MESSAGING 0.98.0 §10.10 "Media in an update", "Glare inside a call") A drop of video is local at once, and stays
+/// pending until the peer has applied it; and what a restart, a lost offer and a failed answer do to video.
+extension CallMachineTests {
+    nonisolated static let rejectedVideo = "m=video 0 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n"
+
+    private func sentMedia() -> [String] { signalling.updates.map(\.media) }
+
+    @Test func aDropThatTheVaultAnswersBusyIsSentAgainAfterThirtySecondsAndTheMemberIsNotAskedForVideoMeanwhile() async throws {
+        let m = machine()
+        let e = try await activeVideoCaller(m)
+        var first = true
+        signalling.updateReply = { u in
+            if u.role == .offer, first {
+                first = false
+                throw CallUpdateRefused.busy
+            }
+            return u.role == .offer ? CallUpdateReply(exp: Self.vaultNow.addingTimeInterval(30), now: Self.vaultNow)
+                : CallUpdateReply(exp: nil, now: nil)
+        }
+        m.dropVideo()
+        await runCurrent()
+        #expect(sentMedia() == ["audio"])
+        // Local at once, though the peer has not applied it.
+        #expect(try live(m).media == .audio && !e.cameraWanted)
+        #expect(m.session?.update.dropPending == true)
+        // The peer's video offer while the drop is unconfirmed is answered `audio` and not put to the member.
+        signalling.deliver(peer(.offer, 1, media: "video", sdp: Self.videoSdp))
+        await runCurrent()
+        #expect(try live(m).videoRequest == .none && live(m).media == .audio)
+        #expect(signalling.updates.map(\.role.rawValue).suffix(1) == ["answer"] && sentMedia().last == "audio")
+        // That answer settled the call as audio with the peer: nothing is sent again.
+        #expect(m.session?.update.dropPending == false)
+        await advance(31_000)
+        #expect(sentMedia() == ["audio", "audio"], "the answer is the only other message")
+        #expect(try live(m).media == .audio)
+    }
+
+    @Test func aDropThatBusyRefusedIsSentAgainWhenNothingElseSettlesIt() async throws {
+        let m = machine()
+        _ = try await activeVideoCaller(m)
+        var first = true
+        signalling.updateReply = { _ in
+            if first {
+                first = false
+                throw CallUpdateRefused.busy
+            }
+            return CallUpdateReply(exp: Self.vaultNow.addingTimeInterval(30), now: Self.vaultNow)
+        }
+        m.dropVideo()
+        await runCurrent()
+        await advance(29_900)
+        #expect(sentMedia() == ["audio"])
+        await advance(200)
+        #expect(sentMedia() == ["audio", "audio"], "sent again after the 30 s, as a drop")
+        signalling.deliver(peer(.answer, 1, media: "audio"))
+        await runCurrent()
+        #expect(m.session?.update.dropPending == false && m.session?.update.agreedMedia == .audio)
+    }
+
+    @Test func aDropThatLostTheGlareIsAnsweredWithAudioAndNotAskedAbout() async throws {
+        let m = machine()
+        let e = try await activeVideoCallee(m)
+        m.dropVideo()
+        await runCurrent()
+        #expect(roles(signalling) == ["offer 1"])
+        // The caller's video offer (a restart): the callee's drop loses; its member is not asked whether to turn video on.
+        signalling.deliver(peer(.offer, 1, media: "video", sdp: Self.videoSdp))
+        await runCurrent()
+        #expect(try live(m).videoRequest == .none)
+        #expect(roles(signalling) == ["offer 1", "answer 1"] && sentMedia() == ["audio", "audio"])
+        #expect(updateCalls(e).contains("prepareUpdateAnswer(audio)"))
+        #expect(try live(m).media == .audio && m.session?.update.dropPending == false)
+        await advance(60_000)
+        #expect(roles(signalling).count == 2, "the answer settled it")
+    }
+
+    @Test func aDropThatTheEngineCouldNotMakeOrNoOneAnsweredIsSentAgainAFewTimesAndEveryLaterOfferSaysAudio() async throws {
+        let paths = FakePaths()
+        let m = machine(network: paths)
+        let e = try await activeVideoCaller(m)
+        e.updateFails = ["createUpdateOffer"]
+        m.dropVideo()
+        await runCurrent()
+        // The first attempt and two more, then it is left (the member was told each time).
+        #expect(updateCalls(e).filter { $0.hasPrefix("createUpdateOffer(audio") }.count == 3)
+        #expect(try live(m).updateFailures == 3 && live(m).media == .audio)
+        #expect(signalling.updates.isEmpty)
+        // A change of network later: the restart carries the media this device has, so it is the drop as well.
+        e.updateFails = []
+        await networkChanged(paths)
+        await advance(2001)
+        #expect(sentMedia() == ["audio"] && updateCalls(e).last == "createUpdateOffer(audio, restart: true)")
+    }
+
+    // MARK: restarts and queued changes
+
+    @Test func aChangeOfNetworkDoesNotUndoAQueuedDropOrAQueuedVideoRequest() async throws {
+        let paths = FakePaths()
+        let m = machine(network: paths)
+        _ = try await activeVideoCaller(m)
+        await networkChanged(paths)
+        await advance(2001)
+        #expect(sentMedia() == ["video"], "a restart in a video call")
+        // While it is open: a drop, then another change of network.
+        m.dropVideo()
+        await runCurrent()
+        await networkChanged(paths)
+        await advance(2001)
+        signalling.deliver(peer(.answer, 1, media: "video", sdp: Self.videoSdp))
+        await runCurrent()
+        #expect(sentMedia() == ["video", "audio"], "the next offer is the drop, with the restart")
+        #expect(updateCalls(engines.last).last == "createUpdateOffer(audio, restart: true)")
+
+        // And a video request in a voice call.
+        let s2 = FakeSignalling()
+        let paths2 = FakePaths()
+        let m2 = machine(s2, FakeEngines(), network: paths2)
+        s2.startResult = { PlacedCall(callId: callId, exp: at(45_000), formTwo: true) }
+        m2.call("conn-1")
+        await runCurrent()
+        s2.deliver(answerEvent().0)
+        await runCurrent()
+        let e2 = try #require(m2.session?.engine as? FakeEngine)
+        await connect(e2)
+        await networkChanged(paths2)
+        await advance(2001)
+        m2.requestVideo()
+        await runCurrent()
+        await networkChanged(paths2)
+        await advance(2001)
+        s2.deliver(peer(.answer, 1, media: "audio"))
+        await runCurrent()
+        #expect(s2.updates.map(\.media) == ["audio", "video"])
+    }
+
+    @Test func anOlderLostChangeNeverOverwritesANewerWish() async throws {
+        let m = machine()
+        _ = try await activeVideoCaller(m)
+        let s = try #require(m.session)
+        s.update.wanted = UpdateChange(media: .audio, restart: false)
+        m.requeue(s, UpdateChange(media: .video, restart: true))
+        #expect(s.update.wanted == UpdateChange(media: .audio, restart: true), "the newer media, the restart of both")
+        s.update.wanted = nil
+        m.requeue(s, UpdateChange(media: .video, restart: false))
+        #expect(s.update.wanted == UpdateChange(media: .video, restart: false))
+    }
+
+    // MARK: "Sections" and the signed media
+
+    @Test func aSignedMediaThatTheSdpDoesNotShowIsRefusedOnAnswersAndOnOffers() async throws {
+        let m = machine()
+        let e = try await activeCaller(m)
+        m.requestVideo()
+        await runCurrent()
+        // `video` over a rejected section, and over none.
+        for sdp in [Self.audioSdp + Self.rejectedVideo, Self.audioSdp] {
+            signalling.deliver(peer(.answer, 1, media: "video", sdp: sdp))
+            await runCurrent()
+            #expect(!e.calls.contains("acceptUpdateAnswer(video)") && !e.calls.contains("acceptUpdateAnswer(audio)"))
+        }
+        let l = try live(m)
+        #expect(l.media == .audio && l.updateFailures == 1 && !e.cameraWanted)
+        // The same on the offers of the peer: not answered (nor put to the member).
+        signalling.deliver(peer(.offer, 1, media: "video", sdp: Self.audioSdp + Self.rejectedVideo))
+        await runCurrent()
+        #expect(try live(m).videoRequest == .none && !updateCalls(e).contains { $0.hasPrefix("prepareUpdateAnswer") })
+    }
+
+    // MARK: an answer the engine took back
+
+    @Test func anAnswerOfAudioThatIsRolledBackInAVideoCallIsFollowedByTheDropAsAnOffer() async throws {
+        // The vault refuses the answer.
+        let m = machine()
+        let e = try await activeVideoCallee(m)
+        signalling.updateReply = { u in
+            if u.role == .answer { throw CallUpdateRefused.badRequest(highest: nil) }
+            return CallUpdateReply(exp: Self.vaultNow.addingTimeInterval(30), now: Self.vaultNow)
+        }
+        signalling.deliver(peer(.offer, 1, media: "audio", sdp: Self.audioSdp))
+        await runCurrent()
+        #expect(updateCalls(e).prefix(2) == ["prepareUpdateAnswer(audio)", "rollbackUpdate"])
+        // The engine has no video any more: this device says so, and does not let a later restart add it again silently.
+        #expect(try live(m).media == .audio)
+        #expect(roles(signalling) == ["answer 1", "offer 2"] && sentMedia() == ["audio", "audio"])
+
+        // The engine could not make the answer.
+        let s2 = FakeSignalling()
+        let m2 = machine(s2, FakeEngines())
+        s2.startResult = { PlacedCall(callId: callId, exp: at(45_000), formTwo: true) }
+        s2.deliver(videoOffer())
+        await runCurrent()
+        m2.answerWithVideo()
+        await runCurrent()
+        let e2 = try #require(m2.session?.engine as? FakeEngine)
+        await connect(e2)
+        e2.updateFails = ["prepareUpdateAnswer"]
+        s2.deliver(peer(.offer, 1, media: "audio", sdp: Self.audioSdp))
+        await runCurrent()
+        #expect(try live(m2).media == .audio && s2.updates.map(\.media) == ["audio"] && s2.updates[0].role == .offer)
+    }
+}

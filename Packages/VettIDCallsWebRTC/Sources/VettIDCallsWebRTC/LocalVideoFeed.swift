@@ -25,29 +25,52 @@ protocol CameraCapturing: AnyObject, Sendable {
 final class DeviceCamera: CameraCapturing, @unchecked Sendable {
     private let lock = NSLock()
     private var capturer: RTCCameraVideoCapturer?
+    /// Starts and stops run one after the other, each only when the one before has completed: the stack's capture session starts
+    /// and stops asynchronously, and a start that came before an earlier stop was done would have two sessions at once.
+    private let steps = DispatchQueue(label: "org.vettid.call-camera")
 
     func start(_ position: CameraPosition, sink: any RTCVideoCapturerDelegate, completion: @escaping @Sendable (CameraPosition?) -> Void) {
-        let devices = RTCCameraVideoCapturer.captureDevices()
-        let wanted: AVCaptureDevice.Position = position == .front ? .front : .back
-        let device = devices.first { $0.position == wanted } ?? devices.first { $0.position != .unspecified } ?? devices.first
-        guard let device, let format = Self.format(of: device) else { return completion(nil) }
-        let actual: CameraPosition = device.position == .back ? .rear : .front
-        let fps = Int(min(Double(LocalVideoFeed.cameraFps), format.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 15))
-        let made = lock.withLock { () -> RTCCameraVideoCapturer in
-            if let capturer { return capturer }
-            let new = RTCCameraVideoCapturer(delegate: sink)
-            capturer = new
-            return new
+        step { [self] done in
+            let devices = RTCCameraVideoCapturer.captureDevices()
+            let wanted: AVCaptureDevice.Position = position == .front ? .front : .back
+            let device = devices.first { $0.position == wanted } ?? devices.first { $0.position != .unspecified } ?? devices.first
+            guard let device, let format = Self.format(of: device) else {
+                completion(nil)
+                return done()
+            }
+            let actual: CameraPosition = device.position == .back ? .rear : .front
+            let fps = Int(min(Double(LocalVideoFeed.cameraFps), format.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 15))
+            let made = lock.withLock { () -> RTCCameraVideoCapturer in
+                if let capturer { return capturer }
+                let new = RTCCameraVideoCapturer(delegate: sink)
+                capturer = new
+                return new
+            }
+            made.startCapture(with: device, format: format, fps: max(fps, 1)) { error in
+                completion(error == nil ? actual : nil)
+                done()
+            }
         }
-        made.startCapture(with: device, format: format, fps: max(fps, 1)) { error in completion(error == nil ? actual : nil) }
     }
 
     func stop() {
-        let held = lock.withLock { () -> RTCCameraVideoCapturer? in
-            defer { capturer = nil }
-            return capturer
+        step { [self] done in
+            let held = lock.withLock { () -> RTCCameraVideoCapturer? in
+                defer { capturer = nil }
+                return capturer
+            }
+            guard let held else { return done() }
+            held.stopCapture { done() }
         }
-        held?.stopCapture()
+    }
+
+    /// Runs [body] when the steps before it are done; [body] calls its argument when its own work has completed.
+    private func step(_ body: @escaping @Sendable (_ done: @escaping @Sendable () -> Void) -> Void) {
+        let queue = steps
+        queue.async {
+            queue.suspend()
+            body { queue.resume() }
+        }
     }
 
     /// The format whose size is closest to the feed's, preferring the larger on a tie.

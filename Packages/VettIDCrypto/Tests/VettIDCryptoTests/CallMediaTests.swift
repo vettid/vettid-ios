@@ -239,6 +239,18 @@ import Testing
         #expect(CallMedia.answeredMedia(offer + opus) == "audio")
     }
 
+    /// The signed media and the SDP agree: `video` has an open video section, `audio` has none or a rejected one.
+    @Test func theSignedMediaMustBeWhatTheSdpShows() throws {
+        let video = "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n"
+        let rejected = "m=video 0 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n"
+        try CallMedia.requireUpdateMedia(offer + opus, media: "audio")
+        try CallMedia.requireUpdateMedia(offer + opus + rejected, media: "audio")
+        try CallMedia.requireUpdateMedia(offer + opus + video, media: "video")
+        for (sdp, media) in [(offer + opus + rejected, "video"), (offer + opus, "video"), (offer + opus + video, "audio")] {
+            expectCrypto(.protocolViolation, "\(sdp) \(media)") { try CallMedia.requireUpdateMedia(sdp, media: media) }
+        }
+    }
+
     /// Media in a section the frame cryptors do not cover would play unencrypted.
     @Test func onlyOneAudioSectionWithOpusAloneIsACall() throws {
         try CallMedia.requireOneOpusAudioSection(offer + opus)

@@ -29,6 +29,15 @@ struct RejectedVideoSdpTests {
         #expect(trimmed.hasPrefix(Self.audio) && trimmed.contains("a=mid:1\r\na=inactive\r\n"))
     }
 
+    /// No allowed codec is left: the form the stack writes for a section it rejects at once, nothing about any codec.
+    @Test func aRejectedSectionWithNoAllowedCodecIsSentAsPortZeroWithNoCodecAtAll() throws {
+        let only = Self.audio + "m=video 0 UDP/TLS/RTP/SAVPF 98 99\r\na=mid:1\r\na=inactive\r\n"
+            + "a=rtpmap:98 VP9/90000\r\na=rtcp-fb:98 nack\r\na=rtpmap:99 rtx/90000\r\na=fmtp:99 apt=98\r\n"
+        let trimmed = RejectedVideoSdp.trimmed(only)
+        #expect(trimmed == Self.audio + "m=video 0 UDP/TLS/RTP/SAVPF 0\r\na=mid:1\r\na=inactive\r\n")
+        try CallMedia.requireUpdateSections(trimmed, media: "audio")
+    }
+
     @Test func anOpenSectionAnAudioOnlySdpAndASectionRejectedAtOnceAreLeftAsTheyAre() {
         let open = Self.audio + "m=video 9 UDP/TLS/RTP/SAVPF 98\r\na=rtpmap:98 VP9/90000\r\n"
         #expect(RejectedVideoSdp.trimmed(open) == open)

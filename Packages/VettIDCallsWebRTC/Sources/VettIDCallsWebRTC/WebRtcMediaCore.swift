@@ -55,7 +55,11 @@ final class WebRtcMediaCore: @unchecked Sendable {
     var offeredMedia = CallMediaKind.audio
     /// Every SSRC video was sent under in this call, and the video sender they were last noted for.
     var videoSsrcsEver = Set<UInt32>()
-    var ssrcSender: String?
+    /// Counts the video senders this call has made (each ``encryptVideo(_:)`` is one), and the one the SSRCs were last noted for. The
+    /// stack names a sender after its track, so a sender made again for the same section can have the old one's id: the check
+    /// goes by this count, never by the id.
+    var videoGeneration = 0
+    var ssrcGeneration: Int?
     var localRenderer: RTCVideoRenderer?
     var remoteRenderer: RTCVideoRenderer?
     var attachedLocal: (RTCVideoTrack, RTCVideoRenderer)?

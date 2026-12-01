@@ -10,7 +10,7 @@ extension WebRtcMediaCore {
     /// The video frame cryptors' participant ids, in the same key provider as the audio's: one key per direction, apart from audio's.
     static let sendVideoId = "send-video"
     static let receiveVideoId = "receive-video"
-    static let videoTrackId = "video0"
+    static let videoTrackId = "video"
     /// The video sender's bitrate cap, direct or relayed (VAULT-MESSAGING "Bandwidth"; chosen; not in the spec): 2 Mbit/s, under the
     /// relay's 3 Mbit/s with the audio, the frame encryption's overhead and the packet headers.
     static let maxVideoBitrate = 2_000_000
@@ -28,7 +28,8 @@ extension WebRtcMediaCore {
         guard let pc = connection, installed != nil else { throw MediaEngineError("no call to add video to") }
         let factory = WebRtcRuntime.factory()
         let video = feed.makeSource(factory)
-        let track = factory.videoTrack(with: video, trackId: Self.videoTrackId)
+        // A track id of its own for each sender, so that a sender made again is told apart from the one before it.
+        let track = factory.videoTrack(with: video, trackId: "\(Self.videoTrackId)\(videoGeneration + 1)")
         track.isEnabled = true
         let negotiation = RTCRtpTransceiverInit()
         negotiation.direction = .sendRecv
@@ -66,6 +67,7 @@ extension WebRtcMediaCore {
     func capBitrate(_ sender: RTCRtpSender) {
         let parameters = sender.parameters
         guard let encoding = parameters.encodings.first else { return }
+        guard encoding.maxBitrateBps?.intValue != Self.maxVideoBitrate else { return }
         encoding.maxBitrateBps = NSNumber(value: Self.maxVideoBitrate)
         sender.parameters = parameters
     }
@@ -82,6 +84,7 @@ extension WebRtcMediaCore {
         videoSenderCryptor = nil
         videoReceiverCryptor = nil
         videoSenderId = transceiver.sender.senderId
+        videoGeneration += 1
         let sends = videoSendState, receives = videoReceiveState, failed = everFailed, send = emit
         let changed: @Sendable (MediaDirection, CryptorState) -> Void = { direction, state in
             if direction == .send { sends.value = state } else { receives.value = state }
@@ -109,9 +112,11 @@ extension WebRtcMediaCore {
         videoReceiverCryptor = receiver
     }
 
-    /// The offered video section should have taken the transceiver that already carries the video cryptors. If the stack gave it
-    /// another one, the track and the cryptors move there, still before the answer exists and before any media. Nothing offered
-    /// for video: the video this device made is let go.
+    /// On the answering side the offer's video section is matched to a transceiver by `setRemoteDescription`: it takes the one this
+    /// device made (``addVideoTransceiver(pending:)``, with its cryptors), or the stack makes another. In that case the track and
+    /// the cryptors move to it here, after the offer is applied and before the answer is made, so the transceiver in the answer is
+    /// always one that carries cryptors. No media can flow in between: the offerer sends only once it has applied the answer, and
+    /// this device's own sender has no local description until then. Nothing offered for video: the video this device made is let go.
     func adoptOfferedVideo() throws {
         guard let pc = connection else { throw MediaEngineError("no offer") }
         let mine = pc.transceivers.first { $0.sender.senderId == videoSenderId }
@@ -180,12 +185,14 @@ extension WebRtcMediaCore {
     /// every one video was sent under before in this call (VAULT-MESSAGING "Nonce uniqueness of video"). The same sender continuing
     /// on the reused section is fine, with its cryptor and its counter kept.
     func noteVideoSsrcs(_ sdp: String) throws {
-        guard let sender = videoSenderId else { return }
-        let found = Self.videoSsrcs(in: sdp)
+        guard videoSenderId != nil else { return }
+        // Test builds only (``MediaFaults/reuseVideoSsrc``): this device says a new sender sends under the first one's SSRCs.
+        let found = faults.reuseVideoSsrc && ssrcGeneration != nil && ssrcGeneration != videoGeneration
+            ? videoSsrcsEver : Self.videoSsrcs(in: sdp)
         guard !found.isEmpty else { return }
-        if ssrcSender != sender {
+        if ssrcGeneration != videoGeneration {
             guard videoSsrcsEver.isDisjoint(with: found) else { throw MediaNotEncryptedError("a new video sender under an earlier SSRC") }
-            ssrcSender = sender
+            ssrcGeneration = videoGeneration
         }
         videoSsrcsEver.formUnion(found)
     }

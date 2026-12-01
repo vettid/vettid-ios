@@ -49,7 +49,11 @@ enum RejectedVideoSdp {
             if name == "rtx" { return repairs[type].map(primaries.contains) ?? false }
             return allowed.contains(name)
         }
-        guard !kept.isEmpty else { return section }
+        guard !kept.isEmpty else {
+            // No allowed codec is named: the form the stack itself writes for a section it rejects at once, `<proto> 0`, with nothing
+            // about any codec ("Sections": a rejected section is exempt from the codec list if it names none).
+            return [(Array(parts.prefix(3)) + ["0"]).joined(separator: " ")] + section.dropFirst().filter { payloadType(of: $0) == nil }
+        }
         let removed = Set(parts.dropFirst(3)).subtracting(kept)
         parts = Array(parts.prefix(3)) + kept
         var out = [parts.joined(separator: " ")]

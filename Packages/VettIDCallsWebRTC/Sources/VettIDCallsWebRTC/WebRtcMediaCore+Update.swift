@@ -49,7 +49,7 @@ extension WebRtcMediaCore {
     }
 
     func acceptUpdateAnswer(sdp: String, media: CallMediaKind) async throws {
-        try Self.requireSections(sdp, media)
+        try Self.requireSections(sdp, media, matching: true)
         try await setRemote(.answer, sdp: sdp)
         try await onQueue { core in
             // A video section the answer rejected is stopped by the stack: its cryptors and its camera go; one accepted is live.
@@ -127,8 +127,14 @@ extension WebRtcMediaCore {
     }
 
     /// "Sections" (VAULT-MESSAGING §10.10, rule 2) before the SDP reaches the stack: the second lock behind the call machine's.
-    private static func requireSections(_ sdp: String, _ media: CallMediaKind) throws {
-        do { try CallMedia.requireUpdateSections(sdp, media: media.rawValue) } catch {
+    /// [matching]: the SDP must also show the media it is signed for (an answer, whose media is known; the other device's offer is
+    /// held to that by the call machine, which has its signed `media`).
+    private static func requireSections(_ sdp: String, _ media: CallMediaKind, matching: Bool = false) throws {
+        do {
+            if matching { try CallMedia.requireUpdateMedia(sdp, media: media.rawValue) } else {
+                try CallMedia.requireUpdateSections(sdp, media: media.rawValue)
+            }
+        } catch {
             throw MediaNotEncryptedError("the update's sections")
         }
     }

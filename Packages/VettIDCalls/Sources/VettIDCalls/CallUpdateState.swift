@@ -7,9 +7,15 @@ import VettIDVault
 struct UpdateChange: Equatable {
     var media: CallMediaKind
     var restart: Bool
+    /// A restart that asks nothing about the media: it carries whatever the call has when it is sent (a restart queued behind a
+    /// drop or a video request must not undo it). ``media`` is then only the media at the time it was wanted.
+    var keepsMedia = false
 
+    /// This change and then [other], the newer: the newer one's media wins, unless it keeps the call's.
     func merged(with other: UpdateChange) -> UpdateChange {
-        UpdateChange(media: other.media, restart: restart || other.restart)
+        UpdateChange(
+            media: other.keepsMedia ? media : other.media, restart: restart || other.restart, keepsMedia: keepsMedia && other.keepsMedia
+        )
     }
 }
 
@@ -27,7 +33,10 @@ struct OwnUpdate {
     }
 
     let seq: Int
+    /// What the offer carries: its media is concrete.
     let change: UpdateChange
+    /// What was wanted when it was sent, which a requeue sends again (a restart that keeps the call's media stays one).
+    let wished: UpdateChange
     var phase = Phase.making
     /// When the offer's `exp` is over, on this device's own forward-moving clock (``CallClock/elapsedMs()``): the receipt of
     /// `{exp, now}` plus `exp` − `now`. Nil until the vault accepted the offer. Never the phone's wall clock against `exp`.
@@ -68,8 +77,14 @@ struct PeerUpdate {
 
 /// One call's update bookkeeping. Touched only by the machine's loop.
 struct UpdateState {
-    /// The media the call has now.
+    /// The media the call has now **as this device has it**: what it sends and shows. A drop of video is local at once (the engine
+    /// has stopped the video section as it made the offer), so this can be audio while the peer still has video.
     var media = CallMediaKind.audio
+    /// The media **agreed with the peer**: set when an offer or an answer has been applied by both. Different from ``media`` only
+    /// while this device's drop of video is not yet applied by the peer: the drop stays pending (``dropPending``).
+    var agreedMedia = CallMediaKind.audio
+    /// Drops sent again after a failure that is not a refusal of the vault (the cap of ``maxDropRetries``).
+    var dropRetries = 0
     /// The highest `seq` seen from either side (this device's accepted offers, the peer's offers, a `bad_request`'s `highest`).
     var highest = 0
     /// The highest `seq` of the peer's offers seen.
@@ -99,6 +114,11 @@ struct UpdateState {
 
     /// How many rolled-back offers are remembered (chosen; not in the spec).
     static let maxAbandoned = 4
+    /// How often a drop of video that failed (no reply, an offer the engine or the peer could not apply) is sent again by itself.
+    static let maxDropRetries = 2
+
+    /// This device has dropped video and the peer has not applied it.
+    var dropPending: Bool { agreedMedia == .video && media == .audio }
 
     /// New local candidates wait while the own offer is not yet accepted by the vault (its `{exp, now}` releases them), and while
     /// this device's answer is not yet the local description: a candidate of the restart must not reach the peer before its offer or
