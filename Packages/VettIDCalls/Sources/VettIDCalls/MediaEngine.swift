@@ -13,6 +13,16 @@ public enum CallMediaKind: String, Sendable, Equatable {
     case video
 }
 
+/// (C4) Which of the phone's cameras: the front one first (VAULT-MESSAGING does not say; ANDROID-PLAN "The cameras").
+public enum CameraPosition: Sendable, Equatable {
+    case front, rear
+
+    public var other: CameraPosition { self == .front ? .rear : .front }
+}
+
+/// (C4) Where a video picture is drawn: the picture of this phone's own camera, or the other device's.
+public enum VideoSide: Sendable, Equatable { case local, remote }
+
 public enum MediaConnection: Sendable { case new, connecting, connected, disconnected, failed, closed }
 
 /// The frame encryption of one direction, as the media stack reports it.
@@ -40,6 +50,10 @@ public enum MediaEvent: Sendable {
     case gatheringDone(found: Int)
     case connection(MediaConnection)
     case cryptor(MediaDirection, CryptorState)
+    /// (C4) The video cryptors' state, kept apart from the audio's (rule 5 holds for both: a failure of either ends the call).
+    case videoCryptor(MediaDirection, CryptorState)
+    /// (C4) The camera that is in use now (the front one at first), after a start or a switch.
+    case camera(CameraPosition)
     /// The engine cannot go on ([what] is for diagnostics; never key material, never an address).
     case failed(String)
 }
@@ -94,12 +108,30 @@ public struct MediaDiagnostics: Equatable, Sendable {
     public var roundTripMs: Double?
     public var sendCryptor: CryptorState
     public var receiveCryptor: CryptorState
+    /// (C4) How many video streams the receiver sees **at the same time** (a stream that ended does not count): a second one
+    /// is RTP on an SSRC nobody announced (rule 3).
+    public var inboundVideoStreams: Int
+    public var videoPacketsSent: Int64
+    public var videoPacketsReceived: Int64
+    public var videoSendCodec: String
+    public var videoReceiveCodec: String
+    public var videoSendCryptor: CryptorState
+    public var videoReceiveCryptor: CryptorState
 
     public init(
         micLevel: Double = 0, remoteLevel: Double = 0, packetsSent: Int64 = 0, packetsReceived: Int64 = 0,
         inboundAudioStreams: Int = 0, sendCodec: String = "", receiveCodec: String = "", local: CandidateInfo? = nil,
-        remote: CandidateInfo? = nil, roundTripMs: Double? = nil, sendCryptor: CryptorState = .new, receiveCryptor: CryptorState = .new
+        remote: CandidateInfo? = nil, roundTripMs: Double? = nil, sendCryptor: CryptorState = .new, receiveCryptor: CryptorState = .new,
+        inboundVideoStreams: Int = 0, videoPacketsSent: Int64 = 0, videoPacketsReceived: Int64 = 0, videoSendCodec: String = "",
+        videoReceiveCodec: String = "", videoSendCryptor: CryptorState = .new, videoReceiveCryptor: CryptorState = .new
     ) {
+        self.inboundVideoStreams = inboundVideoStreams
+        self.videoPacketsSent = videoPacketsSent
+        self.videoPacketsReceived = videoPacketsReceived
+        self.videoSendCodec = videoSendCodec
+        self.videoReceiveCodec = videoReceiveCodec
+        self.videoSendCryptor = videoSendCryptor
+        self.videoReceiveCryptor = videoReceiveCryptor
         self.micLevel = micLevel
         self.remoteLevel = remoteLevel
         self.packetsSent = packetsSent
@@ -197,8 +229,10 @@ public protocol MediaEngine: AnyObject {
     var events: AsyncStream<MediaEvent> { get }
 
     /// The caller's SDP offer, with the frame cryptors made for [suite]: the only suite the call can then use (the first, and
-    /// under form 1 the only, suite it offers). Nothing is gathered and nothing is sent yet.
-    func createOffer(suite: MediaSuite) async throws -> String
+    /// under form 1 the only, suite it offers). (C4) With [media] `video` the offer has a video section too, its cryptors made
+    /// with the audio's and before any SDP is applied; with `audio` it has no video section. Nothing is gathered and nothing is
+    /// sent yet.
+    func createOffer(suite: MediaSuite, media: CallMediaKind) async throws -> String
 
     /// The caller, once its vault has answered `call.start`: start gathering addresses, with [servers] and no others.
     func startGathering(servers: [CallWire.IceServer]) async throws
@@ -207,13 +241,19 @@ public protocol MediaEngine: AnyObject {
     func acceptAnswer(sdp: String) async throws
 
     /// The callee, when the member answers: takes the offer and returns the SDP answer, with the frame cryptors made for
-    /// [suite], the one chosen when the offer was checked. Gathering starts.
-    func acceptOffer(sdp: String, servers: [CallWire.IceServer], suite: MediaSuite) async throws -> String
+    /// [suite], the one chosen when the offer was checked. Gathering starts. (C4) [answering] is the media the answer carries:
+    /// `video` answers an offer's video section with video (its cryptors are made before the offer is applied), `audio` rejects it
+    /// (`port 0`). An audio offer is never answered with video.
+    func acceptOffer(sdp: String, servers: [CallWire.IceServer], suite: MediaSuite, answering: CallMediaKind) async throws -> String
 
     /// The call's two frame keys for [suite], which must be the suite the cryptors were made for (``createOffer(suite:)``,
     /// ``acceptOffer(sdp:servers:suite:)``): the cryptors are never remade, so keys for another suite are refused
     /// (``MediaNotEncryptedError``; the call ends). Both arrays are wiped before this returns, in place.
-    func setKeys(_ suite: MediaSuite, send: inout [UInt8], receive: inout [UInt8]) async throws
+    /// (C4) The video direction keys come with them, for the participants `send-video` and `receive-video`
+    /// (VAULT-MESSAGING §10.10 "Video frames"); a call with no video holds them all the same, and they are wiped in place too.
+    func setKeys(
+        _ suite: MediaSuite, send: inout [UInt8], receive: inout [UInt8], sendVideo: inout [UInt8], receiveVideo: inout [UInt8]
+    ) async throws
 
     /// The other device's addresses. Only after its SDP has been applied.
     func addRemoteCandidates(_ candidates: [CallCandidate]) async throws
@@ -247,6 +287,27 @@ public protocol MediaEngine: AnyObject {
     /// Rolls the local description back (an own offer, or a peer's offer applied and not answered): the call is as it was. Does
     /// nothing if there is nothing to roll back.
     func rollbackUpdate() async throws
+
+    // MARK: video (C4)
+
+    /// The member's camera switch, with no update: on, the camera feeds the video sender; off, the app feeds black frames into the
+    /// enabled track and the cryptor is never disabled (VAULT-MESSAGING "Video frames"). Nothing is captured before the call has
+    /// video (an answer with video, the video offer's answer) and while the call is held for key confirmation or the app is not
+    /// in the foreground (``setAppActive(_:)``).
+    func setCamera(_ on: Bool)
+
+    /// Front or rear camera: the sender's source changes, not the call's media; the camera in use is reported as
+    /// ``MediaEvent/camera(_:)``.
+    func setCameraPosition(_ position: CameraPosition)
+
+    /// Whether the app is in the foreground. iOS gives the camera to the foreground app alone: in the background the camera stops
+    /// and black frames are sent; on return it starts again if the member's switch is on (chosen; not in the spec).
+    func setAppActive(_ active: Bool)
+
+    /// Where the pictures of [side] are drawn, or nil for nowhere. [surface] must be what the stack draws on (the WebRTC engine
+    /// takes an `RTCVideoRenderer`); anything else is ignored. Set before or after the video exists: it is attached as soon as it
+    /// does, and again to each new video section.
+    func setVideoSurface(_ surface: AnyObject?, side: VideoSide)
 
     /// A reading of the stack's statistics, or nil while there are none.
     func diagnostics() async -> MediaDiagnostics?

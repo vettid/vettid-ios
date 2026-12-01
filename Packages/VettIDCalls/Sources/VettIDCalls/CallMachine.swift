@@ -39,6 +39,13 @@ package final class CallMachine {
     @ObservationIgnored let timings: CallTimings
     /// Asked when a call's engine is made.
     @ObservationIgnored let config: @MainActor () -> MediaConfig
+    /// (C4) Whether the camera may be used, asked each time video is first used for something (the screens' permission prompt
+    /// is behind it): a video call placed, a video offer answered with video, video asked for in a call or accepted. False makes
+    /// the call (or the answer) voice only and says so (``VideoNotice/Kind/cameraNotAllowed``). The machine never asks the system
+    /// itself.
+    @ObservationIgnored let cameraAllowed: @MainActor () async -> Bool
+    /// (C4) Whether the app is in the foreground, as last told (``setAppActive(_:)``), for each call's engine.
+    @ObservationIgnored var appActive = true
     @ObservationIgnored let inbox: AsyncStream<CallMessage>.Continuation
     @ObservationIgnored var session: CallSession?
     @ObservationIgnored var nextSeq = 0
@@ -72,8 +79,9 @@ package final class CallMachine {
     package init(
         signalling: any CallSignalling, engines: any MediaEngineFactory, clock: any CallClock = SystemCallClock(),
         timings: CallTimings = CallTimings(), config: @escaping @MainActor () -> MediaConfig = { MediaConfig() },
-        network: (any NetworkPathMonitor)? = nil
+        network: (any NetworkPathMonitor)? = nil, cameraAllowed: @escaping @MainActor () async -> Bool = { false }
     ) {
+        self.cameraAllowed = cameraAllowed
         self.signalling = signalling
         self.engines = engines
         self.clock = clock
@@ -151,10 +159,18 @@ package final class CallMachine {
     // MARK: the member
 
     /// Calls [connectionId]. Ignored while a call is live.
-    package func call(_ connectionId: String) { post(.call(connectionId: connectionId)) }
+    package func call(_ connectionId: String) { post(.call(connectionId: connectionId, video: false)) }
 
-    /// Answers the ringing call.
-    package func answer() { post(.answer) }
+    /// (C4) Calls [connectionId] with video, the front camera first. If the camera is not allowed (``cameraAllowed``) the call
+    /// goes out as a voice call, and says so. Ignored while a call is live.
+    package func callWithVideo(_ connectionId: String) { post(.call(connectionId: connectionId, video: true)) }
+
+    /// Answers the ringing call, voice only (what CallKit's own screen and a notification do: the camera never starts from
+    /// there). A video offer is then answered with its video section rejected (`port 0`).
+    package func answer() { post(.answer(video: false)) }
+
+    /// (C4) Answers the ringing video call with video (**Answer with video**), unless the camera is not allowed: then voice only.
+    package func answerWithVideo() { post(.answer(video: true)) }
 
     /// Declines the ringing call.
     package func decline() { post(.decline) }
@@ -180,6 +196,34 @@ package final class CallMachine {
 
     package func setMuted(_ muted: Bool) { post(.mute(muted)) }
 
+    // MARK: video (C4)
+
+    /// In a voice call: asks the other member for video (**Video**). The camera permission is asked first; the offer goes
+    /// out as `call.update{media: "video"}` and the camera starts when the answer has video.
+    package func requestVideo() { post(.requestVideo) }
+
+    /// In a video call: drops video (**Voice only**), an offer with `media: "audio"` that needs no consent.
+    package func dropVideo() { post(.dropVideo) }
+
+    /// The other member's video offer: **Turn on video** (the camera permission is asked, and a refusal answers voice only)...
+    package func acceptVideo() { post(.acceptVideo) }
+
+    /// ... and **Not now**. Neither within the time shown (``VideoRequest/peerAsks(until:)``) answers `media: "audio"`.
+    package func declineVideo() { post(.declineVideo) }
+
+    /// **Camera** on or off: no update, the track stays enabled and sends black frames while it is off.
+    package func setCamera(_ on: Bool) { post(.camera(on)) }
+
+    /// **Switch camera**: front and rear, no update.
+    package func switchCamera() { post(.switchCamera) }
+
+    /// Whether the app is in the foreground: in the background the camera stops and black frames are sent; on return it starts
+    /// again if it was on (chosen; not in the spec).
+    package func setAppActive(_ active: Bool) { post(.appActive(active)) }
+
+    /// The screen has shown the last video notice.
+    package func clearVideoNotice() { post(.clearVideoNotice) }
+
     /// Clears an ended call.
     package func dismiss() { post(.dismiss) }
 
@@ -191,8 +235,8 @@ package final class CallMachine {
     private func handle(_ m: CallMessage) {
         let s = session
         switch m {
-        case .call(let connectionId): if s == nil { startOutgoing(connectionId) }
-        case .answer: if let s, s.phase == .incoming { answerIncoming(s) }
+        case .call(let connectionId, let video): if s == nil { startOutgoing(connectionId, video: video) }
+        case .answer(let video): if let s, s.phase == .incoming { answerIncoming(s, video: video) }
         case .decline:
             if let s, s.phase == .incoming {
                 s.memberEnded = true
@@ -225,6 +269,7 @@ package final class CallMachine {
         case .path(let seq, let relayed): if let s, s.seq == seq { s.relayed = relayed }
         case .update(let seq, let report): if let s, s.seq == seq { onUpdateReport(s, report) }
         case .network(let path): onNetwork(path)
+        default: handleVideo(s, m)
         }
     }
 
@@ -279,6 +324,7 @@ package final class CallMachine {
             failure = .failed
         }
         s.engine = made
+        made?.setAppActive(appActive)
         guard let engine = made, failure == nil else {
             finish(s, failure ?? .failed, nil)
             return false

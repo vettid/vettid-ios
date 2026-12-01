@@ -102,6 +102,8 @@ final class FakeEngine: MediaEngine {
     /// (C2) Held back until the first decrypted frame (VAULT-MESSAGING "Key confirmation").
     var holding = false
     var streams = 1
+    /// (C4) How many video streams the receiver sees.
+    var videoStreams = 0
     /// The candidate pair the stack reports: relayed, direct, or none yet (nil).
     var relayed: Bool?
 
@@ -115,10 +117,22 @@ final class FakeEngine: MediaEngine {
     /// While set, `createOffer` waits for it (the offer still being made).
     var offerGate: Gate?
 
-    func createOffer(suite: MediaSuite) async throws -> String {
+    /// (C4) What the engine was told about video, apart from ``calls`` (the voice tests compare that whole).
+    var videoCalls: [String] = []
+    var offeredMedia: [CallMediaKind] = []
+    var answeredMedia: [CallMediaKind] = []
+    var sendVideoKey: [UInt8]?
+    var receiveVideoKey: [UInt8]?
+    var cameraWanted = false
+    var cameraPosition = CameraPosition.front
+    var appActive = true
+    var surfaces: [VideoSide: AnyObject] = [:]
+
+    func createOffer(suite: MediaSuite, media: CallMediaKind) async throws -> String {
         precondition(suites.contains(suite), "suite \(suite.id)")
         madeFor = suite
-        calls.append("createOffer")
+        calls.append(media == .video ? "createOffer(video)" : "createOffer")
+        offeredMedia.append(media)
         await offerGate?.wait()
         return "v=0\r\ns=offer\r\nm=audio 9 X 111\r\n"
     }
@@ -130,20 +144,27 @@ final class FakeEngine: MediaEngine {
         try onRemoteSdp()
     }
 
-    func acceptOffer(sdp: String, servers: [CallWire.IceServer], suite: MediaSuite) async throws -> String {
+    func acceptOffer(sdp: String, servers: [CallWire.IceServer], suite: MediaSuite, answering: CallMediaKind) async throws -> String {
         precondition(suites.contains(suite), "suite \(suite.id)")
         madeFor = suite
-        calls.append("acceptOffer")
+        calls.append(answering == .video ? "acceptOffer(video)" : "acceptOffer")
+        answeredMedia.append(answering)
         try onRemoteSdp()
         return "v=0\r\ns=answer\r\nm=audio 9 X 111\r\n"
     }
 
-    func setKeys(_ suite: MediaSuite, send: inout [UInt8], receive: inout [UInt8]) async throws {
+    func setKeys(
+        _ suite: MediaSuite, send: inout [UInt8], receive: inout [UInt8], sendVideo: inout [UInt8], receiveVideo: inout [UInt8]
+    ) async throws {
         calls.append("setKeys")
         defer {
             Bytes.wipe(&send)
             Bytes.wipe(&receive)
+            Bytes.wipe(&sendVideo)
+            Bytes.wipe(&receiveVideo)
         }
+        sendVideoKey = sendVideo
+        receiveVideoKey = receiveVideo
         if suite != madeFor { throw MediaNotEncryptedError("keys for suite \(suite.id), cryptors made for \(madeFor?.id ?? 0)") }
         self.suite = suite
         sendKey = send
@@ -194,13 +215,31 @@ final class FakeEngine: MediaEngine {
 
     func setMuted(_ muted: Bool) { micOff = muted }
 
+    func setCamera(_ on: Bool) {
+        cameraWanted = on
+        videoCalls.append("setCamera(\(on))")
+    }
+
+    func setCameraPosition(_ position: CameraPosition) {
+        cameraPosition = position
+        videoCalls.append("setCameraPosition(\(position))")
+    }
+
+    func setAppActive(_ active: Bool) {
+        appActive = active
+        videoCalls.append("setAppActive(\(active))")
+    }
+
+    func setVideoSurface(_ surface: AnyObject?, side: VideoSide) { surfaces[side] = surface }
+
     func setHeld(_ held: Bool) { holding = held }
 
     func diagnostics() async -> MediaDiagnostics? {
         MediaDiagnostics(
             packetsSent: 1, inboundAudioStreams: streams,
             local: relayed.map { CandidateInfo(type: $0 ? "relay" : "host", protocol: "udp", network: "wifi") },
-            remote: relayed.map { _ in CandidateInfo(type: "host", protocol: "udp", network: "") }
+            remote: relayed.map { _ in CandidateInfo(type: "host", protocol: "udp", network: "") },
+            inboundVideoStreams: videoStreams
         )
     }
 
@@ -318,16 +357,20 @@ class FakeSignalling: CallSignalling {
     /// The `call_id` the next start names before it goes (``start(connectionId:sdp:suites:wanted:placing:)``'s [placing]).
     var startCallId: String?
 
-    func start(
-        connectionId: String, sdp: String, suites: [MediaSuite], wanted: @escaping @MainActor () -> Bool,
+    /// (C4) The `media` of each start.
+    var startedMedia: [CallMediaKind] = []
+
+    func start( // swiftlint:disable:this function_parameter_count
+        connectionId: String, sdp: String, suites: [MediaSuite], media: CallMediaKind, wanted: @escaping @MainActor () -> Bool,
         placing: @escaping @MainActor (String) -> Void
     ) async throws -> PlacedCall {
         startWanted = wanted
         if let startCallId { placing(startCallId) }
-        return try await start(connectionId: connectionId, sdp: sdp, suites: suites)
+        return try await start(connectionId: connectionId, sdp: sdp, suites: suites, media: media)
     }
 
-    func start(connectionId: String, sdp: String, suites: [MediaSuite]) async throws -> PlacedCall {
+    func start(connectionId: String, sdp: String, suites: [MediaSuite], media: CallMediaKind) async throws -> PlacedCall {
+        startedMedia.append(media)
         sent.append("start(\(connectionId), \(suites.map(\.id)))")
         if let stream = startGateStream {
             var it = stream.makeAsyncIterator()
@@ -380,5 +423,36 @@ class FakeSignalling: CallSignalling {
             var it = endGate.stream.makeAsyncIterator()
             _ = await it.next()
         }
+    }
+}
+
+/// (C4) The camera permission the machine asks: allowed or not, counted, and optionally held until the test lets it go (the
+/// permission dialog open).
+@MainActor
+final class FakeCamera {
+    var allowed = true
+    private(set) var asked = 0
+    private var gates: [AsyncStream<Void>.Continuation] = []
+    private var holding = false
+
+    func hold() { holding = true }
+
+    /// The member answers the dialog.
+    func answer(_ allowed: Bool) {
+        self.allowed = allowed
+        holding = false
+        for g in gates { g.yield() }
+        gates.removeAll()
+    }
+
+    func ask() async -> Bool {
+        asked += 1
+        if holding {
+            let (stream, cont) = AsyncStream.makeStream(of: Void.self)
+            gates.append(cont)
+            var it = stream.makeAsyncIterator()
+            _ = await it.next()
+        }
+        return allowed
     }
 }

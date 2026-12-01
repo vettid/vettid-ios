@@ -194,12 +194,15 @@ extension CallMachine {
     /// the lost call shows busy at its ring timer.
     private func takeGlare(_ s: CallSession, _ offer: CallOffer) {
         let ice = s.glareIce
+        // (VAULT-MESSAGING §10.10 "Media in an update" and "Glare") Never more media than the lost call had: video only when the
+        // lost call was a video call and so is the winner. The camera permission is asked as for any answer with video.
+        let video = s.update.media == .video && offer.media == .video
         release(s)
         let y = incoming(offer)
         // The winner's candidates that came while this device's lost call was the session: waiting with the offer when it is
         // answered, as a ringing call's own are.
         if !ice.isEmpty { onIce(y, ice) }
-        answerIncoming(y)
+        answerIncoming(y, video: video)
     }
 
     func ring(_ offer: CallOffer) {
@@ -218,6 +221,8 @@ extension CallMachine {
         s.callId = offer.callId
         s.offer = offer
         s.phase = .incoming
+        // What rings is the media asked for: "is video calling". Settled when the call is answered.
+        s.update.media = offer.media
         return s
     }
 
@@ -233,6 +238,14 @@ extension CallMachine {
         s.answeredAtMs = clock.elapsedMs()
         s.keysSet = true
         s.keys = a.keys
+        // The answer says whether the callee took the video: without it this is a voice call (no notice: the member asked for
+        // video and gets a voice call, as for a refused camera).
+        settle(s, s.update.media == .video ? a.media : .audio)
+        if s.update.media == .audio, s.carriedVideo {
+            // Offered video, answered without: no frame of video was ever sent, so there are no 12 hours of video to keep.
+            s.carriedVideo = false
+            cancelTimer(s, .longVideo)
+        }
         // The keys first, then the answer: no frame is ever sent or played without them.
         s.enqueue { [self] in
             try await give(a.keys, to: engine)

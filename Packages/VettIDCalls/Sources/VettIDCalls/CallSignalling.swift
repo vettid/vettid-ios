@@ -138,11 +138,14 @@ package struct CallOffer: Sendable, CustomStringConvertible, CustomDebugStringCo
     package let suite: MediaSuite
     /// (C2) The offer carried form 2, so this device answers in form 2 (and holds its media until a frame decrypts).
     package let formTwo: Bool
+    /// (C4) The media the caller asks for (the signed `media`): a video offer has a video section in its SDP.
+    package let media: CallMediaKind
 
     package init(
         callId: String, connectionId: String, sdp: String, exp: Date, ringFor: Duration, servers: [CallWire.IceServer],
-        suite: MediaSuite, formTwo: Bool = false
+        suite: MediaSuite, formTwo: Bool = false, media: CallMediaKind = .audio
     ) {
+        self.media = media
         self.callId = callId
         self.connectionId = connectionId
         self.sdp = sdp
@@ -163,8 +166,11 @@ package struct CallAnswer: Sendable, CustomStringConvertible, CustomDebugStringC
     package let callId: String
     package let sdp: String
     package let keys: MediaKeys
+    /// (C4) The media the answer accepts: `video` only when its SDP has an open video section.
+    package let media: CallMediaKind
 
-    package init(callId: String, sdp: String, keys: MediaKeys) {
+    package init(callId: String, sdp: String, keys: MediaKeys, media: CallMediaKind = .audio) {
+        self.media = media
         self.callId = callId
         self.sdp = sdp
         self.keys = keys
@@ -228,14 +234,14 @@ package protocol CallSignalling: AnyObject {
 
     /// `call.start`. Throws ``CallRefusedError`` with the vault's code, ``CallLostError`` for a call placed but ended (or
     /// perhaps ended) before this returned, ``CallSecurityError``, or another error.
-    func start(connectionId: String, sdp: String, suites: [MediaSuite]) async throws -> PlacedCall
+    func start(connectionId: String, sdp: String, suites: [MediaSuite], media: CallMediaKind) async throws -> PlacedCall
 
-    /// ``start(connectionId:sdp:suites:)``, with [wanted]: whether the call is still wanted (not hung up, the vault not
+    /// ``start(connectionId:sdp:suites:media:)``, with [wanted]: whether the call is still wanted (not hung up, the vault not
     /// closing). A start that may place the call a second time (``VaultCallSignalling``'s form 2 re-place) does so only while
     /// it is. [placing]: told the `call_id` of each `call.start` just before it goes, so that a hang-up or a lock while the
     /// start is unanswered can end that call at once.
-    func start(
-        connectionId: String, sdp: String, suites: [MediaSuite], wanted: @escaping @MainActor () -> Bool,
+    func start( // swiftlint:disable:this function_parameter_count
+        connectionId: String, sdp: String, suites: [MediaSuite], media: CallMediaKind, wanted: @escaping @MainActor () -> Bool,
         placing: @escaping @MainActor (String) -> Void
     ) async throws -> PlacedCall
 
@@ -266,11 +272,11 @@ package protocol CallSignalling: AnyObject {
 }
 
 extension CallSignalling {
-    package func start(
-        connectionId: String, sdp: String, suites: [MediaSuite], wanted: @escaping @MainActor () -> Bool,
+    package func start( // swiftlint:disable:this function_parameter_count
+        connectionId: String, sdp: String, suites: [MediaSuite], media: CallMediaKind, wanted: @escaping @MainActor () -> Bool,
         placing: @escaping @MainActor (String) -> Void
     ) async throws -> PlacedCall {
-        try await start(connectionId: connectionId, sdp: sdp, suites: suites)
+        try await start(connectionId: connectionId, sdp: sdp, suites: suites, media: media)
     }
 
     package func offerable(_ suites: [MediaSuite]) -> [MediaSuite] { MediaSuite.formOne(suites) }

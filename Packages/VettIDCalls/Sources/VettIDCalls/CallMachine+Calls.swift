@@ -4,8 +4,10 @@ import VettIDVault
 
 // Placing and answering a call.
 extension CallMachine {
-    func startOutgoing(_ connectionId: String) {
+    func startOutgoing(_ connectionId: String, video: Bool) {
         let s = newSession(connectionId, .outgoing)
+        // The media asked for, until the camera permission has been asked in the lane below.
+        s.update.media = video ? .video : .audio
         publish(s)
         guard openEngine(s), let engine = s.engine else { return }
         // What this start offers (form 1: suite 1). The engine's cryptors are made for its first suite, the only one the call can
@@ -16,7 +18,15 @@ extension CallMachine {
             return
         }
         s.enqueue { [self] in
-            let sdp = try await engine.createOffer(suite: first)
+            // A video call needs the camera (the screens' prompt is behind this): refused, the call goes out as a voice call and
+            // says so. Before any offer is made, so the SDP never has a video section the member cannot use.
+            var media = CallMediaKind.audio
+            var notice: VideoNotice.Kind?
+            if video {
+                if await cameraAllowed() { media = .video } else { notice = .cameraNotAllowed }
+            }
+            post(.mediaChosen(seq: s.seq, media, notice))
+            let sdp = try await engine.createOffer(suite: first, media: media)
             // Ended while the offer was made (a hang-up, a lock): this start does not go, so there is no call to end. Checked
             // and counted in the same turn: from the count on, a lock waits for the start's answer (``startsInFlight``).
             guard session === s, !Task.isCancelled else { return }
@@ -31,7 +41,8 @@ extension CallMachine {
                     // Each `call.start`'s id is known before it goes: a hang-up or a lock while it is unanswered ends that
                     // call at once (``finish(_:_:_:)``), not when the start returns.
                     let placed = try await signalling.start(
-                        connectionId: connectionId, sdp: sdp, suites: offered, wanted: { [weak self] in self?.session === s && !s.locking },
+                        connectionId: connectionId, sdp: sdp, suites: offered, media: media,
+                        wanted: { [weak self] in self?.session === s && !s.locking },
                         placing: { [weak self] id in
                             if self?.session === s {
                                 s.startingCallId = id
@@ -235,7 +246,8 @@ extension CallMachine {
         }
     }
 
-    func answerIncoming(_ s: CallSession) {
+    /// [video]: answer a video offer with video if the camera is allowed. An audio offer is never answered with video.
+    func answerIncoming(_ s: CallSession, video: Bool) {
         guard let offer = s.offer else { return }
         cancelTimer(s, .ringIn)
         s.phase = .connecting
@@ -256,8 +268,14 @@ extension CallMachine {
         }
         // The callee gathers no address before the member answers (CALLS-PLAN §2 step 6).
         s.enqueue { [self] in
+            var answering = CallMediaKind.audio
+            var notice: VideoNotice.Kind?
+            if video, offer.media == .video {
+                if await cameraAllowed() { answering = .video } else { notice = .cameraNotAllowed }
+            }
+            post(.mediaChosen(seq: s.seq, answering, notice))
             // The cryptors are made for the suite chosen when the offer was checked, the one the keys will be for.
-            let sdp = try await engine.acceptOffer(sdp: offer.sdp, servers: offer.servers, suite: offer.suite)
+            let sdp = try await engine.acceptOffer(sdp: offer.sdp, servers: offer.servers, suite: offer.suite, answering: answering)
             post(.gathering(seq: s.seq))
             // Not cancellable between the answer's return and the keys' hand-over: a hang-up at that instant must not leave the
             // keys with nobody to wipe them.
@@ -275,12 +293,16 @@ extension CallMachine {
     func give(_ keys: MediaKeys, to engine: any MediaEngine) async throws {
         var send = keys.send
         var receive = keys.receive
+        var sendVideo = keys.sendVideo
+        var receiveVideo = keys.receiveVideo
         defer {
             Bytes.wipe(&send)
             Bytes.wipe(&receive)
+            Bytes.wipe(&sendVideo)
+            Bytes.wipe(&receiveVideo)
             keys.wipe()
         }
-        try await engine.setKeys(keys.suite, send: &send, receive: &receive)
+        try await engine.setKeys(keys.suite, send: &send, receive: &receive, sendVideo: &sendVideo, receiveVideo: &receiveVideo)
     }
 
     func onAnswered(_ s: CallSession) {

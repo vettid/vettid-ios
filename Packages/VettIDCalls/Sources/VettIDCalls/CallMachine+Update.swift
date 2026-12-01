@@ -5,8 +5,8 @@ import VettIDVault
 // Changing a call (VAULT-MESSAGING 0.98.0 §10.10 "Changing a call", C4): an ICE restart after a change of network. The
 // call's media, keys and suite stay those of the call; an update is an SDP exchange and nothing more. Every timer of an update
 // counts the vault's clock: `exp` − `now` from the moment `{exp, now}` or the vault's offer is received, never the phone's
-// own clock against `exp`. No video is offered, and a video offer is answered as "Not now" answers it (audio, the video
-// section `port 0`): the video media and its prompt are a later change.
+// own clock against `exp`. Video (C4 part 3): an offer for video is sent when the member asks (``CallMachine/requestVideo()``);
+// the other member's is put to the member first (``PeerUpdate/Phase/asking``) and answered `audio` at `exp` − 5 s.
 extension CallMachine {
     /// A call that may be changed: active, in form 2, with its media.
     func canUpdate(_ s: CallSession) -> Bool {
@@ -30,6 +30,8 @@ extension CallMachine {
     func servicePending(_ s: CallSession) {
         guard canUpdate(s), s.update.own == nil, s.update.peer == nil, !s.update.holding, let change = s.update.wanted else { return }
         s.update.wanted = nil
+        // A change the call already has (a lost video offer that the peer's video offer then settled) is not sent again.
+        guard change.restart || change.media != s.update.media else { return publish(s) }
         sendOffer(s, change)
     }
 
@@ -38,6 +40,9 @@ extension CallMachine {
         let seq = s.update.highest + 1
         guard seq <= CallWire.maxUpdateSeq else { return updateFailed(s) }
         s.update.own = OwnUpdate(seq: seq, change: change)
+        // Dropping video: the engine stops its video section as it makes the offer (the offer's section is `port 0`), so from here
+        // this device sends and shows no video whatever becomes of the offer (chosen; not in the spec).
+        if change.media == .audio, s.update.media == .video { settle(s, .audio) } else { publish(s) }
         enqueueUpdate(s, fail: .offerFailed(offerSeq: seq)) { [self] in
             let sdp = try await engine.createUpdateOffer(media: change.media, iceRestart: change.restart)
             post(.update(seq: s.seq, .offerMade(offerSeq: seq, sdp: sdp)))
@@ -47,7 +52,7 @@ extension CallMachine {
     /// Engine work for an update, in the call's lane. A failure that is the update's alone (the engine could not make or apply
     /// it) rolls the engine back inside the same lane item, so that work queued behind it finds it stable, and is reported as
     /// [fail]; a security failure ends the call as everywhere else.
-    private func enqueueUpdate(
+    func enqueueUpdate(
         _ s: CallSession, fail: UpdateReport, _ body: @escaping @MainActor () async throws -> Void
     ) {
         s.enqueue { [self] in
@@ -129,6 +134,7 @@ extension CallMachine {
             cancelTimer(s, .updateAnswerWait)
             s.update.peer = nil
         }
+        var lostOwn: OwnUpdate?
         if let own = s.update.own {
             // The caller's offer wins. As the caller, an offer of the peer while this device's own is accepted and open is a
             // glare the vault drops: it does not reach here, and is not answered if it does. Once the own offer's `exp` is over
@@ -136,25 +142,42 @@ extension CallMachine {
             // peer's is answered (§10.10 "What a device does").
             let overAt = own.expiresAtMs
             if s.direction == .outgoing, own.phase == .open, let overAt, clock.elapsedMs() < overAt { return }
-            if own.phase != .applying { supersede(s, own, pastExp: overAt.map { clock.elapsedMs() >= $0 } ?? false) }
+            if own.phase != .applying {
+                lostOwn = own
+                supersede(s, own, pastExp: overAt.map { clock.elapsedMs() >= $0 } ?? false)
+            }
         }
         s.update.peerHighest = u.seq
         s.update.highest = max(s.update.highest, u.seq)
+        let lostVideo = lostOwn?.change.media == .video
         // "Sections" (rule 2): refused before any of it reaches the media stack. An offer that fails is not answered, and the
         // offerer ends it at `exp` + 5 s. Its seq counts: the vault recorded it.
         guard (try? CallMedia.requireUpdateSections(u.sdp, media: u.media)) != nil else { return servicePending(s) }
-        // (This PR has no video media: a video offer is answered audio, the video section rejected, as "Not now" would. Not a
-        // refusal of the update: chosen; not in the spec.)
-        let peer = PeerUpdate(seq: u.seq, answerMedia: .audio, innerID: Ulid.new(clock.now()))
+        let offered = CallMediaKind(rawValue: u.media) ?? .audio
+        var peer = PeerUpdate(seq: u.seq, answerMedia: .audio, offeredMedia: offered, innerID: Ulid.new(clock.now()))
         s.update.peer = peer
         // The wait for this device's vault counts from here, on the vault's clock.
         s.update.answerWaitFor = u.seq
-        timer(s, .updateAnswerWait, .rounded(seconds: max(0, exp.timeIntervalSince(now))))
-        guard let engine = s.engine else { return }
-        enqueueUpdate(s, fail: .prepareFailed(peerSeq: u.seq)) { [self] in
-            let sdp = try await engine.prepareUpdateAnswer(sdp: u.sdp, answering: peer.answerMedia)
-            post(.update(seq: s.seq, .answerPrepared(peerSeq: u.seq, sdp: sdp)))
+        let untilExp = max(0, exp.timeIntervalSince(now))
+        timer(s, .updateAnswerWait, .rounded(seconds: untilExp))
+        // (VAULT-MESSAGING "Media in an update") Video is never turned on without the member: a video offer to a voice call is put
+        // to the member, who has until `exp` − 5 s (the permission dialog counted in), then it is answered `audio`. Not asked: a
+        // video offer in a video call (an ICE restart), an offer for audio (dropping video needs no consent, and is answered at
+        // once), and (the glare exception of "Glare inside a call") the callee's own lost offer was video and so is the caller's.
+        let glareVideo = s.direction == .incoming && lostVideo && offered == .video
+        if offered == .video, s.update.media == .audio, !glareVideo {
+            peer.phase = .asking
+            peer.offerSdp = u.sdp
+            s.update.peer = peer
+            let askFor = max(0, untilExp - timings.updateGrace.inSeconds)
+            s.update.asksUntil = clock.now().addingTimeInterval(askFor)
+            timer(s, .videoAsk, .rounded(seconds: askFor))
+            publish(s)
+            return
         }
+        peer.answerMedia = offered == .video ? .video : .audio
+        s.update.peer = peer
+        prepareAnswer(s, peer, sdp: u.sdp)
     }
 
     /// Own offer rolled back for the peer's (the glare, or the peer's offer that the vault accepted first, or one that came after
@@ -225,13 +248,14 @@ extension CallMachine {
             guard let own = s.update.own, own.seq == seq else { return }
             s.update.own = nil
             s.update.highest = max(s.update.highest, seq)
-            s.update.media = media
             s.update.caughtUp = false
             s.iceMessages = 0
+            // The camera starts only now, when the answer has video; a video offer answered without it is "kept the call voice
+            // only".
+            settle(s, media, notice: own.change.media == .video && media == .audio ? .keptVoiceOnly : nil)
             // The other device's candidates that waited for the answer go to the stack now.
             releaseRemoteCandidates(s)
             scheduleFlush(s, timings.iceBatch)
-            publish(s)
             servicePending(s)
         case .applyFailed(let seq):
             // The lane rolled the engine back before this.
@@ -251,12 +275,12 @@ extension CallMachine {
         case .answerCommitted(let seq):
             guard let peer = s.update.peer, peer.seq == seq else { return }
             s.update.peer = nil
-            s.update.media = peer.answerMedia
             s.iceMessages = 0
+            // The other member dropped video: "{First} switched to a voice call."
+            settle(s, peer.answerMedia, notice: peer.offeredMedia == .audio && s.update.media == .video ? .switchedToVoice : nil)
             // The restart's candidates, gathered from the local description on, go only now (the peer has applied the offer's
             // answer's vault side first).
             scheduleFlush(s, timings.iceBatch)
-            publish(s)
             servicePending(s)
         case .commitFailed(let seq):
             // The vault accepted the answer, so the peer has applied the offer: this device could not (the lane rolled the engine
@@ -276,7 +300,10 @@ extension CallMachine {
 
     private func dropPeer(_ s: CallSession) {
         cancelTimer(s, .updateAnswerWait)
+        cancelTimer(s, .videoAsk)
+        s.update.asksUntil = nil
         s.update.peer = nil
+        publish(s)
         rollbackEngine(s)
         scheduleFlush(s, timings.iceBatch)
         servicePending(s)
@@ -449,7 +476,7 @@ extension CallMachine {
         case (.failure, .rolledBack):
             s.update.peer = nil
             servicePending(s)
-        case (_, .preparing), (_, .committing):
+        case (_, .preparing), (_, .committing), (_, .asking), (_, .deciding):
             break
         }
     }
@@ -465,8 +492,8 @@ extension CallMachine {
             rollbackEngine(s)
             scheduleFlush(s, timings.iceBatch)
             sendAnswer(s, peer)
-        case .preparing:
-            // The engine is still on it: it is let go as soon as it returns.
+        case .preparing, .asking, .deciding:
+            // The engine is still on it (or the member was never asked in time): it is let go as soon as it returns.
             dropPeer(s)
         case .committing, .rolledBack:
             break

@@ -37,6 +37,11 @@ struct OwnUpdate {
 /// The peer's offer this device is answering.
 struct PeerUpdate {
     enum Phase {
+        /// (C4) The offer asks for video and the member has not said: the offer is not applied yet, and the prompt counts down to
+        /// `exp` minus 5 s on the vault's clock.
+        case asking
+        /// (C4) The member said yes and the camera permission is being asked (the countdown still runs).
+        case deciding
         /// The engine is applying the offer and making the answer.
         case preparing
         /// The answer is with this device's vault. Not the local description yet.
@@ -48,11 +53,17 @@ struct PeerUpdate {
     }
 
     let seq: Int
-    let answerMedia: CallMediaKind
+    /// The media this device's answer carries.
+    var answerMedia: CallMediaKind
+    /// The media the offer asked for.
+    let offeredMedia: CallMediaKind
     /// The request's inner id, kept so that its retransmission is the same request (§8.6).
     let innerID: String
     var phase = Phase.preparing
+    /// The answer's SDP, once made.
     var sdp: String?
+    /// The offer's SDP while the member is asked (not applied before the answer is known).
+    var offerSdp: String?
 }
 
 /// One call's update bookkeeping. Touched only by the machine's loop.
@@ -83,6 +94,8 @@ struct UpdateState {
     var answerWaitFor: Int?
     /// Changes that failed (``CallState/Live/updateFailures``).
     var failures = 0
+    /// (C4) When the prompt for the other member's video offer ends, on this machine's own clock (shown by the screen).
+    var asksUntil: Date?
 
     /// How many rolled-back offers are remembered (chosen; not in the spec).
     static let maxAbandoned = 4

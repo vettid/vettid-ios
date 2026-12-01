@@ -103,16 +103,6 @@ extension CallMachineTests {
         _ = gate
     }
 
-    @Test func aVideoOfferIsAnsweredAsAudioLikeNotNow() async throws {
-        let m = machine()
-        let e = try await activeCallee(m)
-        signalling.deliver(peer(.offer, 1, media: "video", sdp: Self.audioSdp + Self.videoSection))
-        await runCurrent()
-        #expect(updateCalls(e) == ["prepareUpdateAnswer(audio)", "commitUpdateAnswer"])
-        #expect(signalling.updates.map(\.media) == ["audio"])
-        #expect(try live(m).media == .audio)
-    }
-
     @Test func anAnswerTheEngineCannotMakeIsNotSentAndTheCallGoesOn() async throws {
         let m = machine()
         let e = try await activeCallee(m)
