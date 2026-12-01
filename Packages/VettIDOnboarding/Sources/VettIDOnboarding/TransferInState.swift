@@ -29,7 +29,7 @@ public enum TransferInStep: Equatable, Sendable {
 /// ``FailureKind/vaultCode(_:)``).
 public struct TransferInState: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     public var step: TransferInStep = .intro {
-        didSet { if step != .compare { relayBusy = false } }
+        didSet { if step != .compare { relayBusy = false; cancelNotice = nil } }
     }
     /// In ``TransferInStep/compare``: the relay holds this phone's pairing message for a quota, so the vault has not got it
     /// yet (VAULT-MESSAGING 0.88.8 §8.6). False in every other step.
@@ -50,7 +50,10 @@ public struct TransferInState: Equatable, Sendable, CustomStringConvertible, Cus
     }
     /// From the end of the vault's 10 minutes (counted from the stored start of the `hs.init`) the transfer can no longer
     /// be abandoned (§11.14.10 rule 5): no Cancel, and leaving the screen hands the wait to the background.
-    public var closing = false
+    public var closing = false {
+        // From minute 10 Cancel is gone: "try again" would send the member to a button that is not there.
+        didSet { if closing, cancelNotice == .notReached { cancelNotice = .refused } }
+    }
     public var busy = false
     /// "Cancel the move?" is asked, before minute 10 (ANDROID-PLAN 0.1.141): Cancel on the comparison, Back, or a different
     /// code while a transfer waits (``pendingCode``).
@@ -60,6 +63,9 @@ public struct TransferInState: Equatable, Sendable, CustomStringConvertible, Cus
     public var pendingCode: String?
     /// The confirmed cancel's abandon is on its way: the screen stays, and Back and Cancel do nothing meanwhile.
     public var abandoning = false
+    /// Why a confirmed cancel left the transfer waiting, shown on the comparison; cleared when the transfer ends (any step
+    /// but the comparison), when the screen is left, and when the next cancel starts.
+    public var cancelNotice: CancelNotice?
     public var error: FailureKind?
     public var errorCode: String?
 
@@ -109,4 +115,12 @@ public final class NoTransferInActions: TransferInActions {
     public func dismissCancel() {}
     public func again() {}
     public func finish() {}
+}
+
+/// A confirmed cancel that did not take effect (chosen; not in the spec: the owner approves the texts).
+public enum CancelNotice: Equatable, Sendable {
+    /// The vault refuses the abandon from minute 10 (VAULT-MESSAGING §11.14.10 rule 5).
+    case refused
+    /// The abandon did not reach the vault (no session, a drop that could not be saved), or the read-back after it failed.
+    case notReached
 }

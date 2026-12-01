@@ -42,6 +42,15 @@ public struct TransferInContent: View {
         state.step == .compare && state.checking ? MoveStrings.transferInCheckingLeave : nil
     }
 
+    /// The text of the notice for a cancel that did not take effect; none without one.
+    static func cancelNoticeText(_ notice: CancelNotice?) -> String? {
+        switch notice {
+        case .refused: MoveStrings.transferInCancelRefused
+        case .notReached: MoveStrings.transferInCancelNotReached
+        case nil: nil
+        }
+    }
+
     private var back: @MainActor () -> Void {
         let actions = actions
         let onLeave = onLeave
@@ -207,6 +216,11 @@ public struct TransferInContent: View {
                         text: MoveStrings.transferInWaiting(formatWait(state.secondsLeft)), identifier: "waiting_old_phone",
                         timeLeft: (state.secondsLeft, MoveStrings.transferInWaiting(spokenDuration(state.secondsLeft)))
                     )
+                }
+                // Under the code and the wait, above Cancel (chosen; not in the spec): why a confirmed cancel did not take effect.
+                if let notice = state.cancelNotice, let text = Self.cancelNoticeText(notice) {
+                    NoticeCard(.warning, title: text, message: "", announce: .assertive)
+                        .accessibilityIdentifier(notice == .refused ? "cancel_refused_notice" : "cancel_not_reached_notice")
                 }
             }
         }

@@ -250,7 +250,10 @@ public final class TransferInViewModel: TransferInActions {
             w.model?.state.busy = false
             // Nothing to drop when it fails; nothing of this scan's own when the repository gave the open transfer back
             // (0.88.4): decided by what it did (the stored start unchanged), not by what the screen thought before.
-            if !scan.gaveTheMoveBack(now: move.transferStartedAt) { try? await move.abandonTransferIn() }
+            if !scan.gaveTheMoveBack(now: move.transferStartedAt) {
+                // A drop that fails leaves a stored start that nothing waits for: the background does (as ``drop()``).
+                do { try await move.abandonTransferIn() } catch { move.waitForTransferInBackground() }
+            }
             return nil
         }
         return sas
@@ -392,6 +395,7 @@ public final class TransferInViewModel: TransferInActions {
         pendingCloser?.cancel()
         state.confirmCancel = false
         state.pendingCode = nil
+        state.cancelNotice = nil
         resumer?.cancel()
         waiter?.cancel()
         waiter = nil
