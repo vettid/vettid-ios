@@ -41,11 +41,12 @@ import VettIDDataTesting
         #expect(DeviceAsks.choices(requested: 3_600) == standard, "in the list: nothing added")
         #expect(DeviceAsks.choices(requested: 5_400) == [900, 3_600, 5_400, 14_400, 28_800, 86_400])
         #expect(DeviceAsks.choices(requested: 60) == [60] + standard && DeviceAsks.choices(requested: 120).first == 120)
-        #expect(DeviceAsks.choices(requested: 59) == standard && DeviceAsks.choices(requested: 0) == standard, "under a minute")
+        #expect(DeviceAsks.choices(requested: 59) == [60] + standard && DeviceAsks.choices(requested: 1) == [60] + standard, "under a minute: 1 minute")
+        #expect(DeviceAsks.choices(requested: 0) == standard, "none asked")
         #expect(DeviceAsks.choices(requested: 86_401) == standard && DeviceAsks.choices(requested: -1) == standard, "over a day")
         #expect(DeviceAsks.preselected(requested: 900) == 900 && DeviceAsks.preselected(requested: 14_400) == 14_400)
         #expect(DeviceAsks.preselected(requested: 5_400) == 5_400, "a length added is preselected")
-        #expect(DeviceAsks.preselected(requested: nil) == 3_600 && DeviceAsks.preselected(requested: 30) == 3_600)
+        #expect(DeviceAsks.preselected(requested: nil) == 3_600 && DeviceAsks.preselected(requested: 30) == 60, "under a minute: the shortest, not 1 hour")
         #expect(DeviceAsks.preselected(requested: 999_999) == 3_600)
     }
 
@@ -60,8 +61,8 @@ import VettIDDataTesting
         #expect(DeviceAsks.choices(requested: 5_400).contains(5_400) && DeviceAsks.preselected(requested: 5_400) == 5_400, "its own 90 minutes")
         #expect(DeviceAsks.choices(requested: 5_430).contains(5_400) && DeviceAsks.preselected(requested: 5_430) == 5_400, "90 minutes")
         #expect(DeviceAsks.choices(requested: 7_200).contains(7_200) && DeviceAsks.preselected(requested: 7_200) == 7_200, "2 hours")
-        for r in [60, 61, 899, 930, 3_601, 5_400, 5_430, 7_200, 18_000, 86_399] {
-            #expect(DeviceAsks.preselected(requested: r) <= r, "\(r): more than was asked")
+        for r in [1, 30, 59, 60, 61, 899, 930, 3_601, 5_400, 5_430, 7_200, 18_000, 86_399] {
+            #expect(DeviceAsks.preselected(requested: r) <= max(r, 60), "\(r): more than was asked (or than the shortest length)")
             let labels = DeviceAsks.choices(requested: r).map { DeviceAsks.label($0) }
             #expect(Set(labels).count == labels.count, "\(r): two rows read the same")
             #expect(DeviceAsks.choices(requested: r).contains(DeviceAsks.preselected(requested: r)), "\(r)")

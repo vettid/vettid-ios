@@ -101,15 +101,17 @@ public enum DeviceAsks {
         seconds >= 3_600 && seconds % 3_600 == 0 ? .hours(seconds / 3_600) : .minutes(max(1, seconds / 60))
     }
 
-    /// [requested] as a row would say it: rounded down to whole minutes, never above what was asked; nil when it is under a minute
-    /// or over the longest choice.
+    /// [requested] as a row would say it: rounded down to whole minutes, never above what was asked, except that a request under a
+    /// minute is the shortest length offered, 1 minute (chosen; not in the spec); nil when none was given or it is over the
+    /// longest choice.
     public static func rowLength(_ requested: Int?) -> Int? {
-        guard let r = requested, (minSeconds...(standardChoices.last ?? 0)).contains(r) else { return nil }
-        return r - r % 60
+        guard let r = requested, (1...(standardChoices.last ?? 0)).contains(r) else { return nil }
+        return max(minSeconds, r - r % 60)
     }
 
     /// The choices, with [requested] added in order, rounded down to whole minutes (a row says whole minutes, so 899 s is "14
-    /// minutes"), when no standard row says the same. A length under a minute, over the longest choice or not given adds nothing.
+    /// minutes"; under a minute, "1 minute"), when no standard row says the same. A length over the longest choice or not given adds
+    /// nothing.
     public static func choices(requested: Int?) -> [Int] {
         guard let r = rowLength(requested), !standardChoices.contains(r), !standardChoices.contains(where: { label($0) == label(r) })
         else { return standardChoices }
