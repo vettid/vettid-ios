@@ -20,6 +20,16 @@ struct EngineDetachTests {
 
     private func watcher() -> DeinitWatcher { DeinitWatcher { _ in } }
 
+    /// Runs [body] with the media queue held, so that what it shows was done on the main thread, before the queue's own detach
+    /// could run.
+    private func queueHeld(_ body: () -> Void) {
+        let gate = DispatchSemaphore(value: 0)
+        WebRtcRuntime.queue.async { gate.wait() }
+        body()
+        gate.signal()
+        WebRtcRuntime.queue.sync {}
+    }
+
     @Test func aSurfaceTheEngineReplacesOrClearsIsDetachedAtOnce() async throws {
         let engine = engine()
         engine.setVideoSurface(watcher(), side: .local)
@@ -30,18 +40,21 @@ struct EngineDetachTests {
         let remote1 = try #require(first.remote)
         #expect(!local1.isDetached && !remote1.isDetached)
 
-        engine.setVideoSurface(watcher(), side: .local)
-        #expect(local1.isDetached, "a replaced surface is detached on the main thread")
-        engine.setVideoSurface(nil, side: .remote)
-        #expect(remote1.isDetached, "a cleared surface is detached on the main thread")
-        WebRtcRuntime.queue.sync {}
+        queueHeld {
+            engine.setVideoSurface(watcher(), side: .local)
+            #expect(local1.isDetached, "a replaced surface is detached on the main thread")
+            engine.setVideoSurface(nil, side: .remote)
+            #expect(remote1.isDetached, "a cleared surface is detached on the main thread")
+        }
         let second = proxies(engine)
         let local2 = try #require(second.local)
         #expect(!local2.isDetached)
         #expect(second.remote == nil)
 
-        engine.close()
-        #expect(local2.isDetached, "a surface still set at the close is detached")
+        queueHeld {
+            engine.close()
+            #expect(local2.isDetached, "a surface still set at the close is detached")
+        }
     }
 
     @Test func theCoreDetachesWhatItReplacesAndWhatItHoldsAtTheTeardown() async throws {
@@ -63,5 +76,6 @@ struct EngineDetachTests {
         }
         #expect(three.isDetached, "the teardown detaches the local renderer")
         #expect(WebRtcRuntime.queue.sync { core.localRenderer == nil && core.remoteRenderer == nil })
+        engine.close()
     }
 }
