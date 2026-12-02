@@ -170,7 +170,7 @@ import UIKit
         let personTexts = Self.texts(of: HeldFacts(request: r, show: pShow, now: Date()).body)
         let serviceTexts = Self.texts(of: HeldFacts(request: r, show: sShow, now: Date()).body)
         #expect(Self.inOrder([ApprovalTexts.desktopTarget(s), "Service"], in: serviceTexts), "only the service's carries its line: \(serviceTexts)")
-        #expect(!personTexts.contains("Service"), "\(personTexts)")
+        #expect(!personTexts.isEmpty && !personTexts.contains("Service"), "\(personTexts)")
         var sameDay = service
         sameDay.createdAt = day
         #expect(state(remove("c1"), [person("c1", "Acme", "Bank", at: day), sameDay]).heldShow == .desktop, "the same day: deny only")
