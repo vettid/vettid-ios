@@ -199,8 +199,8 @@ import UIKit
         }
     }
 
-    /// The list row's own Service line (not only the facts' and the line's own): a service's, name then "Service"; a person's
-    /// and a plain desktop's, none.
+    /// The list row's Service line property: a service's, name then "Service"; a person's and a plain desktop's, none. That the
+    /// row's body shows it is pinned by the row's height in `theScreenTheRowAndEachAnswerRender`.
     @Test func theListRowCarriesTheServiceLineInOrderAndOnlyForAService() {
         let a = PendingApproval.device(request(remove()))
         for on in [Date?.none, day] {
@@ -231,7 +231,9 @@ import UIKit
             return []
         }
         if view is Text { return firstString(in: view).map { [$0] } ?? [] }
-        // A shape's body holds the shape again (`_StrokedShape.body` is a `_ShapeView` of itself): it has no text, so stop there.
+        // A shape holds no text, and its body holds the shape again, so stop at any shape; the names catch SwiftUI's own shape
+        // views as well.
+        if view is any Shape { return [] }
         let name = String(describing: type(of: view))
         if shapeNames.contains(where: name.hasPrefix) { return [] }
         if let v = view as? any View, let body = bodyOf(v) { return texts(of: body, depth: depth + 1) }
