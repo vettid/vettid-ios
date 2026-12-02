@@ -236,6 +236,57 @@ import VettIDVault
         #expect(await eventually(within: .seconds(10)) { wait.started == 1 }, "its second counts once the sheet is gone")
     }
 
+    /// What a view under the move's cover reads of the environment.
+    @MainActor final class CoverReading { var locked: Bool?; var moveHold: Bool? }
+
+    private struct CoverProbe: View {
+        let reading: CoverReading
+        @Environment(\.vettIDLocked) private var locked
+        @Environment(\.vettIDMoveHold) private var moveHold
+
+        var body: some View {
+            Color.clear.onAppear {
+                reading.locked = locked
+                reading.moveHold = moveHold
+            }
+        }
+    }
+
+    private func reading(_ holding: Bool) async -> CoverReading {
+        let reading = CoverReading()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = UIHostingController(rootView: CoverProbe(reading: reading).modifier(MoveHoldCover(holding: holding)))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        _ = await eventually(within: .seconds(10)) { reading.moveHold != nil }
+        return reading
+    }
+
+    /// The hold is its own value: it never reads as the app lock, whose cover mutes and hides the screens.
+    @Test func theMoveHoldStaysOutOfTheAppLocksValue() async {
+        let held = await reading(true)
+        #expect(held.moveHold == true && held.locked == false)
+        let free = await reading(false)
+        #expect(free.moveHold == false && free.locked == false)
+    }
+
+    /// The scope holds while the vault is finishing the move, with no sheet up.
+    @Test(arguments: [true, false])
+    func theScopeHoldsWhileTheVaultIsFinishingTheMoveWithNoSheetUp(finishing: Bool) async {
+        let reading = CoverReading()
+        let vault = FakeVaultRepository(.unlocked)
+        vault.finishingMove = finishing
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = UIHostingController(
+            rootView: MoveHoldScope(vault: vault, phase: .unlocked) { CoverProbe(reading: reading) }
+        )
+        window.isHidden = false
+        defer { window.isHidden = true }
+        #expect(await eventually(within: .seconds(10)) { reading.moveHold != nil })
+        #expect(window.rootViewController?.presentedViewController == nil, "no sheet is up")
+        #expect(reading.moveHold == finishing && reading.locked == false)
+    }
+
     /// A request answered on top of another one's screen: the real stack keeps the revealed screen, which the count arms, so a
     /// second starts for it (the one on top is gone) and it is drawn settling, then live. (Slow: the stack's pop takes a while in a
     /// window of a test.)
@@ -269,7 +320,7 @@ import VettIDVault
         let a = ShellRoute.approval("connection:p0")
         let s = shell(a)
         s.model.path = [a, .approval("connection:p1", swapped: true)]
-        s.approvalsHost(closing: a).onClose?()
+        _ = s.approvalsHost(closing: a).onClose?()
         #expect(s.model.path == [.approval("connection:p1", swapped: true)])
         #expect(s.approvalsHost.onClose == nil, "the list's host keeps Back as its close")
     }

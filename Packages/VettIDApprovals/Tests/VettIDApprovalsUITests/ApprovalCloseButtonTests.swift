@@ -13,12 +13,22 @@ import Testing
         let c = Counts()
         var a = DecisionActions()
         a.onBack = { c.back += 1 }
-        a.onDone = { c.done += 1 }
+        a.onDone = { c.done += 1; return true }
         a.closing()
         #expect(c.done == 1 && c.back == 0)
         a.onDone = nil
         a.closing()
         #expect(c.back == 1)
+    }
+
+    /// A screen no longer in the path (its close removed nothing) still leaves by Back.
+    @Test func aCloseThatRemovedNothingFallsBackToBack() {
+        let c = Counts()
+        var a = DecisionActions()
+        a.onBack = { c.back += 1 }
+        a.onDone = { c.done += 1; return false }
+        a.closing()
+        #expect(c.done == 1 && c.back == 1)
     }
 
     /// The gone, not-held and withdrawn screens' bottom buttons use it (the toolbar Back keeps `onBack`).

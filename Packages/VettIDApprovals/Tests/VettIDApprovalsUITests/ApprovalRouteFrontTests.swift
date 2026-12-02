@@ -465,6 +465,28 @@ private struct StackHarness: View {
         #expect(await eventually(within: .seconds(10)) { !s.settling }, "live after the second")
     }
 
+    /// The move's sheet may still be sliding away when its hold falls: the second after it adds the slide, which an outer lock's
+    /// (nothing slides) does not.
+    @Test func theSecondAfterTheMoveHoldAddsTheSlideAndAnOuterLocksDoesNot() async {
+        let s = settle(swapped: false)
+        let m = await model()
+        let window = hostInStack(route(s, m))
+        defer { window.isHidden = true }
+        #expect(await eventually(within: .seconds(10)) { s.inFront })
+        flags.moveHold = true
+        #expect(await eventually(within: .seconds(10)) { !s.inFront && s.settling })
+        flags.moveHold = false
+        #expect(await eventually(within: .seconds(10)) { wait.started == 1 })
+        #expect(wait.durations == [DecisionSettle.delay + DecisionSettle.pushAllowance], "counted from the end of the sheet's slide")
+        wait.advance()
+        #expect(await eventually(within: .seconds(10)) { !s.settling })
+        flags.locked = true
+        #expect(await eventually(within: .seconds(10)) { !s.inFront && s.settling })
+        flags.locked = false
+        #expect(await eventually(within: .seconds(10)) { wait.started == 2 })
+        #expect(wait.durations.last == DecisionSettle.delay, "a plain second")
+    }
+
     /// A reveal dealt with is not dealt with again: a later system Back to the screen reveals it live.
     @Test func aRevealAlreadyDealtWithDoesNotSettleAgainOnALaterBack() async {
         let s = settle(swapped: false)

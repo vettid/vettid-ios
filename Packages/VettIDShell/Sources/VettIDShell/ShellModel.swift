@@ -42,9 +42,17 @@ public final class ShellModel {
     /// Settings' back arrow: the start destination, as vettid-android's back stack returns to it.
     public func back() { navigate(.start) }
 
+    /// How many request routes were pushed: the next one's ``ShellPushID``. Never reset, so that an id is not used twice.
+    private var pushCount = 0
+
     public func push(_ r: ShellRoute) {
         // A request's screen starts from the reveals it has seen already: only one that comes after this push settles it.
-        if case .approval(let key, _, _) = r { revealedBase[key] = revealed[key, default: 0] }
+        var r = r
+        if case .approval(let key, let swapped, let afterCover, _) = r {
+            revealedBase[key] = revealed[key, default: 0]
+            pushCount += 1
+            r = .approval(key, swapped: swapped, afterCover: afterCover, push: ShellPushID(pushCount))
+        }
         path.append(r)
     }
 
@@ -69,7 +77,9 @@ public final class ShellModel {
     /// button was. Keys, marks and order stay.
     public func markApprovalsCovered() {
         path = path.map {
-            if case .approval(let key, let swapped, _) = $0 { .approval(key, swapped: swapped, afterCover: true) } else { $0 }
+            if case .approval(let key, let swapped, _, let push) = $0 {
+                .approval(key, swapped: swapped, afterCover: true, push: push)
+            } else { $0 }
         }
     }
 
@@ -82,25 +92,34 @@ public final class ShellModel {
     public private(set) var revealedBase: [String: Int] = [:]
 
     /// Removes [route] itself from the path, whatever is on top (a screen whose answer lands while another screen is in front of
-    /// it): the topmost one equal to it when it is there more than once, nothing when the member has left it already. When none is
-    /// equal, a request's route matches by key and `swapped`, whatever its `afterCover` (the release gate sets it under a close still
-    /// in flight).
+    /// it), and tells whether it removed anything. A request's route that was pushed (``ShellPushID``) removes its own copy, found
+    /// by that push, whatever its marks (the release gate sets `afterCover` under a close still in flight), also when the same
+    /// request is on the path twice; nothing when that copy is gone already (the member has left it). Any other route: the topmost
+    /// one equal to it, or for a request's route built without a push, the topmost with its key and `swapped`.
     ///
     /// A request screen on top that closes itself, over another request's screen, reveals that screen as one opened after a cover
     /// (``revealed``), so that its decisions wait a second: a tap meant for the screen that closed cannot land on the one that
     /// appears (chosen; not in the spec). That includes the result screen's Back and the bottom Back or Close of the gone, not-held
     /// and withdrawn screens (they close through this). Only the system Back (the navigation bar's or the swipe, ``pop()``, a
     /// plain pop) reveals live, as does the list.
-    public func close(_ route: ShellRoute) {
-        guard let i = path.lastIndex(of: route) ?? path.lastIndex(where: { Self.sameScreen($0, route) }) else { return }
+    @discardableResult
+    public func close(_ route: ShellRoute) -> Bool {
+        guard let i = index(of: route) else { return false }
         let wasTop = i == path.count - 1
         path.remove(at: i)
-        guard wasTop, case .approval = route, case .approval(let key, _, _)? = path.last else { return }
-        revealed[key, default: 0] += 1
+        if wasTop, case .approval = route, case .approval(let key, _, _, _)? = path.last { revealed[key, default: 0] += 1 }
+        return true
+    }
+
+    private func index(of route: ShellRoute) -> Int? {
+        if case .approval(_, _, _, let push) = route, push.value != 0 {
+            return path.lastIndex { if case .approval(_, _, _, let p) = $0 { p.value == push.value } else { false } }
+        }
+        return path.lastIndex(of: route) ?? path.lastIndex { Self.sameScreen($0, route) }
     }
 
     private static func sameScreen(_ a: ShellRoute, _ b: ShellRoute) -> Bool {
-        if case .approval(let ka, let sa, _) = a, case .approval(let kb, let sb, _) = b { return ka == kb && sa == sb }
+        if case .approval(let ka, let sa, _, _) = a, case .approval(let kb, let sb, _, _) = b { return ka == kb && sa == sb }
         return a == b
     }
 
@@ -151,7 +170,7 @@ public final class ShellModel {
     /// front, so a tap meant for the screen it covers, or made as the cover went, cannot land on them); any other opening is
     /// live at once.
     func openApproval(_ key: String, settling: Bool = false) {
-        if case .approval(let front, _, _)? = path.last {
+        if case .approval(let front, _, _, _)? = path.last {
             if front != key { push(.approval(key, swapped: true)) }
         } else {
             push(.approval(key, afterCover: settling))
@@ -192,7 +211,7 @@ public final class ShellModel {
         switch path.last {
         case .notifications: .notifications
         case .conversation(let id): .target(.conversation(id))
-        case .approval(let key, _, _): .target(.approval(key: key))
+        case .approval(let key, _, _, _): .target(.approval(key: key))
         case .connection(let id): .target(.connection(id))
         case .vote(let c, let p): .target(.vote(connectionID: c, proposalID: p))
         default: nil

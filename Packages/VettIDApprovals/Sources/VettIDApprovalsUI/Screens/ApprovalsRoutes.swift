@@ -9,8 +9,9 @@ import VettIDUI
 public struct ApprovalsHost {
     public var onOpen: @MainActor (String) -> Void = { _ in }
     public var onBack: @MainActor () -> Void = {}
-    /// A screen whose request is answered closes itself (its own route), never the screen on top. Nil: ``onBack``.
-    public var onClose: (@MainActor () -> Void)?
+    /// A screen whose request is answered closes itself (its own route), never the screen on top; tells whether it removed the
+    /// route. Nil: ``onBack``.
+    public var onClose: (@MainActor () -> Bool)?
     /// How many times the request on top of this screen closed and revealed it; the screen settles when it grows. Read in the
     /// screen's body, so it must read observable state.
     public var revealed: @MainActor () -> Int = { 0 }
@@ -96,7 +97,8 @@ public struct ApprovalDetailRoute: View {
     /// the vault unlock, a cold start, the release gate), or kept across the release gate. Either way its decisions wait a
     /// second once it is in front; so do those of a screen a cover (the app lock, the daily check, the asked check, the
     /// credential-required cover, the in-app call window) came up over, and of one revealed by the request on top of it closing
-    /// (``ApprovalsHost/revealed``) (``DecisionSettle``). [settle]: the tests' own, with virtual
+    /// (``ApprovalsHost/revealed``), and the move's hold ("Finish the move" running, or its sheet up) over it
+    /// (``EnvironmentValues/vettIDMoveHold``) (``DecisionSettle``). [settle]: the tests' own, with virtual
     /// time; [model]: theirs, to look at.
     public init(
         _ key: String, swapped: Bool = false, afterCover: Bool = false, approvals: any ApprovalsRepository,
@@ -140,19 +142,31 @@ public struct ApprovalDetailRoute: View {
             // cover (chosen; not in the spec).
             .onChange(of: host.revealed()) { old, now in revealedNow(now, since: seenReveals ?? old) }
             // In front: the scene active, the view shown, and under neither a cover (a daily check, the app lock's) nor a call screen.
+            // The move's hold falling is read with it: its sheet may still be sliding away then, so that second adds the slide
+            // (chosen; not in the spec).
             .onChange(
-                of: Self.inFront(
-                    active: scenePhase == .active, shown: shown, covered: covered || overlaid, locked: locked || moveHold,
-                    callShown: callShown
+                of: FrontState(
+                    front: Self.inFront(
+                        active: scenePhase == .active, shown: shown, covered: covered || overlaid, locked: locked || moveHold,
+                        callShown: callShown
+                    ),
+                    moveHold: moveHold
                 ),
                 initial: true
-            ) { _, front in
-                settle.front(front, pushed: front && pushed, sleep: settleSleep)
+            ) { old, now in
+                let front = now.front
+                settle.front(front, pushed: front && (pushed || (old.moveHold && !now.moveHold)), sleep: settleSleep)
                 if front { pushed = false }
                 // No question stays open, drawn live, over decisions that wait again. A screen not swapped in keeps its question
                 // through a plain background; a cover closes it (below) and one no longer shown has closed it already (`onDisappear`).
                 if !front, settle.swapped || !shown { model?.closeQuestions() }
             }
+    }
+
+    /// Whether the screen is in front, and whether the move holds the app: what the second is counted from.
+    private struct FrontState: Equatable {
+        let front: Bool
+        let moveHold: Bool
     }
 
     /// The count of reveals is [now]: more than [since] settles the screen as after a cover, once.

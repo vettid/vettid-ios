@@ -22,7 +22,7 @@ extension AppShell {
                     archived: archived, host: notificationsHost
                 )
             }
-        case .approval(let key, let swapped, let afterCover):
+        case .approval(let key, let swapped, let afterCover, _):
             if let approvals {
                 ApprovalDetailRoute(
                     key, swapped: swapped, afterCover: afterCover, approvals: approvals, connections: connections, items: items,
@@ -81,7 +81,7 @@ extension AppShell {
         h.onBack = { model.pop() }
         if let route {
             h.onClose = { model.close(route) }
-            if case .approval(let key, _, _) = route {
+            if case .approval(let key, _, _, _) = route {
                 h.revealed = { model.revealed[key, default: 0] }
                 h.revealedBase = { model.revealedBase[key, default: 0] }
             }
