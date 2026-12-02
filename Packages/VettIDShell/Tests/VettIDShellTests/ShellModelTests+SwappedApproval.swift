@@ -306,9 +306,44 @@ import VettIDVault
         #expect(m.close(lower))
         #expect(m.path == [.conversation("c1"), .approval("grant:g1")] && pushIDs(m) == [ids[1]], "the lower copy went, the top stays")
         #expect(m.revealed.isEmpty, "the top request was not on top of anything revealed")
-        #expect(!m.close(lower), "the lower copy is gone: nothing else is removed in its place")
-        #expect(pushIDs(m) == [ids[1]])
         #expect(m.close(top) && m.path == [.conversation("c1")])
+    }
+
+    /// A second close of a screen that is gone removes nothing, and counts nothing.
+    @Test func aSecondCloseOfAScreenThatIsGoneChangesNothing() {
+        let m = model
+        m.push(.approval("grant:g0"))
+        m.push(.approval("grant:g1"))
+        m.push(.approval("grant:g2", swapped: true))
+        let a = m.path[2]
+        #expect(m.close(a))
+        #expect(m.path == [.approval("grant:g0"), .approval("grant:g1")] && m.revealed == ["grant:g1": 1])
+        #expect(!m.close(a))
+        #expect(m.path == [.approval("grant:g0"), .approval("grant:g1")] && m.revealed == ["grant:g1": 1], "nothing else was closed")
+    }
+
+    /// A view kept across a pop and push of the same request carries the old push: the same screen on top is closed, and counted.
+    @Test func aStalePushIdClosesTheSameScreenOnTop() {
+        let m = model
+        m.push(.approval("grant:g0"))
+        m.push(.approval("grant:g1"))
+        let old = m.path[1]
+        guard case .approval(_, _, _, let oldID) = old else { return }
+        m.pop()
+        m.push(.approval("grant:g1"))
+        #expect(pushIDs(m).last != oldID.value, "the new copy has another push")
+        #expect(m.close(old))
+        #expect(m.path == [.approval("grant:g0")] && m.revealed == ["grant:g0": 1], "removed and counted as a top close")
+    }
+
+    @Test func aDifferentScreenOnTopIsNeverClosedInItsPlace() {
+        let m = model
+        m.push(.approval("grant:g1"))
+        let a = m.path[0]
+        m.pop()
+        m.push(.approval("grant:g2"))
+        #expect(!m.close(a))
+        #expect(m.path == [.approval("grant:g2")] && m.revealed.isEmpty)
     }
 
     /// The release gate marks the copies as opened after a cover; a close built before still finds its own copy.

@@ -8,8 +8,8 @@ import Observation
 ///   (the app lock, the daily check, the vault unlock, a cold start, the release gate), or kept across the release gate: ``swapped``
 ///   (the route's `swapped` or `afterCover`);
 /// - a cover (the app lock, the daily check, the asked check, the credential-required cover, the in-app call window, or the move's
-///   hold: "Finish the move" running or its sheet up) came up over it, whether or not it was swapped in: ``arm()`` when the cover comes up, so that the first frame after it lifts is already settling, and
-///   the second counts once it is in front again.
+///   hold: "Finish the move" running or its sheet up) came up over it, whether or not it was swapped in: ``arm()`` when the cover
+///   comes up, so that the first frame after it lifts is already settling, and the second counts once it is in front again.
 /// Any other opening (the list, a direct open, a tap with nothing to wait for) is live at once, and a screen that merely went
 /// to the background and came back, with no cover shown, follows the same rules as before.
 ///

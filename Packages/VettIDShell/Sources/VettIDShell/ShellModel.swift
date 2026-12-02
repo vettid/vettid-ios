@@ -47,6 +47,8 @@ public final class ShellModel {
 
     public func push(_ r: ShellRoute) {
         // A request's screen starts from the reveals it has seen already: only one that comes after this push settles it.
+        // Popping and pushing the same request in one update keeps the old view, whose route carries the old push id: the model
+        // then closes it by the same-screen fallback of ``close(_:)``.
         var r = r
         if case .approval(let key, let swapped, let afterCover, _) = r {
             revealedBase[key] = revealed[key, default: 0]
@@ -73,7 +75,7 @@ public final class ShellModel {
     }
 
     /// The release gate replaces the shell and keeps its path: every request screen in it comes back as one opened after a
-    /// cover (``ShellRoute/approval(_:swapped:afterCover:)``), so that its decisions wait a second under where the gate's
+    /// cover (``ShellRoute/approval(_:swapped:afterCover:push:)``), so that its decisions wait a second under where the gate's
     /// button was. Keys, marks and order stay.
     public func markApprovalsCovered() {
         path = path.map {
@@ -94,8 +96,10 @@ public final class ShellModel {
     /// Removes [route] itself from the path, whatever is on top (a screen whose answer lands while another screen is in front of
     /// it), and tells whether it removed anything. A request's route that was pushed (``ShellPushID``) removes its own copy, found
     /// by that push, whatever its marks (the release gate sets `afterCover` under a close still in flight), also when the same
-    /// request is on the path twice; nothing when that copy is gone already (the member has left it). Any other route: the topmost
-    /// one equal to it, or for a request's route built without a push, the topmost with its key and `swapped`.
+    /// request is on the path twice. When no copy has that push (a view kept across a pop and push of the same request carries
+    /// the old one), the screen on top is removed if it is the same screen (key and `swapped`); a different screen is never
+    /// removed in its place, so a second close of a screen that is gone removes nothing (chosen; not in the spec). Any other
+    /// route: the topmost one equal to it, or for a request's route built without a push, the topmost with its key and `swapped`.
     ///
     /// A request screen on top that closes itself, over another request's screen, reveals that screen as one opened after a cover
     /// (``revealed``), so that its decisions wait a second: a tap meant for the screen that closed cannot land on the one that
@@ -113,7 +117,10 @@ public final class ShellModel {
 
     private func index(of route: ShellRoute) -> Int? {
         if case .approval(_, _, _, let push) = route, push.value != 0 {
-            return path.lastIndex { if case .approval(_, _, _, let p) = $0 { p.value == push.value } else { false } }
+            let own = path.lastIndex { if case .approval(_, _, _, let p) = $0 { p.value == push.value } else { false } }
+            if let own { return own }
+            guard let last = path.last, Self.sameScreen(last, route) else { return nil }
+            return path.count - 1
         }
         return path.lastIndex(of: route) ?? path.lastIndex { Self.sameScreen($0, route) }
     }
@@ -166,7 +173,7 @@ public final class ShellModel {
 
     /// A request's screen from a notification or the feed. The same request in front stays. A request swapped in over another
     /// request's screen opens swapped, and one opened by a tap that waited for a cover ([settling]: the app lock, the daily check,
-    /// the vault unlock, a cold start, the release gate) opens after a cover (``ShellRoute/approval(_:swapped:afterCover:)``: its decisions wait a second once it is in
+    /// the vault unlock, a cold start, the release gate) opens after a cover (``ShellRoute/approval(_:swapped:afterCover:push:)``: its decisions wait a second once it is in
     /// front, so a tap meant for the screen it covers, or made as the cover went, cannot land on them); any other opening is
     /// live at once.
     func openApproval(_ key: String, settling: Bool = false) {

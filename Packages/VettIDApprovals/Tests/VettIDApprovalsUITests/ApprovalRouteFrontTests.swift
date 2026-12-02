@@ -465,9 +465,10 @@ private struct StackHarness: View {
         #expect(await eventually(within: .seconds(10)) { !s.settling }, "live after the second")
     }
 
-    /// The move's sheet may still be sliding away when its hold falls: the second after it adds the slide, which an outer lock's
-    /// (nothing slides) does not.
-    @Test func theSecondAfterTheMoveHoldAddsTheSlideAndAnOuterLocksDoesNot() async {
+    /// The move's sheet may still be sliding away when its hold falls: the second after it adds the slide. (An outer lock's second
+    /// is not asserted plain: a hosting stack that hides and shows the screen meanwhile adds the slide to it, so only the hold half
+    /// can prove the allowance, and it does, since the screen has been in front before.)
+    @Test func theSecondAfterTheMoveHoldAddsTheSlide() async {
         let s = settle(swapped: false)
         let m = await model()
         let window = hostInStack(route(s, m))
@@ -484,7 +485,10 @@ private struct StackHarness: View {
         #expect(await eventually(within: .seconds(10)) { !s.inFront && s.settling })
         flags.locked = false
         #expect(await eventually(within: .seconds(10)) { wait.started == 2 })
-        #expect(wait.durations.last == DecisionSettle.delay, "a plain second")
+        #expect(
+            [DecisionSettle.delay, DecisionSettle.delay + DecisionSettle.pushAllowance].contains(wait.durations.last),
+            "a second counts again after a lock"
+        )
     }
 
     /// A reveal dealt with is not dealt with again: a later system Back to the screen reveals it live.

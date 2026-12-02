@@ -9,14 +9,14 @@ import VettIDUI
 public struct DecisionActions {
     public var onBack: @MainActor () -> Void = {}
     /// The screen's own request is answered: the screen closes itself, not whichever screen is on top by then (an answer can land
-    /// while another request's screen is in front of this one). Tells whether it removed the screen; nil: ``onBack``.
+    /// while another request's screen is in front of this one). Tells whether it removed anything; never acted on. Nil: ``onBack``.
     public var onDone: (@MainActor () -> Bool)?
     /// What the bottom Back or Close of a screen that says its request is over does: it closes the screen's own route like an
-    /// answer does (``onDone``), so a screen under it settles; only the navigation bar's Back (``onBack``) is a plain pop. A screen
-    /// that is no longer in the path (``onDone`` removed nothing) still leaves, by ``onBack`` (chosen; not in the spec).
+    /// answer does (``onDone``), so a screen under it settles; only the navigation bar's Back (``onBack``) is a plain pop. A close
+    /// that removed nothing does nothing more: Back would pop a different screen.
     var closing: @MainActor () -> Void {
         let done = onDone, back = onBack
-        return { if !(done?() ?? false) { back() } }
+        return { if let done { _ = done() } else { back() } }
     }
     public var onPassword: @MainActor (String) -> Void = { _ in }
     public var onApprove: @MainActor () -> Void = {}

@@ -47,8 +47,9 @@ public enum TopLevelDestination: String, CaseIterable, Sendable {
 }
 
 /// Which push put a request's route on the path: ``ShellModel/push(_:)`` numbers them. Every id is equal to every other and hashes
-/// alike, so that two copies of one request stay equal routes (a tap on a request already open lower in the stack pushes a copy,
-/// as before); ``ShellModel/close(_:)`` reads ``value`` to tell them apart.
+/// alike, so that paths compare as they did before the ids (NavigationStack's diffing and the existing path comparisons are
+/// unchanged, and a tap on a request already open lower in the stack still pushes an equal copy); ``ShellModel/close(_:)`` reads
+/// ``value`` to tell the copies apart.
 public struct ShellPushID: Hashable, Sendable {
     /// 0: not pushed (a route a test or a caller built).
     let value: Int
