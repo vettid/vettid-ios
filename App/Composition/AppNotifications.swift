@@ -7,6 +7,7 @@ import VettIDNotify
 import VettIDOnboarding
 import VettIDShell
 import VettIDUI
+import VettIDVault
 
 /// The feed's notifications on this iPhone (IOS-PLAN §6.7; ANDROID-PLAN §4 Notification modes 7 and 8): the notifier over
 /// the vault manager's feed, the notification center's delegate, and whether the member allowed notifications. Before
@@ -21,6 +22,10 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     let taps = NotificationOpenInbox()
     /// Whether the app lock covers the app now, read live (the shell's environment value can lag the lock by an update).
     var appCovered: @MainActor () -> Bool = { false }
+    /// Whether the app lock is up now: locked or pending. Unlike ``appCovered`` it is not true merely because the app went to
+    /// the background and the check of its return has not run: a tap then has nothing to wait for. Unwired it reads true, so a
+    /// request settles rather than opens live (as ``appCovered`` does when it is not there).
+    var lockUp: @MainActor () -> Bool = { true }
     /// Whether the open app's shell is shown now, read live with the inputs of the daily check's gate
     /// (``OwnerCheckGateView``, which compares the deadline with the clock only on its tick): the vault open, no check
     /// after a cancelled recovery, and the check not past its deadline (VAULT-MESSAGING §3.6.5).
@@ -193,6 +198,7 @@ struct ShellNotificationsHook: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .modifier(ShellMounted(taps: notifications.taps))
             .onAppear(perform: update)
             .onDisappear {
                 notifications.visibility.set(nil)
@@ -203,9 +209,15 @@ struct ShellNotificationsHook: ViewModifier {
             .onChange(of: appLocked) { _, locked in
                 // The app lock's cover went up: no item notification naming anyone stays to be seen over it.
                 if locked { notifications.covered() }
+                // A tap still waiting (for its item, or left over a prompt's end) waited for the lock too: marked at the event, not
+                // at a later decision that may never run under the cover.
+                Self.coverCameUp(locked, taps: notifications.taps)
                 update()
             }
-            .onChange(of: model.asked) { _, _ in update() }
+            .onChange(of: model.asked) { _, asked in
+                Self.coverCameUp(asked != nil, taps: notifications.taps)
+                update()
+            }
             .onChange(of: model.checkCovers) { _, covers in
                 // The daily check covers the shell, which stays mounted: what ``onDisappear`` did when the check took its
                 // place is done here (no screen in front, the tap's item waited for again after the check), and undone
@@ -258,22 +270,53 @@ struct ShellNotificationsHook: ViewModifier {
         let taps = notifications.taps
         guard let id = taps.itemID else { return }
         let item = feed.items.first { $0.itemID == id }
-        switch decision(
+        let d = decision(
             stale: taps.isStale, active: UIApplication.shared.applicationState == .active,
             inFront: model.inFront(appLocked: notifications.appCovered()) && notifications.shellOpen(), found: item != nil,
             waitOver: taps.waitOver
-        ) {
+        )
+        let opening = apply(
+            d, taps: taps, item: item, coverUp: !model.inFront(appLocked: notifications.lockUp()),
+            wait: { if let token = taps.startWaiting() { wait(for: id, token: token, feed: feed, taps: taps) } }
+        )
+        if let opening {
+            if opening.item != nil { feed.markReadQuietly(id) }
+            model.openNotified(opening.item, settling: opening.settling)
+        }
+    }
+
+    /// The app lock went up, or the asked daily check started ([up]): a tap waiting marks that it waited for a cover.
+    static func coverCameUp(_ up: Bool, taps: NotificationOpenInbox) {
+        if up { taps.noteCoverWait() }
+    }
+
+    /// What a decided tap opens: the item's screen (or the Notifications screen for nil), settling or live.
+    struct Opening: Equatable {
+        let item: FeedItem?
+        let settling: Bool
+    }
+
+    /// What [d] does to the waiting tap. [coverUp]: a cover is up now: the app lock locked or pending, the asked daily check,
+    /// or the check covering the shell; never merely a return to the foreground whose check has not run. A tap held back
+    /// while one is up is marked, and the request it opens settles; a tap with nothing to wait for opens live. A tap offered
+    /// with no shell mounted (a cold start, the unlock screen, the release gate) was marked when it came.
+    @discardableResult
+    static func apply(
+        _ d: TapDecision, taps: NotificationOpenInbox, item: FeedItem?, coverUp: Bool, wait: () -> Void
+    ) -> Opening? {
+        switch d {
         case .drop:
             taps.consume()
         case .later:
-            break
+            if coverUp { taps.noteCoverWait() }
         case .wait:
-            if let token = taps.startWaiting() { wait(for: id, token: token, feed: feed, taps: taps) }
+            wait()
         case .open:
+            let settling = taps.coverWaited
             taps.consume()
-            if item != nil { feed.markReadQuietly(id) }
-            model.openNotified(item)
+            return Opening(item: item, settling: settling)
         }
+        return nil
     }
 
     /// What a tap waiting does now.
@@ -306,5 +349,32 @@ struct ShellNotificationsHook: ViewModifier {
             }
             taps.waitEnded(token)
         }
+    }
+}
+
+/// The release gate replaces the shell and keeps its path: what the notifications said is taken away, and every request screen
+/// the path keeps comes back settling (``ShellModel/markApprovalsCovered()``).
+struct GateCoversShell: ViewModifier {
+    let notifications: AppNotifications?
+    /// What the gate does to the shell's path (``ShellModel/markApprovalsCovered()``).
+    let markPath: () -> Void
+
+    func body(content: Content) -> some View {
+        content.onAppear {
+            notifications?.covered()
+            markPath()
+        }
+    }
+}
+
+/// The shell is mounted while this is on screen: a tap offered while none is (a cold start, the unlock screen, the release
+/// gate) waited for it.
+struct ShellMounted: ViewModifier {
+    let taps: NotificationOpenInbox
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { taps.shellMounted += 1 }
+            .onDisappear { taps.shellMounted -= 1 }
     }
 }

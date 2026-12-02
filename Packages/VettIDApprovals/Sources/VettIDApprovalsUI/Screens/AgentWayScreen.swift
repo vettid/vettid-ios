@@ -25,6 +25,7 @@ struct AgentWayScreen: View {
     var onGate: (Bool) -> Void = { _ in }
 
     @State private var gate: WayGate
+    @Environment(\.approvalsSettling) private var settling
 
     init(state: ApprovalDetailState, request: DeviceRequest, show: HeldShow, actions: DecisionActions, now: Date, expired: Bool = false) {
         self.state = state
@@ -83,7 +84,7 @@ struct AgentWayScreen: View {
     private var reached: Bool { gate.reached && gate.key == Self.contentKey(state, show) }
 
     private func panel(linesMax: CGFloat) -> some View {
-        let enabled = reached && state.canApprove(at: now) && !state.busy
+        let enabled = reached && state.canApprove(at: now) && !state.busy && !settling
         return VStack(spacing: Spacing.s) {
             // The text lines give way to the scroll area; the buttons never do.
             ScrollView {
@@ -101,7 +102,7 @@ struct AgentWayScreen: View {
             .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: Spacing.s) {
                 SecondaryButton(ApprovalsStrings.deny, action: actions.onDeny)
-                    .disabled(state.busy)
+                    .disabled(state.busy || settling)
                     .accessibilityIdentifier("agent_way_deny")
                 PrimaryButton(ApprovalsStrings.approve, busy: state.busy, action: actions.onApprove)
                     .disabled(!enabled)
@@ -122,6 +123,7 @@ struct AgentWayScreen: View {
             WayLine(text: text).accessibilityIdentifier("agent_way_cwd")
             if check == .failed {
                 NoticeAction(label: ApprovalsStrings.retry, identifier: "agent_way_cwd_retry") { actions.onRetryCwd() }
+                    .disabled(settling)
             }
         }
     }

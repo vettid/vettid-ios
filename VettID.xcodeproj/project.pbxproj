@@ -57,6 +57,7 @@
 		4DC22C8F06D2B43DE77D5460 /* VettIDDevices in Frameworks */ = {isa = PBXBuildFile; productRef = 72D4476B960FF68A0BEE6140 /* VettIDDevices */; };
 		518BE854550899264F951BA4 /* VettIDVault in Frameworks */ = {isa = PBXBuildFile; productRef = F31EB6E3CE01034FEB597AE6 /* VettIDVault */; };
 		5395E0025FC61CCE44A33E9D /* AppNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = D699240BD1D9309A3E11DD26 /* AppNotifications.swift */; };
+		5666BA5A8AADFFA6771708DC /* NotificationWiringSourceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D514812201A5DEC43CCCEEAD /* NotificationWiringSourceTests.swift */; };
 		56E730CA2E4280BD26BA2CBF /* VettIDRelay in Frameworks */ = {isa = PBXBuildFile; productRef = 2373D4A3A26B7B0852A64CED /* VettIDRelay */; };
 		57980359429661BC8F1B2A55 /* UnlockCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA46D6F62E13C2404BDC26A2 /* UnlockCatalog.swift */; };
 		5FBFB663688197A814401138 /* PasscodeChangeDeviceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82E1E00285D9A5B5B9B19A72 /* PasscodeChangeDeviceTests.swift */; };
@@ -70,6 +71,7 @@
 		732235F0D7CDBADC340E6D41 /* AppWipeTargets.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDBF1FF3D70DF0D8E826048E /* AppWipeTargets.swift */; };
 		73BB80548EC5E12691B5059B /* SecureHardware.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BC7B2415F948B243F5CAD54 /* SecureHardware.swift */; };
 		760F9317959DB02A78B5F485 /* CameraUsageDescriptionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3E562565C9E85E0B7683321 /* CameraUsageDescriptionTests.swift */; };
+		76FAB065F21D6EF0D5CEC7D6 /* NotificationTapSettlingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B1285B5880035FCD47D77B2 /* NotificationTapSettlingTests.swift */; };
 		78B69B5985C2A90BE9CDE2E3 /* AutofillUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4977836D2D29FA1872AA606 /* AutofillUITests.swift */; };
 		7937027AB4FC817D3718C1D3 /* vettid_urgent.caf in Resources */ = {isa = PBXBuildFile; fileRef = 7D7EDC35DFC7C75093301E1B /* vettid_urgent.caf */; };
 		79EF40CF165A7802AA53B55D /* AppComposition.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9AE8109566BB532DFAC5A50 /* AppComposition.swift */; };
@@ -192,6 +194,7 @@
 /* Begin PBXFileReference section */
 		0410842ACE2A2F25A7F065F9 /* StagingTests+Calls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StagingTests+Calls.swift"; sourceTree = "<group>"; };
 		0A179D7136DE7C03261D8D10 /* CallsConversation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallsConversation.swift; sourceTree = "<group>"; };
+		0B1285B5880035FCD47D77B2 /* NotificationTapSettlingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationTapSettlingTests.swift; sourceTree = "<group>"; };
 		0FA837F1B3F48BDD0B340707 /* GalleryScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryScreen.swift; sourceTree = "<group>"; };
 		0FE633DD8FFE64A6E2D63CF4 /* CallsWiringTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallsWiringTests.swift; sourceTree = "<group>"; };
 		1845D6E5C1F3EBC1B359437D /* NotificationSoundsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationSoundsTests.swift; sourceTree = "<group>"; };
@@ -274,6 +277,7 @@
 		CEAFD630960C3CA7D7885DEB /* GalleryScreenshots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryScreenshots.swift; sourceTree = "<group>"; };
 		D3E562565C9E85E0B7683321 /* CameraUsageDescriptionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraUsageDescriptionTests.swift; sourceTree = "<group>"; };
 		D50DB0492C0D1C055B025A94 /* VettIDVotes */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VettIDVotes; path = Packages/VettIDVotes; sourceTree = SOURCE_ROOT; };
+		D514812201A5DEC43CCCEEAD /* NotificationWiringSourceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationWiringSourceTests.swift; sourceTree = "<group>"; };
 		D699240BD1D9309A3E11DD26 /* AppNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppNotifications.swift; sourceTree = "<group>"; };
 		D78BD3F6C3BB2643C264466A /* AppEnvironmentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppEnvironmentTests.swift; sourceTree = "<group>"; };
 		D7BCCA07A6EB68F91B7BAD23 /* VettIDDevices */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VettIDDevices; path = Packages/VettIDDevices; sourceTree = SOURCE_ROOT; };
@@ -436,6 +440,8 @@
 				E07961C2D265B2A813664FD6 /* LockedPhoneDeviceTests.swift */,
 				1845D6E5C1F3EBC1B359437D /* NotificationSoundsTests.swift */,
 				6C6C0629F89076708C2976C6 /* NotificationsTests.swift */,
+				0B1285B5880035FCD47D77B2 /* NotificationTapSettlingTests.swift */,
+				D514812201A5DEC43CCCEEAD /* NotificationWiringSourceTests.swift */,
 				ABC062C8E50CF3A935F64F87 /* OnboardingCatalogTests.swift */,
 				8B98D2160C0CA834233FD82C /* OpenedLinkTests.swift */,
 				6F7BEE9D1A68B506BF601FEE /* OwnerCheckCoverTests.swift */,
@@ -881,6 +887,8 @@
 				07487421CFD203C6665CF8A6 /* KeychainTests.swift in Sources */,
 				87ED7C9081CC9E7EE5314F6F /* LockedPhoneDeviceTests.swift in Sources */,
 				D5385C928D4D1100A1C9030A /* NotificationSoundsTests.swift in Sources */,
+				76FAB065F21D6EF0D5CEC7D6 /* NotificationTapSettlingTests.swift in Sources */,
+				5666BA5A8AADFFA6771708DC /* NotificationWiringSourceTests.swift in Sources */,
 				F27E9B01FC3BDD384F352BB5 /* NotificationsTests.swift in Sources */,
 				A360D45B8318FDF8128CA89C /* OnboardingCatalogTests.swift in Sources */,
 				E31752E547A8824927CA5268 /* OpenedLinkTests.swift in Sources */,

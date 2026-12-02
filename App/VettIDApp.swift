@@ -352,7 +352,7 @@ struct AppRoot: View {
                         onTryAgain: { Task { await vault.releaseUpdate.refreshOffer() } }
                     ) { openPortal() }
                     .environment(\.accountDeletionURL, AccountDeletion.url(origin: environment.apiOrigin))
-                    .onAppear { notifications?.covered() }
+                    .modifier(GateCoversShell(notifications: notifications) { shell.markApprovalsCovered() })
                 case .shell:
                     AppShell(
                         account: vault, vault: vault, ownerChecks: vault.ownerChecks, credential: vault, profiles: vault.profiles,
