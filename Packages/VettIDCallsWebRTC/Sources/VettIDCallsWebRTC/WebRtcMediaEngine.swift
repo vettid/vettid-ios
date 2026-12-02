@@ -26,6 +26,9 @@ public final class WebRtcMediaEngine: MediaEngine {
     let core: WebRtcMediaCore
     private let channel: AsyncStream<MediaEvent>.Continuation
     private var closed = false
+    /// The proxies of the two surfaces as the main thread last set them (the core's own are on the queue).
+    private var localProxy: SurfaceProxy?
+    private var remoteProxy: SurfaceProxy?
 
     init(
         config: MediaConfig, switches: any MediaLoggingSwitches = LiveLoggingSwitches(), camera: any CameraCapturing = DeviceCamera()
@@ -158,7 +161,13 @@ public final class WebRtcMediaEngine: MediaEngine {
     public func setVideoSurface(_ surface: AnyObject?, side: VideoSide) {
         guard !closed else { return }
         let core = core
-        nonisolated(unsafe) let renderer = (surface as? RTCVideoRenderer).map(SurfaceProxy.init)
+        let renderer = (surface as? RTCVideoRenderer).map(SurfaceProxy.init)
+        // The proxy this side had is detached here, on the main thread, before the new one is handed on: no frame is handed to a
+        // view after the screen has let it go (a frame being delivered finishes). The core detaches what it replaces as well, which
+        // does nothing twice.
+        let replaced = side == .local ? localProxy : remoteProxy
+        if side == .local { localProxy = renderer } else { remoteProxy = renderer }
+        replaced?.detach()
         WebRtcRuntime.queue.async {
             guard !core.closed else { return }
             if side == .local { core.localRenderer = renderer } else { core.remoteRenderer = renderer }
@@ -180,6 +189,10 @@ public final class WebRtcMediaEngine: MediaEngine {
     public func close() {
         guard !closed else { return }
         closed = true
+        localProxy?.detach()
+        remoteProxy?.detach()
+        localProxy = nil
+        remoteProxy = nil
         let core = core
         let channel = channel
         WebRtcRuntime.queue.async {

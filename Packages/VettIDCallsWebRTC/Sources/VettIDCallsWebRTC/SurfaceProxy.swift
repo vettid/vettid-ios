@@ -50,6 +50,9 @@ final class SurfaceProxy: NSObject, RTCVideoRenderer, @unchecked Sendable {
         if let release { Self.releaseOnMain(release) }
     }
 
+    /// Whether ``detach()`` has been called (for the tests).
+    var isDetached: Bool { lock.withLock { detached } }
+
     private func begin() -> Bool {
         lock.lock()
         defer { lock.unlock() }
