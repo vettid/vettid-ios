@@ -31,8 +31,9 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// after a cancelled recovery, and the check not past its deadline (VAULT-MESSAGING §3.6.5).
     var shellOpen: @MainActor () -> Bool = { false }
     /// Whether "Finish the move" is holding the screen: the vault locks and unlocks under the shell that stays mounted, so a tap
-    /// in that time waits for the vault without any cover or unmounted shell to tell it so (VAULT-MESSAGING §11.14.10).
-    var finishingMove: @MainActor () -> Bool = { false }
+    /// in that time waits for the vault without any cover or unmounted shell to tell it so (VAULT-MESSAGING §11.14.10). Unwired it
+    /// reads true, so a request settles rather than opens live (as ``lockUp`` does).
+    var finishingMove: @MainActor () -> Bool = { true }
     private(set) var notifier: FeedNotifier?
     /// The member allowed notifications for VettID (read at launch, on each return to the foreground and after the ask).
     private var allowed = false

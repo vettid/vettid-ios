@@ -187,7 +187,10 @@ final class ManualWait: @unchecked Sendable {
         #expect(s.settling)
         #expect(await eventually { wait.started == 1 })
         s.armRevealed()
-        #expect(wait.started == 1 && wait.durations.first != nil)
+        #expect(
+            wait.durations == [markFirst ? DecisionSettle.delay : DecisionSettle.delay + DecisionSettle.pushAllowance],
+            "a mark on a screen in front adds the slide of the pop that revealed it, once"
+        )
         wait.advance()
         #expect(await eventually { !s.settling })
     }

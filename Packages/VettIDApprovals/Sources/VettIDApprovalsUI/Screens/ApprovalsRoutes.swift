@@ -11,6 +11,9 @@ public struct ApprovalsHost {
     public var onBack: @MainActor () -> Void = {}
     /// A screen whose request is answered closes itself (its own route), never the screen on top. Nil: ``onBack``.
     public var onClose: (@MainActor () -> Void)?
+    /// How many times the request on top of this screen closed and revealed it; the screen settles when it grows. Read in the
+    /// screen's body, so it must read observable state.
+    public var revealed: @MainActor () -> Int = { 0 }
 
     public init() {}
 }
@@ -69,7 +72,6 @@ public struct ApprovalDetailRoute: View {
     private let connections: (any ConnectionsRepository)?
     private let items: (any ItemsRepository)?
     private let host: ApprovalsHost
-    private let afterCover: Bool
     @State private var model: ApprovalDetailViewModel?
     @State private var settle: DecisionSettle
     @State private var shown = false
@@ -86,8 +88,9 @@ public struct ApprovalDetailRoute: View {
     /// [items]: the Vault list, whose items a category entry can be answered with. [swapped]: opened from a notification or the
     /// feed over another request's screen. [afterCover]: opened by a tap that waited for a cover (the app lock, the daily check,
     /// the vault unlock, a cold start, the release gate), or kept across the release gate. Either way its decisions wait a
-    /// second once it is in front; so do those of a screen a cover (the app lock, the daily check, the asked check) came up over
-    /// (``DecisionSettle``). [settle]: the tests' own, with virtual
+    /// second once it is in front; so do those of a screen a cover (the app lock, the daily check, the asked check, the
+    /// credential-required cover, the in-app call window) came up over, and of one revealed by the request on top of it closing
+    /// (``ApprovalsHost/revealed``) (``DecisionSettle``). [settle]: the tests' own, with virtual
     /// time; [model]: theirs, to look at.
     public init(
         _ key: String, swapped: Bool = false, afterCover: Bool = false, approvals: any ApprovalsRepository,
@@ -101,7 +104,6 @@ public struct ApprovalDetailRoute: View {
         self.connections = connections
         self.items = items
         self.host = host
-        self.afterCover = afterCover
     }
 
     public var body: some View {
@@ -126,10 +128,9 @@ public struct ApprovalDetailRoute: View {
                 settle.arm()
                 model?.closeQuestions()
             }
-            // The request on top of this screen answered and closed, revealing it: the shell marks its route (``ShellModel/close(_:)``),
-            // and the screen, kept as it was, settles as after a cover (chosen; not in the spec).
-            .onChange(of: afterCover) { _, marked in
-                guard marked else { return }
+            // The request on top of this screen answered and closed, revealing it (``ShellModel/close(_:)``): it settles as after a
+            // cover (chosen; not in the spec).
+            .onChange(of: host.revealed()) { _, _ in
                 settle.armRevealed(sleep: settleSleep)
                 model?.closeQuestions()
             }

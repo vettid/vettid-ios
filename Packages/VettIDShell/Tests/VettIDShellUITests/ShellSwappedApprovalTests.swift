@@ -179,6 +179,28 @@ import VettIDVault
         #expect(await eventually(within: .seconds(10)) { bottom(window) == live }, "live again after it")
     }
 
+    /// A request answered on top of another one's screen: the real stack keeps the revealed screen, which the count arms, so its
+    /// second counts and it is drawn settling, then live. (Slow: the stack's pop takes a while in a window of a test.)
+    @Test func aRequestAnsweredOnTopRevealsTheOneUnderItSettling() async {
+        let wait = ManualWait()
+        let model = ShellModel(account: repo, vault: repo, ownerChecks: repo)
+        let window = hosted(.approval("connection:p1"), model: model, wait: wait)
+        defer { window.isHidden = true }
+        let live = await drawn(window)
+        #expect(wait.started == 0, "live while it is the only screen")
+        let top = ShellRoute.approval("connection:p0", swapped: true)
+        model.path.append(top)
+        #expect(await eventually(within: .seconds(30)) { wait.started == 1 }, "the swapped screen on top counts its second")
+        wait.advance()
+        for _ in 0..<50 { await Task.yield() }
+        model.close(top)
+        #expect(model.path == [.approval("connection:p1")] && model.revealed == ["connection:p1": 1])
+        #expect(await eventually(within: .seconds(60)) { wait.started >= 2 }, "the revealed request counts a second (more than one start: the stack shows it again)")
+        #expect(await eventually(within: .seconds(30)) { bottom(window) != live }, "its decisions are drawn settling")
+        wait.advance()
+        #expect(await eventually(within: .seconds(30)) { bottom(window) == live }, "and live after it")
+    }
+
     /// The screen's own route is what an answered request closes.
     @Test func aRequestsHostClosesItsOwnRouteNotTheTop() {
         let a = ShellRoute.approval("connection:p0")

@@ -89,7 +89,8 @@ import VettIDVault
     /// marked and opens settling; with no hold, nothing is marked.
     @Test func aTapDuringTheFinishTheMoveHoldOpensSettling() {
         let n = AppNotifications()
-        #expect(!n.finishingMove(), "unwired, no hold")
+        #expect(n.finishingMove(), "unwired, a hold: a request settles rather than opens live")
+        n.finishingMove = { false }
         let taps = mounted()
         ShellNotificationsHook.coverCameUp(n.finishingMove(), taps: taps)
         #expect(apply(.open, taps, coverUp: false) == .init(item: item, settling: false), "nothing to wait for: live")

@@ -3,7 +3,7 @@ import Observation
 
 /// The second a request's screen takes no decision, so that a tap meant for what was on screen before cannot land on it
 /// (ANDROID-PLAN §4 "The approvals indicator" 9; vettid-android `ApprovalsDeciding`). It settles when
-/// - the request on top of it answered and closed, revealing it (the route is then marked ``swapped`` as after a cover);
+/// - the request on top of it answered and closed, revealing it (``armRevealed(sleep:)``);
 /// - it was swapped in by a notification or the feed over another request's screen, or opened by a tap that waited for a cover
 ///   (the app lock, the daily check, the vault unlock, a cold start, the release gate), or kept across the release gate: ``swapped``
 ///   (the route's `swapped` or `afterCover`);
@@ -83,11 +83,11 @@ public final class DecisionSettle {
     }
 
     /// A screen the request on top of it closed to reveal: ``arm()``, and when it is in front already (it is shown before the mark
-    /// reaches it) the second starts at once. [sleep]: as in ``front(_:pushed:sleep:)``.
+    /// reaches it) the second starts at once, with the slide of the pop that revealed it (``pushAllowance``). [sleep]: as in ``front(_:pushed:sleep:)``.
     public func armRevealed(sleep override: (@Sendable (Duration) async throws -> Void)? = nil) {
         guard !swapped && !armed else { return }
         armed = true
-        if inFront && timer == nil { startSecond(sleep: override ?? sleep, pushed: false) }
+        if inFront && timer == nil { startSecond(sleep: override ?? sleep, pushed: true) }
     }
 
     private func finished() {

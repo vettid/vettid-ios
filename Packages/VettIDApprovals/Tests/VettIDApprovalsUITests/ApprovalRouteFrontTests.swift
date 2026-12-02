@@ -21,8 +21,8 @@ final class FrontFlags {
     var call = false
     var overlaid = false
     var checkAsked = false
-    /// The shell has marked the route after the request on top of it closed (``ApprovalDetailRoute`` `afterCover`).
-    var revealed = false
+    /// How many times the request on top of the route closed and revealed it (``ApprovalsHost/revealed``).
+    var revealed = 0
     /// Another screen is pushed over the route (a stack harness).
     var pushedOver = false
     /// A window of a test has no scene: the phase is the test's.
@@ -54,20 +54,6 @@ private struct StackHarness: View {
         @Bindable var flags = flags
         NavigationStack {
             FrontHarness(flags: flags, route: route)
-                .navigationDestination(isPresented: $flags.pushedOver) { Text("over") }
-        }
-    }
-}
-
-/// A stack whose route is built again with the shell's mark, as the shell rebuilds it from its path.
-private struct RevealHarness: View {
-    let flags: FrontFlags
-    let make: (Bool) -> ApprovalDetailRoute
-
-    var body: some View {
-        @Bindable var flags = flags
-        NavigationStack {
-            FrontHarness(flags: flags, route: make(flags.revealed))
                 .navigationDestination(isPresented: $flags.pushedOver) { Text("over") }
         }
     }
@@ -381,39 +367,45 @@ private struct RevealHarness: View {
         #expect(s.settling, "armed as the window comes up")
         #expect(await eventually(within: .seconds(10)) { !m.state.confirmBlock }, "its question closed when the window came up")
         flags.call = false
-        #expect(s.settling, "the first frame after the window closes is already settling")
+        // The first frame after the window closes: a decision asked then is refused.
+        ApprovalDetailRoute.actions(m, host: ApprovalsHost(), settle: s).onAskBlock(true)
+        #expect(!m.state.confirmBlock, "settling in the first frame after the window closes")
         #expect(await eventually(within: .seconds(10)) { wait.started == 1 })
         #expect(s.settling && wait.durations == [DecisionSettle.delay])
         wait.advance()
         #expect(await eventually(within: .seconds(10)) { !s.settling }, "live after the second")
+        ApprovalDetailRoute.actions(m, host: ApprovalsHost(), settle: s).onAskBlock(true)
+        #expect(m.state.confirmBlock, "and a decision asked then goes through")
     }
 
-    /// The request on top answered and closed, revealing this screen, which the shell marks (`afterCover`): the screen not swapped
-    /// in settles, whether the mark reaches it after it left the front (under the screen that closed) or while it is in front.
-    @Test(arguments: [true, false])
-    func aScreenRevealedByTheRequestOnTopClosingSettlesForASecond(overIt: Bool) async {
+    /// The request on top answered and closed, revealing this screen, which the shell counts (``ApprovalsHost/revealed``): the screen not swapped
+    /// in settles, whether the count grows after it left the front (under the screen that closed; an overlay stands for that here:
+    /// the real stack's pop is `ShellSwappedApprovalTests`) or while it is in front.
+    @Test(arguments: ["an overlay", "in front"])
+    func aScreenRevealedByTheRequestOnTopClosingSettlesForASecond(how: String) async {
         let s = settle(swapped: false)
         let m = await model()
-        let window = RevealHost.window(flags: flags) { revealed in
-            ApprovalDetailRoute(
-                "connection:p1", swapped: false, afterCover: revealed, approvals: self.fake, connections: FakeConnections(),
-                host: ApprovalsHost(), settle: s, model: m
-            )
-        }
+        var host = ApprovalsHost()
+        let flags = flags
+        host.revealed = { flags.revealed }
+        let window = hostInStack(ApprovalDetailRoute(
+            "connection:p1", swapped: false, approvals: fake, connections: FakeConnections(), host: host, settle: s, model: m
+        ))
         defer { window.isHidden = true }
         #expect(await eventually(within: .seconds(10)) { s.inFront })
         #expect(!s.settling && wait.started == 0, "live at once")
         m.askBlock(true)
-        if overIt {
-            // Off the front with nothing that arms it (an overlay), as the screen is under the one that closed.
+        switch how {
+        case "an overlay":
+            // Off the front with nothing that arms it, as the screen is under the one that closed.
             flags.overlaid = true
             #expect(await eventually(within: .seconds(10)) { !s.inFront })
-            flags.revealed = true
+            flags.revealed += 1
             #expect(await eventually(within: .seconds(10)) { s.settling }, "marked under the screen over it")
             #expect(wait.started == 0, "no second counts while it is not in front")
             flags.overlaid = false
-        } else {
-            flags.revealed = true
+        default:
+            flags.revealed += 1
         }
         #expect(await eventually(within: .seconds(10)) { s.settling }, "marked: settling")
         #expect(await eventually(within: .seconds(10)) { !m.state.confirmBlock }, "its question closed")
@@ -421,16 +413,6 @@ private struct RevealHarness: View {
         #expect(await eventually(within: .seconds(10)) { wait.started == 1 }, "a second counts in front")
         wait.advance()
         #expect(await eventually(within: .seconds(10)) { !s.settling }, "live after it")
-    }
-}
-
-@MainActor
-private enum RevealHost {
-    static func window(flags: FrontFlags, make: @escaping (Bool) -> ApprovalDetailRoute) -> UIWindow {
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        window.rootViewController = UIHostingController(rootView: RevealHarness(flags: flags, make: make))
-        window.isHidden = false
-        return window
     }
 }
 #endif

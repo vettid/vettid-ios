@@ -69,19 +69,24 @@ public final class ShellModel {
         }
     }
 
+    /// How many times each request's screen was revealed by the request on top of it closing, by key. The screen reads its own
+    /// count (``ApprovalsHost/revealed``) and settles when it grows, so that the path, which the stack keeps as it was, is not
+    /// rewritten under a pop.
+    public private(set) var revealed: [String: Int] = [:]
+
     /// Removes [route] itself from the path, whatever is on top (a screen whose answer lands while another screen is in front of
     /// it): the topmost one equal to it when it is there more than once, nothing when the member has left it already.
     ///
     /// A request screen on top that closes itself, over another request's screen, reveals that screen as one opened after a cover
-    /// (``ShellRoute/approval(_:swapped:afterCover:)``), so that its decisions wait a second: a tap meant for the screen that
-    /// closed cannot land on the one that appears (chosen; not in the spec). A Back by the member (``pop()``) is not this: the
-    /// screen it reveals is live, as is the list.
+    /// (``revealed``), so that its decisions wait a second: a tap meant for the screen that closed cannot land on the one that
+    /// appears (chosen; not in the spec). A Back by the member (``pop()``) is not this: the screen it reveals is live, as is the
+    /// list.
     public func close(_ route: ShellRoute) {
         guard let i = path.lastIndex(of: route) else { return }
         let wasTop = i == path.count - 1
         path.remove(at: i)
-        guard wasTop, case .approval = route, case .approval(let key, let swapped, _)? = path.last else { return }
-        path[path.count - 1] = .approval(key, swapped: swapped, afterCover: true)
+        guard wasTop, case .approval = route, case .approval(let key, _, _)? = path.last else { return }
+        revealed[key, default: 0] += 1
     }
 
     /// Replaces the screen on top (the connect flow's scanner with the accept screen, and back), as vettid-android's
