@@ -62,12 +62,12 @@ final class WebRtcMediaCore: @unchecked Sendable {
     /// goes by this count, never by the id.
     var videoGeneration = 0
     var ssrcGeneration: Int?
-    // The screens' views (UIKit's, drawn by the stack): the engine's last reference to one must be dropped on the main thread, so
-    // every change of these hands the old one over (``releaseOnMain(_:)``). A renderer is taken off its track before it is let go.
-    var localRenderer: RTCVideoRenderer? { didSet { Self.releaseOnMain(oldValue) } }
-    var remoteRenderer: RTCVideoRenderer? { didSet { Self.releaseOnMain(oldValue) } }
-    var attachedLocal: (RTCVideoTrack, RTCVideoRenderer)? { didSet { Self.releaseOnMain(oldValue?.1) } }
-    var attachedRemote: (RTCVideoTrack, RTCVideoRenderer)? { didSet { Self.releaseOnMain(oldValue?.1) } }
+    // The screens' views (UIKit's, drawn by the stack) are held by proxies (``SurfaceProxy``), which are what the tracks are given: the
+    // last reference to a view is dropped on the main thread, never by a frame thread. A replaced or cleared proxy is detached.
+    var localRenderer: SurfaceProxy? { didSet { oldValue?.detach() } }
+    var remoteRenderer: SurfaceProxy? { didSet { oldValue?.detach() } }
+    var attachedLocal: (RTCVideoTrack, SurfaceProxy)?
+    var attachedRemote: (RTCVideoTrack, SurfaceProxy)?
     let videoSendState = Guarded(CryptorState.new)
     let videoReceiveState = Guarded(CryptorState.new)
     /// Which video streams are live: read with the statistics.

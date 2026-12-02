@@ -172,13 +172,6 @@ extension WebRtcMediaCore {
         detachRenderers()
     }
 
-    /// The reference to [object] is let go on the main thread, where a view may be deallocated.
-    static func releaseOnMain(_ object: AnyObject?) {
-        guard let object else { return }
-        nonisolated(unsafe) let held = object
-        DispatchQueue.main.async { withExtendedLifetime(held) {} }
-    }
-
     /// Both renderers are taken off their tracks (the stack's adapter holds a renderer while it is added) and let go.
     func detachRenderers() {
         if let (track, renderer) = attachedLocal { track.remove(renderer) }

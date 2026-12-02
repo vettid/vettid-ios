@@ -158,7 +158,7 @@ public final class WebRtcMediaEngine: MediaEngine {
     public func setVideoSurface(_ surface: AnyObject?, side: VideoSide) {
         guard !closed else { return }
         let core = core
-        nonisolated(unsafe) let renderer = surface as? RTCVideoRenderer
+        nonisolated(unsafe) let renderer = (surface as? RTCVideoRenderer).map(SurfaceProxy.init)
         WebRtcRuntime.queue.async {
             guard !core.closed else { return }
             if side == .local { core.localRenderer = renderer } else { core.remoteRenderer = renderer }
