@@ -15,6 +15,16 @@ extension CallsController {
         gate(.answerVideo(seq: seq))
     }
 
+    /// (C4) **Answer with video** asks the camera before CallKit is told anything: a question that is only closed leaves the call
+    /// ringing and unanswered, in CallKit too, and the member can still answer with video, answer voice only or decline.
+    func answerWithVideoAfterAsking(seq: Int) {
+        Task { [weak self] in
+            guard let self, await machine.askCameraForAnswer() != .dismissed else { return }
+            guard machine.session?.seq == seq, case .live(let l) = machine.state, l.phase == .incoming else { return }
+            performAnswer(true)
+        }
+    }
+
     /// (C4) The in-call video operations of ``CallMachine``, for the screens.
     package func requestVideo() { machine.requestVideo() }
     package func dropVideo() { machine.dropVideo() }

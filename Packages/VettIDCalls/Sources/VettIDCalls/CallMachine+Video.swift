@@ -119,6 +119,7 @@ extension CallMachine {
             case .refused: say(s, .cameraNotAllowed)
             case .dismissed: break
             }
+        case .answer: onAnswerAsked(s, answer)
         case .accept(let peerSeq):
             // The countdown, or the member's "Not now", may have answered already: then nothing of this counts.
             guard var peer = s.update.peer, peer.seq == peerSeq, peer.phase == .deciding else { return }
@@ -131,6 +132,17 @@ extension CallMachine {
             }
             if answer == .refused { say(s, .cameraNotAllowed) }
             answerPeer(s, peer, answer == .allowed ? .video : .audio)
+        }
+    }
+
+    /// **Answer with video**'s question is answered; only closed, the call stays as it was: ringing, unanswered.
+    private func onAnswerAsked(_ s: CallSession, _ answer: CameraAnswer) {
+        s.answerAsking = nil
+        guard s.phase == .incoming else { return }
+        switch answer {
+        case .allowed: answerIncoming(s, video: true)
+        case .refused: answerIncoming(s, video: false, notice: .cameraNotAllowed)
+        case .dismissed: break
         }
     }
 
@@ -205,6 +217,9 @@ extension CallMachine {
         s.engine?.setCameraPosition(s.camera)
         publish(s)
     }
+
+    /// The camera question of **Answer with video**, asked by the controller before it answers through CallKit.
+    package func askCameraForAnswer() async -> CameraAnswer { await askCamera() }
 
     /// What the engine says of the phone's camera: the one in use, or that it failed.
     func onCameraEvent(_ s: CallSession, _ e: MediaEvent) {

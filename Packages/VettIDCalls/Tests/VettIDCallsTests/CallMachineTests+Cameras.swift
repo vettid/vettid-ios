@@ -223,25 +223,110 @@ extension CallMachineTests {
         #expect(updateCalls(e) == ["prepareUpdateAnswer(audio)", "commitUpdateAnswer"])
     }
 
-    @Test func dismissingTheExplanationOfAVideoCallOrAnAnswerLeavesAVoiceCallWithNoLine() async throws {
+    @Test func dismissingTheExplanationWhilePlacingAVideoCallPlacesNothing() async throws {
         let (m, x) = explaining()
         m.callWithVideo("conn-1")
         await runCurrent()
         #expect(x.explainer.asking)
         x.explainer.notNow()
         await runCurrent()
-        #expect(x.authorizer.asked == 0 && signalling.startedMedia == [.audio])
-        #expect(try live(m).media == .audio && live(m).videoNotice == nil)
-        m.hangUp()
+        // Nothing placed, no call op started: the member is where they tapped Video call.
+        #expect(x.authorizer.asked == 0 && !x.explainer.asking)
+        #expect(m.state == .idle && signalling.sent.isEmpty && engines.created.isEmpty)
+        // They can tap Video call again (asked again), or Call.
+        m.callWithVideo("conn-1")
         await runCurrent()
-        signalling.deliver(videoOffer("call-2"))
+        #expect(x.explainer.asking)
+        x.explainer.notNow()
+        await runCurrent()
+        m.call("conn-1")
+        await runCurrent()
+        #expect(try live(m).media == .audio && live(m).videoNotice == nil && signalling.startedMedia == [.audio])
+    }
+
+    @Test func aVideoCallTappedAgainAfterADismissalIsPlacedWithVideoWhenAllowed() async throws {
+        let (m, x) = explaining()
+        m.callWithVideo("conn-1")
+        await runCurrent()
+        x.explainer.notNow()
+        await runCurrent()
+        m.callWithVideo("conn-1")
+        await runCurrent()
+        x.explainer.allow()
+        await runCurrent()
+        #expect(x.authorizer.asked == 1 && signalling.startedMedia == [.video])
+        #expect(try live(m).media == .video)
+    }
+
+    @Test func aRealDenialWhilePlacingAVideoCallPlacesAVoiceCallWithItsLine() async throws {
+        let authorizer = CameraPermissionTests.Authorizer(.denied, answer: false)
+        let explainer = CameraExplainer()
+        let m = CallMachine(
+            signalling: signalling, engines: engines, clock: clock,
+            cameraAllowed: { false }, cameras: { .both },
+            cameraAsk: { await CameraPermission(authorizer, explain: explainer.explain).ask() }
+        )
+        m.callWithVideo("conn-1")
+        await runCurrent()
+        #expect(signalling.startedMedia == [.audio])
+        #expect(try live(m).media == .audio && live(m).videoNotice?.kind == .cameraNotAllowed)
+    }
+
+    @Test func dismissingTheExplanationWhileAnsweringWithVideoLeavesTheCallRingingAndUnanswered() async throws {
+        let (m, x) = explaining()
+        signalling.deliver(videoOffer())
         await runCurrent()
         m.answerWithVideo()
         await runCurrent()
         #expect(x.explainer.asking)
         x.explainer.notNow()
         await runCurrent()
-        #expect(x.authorizer.asked == 0 && engines.last.answeredMedia == [.audio])
-        #expect(try live(m).videoNotice == nil)
+        let l = try live(m)
+        #expect(l.phase == .incoming && l.media == .video && l.videoNotice == nil)
+        #expect(x.authorizer.asked == 0 && !signalling.sent.contains { $0.hasPrefix("answer") } && engines.created.isEmpty)
+        // Still ringing: Answer with video works, asked again...
+        m.answerWithVideo()
+        await runCurrent()
+        #expect(x.explainer.asking)
+        x.explainer.allow()
+        await runCurrent()
+        #expect(signalling.sent.contains { $0.hasPrefix("answer") } && engines.last.answeredMedia == [.video])
+    }
+
+    @Test func afterADismissalWhileAnsweringVoiceOnlyAndDeclineStillWork() async throws {
+        do {
+            let (m, x) = explaining()
+            signalling.deliver(videoOffer())
+            await runCurrent()
+            m.answerWithVideo()
+            await runCurrent()
+            x.explainer.notNow()
+            await runCurrent()
+            m.answer()
+            await runCurrent()
+            #expect(engines.last.answeredMedia == [.audio] && signalling.sent.contains { $0.hasPrefix("answer") })
+            #expect(x.authorizer.asked == 0)
+            m.hangUp()
+            await runCurrent()
+        }
+        let other = FakeSignalling()
+        let engines2 = FakeEngines()
+        let explainer = CameraExplainer()
+        let authorizer = CameraPermissionTests.Authorizer(.undetermined, answer: true)
+        let n = CallMachine(
+            signalling: other, engines: engines2, clock: clock,
+            cameraAllowed: { await CameraPermission(authorizer, explain: explainer.explain).allowed() }, cameras: { .both },
+            cameraAsk: { await CameraPermission(authorizer, explain: explainer.explain).ask() }
+        )
+        other.deliver(offer("call-3", media: .video))
+        await runCurrent()
+        n.answerWithVideo()
+        await runCurrent()
+        explainer.notNow()
+        await runCurrent()
+        n.decline()
+        await runCurrent()
+        #expect(other.sent.contains { $0.hasPrefix("end(call-3") } && other.sent.allSatisfy { !$0.hasPrefix("answer") })
+        #expect(try ended(n).reason == .declinedHere)
     }
 }

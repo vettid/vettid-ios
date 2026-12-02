@@ -103,7 +103,7 @@ package final class CallsController {
     @ObservationIgnored private let signalling: VaultCallSignalling
     @ObservationIgnored private let microphone: any MicrophonePermission
     @ObservationIgnored private let clock: any CallClock
-    @ObservationIgnored private let performAnswer: @MainActor (_ video: Bool) -> Void
+    @ObservationIgnored let performAnswer: @MainActor (_ video: Bool) -> Void
     @ObservationIgnored private let openFlag: OpenFlag
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private var probeTask: Task<Void, Never>?
@@ -300,7 +300,7 @@ package final class CallsController {
         case .callVideo(let id): if availability == .ready { machine.callWithVideo(id) }
         case .answer(let seq), .answerVideo(let seq):
             guard let s = machine.session, s.seq == seq, case .live(let l) = machine.state, l.phase == .incoming else { return }
-            if case .answerVideo = action { performAnswer(true) } else { performAnswer(false) }
+            if case .answerVideo = action { answerWithVideoAfterAsking(seq: seq) } else { performAnswer(false) }
         }
     }
 
