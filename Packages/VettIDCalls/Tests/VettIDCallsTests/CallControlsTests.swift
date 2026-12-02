@@ -15,24 +15,25 @@ import Testing
     }
 
     @Test func aVoiceCallHasTheExistingButtonsAndVideoOnceMediaFlows() {
-        #expect(CallControls.rows(live(.calling)) == [[.mute, .end, .speaker]])
-        #expect(CallControls.rows(live(.connecting)) == [[.mute, .end, .speaker]])
-        #expect(CallControls.rows(live(.active)) == [[.mute, .speaker, .video], [.end]])
+        #expect(CallControls.rows(live(.calling), cameras: .both) == [[.mute, .end, .speaker]])
+        #expect(CallControls.rows(live(.connecting), cameras: .both) == [[.mute, .end, .speaker]])
+        #expect(CallControls.rows(live(.active), cameras: .both) == [[.mute, .speaker, .video], [.end]])
     }
 
     @Test func aVideoCallHasMuteSpeakerCameraSwitchCameraVoiceOnlyAndEnd() {
         let video = live(.active, media: .video)
         #expect(CallControls.isVideoScreen(video))
-        #expect(CallControls.rows(video).flatMap { $0 } == [.mute, .speaker, .camera, .switchCamera, .voiceOnly, .end])
+        #expect(CallControls.rows(video, cameras: .both).flatMap { $0 } == [.mute, .speaker, .camera, .switchCamera, .voiceOnly, .end])
         // Before media flows a video call placed shows the voice call's screen (chosen; not in the spec): nothing to switch yet.
         #expect(!CallControls.isVideoScreen(live(.calling, media: .video)))
-        #expect(CallControls.rows(live(.ringing, media: .video)) == [[.mute, .end, .speaker]])
+        #expect(CallControls.rows(live(.ringing, media: .video), cameras: .both) == [[.mute, .end, .speaker]])
         #expect(!CallControls.isVideoScreen(live(.active, media: .audio)))
     }
 
     @Test func aRingingVideoCallOffersAnswerWithVideoVoiceOnlyAndDecline() {
-        #expect(CallControls.incoming(live(.incoming, .incoming, media: .video)) == [.decline, .answer, .answerWithVideo])
-        #expect(CallControls.incoming(live(.incoming, .incoming)) == [.decline, .answer], "a voice call is answered as before")
+        #expect(CallControls.incoming(live(.incoming, .incoming, media: .video), cameras: .both) == [.decline, .answer, .answerWithVideo])
+        let voice = CallControls.incoming(live(.incoming, .incoming), cameras: .both)
+        #expect(voice == [.decline, .answer], "a voice call is answered as before")
         #expect(CallControls.label(.answer, media: .video) == "Voice only")
         #expect(CallControls.label(.answer, media: .audio) == "Answer")
         #expect(CallControls.label(.answerWithVideo, media: .video) == "Answer with video")
@@ -96,5 +97,61 @@ extension CallControlsTests {
         #expect(!CallScreenRules.showsUpdateFailed(seen: 2, now: 2))
         #expect(CallScreenRules.showsUpdateFailed(seen: 2, now: 3), "a new one is shown")
         #expect(!CallScreenRules.showsUpdateFailed(seen: 3, now: 0), "a count that went down says nothing")
+    }
+}
+
+/// (IOS-PLAN §4 "Calls" (C4)) What the phone's cameras take away from the screens, and when the screen stays on.
+extension CallControlsTests {
+    @Test func aPhoneWithNoCameraHasNoVideoButtonAndNoAnswerWithVideo() {
+        let none = CameraAvailability.noCamera
+        #expect(CallControls.rows(live(.active), cameras: none) == [[.mute, .speaker], [.end]])
+        #expect(CallControls.rows(live(.active), cameras: .both) == [[.mute, .speaker, .video], [.end]])
+        let ringing = live(.incoming, .incoming, media: .video)
+        #expect(CallControls.incoming(ringing, cameras: none) == [.decline, .answer], "Voice only, and Decline")
+        #expect(CallControls.incoming(ringing, cameras: .both) == [.decline, .answer, .answerWithVideo])
+    }
+
+    @Test func switchCameraIsOnlyOfferedWithTwoCameras() {
+        let video = live(.active, media: .video)
+        let one = CameraAvailability(positions: [.front])
+        #expect(CallControls.rows(video, cameras: one).flatMap { $0 } == [.mute, .speaker, .camera, .voiceOnly, .end])
+        #expect(CallControls.rows(video, cameras: .both).flatMap { $0 }.contains(.switchCamera))
+    }
+
+    @Test func theScreenStaysOnOnlyWhileAVideoCallIsOnIt() {
+        func keeps(_ state: CallState) -> Bool { CallControls.keepsScreenOn(state) }
+        #expect(keeps(.live(live(.active, media: .video))))
+        #expect(keeps(.live(live(.active, media: .video, cameraOn: false))), "the other member's picture is watched all the same")
+        #expect(!keeps(.live(live(.active, media: .audio))), "a voice call is unchanged")
+        #expect(!keeps(.live(live(.calling, media: .video))))
+        #expect(!keeps(.live(live(.incoming, .incoming, media: .video))))
+        #expect(!keeps(.idle))
+        #expect(!keeps(.ended(CallState.Ended(connectionId: "c1", direction: .outgoing, reason: .hungUp))))
+    }
+
+    @MainActor @Test func theIdleTimerIsHeldInAVideoCallAndLetGoOnEveryEnding() {
+        let ended: [CallEnd] = [.hungUp, .peerHungUp, .connectionLost, .locked, .failed, .notEncrypted]
+        for reason in ended {
+            var states: [Bool] = []
+            let lock = ScreenWakeLock(hold: { states.append(true) }, release: { states.append(false) })
+            lock.follow(.live(live(.calling, media: .video)))
+            #expect(states.isEmpty, "a call not yet on video leaves the timer alone")
+            lock.follow(.live(live(.active, media: .video)))
+            lock.follow(.live(live(.active, media: .video, cameraOn: false)))
+            #expect(states == [true] && lock.held, "told once")
+            lock.follow(.ended(CallState.Ended(connectionId: "c1", direction: .outgoing, reason: reason)))
+            #expect(states == [true, false] && !lock.held, "\(reason)")
+        }
+        // Dropping video, the call going idle and the window going away let it go too.
+        var states: [Bool] = []
+        let lock = ScreenWakeLock(hold: { states.append(true) }, release: { states.append(false) })
+        lock.follow(.live(live(.active, media: .video)))
+        lock.follow(.live(live(.active, media: .audio)))
+        lock.follow(.live(live(.active, media: .video)))
+        lock.follow(.idle)
+        lock.follow(.live(live(.active, media: .video)))
+        lock.letGo()
+        lock.letGo()
+        #expect(states == [true, false, true, false, true, false] && !lock.held)
     }
 }

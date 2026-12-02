@@ -103,7 +103,7 @@ package final class CallsController {
     @ObservationIgnored private let signalling: VaultCallSignalling
     @ObservationIgnored private let microphone: any MicrophonePermission
     @ObservationIgnored private let clock: any CallClock
-    @ObservationIgnored private let performAnswer: @MainActor (_ video: Bool) -> Void
+    @ObservationIgnored let performAnswer: @MainActor (_ video: Bool) -> Void
     @ObservationIgnored private let openFlag: OpenFlag
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private var probeTask: Task<Void, Never>?
@@ -125,9 +125,8 @@ package final class CallsController {
     package static let unlockWait: Duration = .seconds(10)
     /// The longest ``endCallBeforeLock()`` waits for the hang-up to go (the lock hook's budget in the data layer is the same).
     package static let lockWait: Duration = .seconds(2)
-    /// How long the probe waits before each try again after a failed read (two, so three reads in all). Short: an offer that
-    /// came with the unlock waits for the probe's answer to ring, within ``unlockWait``, and a slow vault takes part of that
-    /// already for each read.
+    /// How long the probe waits before each try again after a failed read (two, so three reads in all). Short: an offer that came
+    /// with the unlock waits for the probe's answer to ring, within ``unlockWait``, and a slow vault takes part of that for each read.
     private static let probeRetries: [Duration] = [.milliseconds(500), .milliseconds(1500)]
     private static let pollEvery: Duration = .milliseconds(50)
     /// How often a call ringing here looks whether the owner check came due (or the update screen came up) meanwhile. A look
@@ -140,7 +139,8 @@ package final class CallsController {
         vault: any CallVault, engines: any MediaEngineFactory, microphone: any MicrophonePermission,
         clock: any CallClock = SystemCallClock(), timings: CallTimings = CallTimings(),
         config: @escaping @MainActor () -> MediaConfig = { MediaConfig() }, network: (any NetworkPathMonitor)? = nil,
-        answering: (@MainActor (_ video: Bool) -> Void)? = nil, cameraAllowed: @escaping @MainActor () async -> Bool = { false }
+        answering: (@MainActor (_ video: Bool) -> Void)? = nil, cameraAllowed: @escaping @MainActor () async -> Bool = { false },
+        cameras: @escaping @MainActor () -> CameraAvailability = { .noCamera }, cameraAsk: (@MainActor () async -> CameraAnswer)? = nil
     ) {
         self.vault = vault
         self.microphone = microphone
@@ -164,7 +164,7 @@ package final class CallsController {
         )
         let m = CallMachine(
             signalling: signalling, engines: engines, clock: clock, timings: timings, config: config, network: network,
-            cameraAllowed: cameraAllowed
+            cameraAllowed: cameraAllowed, cameras: cameras, cameraAsk: cameraAsk
         )
         machine = m
         performAnswer = answering ?? { if $0 { m.answerWithVideo() } else { m.answer() } }
@@ -300,7 +300,7 @@ package final class CallsController {
         case .callVideo(let id): if availability == .ready { machine.callWithVideo(id) }
         case .answer(let seq), .answerVideo(let seq):
             guard let s = machine.session, s.seq == seq, case .live(let l) = machine.state, l.phase == .incoming else { return }
-            if case .answerVideo = action { performAnswer(true) } else { performAnswer(false) }
+            if case .answerVideo = action { answerWithVideoAfterAsking(seq: seq) } else { performAnswer(false) }
         }
     }
 

@@ -17,7 +17,8 @@ extension CallMachineTests {
         let authorizer = CameraPermissionTests.Authorizer(.undetermined, answer: true)
         let m = CallMachine(
             signalling: signalling, engines: engines, clock: clock,
-            cameraAllowed: { await CameraPermission(authorizer, explain: explainer.explain).allowed() }
+            cameraAllowed: { await CameraPermission(authorizer, explain: explainer.explain).allowed() },
+            cameras: { .both }, cameraAsk: { await CameraPermission(authorizer, explain: explainer.explain).ask() }
         )
         return (m, Explaining(machine: m, explainer: explainer, authorizer: authorizer))
     }

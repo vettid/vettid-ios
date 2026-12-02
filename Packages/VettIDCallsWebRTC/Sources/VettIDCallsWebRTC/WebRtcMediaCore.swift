@@ -100,7 +100,7 @@ final class WebRtcMediaCore: @unchecked Sendable {
         faults = config.faults
         relayOnly = config.relayOnly
         self.emit = emit
-        feed = LocalVideoFeed(camera: camera) { emit(.camera($0)) }
+        feed = LocalVideoFeed(camera: camera, report: { emit(.camera($0)) }, failed: { emit(.cameraFailed) })
     }
 
     // MARK: Offer and answer

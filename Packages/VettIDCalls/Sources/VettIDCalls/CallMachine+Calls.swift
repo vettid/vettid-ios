@@ -4,9 +4,36 @@ import VettIDVault
 
 // Placing and answering a call.
 extension CallMachine {
-    func startOutgoing(_ connectionId: String, video: Bool) {
+    /// Calls [connectionId]. A video call asks the camera first, with nothing placed meanwhile: the member answers the question (the
+    /// call is then placed with video, or as a voice call with a line if the camera is refused), or only closes it (nothing is
+    /// placed, and the member is where they tapped **Video call**).
+    func startCall(_ connectionId: String, video: Bool) {
+        placing?.cancel()
+        placing = nil
+        guard video else { return startOutgoing(connectionId, video: false) }
+        placingToken += 1
+        let token = placingToken
+        placing = Task { [self] in
+            let answer = await askCamera()
+            if !Task.isCancelled { post(.callCameraAsked(token: token, connectionId: connectionId, answer)) }
+        }
+    }
+
+    /// Only the question that is the latest counts: a late answer of one that was dropped places nothing.
+    func onPlaceCameraAsked(_ token: Int, _ connectionId: String, _ answer: CameraAnswer) {
+        guard token == placingToken, placing != nil else { return }
+        placing = nil
+        switch answer {
+        case .allowed: startOutgoing(connectionId, video: true)
+        case .refused: startOutgoing(connectionId, video: false, notice: .cameraNotAllowed)
+        case .dismissed: break
+        }
+    }
+
+    /// [video]: placed with video (the camera question is answered already). [notice]: said on the call's screen.
+    func startOutgoing(_ connectionId: String, video: Bool, notice: VideoNotice.Kind? = nil) {
         let s = newSession(connectionId, .outgoing)
-        // The media asked for, until the camera permission has been asked in the lane below.
+        // The media asked for (the camera question is answered already).
         s.update.media = video ? .video : .audio
         publish(s)
         guard openEngine(s), let engine = s.engine else { return }
@@ -18,13 +45,7 @@ extension CallMachine {
             return
         }
         s.enqueue { [self] in
-            // A video call needs the camera (the screens' prompt is behind this): refused, the call goes out as a voice call and
-            // says so. Before any offer is made, so the SDP never has a video section the member cannot use.
-            var media = CallMediaKind.audio
-            var notice: VideoNotice.Kind?
-            if video {
-                if await cameraAllowed() { media = .video } else { notice = .cameraNotAllowed }
-            }
+            let media: CallMediaKind = video ? .video : .audio
             post(.mediaChosen(seq: s.seq, media, notice))
             let sdp = try await engine.createOffer(suite: first, media: media)
             // Ended while the offer was made (a hang-up, a lock): this start does not go, so there is no call to end. Checked
@@ -246,9 +267,30 @@ extension CallMachine {
         }
     }
 
-    /// [video]: answer a video offer with video if the camera is allowed. An audio offer is never answered with video.
-    func answerIncoming(_ s: CallSession, video: Bool) {
+    /// The member answers the ringing call [s]. **Answer with video** asks the camera first, and the call rings meanwhile: answered with
+    /// video, or voice only with a line if the camera is refused, or (the question only closed) not answered at all, still ringing,
+    /// with Answer with video, Voice only and Decline as before. A voice answer ends the question. An audio offer is never answered
+    /// with video.
+    func answerOrAsk(_ s: CallSession, video: Bool) {
+        guard video, s.offer?.media == .video else {
+            s.answerAsking?.cancel()
+            s.answerAsking = nil
+            return answerIncoming(s, video: false)
+        }
+        guard s.answerAsking == nil else { return }
+        let seq = s.seq
+        s.answerAsking = s.launch { [self] in
+            let answer = await askCamera()
+            if !Task.isCancelled { post(.cameraAsked(seq: seq, .answer, answer)) }
+        }
+    }
+
+    /// [video]: answered with video (the camera question is answered already). [notice]: said on the call's screen.
+    func answerIncoming(_ s: CallSession, video: Bool, notice: VideoNotice.Kind? = nil) {
         guard let offer = s.offer else { return }
+        // The call leaves ringing: a camera question still up for it (the controller's, before CallKit) closes.
+        s.answerAsking?.cancel()
+        s.answerAsking = nil
         cancelTimer(s, .ringIn)
         s.phase = .connecting
         s.answeredAtMs = clock.elapsedMs()
@@ -269,11 +311,7 @@ extension CallMachine {
         }
         // The callee gathers no address before the member answers (CALLS-PLAN §2 step 6).
         s.enqueue { [self] in
-            var answering = CallMediaKind.audio
-            var notice: VideoNotice.Kind?
-            if video, offer.media == .video {
-                if await cameraAllowed() { answering = .video } else { notice = .cameraNotAllowed }
-            }
+            let answering: CallMediaKind = video && offer.media == .video ? .video : .audio
             post(.mediaChosen(seq: s.seq, answering, notice))
             // The cryptors are made for the suite chosen when the offer was checked, the one the keys will be for.
             let sdp = try await engine.acceptOffer(sdp: offer.sdp, servers: offer.servers, suite: offer.suite, answering: answering)

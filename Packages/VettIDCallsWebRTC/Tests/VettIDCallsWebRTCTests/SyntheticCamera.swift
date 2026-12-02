@@ -17,12 +17,51 @@ final class SyntheticCamera: CameraCapturing, @unchecked Sendable {
     /// The luma of the picture: black is 16.
     static let luma: UInt8 = 200
 
+    private var failure: (@Sendable (Int) -> Void)?
+    /// The camera fails at once after it has started, as the device's can (the start's completion is told first).
+    var failRightAfterStart = false
+    /// While set, a start's completion is held until ``finishHeldStart()`` (a switch that is still starting).
+    var holdCompletion = false
+    private var heldCompletions: [@Sendable () -> Void] = []
+    /// The next start fails (a switch whose configuration cannot be locked): its completion says none, and the camera that was running
+    /// goes on, as the stack's does, until it is stopped.
+    var failNextStart = false
+
+    func finishHeldStart() {
+        let held = lock.withLock { () -> [@Sendable () -> Void] in
+            defer { heldCompletions = [] }
+            return heldCompletions
+        }
+        for h in held { h() }
+    }
+    private var tokens = 0
+
+    func setFailureHandler(_ handler: @escaping @Sendable (Int) -> Void) { lock.withLock { failure = handler } }
+
+    /// The camera fails while it runs (a capture error): the handler of the feed is told, as ``DeviceCamera`` would.
+    /// [whileStopped]: tells it although the camera is stopped (a notification that comes late).
+    /// [token]: the start it says it is of (the running one by default).
+    func fail(whileStopped: Bool = false, token: Int? = nil) {
+        let (handler, current) = lock.withLock { (timer != nil || whileStopped ? failure : nil, tokens) }
+        handler?(token ?? current)
+    }
+
+    /// The token of the last start.
+    var lastToken: Int { lock.withLock { tokens } }
+
     var positions: [CameraPosition] { lock.withLock { asked } }
     var stopCount: Int { lock.withLock { stops } }
     var running: Bool { lock.withLock { timer != nil } }
 
-    func start(_ position: CameraPosition, sink: any RTCVideoCapturerDelegate, completion: @escaping @Sendable (CameraPosition?) -> Void) {
+    func start(_ position: CameraPosition, sink: any RTCVideoCapturerDelegate, completion: @escaping @Sendable (CameraStarted?) -> Void) {
         let actual = position == .rear && !hasRear ? CameraPosition.front : position
+        if lock.withLock({ () -> Bool in
+            defer { failNextStart = false }
+            if failNextStart { asked.append(position) }
+            return failNextStart
+        }) {
+            return completion(nil)
+        }
         lock.withLock {
             asked.append(position)
             timer?.cancel()
@@ -36,7 +75,17 @@ final class SyntheticCamera: CameraCapturing, @unchecked Sendable {
             timer = source
             source.resume()
         }
-        completion(actual)
+        let token = lock.withLock { () -> Int in
+            tokens += 1
+            return tokens
+        }
+        let finish: @Sendable () -> Void = { completion(CameraStarted(position: actual, token: token)) }
+        if lock.withLock({ holdCompletion }) {
+            lock.withLock { heldCompletions.append(finish) }
+            return
+        }
+        finish()
+        if failRightAfterStart { fail(token: token) }
     }
 
     func stop() {

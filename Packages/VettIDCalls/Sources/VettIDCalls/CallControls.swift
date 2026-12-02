@@ -38,15 +38,25 @@ public enum CallControls {
     /// The buttons of the in-call screen, in rows. Before media flows they are the voice call's three (Mute, End, Speaker); in an
     /// active voice call Mute, Speaker and **Video**, then End; in a video call Mute, Speaker, **Camera**, **Switch camera**,
     /// **Voice only** and End.
-    public static func rows(_ call: CallState.Live) -> [[CallControl]] {
-        if isVideoScreen(call) { return [[.mute, .speaker, .camera], [.switchCamera, .voiceOnly, .end]] }
-        if call.phase == .active { return [[.mute, .speaker, .video], [.end]] }
+    /// [cameras]: without a camera there is no **Video**; **Switch camera** needs the front and the rear one.
+    public static func rows(_ call: CallState.Live, cameras: CameraAvailability) -> [[CallControl]] {
+        if isVideoScreen(call) {
+            return [[.mute, .speaker, .camera], cameras.canSwitch ? [.switchCamera, .voiceOnly, .end] : [.voiceOnly, .end]]
+        }
+        if call.phase == .active { return [cameras.hasCamera ? [.mute, .speaker, .video] : [.mute, .speaker], [.end]] }
         return [[.mute, .end, .speaker]]
     }
 
     /// The buttons of the screen of a ringing call: a video call offers **Answer with video** and **Voice only**, with Decline.
-    public static func incoming(_ call: CallState.Live) -> [IncomingControl] {
-        call.media == .video ? [.decline, .answer, .answerWithVideo] : [.decline, .answer]
+    /// Without a camera there is no **Answer with video**.
+    public static func incoming(_ call: CallState.Live, cameras: CameraAvailability) -> [IncomingControl] {
+        call.media == .video && cameras.hasCamera ? [.decline, .answer, .answerWithVideo] : [.decline, .answer]
+    }
+
+    /// Whether the screen stays on: while a video call is on the screen with video active (the picture is watched, and the member
+    /// touches nothing for a long while). A voice call, a ringing call, an ending and no call let the phone sleep as it does.
+    public static func keepsScreenOn(_ state: CallState) -> Bool {
+        if case .live(let call) = state { isVideoScreen(call) } else { false }
     }
 
     /// Whether **Video** can be tapped: not while an offer of either side is unanswered (the machine ignores it then).
@@ -91,6 +101,20 @@ public enum CallControls {
     public static let noticeLasts: Duration = .seconds(5)
 }
 
+/// What the call screen offers of a live call on this phone, from the screen's own state: what its views are given.
+public struct CallOffers: Equatable, Sendable {
+    public var rows: [[CallControl]]
+    public var incoming: [IncomingControl]
+    /// Whether the other member's question has **Turn on video** (without a camera there is only **Not now**).
+    public var canTurnOnVideo: Bool
+
+    public init(_ call: CallState.Live, cameras: CameraAvailability) {
+        rows = CallControls.rows(call, cameras: cameras)
+        incoming = CallControls.incoming(call, cameras: cameras)
+        canTurnOnVideo = cameras.hasCamera
+    }
+}
+
 /// What the call screens do with a failure already counted, as a rule without a view.
 public enum CallScreenRules {
     /// Whether "Couldn't change the call. It's still going." is shown now: when the count of failures has grown since the screen last
@@ -106,5 +130,32 @@ public enum VideoPromptCountdown {
         let total = until.timeIntervalSince(start)
         guard total > 0 else { return 0 }
         return min(1, max(0, until.timeIntervalSince(now) / total))
+    }
+}
+
+/// Asks for the screen to stay on while a video call is on it and lets go of it the moment it is not (the app's reference-counted
+/// holder, `ScreenOn` of VettIDUI, which other screens use too: given as [hold] and [release]). It asks once and lets go once for
+/// each time the call state changes the answer, and ``release()`` lets go from every ending that does not go through the state (the
+/// window going away).
+@MainActor
+public final class ScreenWakeLock {
+    private let hold: @MainActor () -> Void
+    private let release: @MainActor () -> Void
+    public private(set) var held = false
+
+    public init(hold: @escaping @MainActor () -> Void, release: @escaping @MainActor () -> Void) {
+        self.hold = hold
+        self.release = release
+    }
+
+    /// Follows [state]: held while ``CallControls/keepsScreenOn(_:)``.
+    public func follow(_ state: CallState) { update(CallControls.keepsScreenOn(state)) }
+
+    public func letGo() { update(false) }
+
+    private func update(_ on: Bool) {
+        guard on != held else { return }
+        held = on
+        if on { hold() } else { release() }
     }
 }

@@ -16,12 +16,13 @@ extension CallMachine {
         case .appActive(let active):
             appActive = active
             s?.engine?.setAppActive(active)
+            if active, let s { sayCameraStopped(s) }
         case .mediaChosen(let seq, let media, let notice): if let s, s.seq == seq { settle(s, media, notice: notice) }
         case .requestVideo: if let s { requestVideo(s) }
         case .dropVideo: if let s { dropVideo(s) }
         case .acceptVideo: if let s { acceptVideo(s) }
         case .declineVideo: if let s { declineVideo(s) }
-        case .cameraAsked(let seq, let purpose, let allowed): if let s, s.seq == seq { onCameraAsked(s, purpose, allowed: allowed) }
+        case .cameraAsked(let seq, let purpose, let answer): if let s, s.seq == seq { onCameraAsked(s, purpose, answer) }
         case .camera(let on): if let s { setCameraOn(s, on) }
         case .switchCamera: if let s { switchCamera(s) }
         case .clearVideoNotice:
@@ -101,23 +102,48 @@ extension CallMachine {
     private func askCamera(_ s: CallSession, _ purpose: CameraPurpose) {
         let seq = s.seq
         let task = s.launch { [self] in
-            let allowed = await cameraAllowed()
+            let answer = await askCamera()
             // A question cancelled (the call ended, the offer was answered by the time-out or Not now) is no answer.
-            if !Task.isCancelled { post(.cameraAsked(seq: seq, purpose, allowed: allowed)) }
+            if !Task.isCancelled { post(.cameraAsked(seq: seq, purpose, answer)) }
         }
         if case .accept = purpose { s.cameraAsking = task }
     }
 
-    private func onCameraAsked(_ s: CallSession, _ purpose: CameraPurpose, allowed: Bool) {
+    /// A refusal says so and leaves voice; our own screen only closed (a swipe down, **Not now**) changes nothing and says nothing: the
+    /// other member's question stands, with its countdown, as it was.
+    private func onCameraAsked(_ s: CallSession, _ purpose: CameraPurpose, _ answer: CameraAnswer) {
         switch purpose {
         case .request:
             guard canUpdate(s), s.update.media == .audio, s.update.peer == nil else { return }
-            if allowed { want(s, UpdateChange(media: .video, restart: false, asked: true)) } else { say(s, .cameraNotAllowed) }
+            switch answer {
+            case .allowed: want(s, UpdateChange(media: .video, restart: false, asked: true))
+            case .refused: say(s, .cameraNotAllowed)
+            case .dismissed: break
+            }
+        case .answer: onAnswerAsked(s, answer)
         case .accept(let peerSeq):
             // The countdown, or the member's "Not now", may have answered already: then nothing of this counts.
-            guard let peer = s.update.peer, peer.seq == peerSeq, peer.phase == .deciding else { return }
-            if !allowed { say(s, .cameraNotAllowed) }
-            answerPeer(s, peer, allowed ? .video : .audio)
+            guard var peer = s.update.peer, peer.seq == peerSeq, peer.phase == .deciding else { return }
+            if answer == .dismissed {
+                peer.phase = .asking
+                s.update.peer = peer
+                s.cameraAsking = nil
+                publish(s)
+                return
+            }
+            if answer == .refused { say(s, .cameraNotAllowed) }
+            answerPeer(s, peer, answer == .allowed ? .video : .audio)
+        }
+    }
+
+    /// **Answer with video**'s question is answered; only closed, the call stays as it was: ringing, unanswered.
+    private func onAnswerAsked(_ s: CallSession, _ answer: CameraAnswer) {
+        s.answerAsking = nil
+        guard s.phase == .incoming else { return }
+        switch answer {
+        case .allowed: answerIncoming(s, video: true)
+        case .refused: answerIncoming(s, video: false, notice: .cameraNotAllowed)
+        case .dismissed: break
         }
     }
 
@@ -187,9 +213,54 @@ extension CallMachine {
     }
 
     private func switchCamera(_ s: CallSession) {
+        guard cameras().canSwitch else { return }
         s.camera = s.camera.other
         s.engine?.setCameraPosition(s.camera)
         publish(s)
+    }
+
+    /// The camera question of **Answer with video**, asked by the controller before it answers through CallKit.
+    package func askCameraForAnswer() async -> CameraAnswer { await askCamera() }
+
+    /// What the engine says of the phone's camera: the one in use, or that it failed.
+    func onCameraEvent(_ s: CallSession, _ e: MediaEvent) {
+        switch e {
+        case .camera(let position): onCamera(s, position)
+        case .cameraFailed: onCameraFailed(s)
+        default: break
+        }
+    }
+
+    /// What the member says to the camera: there is one, and the member allows it (the permission is asked only when there is one).
+    func askCamera() async -> CameraAnswer {
+        guard cameras().hasCamera else { return .refused }
+        if let cameraAsk { return await cameraAsk() }
+        return await cameraAllowed() ? .allowed : .refused
+    }
+
+    /// The engine says the phone's camera failed and has stopped it (a capture error, or an interruption that did not end on its own).
+    /// The camera is off here too, as the member's own switch turns it off (no update: the call's media is video all the same, with
+    /// black frames), so that the screen and the engine agree. The screen says so once, for this call only: at once while the app is in
+    /// front, and when the app is back if the failure landed in the background (the camera that the app stops there is no failure).
+    func onCameraFailed(_ s: CallSession) {
+        guard s.update.media == .video, s.cameraOn else { return }
+        s.cameraOn = false
+        s.engine?.setCamera(false)
+        if appActive {
+            say(s, .cameraStopped)
+        } else {
+            // Landing as the app leaves the foreground: nothing fails silently, so the line is said when the app is back.
+            cameraStoppedPending = s.seq
+            publish(s)
+        }
+    }
+
+    /// The line of a failure that landed in the background, when the app is back: only for the call it belongs to, and only if the
+    /// camera is still off (the member may have turned it on).
+    private func sayCameraStopped(_ s: CallSession) {
+        guard cameraStoppedPending == s.seq else { return }
+        cameraStoppedPending = nil
+        if s.update.media == .video, !s.cameraOn { say(s, .cameraStopped) }
     }
 
     /// The engine says which camera it is using (a rear camera the phone does not have leaves the front one).

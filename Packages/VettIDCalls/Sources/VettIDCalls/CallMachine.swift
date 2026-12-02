@@ -43,7 +43,17 @@ package final class CallMachine {
     /// is behind it): a video call placed, a video offer answered with video, video asked for in a call or accepted. False makes
     /// the call (or the answer) voice only and says so (``VideoNotice/Kind/cameraNotAllowed``). The machine never asks the system
     /// itself.
+    /// (C4) The camera question of a video call that is not placed yet (it is placed only when the member has answered it).
+    @ObservationIgnored var placing: Task<Void, Never>?
+    @ObservationIgnored var placingToken = 0
+    /// (C4) The camera failed while the app was in the background: the line is said when the app returns, if the call is still this one.
+    @ObservationIgnored var cameraStoppedPending: Int?
     @ObservationIgnored let cameraAllowed: @MainActor () async -> Bool
+    /// (C4) Like ``cameraAllowed``, saying also that the member only closed our screen before the system's prompt; none: ``cameraAllowed``.
+    @ObservationIgnored let cameraAsk: (@MainActor () async -> CameraAnswer)?
+    /// (C4) The phone's cameras. None: nothing of video is offered or asked for, and the camera permission is never asked; one
+    /// camera: no **Switch camera**.
+    @ObservationIgnored let cameras: @MainActor () -> CameraAvailability
     /// (C4) Whether the app is in the foreground, as last told (``setAppActive(_:)``), for each call's engine.
     @ObservationIgnored var appActive = true
     /// (C4) Where the screens draw the pictures (weakly: a screen that goes away is not kept alive), for each call's engine.
@@ -81,9 +91,13 @@ package final class CallMachine {
     package init(
         signalling: any CallSignalling, engines: any MediaEngineFactory, clock: any CallClock = SystemCallClock(),
         timings: CallTimings = CallTimings(), config: @escaping @MainActor () -> MediaConfig = { MediaConfig() },
-        network: (any NetworkPathMonitor)? = nil, cameraAllowed: @escaping @MainActor () async -> Bool = { false }
+        network: (any NetworkPathMonitor)? = nil, cameraAllowed: @escaping @MainActor () async -> Bool = { false },
+        cameras: @escaping @MainActor () -> CameraAvailability = { .noCamera },
+        cameraAsk: (@MainActor () async -> CameraAnswer)? = nil
     ) {
+        self.cameraAsk = cameraAsk
         self.cameraAllowed = cameraAllowed
+        self.cameras = cameras
         self.signalling = signalling
         self.engines = engines
         self.clock = clock
@@ -112,6 +126,8 @@ package final class CallMachine {
     /// Stops the machine: a live call is let go (its engine closed, its keys wiped) and nothing is sent. A `call.start` still on
     /// its way is not ended either (a C2 vault ends unanswered calls itself; at S10 the callee's ring timer bounds it). The listening loop holds the machine until this is called.
     package func stop() {
+        placing?.cancel()
+        placing = nil
         inbox.finish()
         // No answer is handled from now on.
         startsInFlight = 0
@@ -250,8 +266,9 @@ package final class CallMachine {
     private func handle(_ m: CallMessage) {
         let s = session
         switch m {
-        case .call(let connectionId, let video): if s == nil { startOutgoing(connectionId, video: video) }
-        case .answer(let video): if let s, s.phase == .incoming { answerIncoming(s, video: video) }
+        case .call(let connectionId, let video): if s == nil { startCall(connectionId, video: video) }
+        case .callCameraAsked(let token, let connectionId, let answer): if s == nil { onPlaceCameraAsked(token, connectionId, answer) }
+        case .answer(let video): if let s, s.phase == .incoming { answerOrAsk(s, video: video) }
         case .decline:
             if let s, s.phase == .incoming {
                 s.memberEnded = true
@@ -298,6 +315,9 @@ package final class CallMachine {
     }
 
     func newSession(_ connectionId: String, _ direction: CallDirection) -> CallSession {
+        // A video call still waiting for the camera question is dropped: another call has begun.
+        placing?.cancel()
+        placing = nil
         let s = CallSession(seq: nextSeq, connectionId: connectionId, direction: direction, tappedAtMs: clock.elapsedMs())
         nextSeq += 1
         session = s

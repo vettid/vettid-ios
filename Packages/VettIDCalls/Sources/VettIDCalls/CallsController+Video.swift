@@ -15,6 +15,31 @@ extension CallsController {
         gate(.answerVideo(seq: seq))
     }
 
+    /// (C4) **Answer with video** asks the camera before CallKit is told anything: a question that is only closed leaves the call
+    /// ringing and unanswered, in CallKit too, and the member can still answer with video, answer voice only or decline.
+    func answerWithVideoAfterAsking(seq: Int) {
+        // A task of the call: it ends with the call (a hang-up, the ring's end, another device's answer), and the screen with it.
+        guard let s = machine.session, s.seq == seq else { return }
+        guard s.answerAsking == nil else { return }
+        let mine = TaskBox()
+        mine.task = s.launch { [weak self] in
+            guard let self else { return }
+            let answer = await machine.askCameraForAnswer()
+            // Done asking, whatever the answer: a dismissed question leaves the call ringing and answerable.
+            if s.answerAsking == mine.task { s.answerAsking = nil }
+            guard answer != .dismissed, !Task.isCancelled else { return }
+            guard machine.session?.seq == seq, case .live(let l) = machine.state, l.phase == .incoming else { return }
+            // Answered through CallKit next, whose answer asks the machine: the machine's own question is not held back by this one.
+            performAnswer(true)
+        }
+        s.answerAsking = mine.task
+    }
+
+    /// Holds the task a question runs in, so that the task can tell its own entry from a later one.
+    @MainActor private final class TaskBox {
+        var task: Task<Void, Never>?
+    }
+
     /// (C4) The in-call video operations of ``CallMachine``, for the screens.
     package func requestVideo() { machine.requestVideo() }
     package func dropVideo() { machine.dropVideo() }

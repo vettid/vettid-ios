@@ -150,7 +150,7 @@ extension CallMachineTests {
             let s = FakeSignalling()
             let c = FakeCamera()
             let m = CallMachine(
-                signalling: s, engines: engines, clock: clock, cameraAllowed: { await c.ask() }
+                signalling: s, engines: engines, clock: clock, cameraAllowed: { await c.ask() }, cameras: { .both }
             )
             if lostVideo { m.callWithVideo("conn-1") } else { m.call("conn-1") }
             await runCurrent()

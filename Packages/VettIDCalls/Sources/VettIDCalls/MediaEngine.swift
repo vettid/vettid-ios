@@ -54,6 +54,9 @@ public enum MediaEvent: Sendable {
     case videoCryptor(MediaDirection, CryptorState)
     /// (C4) The camera that is in use now (the front one at first), after a start or a switch.
     case camera(CameraPosition)
+    /// (C4) The phone's camera failed while the app was in front (a capture error, or an interruption that did not end on its own):
+    /// the engine has stopped it and sends black frames. The call goes on.
+    case cameraFailed
     /// The engine cannot go on ([what] is for diagnostics; never key material, never an address).
     case failed(String)
 }

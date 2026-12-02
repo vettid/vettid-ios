@@ -130,6 +130,82 @@ extension CallsControllerTests {
         #expect(video == 1 && voice == 0)
     }
 
+    /// (C4) A camera question that is only closed leaves the call ringing and CallKit untouched: nothing is answered, through CallKit
+    /// or otherwise, and the member can answer again.
+    @Test func answerWithVideoWhoseCameraQuestionIsOnlyClosedAnswersNothingAndTheCallKeepsRinging() async throws {
+        vault.gatewayFake.incomingResult = { _ in try self.incoming(media: "video") }
+        var answers: [Bool] = []
+        var replies: [CameraAnswer] = [.dismissed, .allowed]
+        let c = CallsController(
+            vault: vault, engines: engines, microphone: FakeMicrophone(.granted), clock: clock, timings: Self.timings,
+            answering: { answers.append($0) }, cameras: { .both }, cameraAsk: { replies.removeFirst() }
+        )
+        controllers.append(c)
+        await unlock()
+        vault.gatewayFake.send(offerEvent())
+        await settle()
+        c.answerWithVideo()
+        await settle()
+        #expect(answers.isEmpty, "CallKit is told nothing")
+        guard case .live(let l) = c.state, l.phase == .incoming else { throw WrongState(state: c.state) }
+        // Still ringing: Answer with video works after it, and so does Voice only.
+        c.answerWithVideo()
+        await settle()
+        #expect(answers == [true])
+    }
+
+    /// (C4) The camera question of **Answer with video** goes with its call: the screen closes and Allow afterwards opens nothing.
+    @Test func theCameraQuestionOfAnswerWithVideoEndsWithTheCall() async throws {
+        vault.gatewayFake.incomingResult = { _ in try self.incoming(media: "video") }
+        var answers: [Bool] = []
+        let explainer = CameraExplainer()
+        let authorizer = CameraPermissionTests.Authorizer(.undetermined, answer: true)
+        let c = CallsController(
+            vault: vault, engines: engines, microphone: FakeMicrophone(.granted), clock: clock, timings: Self.timings,
+            answering: { answers.append($0) }, cameras: { .both },
+            cameraAsk: { await CameraPermission(authorizer, explain: explainer.explain).ask() }
+        )
+        controllers.append(c)
+        await unlock()
+        vault.gatewayFake.send(offerEvent())
+        await settle()
+        c.answerWithVideo()
+        await settle()
+        #expect(explainer.asking)
+        c.decline()
+        await settle()
+        #expect(!explainer.asking, "the screen goes with the call")
+        explainer.allow()
+        await settle()
+        #expect(authorizer.asked == 0 && answers.isEmpty, "the system's prompt is never raised for a call that is gone")
+    }
+
+    /// (C4) The question also closes when the call leaves ringing some other way (answered voice only through CallKit meanwhile).
+    @Test func theCameraQuestionClosesWhenTheCallIsAnsweredVoiceOnlyMeanwhile() async throws {
+        vault.gatewayFake.incomingResult = { _ in try self.incoming(media: "video") }
+        vault.gatewayFake.answerKeys = CallKeys(suite: .aes128Gcm, send: filled(32, 5), receive: filled(32, 6),
+            sendVideo: filled(32, 7), receiveVideo: filled(32, 8))
+        let explainer = CameraExplainer()
+        let authorizer = CameraPermissionTests.Authorizer(.undetermined, answer: true)
+        let c = CallsController(
+            vault: vault, engines: engines, microphone: FakeMicrophone(.granted), clock: clock, timings: Self.timings,
+            answering: { _ in }, cameras: { .both }, cameraAsk: { await CameraPermission(authorizer, explain: explainer.explain).ask() }
+        )
+        controllers.append(c)
+        await unlock()
+        vault.gatewayFake.send(offerEvent())
+        await settle()
+        c.answerWithVideo()
+        await settle()
+        #expect(explainer.asking)
+        c.machine.answer()
+        await settle()
+        #expect(!explainer.asking)
+        explainer.allow()
+        await settle()
+        #expect(authorizer.asked == 0)
+    }
+
     @Test func answerWithVideoOfAVoiceCallDoesNothing() async throws {
         vault.gatewayFake.incomingResult = { _ in try self.incoming() }
         var video = 0

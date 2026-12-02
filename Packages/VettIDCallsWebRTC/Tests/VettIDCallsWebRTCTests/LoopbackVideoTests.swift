@@ -247,6 +247,158 @@ struct LoopbackVideoTests {
         #expect(await call.wait { call.heardA.events.contains { if case .camera(.front) = $0 { true } else { false } } })
     }
 
+    @Test func aCameraThatFailsWhileTheAppIsInFrontStopsAndBlackFramesGoOnAndTheCallToo() async throws {
+        let call = try await videoCall()
+        defer { call.close() }
+        let seenByB = FrameSink()
+        call.b.setVideoSurface(seenByB, side: .remote)
+        call.a.setCamera(true)
+        #expect(await call.wait { seenByB.lastLuma > 150 })
+        call.cameraA.fail()
+        #expect(await call.wait { call.heardA.events.contains { if case .cameraFailed = $0 { true } else { false } } })
+        // The camera is stopped, the other side sees black, and the call's media goes on with its cryptors.
+        #expect(await call.wait { seenByB.lastLuma < 40 })
+        #expect(!call.cameraA.running)
+        let reading = try #require(await call.a.diagnostics())
+        #expect(reading.videoSendCryptor == .ok)
+        // It stays off until the member turns it on.
+        call.a.setAppActive(false)
+        call.a.setAppActive(true)
+        call.a.setCamera(true)
+        #expect(await call.wait { seenByB.lastLuma > 150 })
+    }
+
+    @Test func aFailureHandledAfterTheCameraWasTurnedOffAndOnAgainDoesNotKillTheNewStart() async throws {
+        let call = try await videoCall()
+        defer { call.close() }
+        let seenByB = FrameSink()
+        call.b.setVideoSurface(seenByB, side: .remote)
+        call.a.setCamera(true)
+        #expect(await call.wait { seenByB.lastLuma > 150 })
+        let old = call.cameraA.lastToken
+        call.a.setCamera(false)
+        #expect(await call.wait { !call.cameraA.running })
+        call.a.setCamera(true)
+        #expect(await call.wait { call.cameraA.running && call.cameraA.lastToken != old })
+        // The old start's failure reaches the feed only now.
+        call.cameraA.fail(token: old)
+        call.a.setCameraPosition(.rear)
+        #expect(await call.wait { call.cameraA.positions.last == .rear })
+        #expect(call.cameraA.running)
+        #expect(await call.wait { seenByB.lastLuma > 150 })
+        #expect(!call.heardA.events.contains { if case .cameraFailed = $0 { true } else { false } })
+    }
+
+    @Test func aFailureRightAfterTheStartIsNotDroppedAsStale() async throws {
+        let call = try await videoCall()
+        defer { call.close() }
+        call.cameraA.failRightAfterStart = true
+        call.a.setCamera(true)
+        #expect(await call.wait { call.heardA.events.contains { if case .cameraFailed = $0 { true } else { false } } })
+        #expect(await call.wait { !call.cameraA.running })
+    }
+
+    /// A camera error that comes while a switch is still starting is the running camera's own: told, and the camera stopped.
+    @Test func aFailureDuringASwitchIsNotDroppedAsStale() async throws {
+        let call = try await videoCall()
+        defer { call.close() }
+        let seenByB = FrameSink()
+        call.b.setVideoSurface(seenByB, side: .remote)
+        call.a.setCamera(true)
+        #expect(await call.wait { seenByB.lastLuma > 150 })
+        let old = call.cameraA.lastToken
+        call.cameraA.holdCompletion = true
+        call.a.setCameraPosition(.rear)
+        #expect(await call.wait { call.cameraA.positions.last == .rear })
+        call.cameraA.fail(token: old)
+        #expect(await call.wait { call.heardA.events.contains { if case .cameraFailed = $0 { true } else { false } } })
+        call.cameraA.finishHeldStart()
+        #expect(await call.wait { !call.cameraA.running && seenByB.lastLuma < 40 })
+    }
+
+    /// Two switches in a row, both still starting: a failure of the later start is the camera's own (tokens only grow), told and stopped.
+    @Test func aFailureAfterTwoHeldSwitchesIsNotDroppedAsStale() async throws {
+        let call = try await videoCall()
+        defer { call.close() }
+        let seenByB = FrameSink()
+        call.b.setVideoSurface(seenByB, side: .remote)
+        call.a.setCamera(true)
+        #expect(await call.wait { seenByB.lastLuma > 150 })
+        call.cameraA.holdCompletion = true
+        call.a.setCameraPosition(.rear)
+        call.a.setCameraPosition(.front)
+        #expect(await call.wait { call.cameraA.positions.count >= 3 })
+        call.cameraA.fail(token: call.cameraA.lastToken)
+        #expect(await call.wait { call.heardA.events.contains { if case .cameraFailed = $0 { true } else { false } } })
+        call.cameraA.finishHeldStart()
+        #expect(await call.wait { !call.cameraA.running && seenByB.lastLuma < 40 })
+    }
+
+    /// A double tap on Switch camera: the second switch supersedes the first, and the first's failure (as the stack may report for a
+    /// switch still in progress) is not the camera failing. No failure is told, and the camera runs at the second position.
+    @Test func aDoubleTapOnSwitchCameraSupersedesTheFirstSwitchWithoutAFailure() async throws {
+        let call = try await videoCall()
+        defer { call.close() }
+        let seenByB = FrameSink()
+        call.b.setVideoSurface(seenByB, side: .remote)
+        call.a.setCamera(true)
+        #expect(await call.wait { seenByB.lastLuma > 150 })
+        let before = call.cameraA.positions.count
+        call.cameraA.failNextStart = true
+        call.a.setCameraPosition(.rear)
+        call.a.setCameraPosition(.front)
+        // A round trip through the engine's queue: both switches and the first one's completion are handled before this returns.
+        _ = await call.a.diagnostics()
+        #expect(await call.wait { call.cameraA.positions.count >= before + 2 })
+        #expect(await call.wait { call.cameraA.running && seenByB.lastLuma > 150 }, "the camera runs on")
+        #expect(call.cameraA.positions.last == .front)
+        #expect(!call.heardA.events.contains { if case .cameraFailed = $0 { true } else { false } }, "a superseded switch is no failure")
+    }
+
+    /// A switch that fails leaves the old camera running in the stack: it is stopped, and the failure is told like any other (Camera
+    /// shows off in the machine, and the line shows). No real frame goes on; the member can turn the camera on again.
+    @Test func aFailedSwitchStopsTheOldCameraAndIsToldAsAFailure() async throws {
+        let call = try await videoCall()
+        defer { call.close() }
+        let seenByB = FrameSink()
+        call.b.setVideoSurface(seenByB, side: .remote)
+        call.a.setCamera(true)
+        #expect(await call.wait { seenByB.lastLuma > 150 })
+        let stops = call.cameraA.stopCount
+        call.cameraA.failNextStart = true
+        call.a.setCameraPosition(.rear)
+        #expect(await call.wait { call.heardA.events.contains { if case .cameraFailed = $0 { true } else { false } } })
+        #expect(call.cameraA.stopCount > stops && !call.cameraA.running, "the old camera is stopped")
+        #expect(await call.wait { seenByB.lastLuma < 40 }, "only black frames from now")
+        // Camera off stays off; on again works.
+        call.a.setCamera(true)
+        #expect(await call.wait { call.cameraA.running && seenByB.lastLuma > 150 })
+        let failures = call.heardA.events.filter { if case .cameraFailed = $0 { true } else { false } }.count
+        #expect(failures == 1, "told once")
+    }
+
+    /// A failure that lands as the app leaves the foreground (after the app stopped the camera) is the camera's own: it is told, and
+    /// the camera does not start again by itself on return.
+    @Test func aFailureThatLandsAfterTheAppStoppedTheCameraIsToldNotLost() async throws {
+        let call = try await videoCall()
+        defer { call.close() }
+        let seenByB = FrameSink()
+        call.b.setVideoSurface(seenByB, side: .remote)
+        call.a.setCamera(true)
+        #expect(await call.wait { seenByB.lastLuma > 150 })
+        call.a.setAppActive(false)
+        #expect(await call.wait { !call.cameraA.running })
+        call.cameraA.fail(whileStopped: true)
+        #expect(await call.wait { call.heardA.events.contains { if case .cameraFailed = $0 { true } else { false } } })
+        let starts = call.cameraA.positions.count
+        call.a.setAppActive(true)
+        call.a.setCameraPosition(.rear)
+        // A round trip through the engine's queue: everything asked is handled before this returns.
+        _ = await call.a.diagnostics()
+        #expect(await call.wait { seenByB.lastLuma < 40 })
+        #expect(!call.cameraA.running && call.cameraA.positions.count == starts, "off until the member turns it on: no start")
+    }
+
     /// Rule 3: the other side's `a=ssrc:` and `a=ssrc-group:` lines are removed from the video section too, so that the receiver's
     /// decryption is the section's default and covers every stream.
     @Test func theOtherSidesVideoSsrcLinesNeverReachTheStack() async throws {

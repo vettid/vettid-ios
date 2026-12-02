@@ -25,7 +25,7 @@ struct StartFailure: Error {}
         let camera = camera
         return CallMachine(
             signalling: s ?? signalling, engines: e ?? engines, clock: clock, timings: timings, config: { config }, network: network,
-            cameraAllowed: { await camera.ask() }
+            cameraAllowed: { await camera.ask() }, cameras: { .both }
         )
     }
 

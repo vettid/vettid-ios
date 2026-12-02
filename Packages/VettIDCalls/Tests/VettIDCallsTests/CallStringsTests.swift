@@ -80,13 +80,14 @@ import Testing
         Row("calls_update_failed", CallStrings.updateFailed, "Couldn't change the call. It's still going."),
         Row("calls_camera_not_allowed", CallStrings.cameraNotAllowed, "The camera isn't allowed. This is a voice call."),
         Row("calls_camera_rationale", CallStrings.cameraRationale, "To show your face in a call, VettID needs the camera. It's used only while you're in a video call."),
+        Row("calls_camera_stopped", CallStrings.cameraStopped, "Your camera stopped. The call is still going."),
         Row("calls_cd_camera_on", CallStrings.cameraOnSpoken, "Camera, on"),
         Row("calls_cd_camera_off", CallStrings.cameraOffSpoken, "Camera, off"),
         Row("calls_cd_video_off", CallStrings.videoOffSpoken, "Video, off"),
     ]
 
     @Test func everyTextIsWordForWord() {
-        #expect(Self.table.count == 9 + 34 + 17 + 1)
+        #expect(Self.table.count == 9 + 34 + 17 + 2)
         for row in Self.table { #expect(row.got == row.want, "\(row.key)") }
     }
 

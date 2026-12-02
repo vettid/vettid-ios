@@ -123,7 +123,8 @@ struct VideoPrompt: View {
     let name: String
     let until: Date
     let now: @MainActor () -> Date
-    let onAccept: @MainActor () -> Void
+    /// Nil: this phone has no camera, so there is no **Turn on video**, only **Not now**.
+    let onAccept: (@MainActor () -> Void)?
     let onDecline: @MainActor () -> Void
     @State private var start: Date?
 
@@ -144,7 +145,9 @@ struct VideoPrompt: View {
             }
             HStack(spacing: Spacing.m) {
                 SecondaryButton(CallStrings.videoNotNow, action: onDecline).accessibilityIdentifier("call_video_decline")
-                PrimaryButton(CallStrings.videoTurnOn, action: onAccept).accessibilityIdentifier("call_video_accept")
+                if let onAccept {
+                    PrimaryButton(CallStrings.videoTurnOn, action: onAccept).accessibilityIdentifier("call_video_accept")
+                }
             }
         }
         .padding(Spacing.l)

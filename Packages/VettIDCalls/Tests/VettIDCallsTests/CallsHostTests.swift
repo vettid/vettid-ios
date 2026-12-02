@@ -112,6 +112,23 @@ final class FakeAppVault: CallsAppVault {
         #expect(await second.value == false && !h.cameraPrompt)
     }
 
+    /// (C4) The host says which cameras the phone has, to the screens and to the shell's Video call button; none by default.
+    @Test func theHostSaysWhichCamerasThePhoneHas() async {
+        #expect(host().cameras == .noCamera)
+        let h = CallsHost(
+            vault: vault,
+            parts: { [self] in
+                CallsParts(
+                    engines: engines, audio: audio, kit: kit, attach: { [kit] in kit.delegate = $0 }, tones: tones, microphone: mic,
+                    clock: clock
+                )
+            },
+            cameras: { CameraAvailability(positions: [.front]) }
+        )
+        hosts.append(h)
+        #expect(h.cameras.hasCamera && !h.cameras.canSwitch)
+    }
+
     @Test func theLockHookIsRegisteredOnceAtStart() async {
         let h = host()
         #expect(vault.hooks.isEmpty)

@@ -83,6 +83,8 @@ final class FakeAudio: CallAudioSession {
     func didActivate() { log.append("activate") }
     func didDeactivate() { log.append("deactivate") }
     func setSpeaker(_ on: Bool) { log.append("speaker(\(on))") }
+    func preferSpeaker() { log.append("preferSpeaker") }
+    func videoDropped() { log.append("videoDropped") }
     func callEnded() { log.append("callEnded") }
 }
 

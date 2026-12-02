@@ -41,7 +41,9 @@ enum CallMessage: Sendable {
     case acceptVideo
     case declineVideo
     /// (C4) The camera permission was asked for [purpose] of the call [seq]; [allowed] is its answer.
-    case cameraAsked(seq: Int, CameraPurpose, allowed: Bool)
+    case cameraAsked(seq: Int, CameraPurpose, CameraAnswer)
+    /// (C4) The camera question of a video call to [connectionId] that is not placed yet has been answered.
+    case callCameraAsked(token: Int, connectionId: String, CameraAnswer)
     case camera(Bool)
     case switchCamera
     case appActive(Bool)
@@ -54,6 +56,8 @@ enum CameraPurpose: Sendable, Equatable {
     case request
     /// The member's acceptance of the other member's video offer [peerSeq].
     case accept(peerSeq: Int)
+    /// **Answer with video** to the ringing call: it is answered only when the member has answered the question.
+    case answer
 }
 
 enum TimerKind: Sendable {
@@ -146,6 +150,8 @@ final class CallSession {
     var noticeCount = 0
     /// (C4) The camera question put to the member for the other member's video offer (cancelled when the offer is answered).
     var cameraAsking: Task<Void, Never>?
+    /// (C4) The camera question of **Answer with video**, while it is up (the call rings meanwhile).
+    var answerAsking: Task<Void, Never>?
     /// (C4) Video was in this call (the 12 hours of VAULT-MESSAGING "Nonce uniqueness of video" count from the answer).
     var carriedVideo = false
     var timers: [TimerKind: Task<Void, Never>] = [:]

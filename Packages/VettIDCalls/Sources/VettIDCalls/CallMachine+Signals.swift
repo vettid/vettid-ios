@@ -222,7 +222,7 @@ extension CallMachine {
         // The winner's candidates that came while this device's lost call was the session: waiting with the offer when it is
         // answered, as a ringing call's own are.
         if !ice.isEmpty { onIce(y, ice) }
-        answerIncoming(y, video: video)
+        answerOrAsk(y, video: video)
     }
 
     func ring(_ offer: CallOffer) {

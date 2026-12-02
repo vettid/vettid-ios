@@ -628,6 +628,17 @@
         }
       }
     },
+    "calls_camera_stopped": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your camera stopped. The call is still going."
+          }
+        }
+      }
+    },
     "calls_cd_camera_on": {
       "extractionState": "manual",
       "localizations": {

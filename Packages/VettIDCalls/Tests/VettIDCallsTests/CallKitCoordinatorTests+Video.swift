@@ -116,7 +116,7 @@ extension CallKitCoordinatorTests {
     }
 
     @Test func theAppsAnswerWithVideoGoesThroughCallKitAndAnswersWithVideo() async throws {
-        let m = CallMachine(signalling: signalling, engines: engines, clock: clock, cameraAllowed: { true })
+        let m = CallMachine(signalling: signalling, engines: engines, clock: clock, cameraAllowed: { true }, cameras: { .both })
         let c = CallKitCoordinator(
             machine: m, provider: kit, control: kit, audio: audio, tones: tones, clock: clock, isForeground: { true },
             mayAnswer: { _ in true }
@@ -139,7 +139,7 @@ extension CallKitCoordinatorTests {
 extension CallKitCoordinatorTests {
     /// A second answer (Voice only after Answer with video, or a double tap) before CallKit has performed the first is not sent.
     @Test func theSecondAnswerOfACallIsNotSentToCallKit() async throws {
-        let m = CallMachine(signalling: signalling, engines: engines, clock: clock, cameraAllowed: { true })
+        let m = CallMachine(signalling: signalling, engines: engines, clock: clock, cameraAllowed: { true }, cameras: { .both })
         let c = coordinator(m)
         c.start()
         signalling.deliver(videoOffer())
@@ -157,5 +157,74 @@ extension CallKitCoordinatorTests {
         await clock.runCurrent()
         #expect(engines.last.answeredMedia == [.video], "the first answer's choice stands")
         c.stop()
+    }
+}
+
+/// (C4, owner decision) A video call starts on the speaker unless a headset or another external route has the audio (the audio
+/// session decides that, tested with the WebRTC glue); the coordinator asks for it once each time the call has video.
+extension CallKitCoordinatorTests {
+    private func preferred() -> Int { audio.log.filter { $0 == "preferSpeaker" }.count }
+
+    /// An outgoing call up to its connecting, with the audio session active.
+    private func placed(_ c: CallKitCoordinator, media: CallMediaKind) async {
+        c.apply(live(.starting, .outgoing, media: media))
+        await settle()
+        c.audioDidActivate()
+        c.apply(live(.connecting, .outgoing, media: media))
+    }
+
+    @Test func aVideoCallAsksForTheSpeakerOnceWhenItsMediaFlows() async throws {
+        let c = coordinator(machine())
+        await placed(c, media: .video)
+        #expect(preferred() == 0, "not before media flows")
+        c.apply(live(.active, .outgoing, media: .video))
+        c.apply(live(.active, .outgoing, media: .video))
+        #expect(preferred() == 1, "once, not at every state of the call")
+        c.apply(ended(.hungUp))
+    }
+
+    @Test func aVoiceCallNeverAsksForTheSpeaker() async throws {
+        let c = coordinator(machine())
+        await placed(c, media: .audio)
+        c.apply(live(.active, .outgoing, media: .audio))
+        #expect(preferred() == 0)
+        c.apply(ended(.hungUp))
+    }
+
+    @Test func videoAddedToAVoiceCallMovesItToTheSpeakerAndDroppingItLeavesTheRoute() async throws {
+        let c = coordinator(machine())
+        await placed(c, media: .audio)
+        c.apply(live(.active, .outgoing, media: .audio))
+        #expect(preferred() == 0)
+        c.apply(live(.active, .outgoing, media: .video))
+        #expect(preferred() == 1, "video added: the speaker")
+        c.apply(live(.active, .outgoing, media: .audio))
+        #expect(preferred() == 1 && !audio.log.contains("speaker(false)"), "video dropped: the route is left as it is")
+        #expect(audio.log.contains("videoDropped"), "the session is told, so that a headset leaving no longer moves the call")
+        c.apply(live(.active, .outgoing, media: .video))
+        #expect(preferred() == 2, "video added again: the speaker again")
+        c.apply(ended(.hungUp))
+    }
+
+    @Test func theMembersSpeakerControlStillWorksAfterTheDefault() async throws {
+        let c = coordinator(machine())
+        await placed(c, media: .video)
+        c.apply(live(.active, .outgoing, media: .video))
+        #expect(preferred() == 1)
+        c.setSpeaker(false)
+        c.apply(live(.active, .outgoing, media: .video))
+        c.setSpeaker(true)
+        #expect(audio.log.filter { $0.hasPrefix("speaker(") } == ["speaker(false)", "speaker(true)"])
+        #expect(preferred() == 1, "the member's choice is not undone by the next state of the call")
+        c.apply(ended(.hungUp))
+    }
+
+    @Test func anIncomingVideoCallAnsweredWithVoiceOnlyStaysOffTheSpeaker() async throws {
+        let c = coordinator(machine())
+        c.apply(live(.incoming, .incoming, media: .video))
+        await settle()
+        c.apply(live(.connecting, .incoming, media: .audio))
+        c.apply(live(.active, .incoming, media: .audio))
+        #expect(preferred() == 0)
     }
 }

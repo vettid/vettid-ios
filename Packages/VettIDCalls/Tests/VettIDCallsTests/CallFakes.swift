@@ -114,6 +114,12 @@ final class FakeEngine: MediaEngine {
 
     func emit(_ e: MediaEvent) { channel.yield(e) }
 
+    /// The phone's camera fails: the engine's feed has stopped it and cleared the member's switch, as the real one does, and says so.
+    func failCamera() {
+        cameraWanted = false
+        emit(.cameraFailed)
+    }
+
     /// While set, `createOffer` waits for it (the offer still being made).
     var offerGate: Gate?
 

@@ -140,6 +140,7 @@ public enum CallMedia {
         if let first = all.firstIndex(where: { starts($0, "m=") }), all[..<first].contains(where: oneWayDirection) {
             throw CryptoError.protocolViolation("sdp: one-way media")
         }
+        if all.contains(where: bundleOnly) { throw CryptoError.protocolViolation("sdp: bundle-only") }
         let media = all.filter { starts($0, "m=") }
         guard media.count == 1 else { throw CryptoError.protocolViolation("sdp: \(media.count) media sections") }
         let parts = media[0].dropFirst(2).split(separator: " ", omittingEmptySubsequences: false).map(String.init)
@@ -253,22 +254,31 @@ public enum CallMedia {
     /// A `sendonly`, `recvonly` or `inactive` line (one-way media is not in C4: owner decision a, Ground Control #21162).
     private static func oneWayDirection(_ line: String) -> Bool { direction(of: line).map { $0 != "sendrecv" } ?? false }
 
+    /// An `a=bundle-only` line, read as the media stack reads an attribute (the name followed by the end of the line, a colon or
+    /// a space). The media stack takes a `port 0` section that carries it as **open**, bundled with the first, not rejected, so
+    /// the rules a rejected section is exempt from would not hold for it. VettID's own descriptions never carry it, so it is
+    /// refused wherever it is (chosen; not in the spec).
+    private static func bundleOnly(_ line: String) -> Bool { named(line, "bundle-only") }
+
+    /// Whether [line] is the attribute `a=<name>`: the name followed by the end of the line, a colon or a space.
+    private static func named(_ line: String, _ name: String) -> Bool {
+        let prefix = "a=\(name)"
+        guard starts(line, prefix) else { return false }
+        let rest = line.utf8.dropFirst(prefix.utf8.count)
+        return rest.isEmpty || rest.first == UInt8(ascii: ":") || rest.first == UInt8(ascii: " ")
+    }
+
     /// The direction a line names, read as the media stack reads an attribute: `a=<direction>` followed by the end of the line, a colon
     /// or a space (so `a=recvonly ` and `a=sendonly:x` are directions too, and `a=sendonlyx` is not).
     private static func direction(of line: String) -> String? {
-        for name in ["sendrecv", "sendonly", "recvonly", "inactive"] {
-            let prefix = "a=\(name)"
-            guard starts(line, prefix) else { continue }
-            let rest = line.utf8.dropFirst(prefix.utf8.count)
-            if rest.isEmpty || rest.first == UInt8(ascii: ":") || rest.first == UInt8(ascii: " ") { return name }
-        }
-        return nil
+        ["sendrecv", "sendonly", "recvonly", "inactive"].first { named(line, $0) }
     }
 
     private static func updateSections(_ sdp: String) throws -> [UpdateSection] {
         var sections: [UpdateSection] = []
         for l in lines(sdp) {
             if starts(l, "a=simulcast") || starts(l, "a=rid") { throw CryptoError.protocolViolation("sdp: simulcast") }
+            if bundleOnly(l) { throw CryptoError.protocolViolation("sdp: bundle-only") }
             // A direction before the first media section is the whole description's: one-way is refused there as in a section.
             if sections.isEmpty, oneWayDirection(l) { throw CryptoError.protocolViolation("sdp: one-way media") }
             if starts(l, "m=") {

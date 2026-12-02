@@ -13,11 +13,23 @@ import VettIDCalls
 /// not be opened) feed a synthetic picture.
 protocol CameraCapturing: AnyObject, Sendable {
     /// Starts delivering frames of the camera at [position] to [sink] (or switches to it, if one is running). [completion] says
-    /// which camera is in use (the other one if the phone has none at [position]), or nil if none could be started.
-    func start(_ position: CameraPosition, sink: any RTCVideoCapturerDelegate, completion: @escaping @Sendable (CameraPosition?) -> Void)
+    /// which camera is in use (the other one if the phone has none at [position]) and the token of this start, or nil if none could
+    /// be started.
+    func start(_ position: CameraPosition, sink: any RTCVideoCapturerDelegate, completion: @escaping @Sendable (CameraStarted?) -> Void)
 
     /// Stops delivering frames.
     func stop()
+
+    /// [handler] is told when the camera has failed while it was running (a capture error, or an interruption that did not end by
+    /// itself: ``CameraFailureWatch``), at most once for each start, with the token of the start (``CameraStarted/token``); it is called
+    /// on any thread.
+    func setFailureHandler(_ handler: @escaping @Sendable (_ token: Int) -> Void)
+}
+
+/// A camera that is running: which one, and the token of the start that made it run (a failure is told with it).
+struct CameraStarted: Sendable {
+    let position: CameraPosition
+    let token: Int
 }
 
 /// ``CameraCapturing`` on the stack's `RTCCameraVideoCapturer`: 1280 × 720 at up to 30 frames a second if the camera has it, else the
@@ -30,8 +42,28 @@ final class DeviceCamera: CameraCapturing, @unchecked Sendable {
     /// This relies on the stack calling the completion handler of `startCapture` and `stopCapture` every time, which it does
     /// (also on an error); a handler that never came would hold every later step back.
     private let steps = DispatchQueue(label: "org.vettid.call-camera")
+    private let watch: CameraFailureWatch
+    private let failure = Guarded<@Sendable (Int) -> Void>({ _ in })
+    private var tokens = 0
+    private var observers: [any NSObjectProtocol] = []
 
-    func start(_ position: CameraPosition, sink: any RTCVideoCapturerDelegate, completion: @escaping @Sendable (CameraPosition?) -> Void) {
+    init() {
+        let failure = failure
+        watch = CameraFailureWatch(
+            schedule: { delay, work in
+                let cancelled = Guarded(false)
+                DispatchQueue.global().asyncAfter(deadline: .now() + delay.inSeconds) {
+                    if !cancelled.value { work() }
+                }
+                return { cancelled.value = true }
+            },
+            failed: { failure.value($0) }
+        )
+    }
+
+    func setFailureHandler(_ handler: @escaping @Sendable (_ token: Int) -> Void) { failure.value = handler }
+
+    func start(_ position: CameraPosition, sink: any RTCVideoCapturerDelegate, completion: @escaping @Sendable (CameraStarted?) -> Void) {
         step { [self] done in
             let devices = RTCCameraVideoCapturer.captureDevices()
             let wanted: AVCaptureDevice.Position = position == .front ? .front : .back
@@ -46,10 +78,28 @@ final class DeviceCamera: CameraCapturing, @unchecked Sendable {
                 if let capturer { return capturer }
                 let new = RTCCameraVideoCapturer(delegate: sink)
                 capturer = new
+                // A new capturer starts clean: nothing remembered of an earlier one counts.
+                watch.disarm()
+                observe(new.captureSession)
                 return new
             }
-            made.startCapture(with: device, format: format, fps: max(fps, 1)) { error in
-                completion(error == nil ? actual : nil)
+            made.startCapture(with: device, format: format, fps: max(fps, 1)) { [self] error in
+                guard error == nil else {
+                    watch.disarm()
+                    completion(nil)
+                    return done()
+                }
+                let token = lock.withLock { () -> Int in
+                    tokens += 1
+                    return tokens
+                }
+                // A session that is interrupted already (another client has the camera as it starts, or as it is switched) is no
+                // success to wait for: its grace starts now.
+                // The watch is on this start's token before the start is told, and an error it holds from before is reported after: a report
+                // always names a start that is known by then.
+                watch.arm(token: token, sessionInterrupted: Self.interrupted(made.captureSession)) {
+                    completion(CameraStarted(position: actual, token: token))
+                }
                 done()
             }
         }
@@ -57,13 +107,59 @@ final class DeviceCamera: CameraCapturing, @unchecked Sendable {
 
     func stop() {
         step { [self] done in
-            let held = lock.withLock { () -> RTCCameraVideoCapturer? in
-                defer { capturer = nil }
-                return capturer
+            let (held, seen) = lock.withLock { () -> (RTCCameraVideoCapturer?, [any NSObjectProtocol]) in
+                defer {
+                    capturer = nil
+                    observers = []
+                }
+                return (capturer, observers)
             }
+            for o in seen { NotificationCenter.default.removeObserver(o) }
+            // Stopped by the app (or after a failure): nothing of the session counts any more. After the observers are gone, so that
+            // none can leave an error behind.
+            watch.disarm()
             guard let held else { return done() }
             held.stopCapture { done() }
         }
+    }
+
+    private static func interrupted(_ session: AVCaptureSession) -> Bool {
+        #if os(iOS)
+        session.isInterrupted
+        #else
+        false
+        #endif
+    }
+
+    /// What the capture session says of its own trouble, for ``CameraFailureWatch`` (iOS only: the notifications are not on the Mac).
+    private func observe(_ session: AVCaptureSession) {
+        #if os(iOS)
+        let watch = watch
+        let center = NotificationCenter.default
+        let made = [
+            center.addObserver(forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: nil) { note in
+                // The media services being reset is recovered from by the capturer itself: an interruption, with the same grace.
+                let error = note.userInfo?[AVCaptureSessionErrorKey] as? AVError
+                if error?.code == .mediaServicesWereReset { watch.interrupted(.mediaServicesWereReset) } else { watch.runtimeError() }
+            },
+            center.addObserver(forName: AVCaptureSession.didStartRunningNotification, object: session, queue: nil) { _ in
+                watch.interruptionEnded()
+            },
+            center.addObserver(forName: AVCaptureSession.wasInterruptedNotification, object: session, queue: nil) { note in
+                let raw = (note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? NSNumber)?.intValue
+                switch raw.flatMap(AVCaptureSession.InterruptionReason.init(rawValue:)) {
+                case .videoDeviceInUseByAnotherClient: watch.interrupted(.inUseByAnotherClient)
+                case .videoDeviceNotAvailableWithMultipleForegroundApps: watch.interrupted(.notAvailableWithMultipleForegroundApps)
+                case .videoDeviceNotAvailableDueToSystemPressure: watch.interrupted(.systemPressure)
+                default: watch.interrupted(.other)
+                }
+            },
+            center.addObserver(forName: AVCaptureSession.interruptionEndedNotification, object: session, queue: nil) { _ in
+                watch.interruptionEnded()
+            },
+        ]
+        observers = made
+        #endif
     }
 
     /// Runs [body] when the steps before it are done; [body] calls its argument when its own work has completed.
@@ -99,6 +195,11 @@ final class LocalVideoFeed: @unchecked Sendable {
 
     private let camera: any CameraCapturing
     private let report: @Sendable (CameraPosition) -> Void
+    private let failed: @Sendable () -> Void
+    /// The token of the last camera start that was told as running (the camera's own), nil while a fresh start is not up yet. A failure
+    /// of an older start is stale. Kept when the camera is stopped (by the app's leaving the foreground, say): a failure that lands then
+    /// is the camera's own.
+    private var lastToken: Int?
     private(set) var source: RTCVideoSource?
     private var capturer: RTCVideoCapturer?
     private var timer: DispatchSourceTimer?
@@ -119,9 +220,45 @@ final class LocalVideoFeed: @unchecked Sendable {
     private var starting = false
     private var epoch = 0
 
-    init(camera: any CameraCapturing, report: @escaping @Sendable (CameraPosition) -> Void) {
+    /// [failed]: the camera failed (also as the app was leaving the foreground); it has been stopped, black frames flow and the member's
+    /// camera switch is off.
+    init(camera: any CameraCapturing, report: @escaping @Sendable (CameraPosition) -> Void, failed: @escaping @Sendable () -> Void = {}) {
         self.camera = camera
         self.report = report
+        self.failed = failed
+        camera.setFailureHandler { [weak self] token in
+            WebRtcRuntime.queue.async { self?.cameraFailed(token: token) }
+        }
+    }
+
+    /// The camera failed (the interruption that comes with the app's leaving the foreground is no failure: ``CameraFailureWatch``; one
+    /// that lands as the app leaves is, and is told, so that nothing fails silently). The camera is stopped and the black frames take
+    /// over; the member's switch is off until the member turns it on.
+    /// [token]: the start of the camera that failed; a failure that is handled after the camera was stopped and started again (the new
+    /// start has another token) is not this camera's and changes nothing.
+    func cameraFailed(token: Int) {
+        dispatchPrecondition(condition: .onQueue(WebRtcRuntime.queue))
+        // Tokens only grow: a failure of a start newer than the last one told (a switch whose completion was dropped as stale, in a
+        // double switch or a background) is the camera's own; an older one is not.
+        guard let last = lastToken, token >= last, source != nil, wantCamera else { return }
+        epoch += 1
+        camera.stop()
+        capturing = false
+        starting = false
+        wantCamera = false
+        updateBlack()
+        failed()
+    }
+
+    /// A start (or a switch) of the camera failed. A switch leaves the old camera running, so the camera is stopped: no real frame goes on
+    /// while the member's switch shows off. It is a camera failure like any other: black frames, the switch off, and it is told.
+    private func startFailed() {
+        camera.stop()
+        capturing = false
+        guard wantCamera else { return updateBlack() }
+        wantCamera = false
+        updateBlack()
+        failed()
     }
 
     /// The source of this call's video tracks, made once.
@@ -153,6 +290,7 @@ final class LocalVideoFeed: @unchecked Sendable {
         camera.stop()
         capturing = false
         starting = false
+        lastToken = nil
         stopBlack()
         source = nil
         capturer = nil
@@ -183,15 +321,17 @@ final class LocalVideoFeed: @unchecked Sendable {
         epoch += 1
         let mine = epoch
         starting = true
-        camera.start(position, sink: source) { [weak self] actual in
+        // A fresh start has no token until it is up; a switch of the running camera keeps the one it has (its failures are still its own).
+        if !capturing { lastToken = nil }
+        camera.start(position, sink: source) { [weak self] started in
             WebRtcRuntime.queue.async {
                 guard let self, mine == self.epoch else { return }
                 self.starting = false
-                self.capturing = actual != nil
-                if let actual {
-                    self.position = actual
-                    self.report(actual)
-                }
+                guard let started else { return self.startFailed() }
+                self.capturing = true
+                self.lastToken = started.token
+                self.position = started.position
+                self.report(started.position)
                 self.updateBlack()
             }
         }

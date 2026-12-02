@@ -222,6 +222,33 @@ import Testing
         try CallMedia.requireUpdateSections(offer + opus + video + "a=sendrecv \r\n", media: "video")
     }
 
+    /// `a=bundle-only` makes the media stack take a `port 0` section as open, so it is refused wherever it is, in every check, and
+    /// matched as the media stack matches an attribute.
+    @Test func aBundleOnlyLineIsRefusedEverywhere() throws {
+        let rejectedVideo = "m=video 0 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n"
+        let openVideo = "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n"
+        for line in ["a=bundle-only", "a=bundle-only ", "a=bundle-only:x"] {
+            let l = line + "\r\n"
+            // On a rejected section, where it would make it open and so exempt it from the direction and codec rules.
+            expectCrypto(.protocolViolation, "rejected \(line)") { try CallMedia.requireUpdateSections(offer + opus + rejectedVideo + l, media: "audio") }
+            expectCrypto(.protocolViolation, "rejected video \(line)") { try CallMedia.requireUpdateSections(offer + opus + rejectedVideo + l, media: "video") }
+            expectCrypto(.protocolViolation, "answer \(line)") { try CallMedia.requireAnswerSections(offer + opus + rejectedVideo + l, offered: "video") }
+            expectCrypto(.protocolViolation, "open \(line)") { try CallMedia.requireCallSections(offer + opus + openVideo + l, media: "video") }
+            expectCrypto(.protocolViolation, "media \(line)") { try CallMedia.requireUpdateMedia(offer + opus + openVideo + l, media: "video") }
+            // In the audio section, and before the first section.
+            let inAudio = (offer + opus).replacingOccurrences(of: "a=rtpmap", with: "\(line)\r\na=rtpmap")
+            #expect(inAudio != offer + opus)
+            expectCrypto(.protocolViolation, "audio \(line)") { try CallMedia.requireOneOpusAudioSection(inAudio) }
+            expectCrypto(.protocolViolation, "audio update \(line)") { try CallMedia.requireUpdateSections(inAudio, media: "audio") }
+            let session = offer.replacingOccurrences(of: "a=group", with: "\(line)\r\na=group")
+            expectCrypto(.protocolViolation, "session \(line)") { try CallMedia.requireOneOpusAudioSection(session + opus) }
+            expectCrypto(.protocolViolation, "session update \(line)") { try CallMedia.requireUpdateSections(session + opus + openVideo, media: "video") }
+        }
+        // Another attribute that starts with the name is not it.
+        try CallMedia.requireUpdateSections(offer + opus + openVideo + "a=bundle-onlyx\r\n", media: "video")
+        try CallMedia.requireOneOpusAudioSection(offer + opus + "a=bundle-onlyx\r\n")
+    }
+
     /// A direction before the first media section is the whole description's: one-way is refused there too, in every check.
     @Test func aSessionLevelOneWayDirectionIsRefused() throws {
         let video = "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n"
