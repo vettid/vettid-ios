@@ -256,8 +256,12 @@ import VettIDVault
         #expect(model.path == [.approval("connection:p1")] && model.revealed == ["connection:p1": 1])
         #expect(await eventually(within: .seconds(60)) { wait.started > before }, "a second starts for the revealed request")
         #expect(await eventually(within: .seconds(30)) { bottom(window) != live }, "its decisions are drawn settling")
-        wait.advance()
-        #expect(await eventually(within: .seconds(30)) { bottom(window) == live }, "and live after it")
+        // The stack's pop hides and shows the revealed screen once more (slowly, in a window of a test, and at times after the
+        // advance): its second starts again in front. Every second it starts is advanced; at most that one more may start.
+        #expect(await eventually(within: .seconds(30)) { wait.advance(); return bottom(window) == live }, "and live after it")
+        try? await Task.sleep(for: .seconds(1))
+        #expect(bottom(window) == live, "it stays live")
+        #expect(wait.started - before <= 2, "its own second and at most one more from the stack's hide and show")
     }
 
     /// The screen's own route is what an answered request closes.
