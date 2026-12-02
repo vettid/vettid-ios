@@ -76,12 +76,16 @@ import VettIDDataTesting
         #expect(HeldApprovals.of(role: "desktop", type: "block.add", body: nil, pending: o) == .desktopConnection(DesktopConnection(remove: false, connectionID: "c1")))
     }
 
-    /// The held request's own `role` must be "desktop" too: one that says "agent" is the deny-only desktop row, whatever the event's.
-    @Test func aDesktopsBlockWhoseOwnRoleIsAnAgentsIsDenyOnly() throws {
-        let o = try StrictJson.parseObject(Array(#"{"approval_id":"h1","device_id":"D","role":"agent","name":"W","type":"block.add","body":{"connection_id":"c1"},"exp":"2026-11-02T12:05:00.000Z"}"#.utf8))
-        #expect(HeldApprovals.of(role: "desktop", type: "block.add", body: nil, pending: o) == .desktopStepUp)
-        let own = try StrictJson.parseObject(Array(#"{"approval_id":"h1","device_id":"D","role":"desktop","name":"W","type":"block.add","body":{"connection_id":"c1"},"exp":"2026-11-02T12:05:00.000Z"}"#.utf8))
-        #expect(HeldApprovals.of(role: "desktop", type: "block.add", body: nil, pending: own) == .desktopConnection(DesktopConnection(remove: false, connectionID: "c1")))
+    /// The held request's own `role` must be "desktop" too: anything else is the deny-only desktop row, whatever the event's.
+    @Test func aDesktopsBlockWhoseOwnRoleIsNotDesktopIsDenyOnly() throws {
+        func of(_ role: String) throws -> HeldApproval {
+            let o = try StrictJson.parseObject(Array(#"{"approval_id":"h1","device_id":"D"\#(role),"name":"W","type":"block.add","body":{"connection_id":"c1"},"exp":"2026-11-02T12:05:00.000Z"}"#.utf8))
+            return HeldApprovals.of(role: "desktop", type: "block.add", body: nil, pending: o)
+        }
+        for (what, member) in [("an agent", #","role":"agent""#), ("no role", ""), ("another case", #","role":"Desktop""#), ("empty", #","role":"""#), ("a number", #","role":1"#)] {
+            #expect(try of(member) == .desktopStepUp, Comment(rawValue: what))
+        }
+        #expect(try of(#","role":"desktop""#) == .desktopConnection(DesktopConnection(remove: false, connectionID: "c1")))
     }
 
     @Test func itNamesNoItemAndPrintsNothingOfTheDesktops() throws {

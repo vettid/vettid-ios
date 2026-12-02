@@ -139,7 +139,7 @@ import UIKit
         #expect(state(remove(), cs).heldShow == .desktopConnection(remove: true, target: t, note: nil))
     }
 
-    /// A service with both account names and a different display name is shown by its account name, as a person is.
+    /// A service with account names and a different display name is shown by its account names, not by the display name.
     @Test func aServiceWithAccountNamesIsShownByThemNotItsDisplayName() {
         var c = person("c1", "Ana", "Lee", service: true)
         c.name = "Acme Corp"
@@ -161,10 +161,16 @@ import UIKit
         let s = DesktopTargets.Shown(name: "Acme Bank", service: true, connectedOn: other)
         #expect(state(remove("c1"), cs).heldShow == .desktopConnection(remove: true, target: p, note: nil))
         #expect(state(remove("c2"), cs).heldShow == .desktopConnection(remove: true, target: s, note: nil))
-        #expect(p != s && !p.service && s.service && p.connectedOn != s.connectedOn)
+        let (pShow, sShow) = (HeldShow.desktopConnection(remove: true, target: p, note: nil), HeldShow.desktopConnection(remove: true, target: s, note: nil))
+        let a = PendingApproval.device(request(remove()))
+        let (pTitle, sTitle) = (ApprovalTexts.title(a, held: pShow), ApprovalTexts.title(a, held: sShow))
+        #expect(pTitle != sTitle && pTitle.contains(ApprovalTexts.desktopTarget(p)) && sTitle.contains(ApprovalTexts.desktopTarget(s)), "each title names its own day")
+        #expect(pTitle.contains("(connected ") && sTitle.contains("(connected "))
         let r = request(remove())
-        let (personRow, serviceRow) = (HeldFacts(request: r, show: .desktopConnection(remove: true, target: p, note: nil), now: Date()), HeldFacts(request: r, show: .desktopConnection(remove: true, target: s, note: nil), now: Date()))
-        #expect(height(serviceRow) > height(personRow), "only the service's carries its line")
+        let personTexts = Self.texts(of: HeldFacts(request: r, show: pShow, now: Date()).body)
+        let serviceTexts = Self.texts(of: HeldFacts(request: r, show: sShow, now: Date()).body)
+        #expect(Self.inOrder([ApprovalTexts.desktopTarget(s), "Service"], in: serviceTexts), "only the service's carries its line: \(serviceTexts)")
+        #expect(!personTexts.contains("Service"), "\(personTexts)")
         var sameDay = service
         sameDay.createdAt = day
         #expect(state(remove("c1"), [person("c1", "Acme", "Bank", at: day), sameDay]).heldShow == .desktop, "the same day: deny only")
@@ -180,7 +186,25 @@ import UIKit
         }
     }
 
-    /// The strings of the `Text`s of a view, in order: read through the view's own structure (the `body` of each view that has one).
+    /// The Service line where the screen uses it: the service's name, then "Service", in the facts of its held request.
+    @Test func theFactsOfAServicesRequestCarryItsLineInOrder() {
+        for on in [Date?.none, day] {
+            let t = DesktopTargets.Shown(name: "Acme Bank", service: true, connectedOn: on)
+            let texts = Self.texts(of: HeldFacts(request: request(remove()), show: .desktopConnection(remove: true, target: t, note: nil), now: Date()).body)
+            #expect(Self.inOrder([ApprovalTexts.desktopTarget(t), "Service"], in: texts), "\(texts)")
+        }
+    }
+
+    /// Whether [want] occurs in [texts] in order (other texts may lie between).
+    private static func inOrder(_ want: [String], in texts: [String]) -> Bool {
+        var rest = want[...]
+        for t in texts where t == rest.first { rest = rest.dropFirst() }
+        return rest.isEmpty
+    }
+
+    /// The strings of the `Text`s of a view, in order, read through the view's structure: the `body` of each view that has one,
+    /// and the content of built-in views and of modifiers. It reads verbatim `String` text only: a `LocalizedStringKey` or a
+    /// concatenated `Text` would not read correctly, and a change in SwiftUI's layout fails loudly (nothing read) rather than passing.
     private static func texts(of view: Any, depth: Int = 0) -> [String] {
         guard depth < 60 else { return [] }
         if view is Text { return firstString(in: view).map { [$0] } ?? [] }
