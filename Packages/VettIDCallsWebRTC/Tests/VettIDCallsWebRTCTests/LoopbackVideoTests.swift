@@ -298,6 +298,24 @@ struct LoopbackVideoTests {
         #expect(await call.wait { !call.cameraA.running })
     }
 
+    /// A camera error that comes while a switch is still starting is the running camera's own: told, and the camera stopped.
+    @Test func aFailureDuringASwitchIsNotDroppedAsStale() async throws {
+        let call = try await videoCall()
+        defer { call.close() }
+        let seenByB = FrameSink()
+        call.b.setVideoSurface(seenByB, side: .remote)
+        call.a.setCamera(true)
+        #expect(await call.wait { seenByB.lastLuma > 150 })
+        let old = call.cameraA.lastToken
+        call.cameraA.holdCompletion = true
+        call.a.setCameraPosition(.rear)
+        #expect(await call.wait { call.cameraA.positions.last == .rear })
+        call.cameraA.fail(token: old)
+        #expect(await call.wait { call.heardA.events.contains { if case .cameraFailed = $0 { true } else { false } } })
+        call.cameraA.finishHeldStart()
+        #expect(await call.wait { !call.cameraA.running && seenByB.lastLuma < 40 })
+    }
+
     /// A failure that lands as the app leaves the foreground (after the app stopped the camera) is the camera's own: it is told, and
     /// the camera does not start again by itself on return.
     @Test func aFailureThatLandsAfterTheAppStoppedTheCameraIsToldNotLost() async throws {
@@ -311,10 +329,13 @@ struct LoopbackVideoTests {
         #expect(await call.wait { !call.cameraA.running })
         call.cameraA.fail(whileStopped: true)
         #expect(await call.wait { call.heardA.events.contains { if case .cameraFailed = $0 { true } else { false } } })
+        let starts = call.cameraA.positions.count
         call.a.setAppActive(true)
         call.a.setCameraPosition(.rear)
+        // A round trip through the engine's queue: everything asked is handled before this returns.
+        _ = await call.a.diagnostics()
         #expect(await call.wait { seenByB.lastLuma < 40 })
-        #expect(!call.cameraA.running, "off until the member turns it on")
+        #expect(!call.cameraA.running && call.cameraA.positions.count == starts, "off until the member turns it on: no start")
     }
 
     /// Rule 3: the other side's `a=ssrc:` and `a=ssrc-group:` lines are removed from the video section too, so that the receiver's

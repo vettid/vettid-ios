@@ -192,6 +192,7 @@ package final class CallKitCoordinator: CallKitEvents {
             audio.preferSpeaker()
         } else if !video, c.videoSpeaker {
             current?.videoSpeaker = false
+            audio.videoDropped()
         }
     }
 

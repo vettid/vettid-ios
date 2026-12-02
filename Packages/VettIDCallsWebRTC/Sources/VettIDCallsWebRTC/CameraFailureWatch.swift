@@ -5,7 +5,8 @@ import Foundation
 ///
 /// - A runtime error is a failure at once, except that the media services being reset (``Interruption/mediaServicesWereReset``: the
 ///   stack's capturer recovers from it by itself) is treated as an interruption (chosen; not in the spec).
-/// - An interruption because another client has the camera, or because another app in the foreground has it (iPad multitasking), is
+/// - An interruption because another client has the camera, because another app in the foreground has it (iPad multitasking), or
+///   because the system under pressure has taken it, is
 ///   a failure only if it has not ended within ``grace`` (chosen; not in the spec): many of them pass by themselves (a phone call's
 ///   banner, Siri), and the camera comes back with the end of the interruption.
 /// - An interruption because the app went to the background is not a failure, whatever the reason says: the app stops the camera
@@ -24,7 +25,7 @@ final class CameraFailureWatch: @unchecked Sendable {
         case mediaServicesWereReset
         /// The app is not in the foreground: expected.
         case notAvailableInBackground
-        /// Any other reason (an audio device, system pressure, ...): not a failure of the camera.
+        /// Any other reason (an audio device, ...): not a failure of the camera.
         case other
     }
 

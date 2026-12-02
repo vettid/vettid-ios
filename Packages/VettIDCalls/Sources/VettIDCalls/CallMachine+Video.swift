@@ -240,8 +240,8 @@ extension CallMachine {
 
     /// The engine says the phone's camera failed and has stopped it (a capture error, or an interruption that did not end on its own).
     /// The camera is off here too, as the member's own switch turns it off (no update: the call's media is video all the same, with
-    /// black frames), so that the screen and the engine agree. The screen says so once, for this call only, and only while the app is in
-    /// front: the camera that stops in the background is stopped by the app, by design.
+    /// black frames), so that the screen and the engine agree. The screen says so once, for this call only: at once while the app is in
+    /// front, and when the app is back if the failure landed in the background (the camera that the app stops there is no failure).
     func onCameraFailed(_ s: CallSession) {
         guard s.update.media == .video, s.cameraOn else { return }
         s.cameraOn = false

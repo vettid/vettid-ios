@@ -51,6 +51,9 @@ public final class RtcCallAudioSession: CallAudioSession {
     private let rtc = RTCAudioSession.sharedInstance()
     private var activated = false
     private var speakerWanted = false
+    /// The call has video (``preferSpeaker()`` was asked, whether or not it went to the speaker) and the member has not chosen a route
+    /// since: a headset leaving then moves the call to the speaker.
+    private var videoDefault = false
     /// Whether the speaker override is on the session now (false before the activation, whatever was asked).
     private(set) var speakerApplied = false
     private var routeObserver: (any NSObjectProtocol)?
@@ -105,16 +108,26 @@ public final class RtcCallAudioSession: CallAudioSession {
 
     /// A video call is on the speaker unless a headset or another external route is connected (then it keeps the audio).
     public func preferSpeaker() {
+        videoDefault = true
         guard routes.external().isEmpty else { return }
-        setSpeaker(true)
+        request(speaker: true)
     }
 
+    public func videoDropped() { videoDefault = false }
+
     public func callEnded() {
+        videoDefault = false
         speakerWanted = false
         speakerApplied = false
     }
 
+    /// The member's choice: it ends the video default's say over the route.
     public func setSpeaker(_ on: Bool) {
+        videoDefault = false
+        request(speaker: on)
+    }
+
+    private func request(speaker on: Bool) {
         speakerWanted = on
         guard activated else { return }
         applySpeaker()
@@ -143,9 +156,16 @@ public final class RtcCallAudioSession: CallAudioSession {
     }
 
     /// A headset that is plugged in or goes away changes the route (as on Android): the member's speaker request ends then.
-    private func routeChanged(_ reason: AVAudioSession.RouteChangeReason?) {
+    /// The last headset, Bluetooth or CarPlay route leaving a video call whose route the member has not chosen moves it to the speaker
+    /// (what is connected decides, not the route in use: a Bluetooth headset still connecting counts as connected).
+    func routeChanged(_ reason: AVAudioSession.RouteChangeReason?) {
         guard activated else { return }
-        if reason == .newDeviceAvailable || reason == .oldDeviceUnavailable { speakerWanted = false }
+        if reason == .newDeviceAvailable { speakerWanted = false }
+        if reason == .oldDeviceUnavailable {
+            speakerWanted = videoDefault && routes.external().isEmpty
+            // Asked of the session itself, whatever route it reports now.
+            if speakerWanted { applySpeaker() }
+        }
         // The system may have dropped the override with the route (not our own override's notification): applied again if the
         // member still wants the speaker, and `speakerApplied` follows what is asked.
         if speakerWanted, reason != .override, AVAudioSession.sharedInstance().currentRoute.outputs.first?.portType != .builtInSpeaker {

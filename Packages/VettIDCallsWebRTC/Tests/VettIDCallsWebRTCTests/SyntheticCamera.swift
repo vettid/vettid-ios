@@ -20,6 +20,17 @@ final class SyntheticCamera: CameraCapturing, @unchecked Sendable {
     private var failure: (@Sendable (Int) -> Void)?
     /// The camera fails at once after it has started, as the device's can (the start's completion is told first).
     var failRightAfterStart = false
+    /// While set, a start's completion is held until ``finishHeldStart()`` (a switch that is still starting).
+    var holdCompletion = false
+    private var heldCompletion: (@Sendable () -> Void)?
+
+    func finishHeldStart() {
+        let held = lock.withLock { () -> (@Sendable () -> Void)? in
+            defer { heldCompletion = nil }
+            return heldCompletion
+        }
+        held?()
+    }
     private var tokens = 0
 
     func setFailureHandler(_ handler: @escaping @Sendable (Int) -> Void) { lock.withLock { failure = handler } }
@@ -58,7 +69,12 @@ final class SyntheticCamera: CameraCapturing, @unchecked Sendable {
             tokens += 1
             return tokens
         }
-        completion(CameraStarted(position: actual, token: token))
+        let finish: @Sendable () -> Void = { completion(CameraStarted(position: actual, token: token)) }
+        if lock.withLock({ holdCompletion }) {
+            lock.withLock { heldCompletion = finish }
+            return
+        }
+        finish()
         if failRightAfterStart { fail(token: token) }
     }
 

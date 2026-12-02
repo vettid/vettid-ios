@@ -140,6 +140,7 @@ struct RtcCallAudioSessionTests {
             func didDeactivate() { log.append("deactivate") }
             func setSpeaker(_ on: Bool) { log.append("speaker") }
             func preferSpeaker() { log.append("preferSpeaker") }
+            func videoDropped() { log.append("videoDropped") }
             func callEnded() { log.append("callEnded") }
         }
         _ = TestStack.ready
@@ -194,6 +195,78 @@ struct RtcCallAudioSessionTests {
         audio.didActivate()
         #expect(!audio.speakerApplied, "the next call starts without it")
         audio.didDeactivate()
+    }
+
+    /// (Parity with Android) The last headset leaving a video call moves it to the speaker, unless the member chose a route since; what is
+    /// connected decides, not the route in use.
+    @Test func theLastHeadsetLeavingAVideoCallMovesItToTheSpeaker() {
+        let port = FlakySpeakerOverride()
+        let routes = FakeRoutes()
+        routes.connected = [.bluetooth]
+        let audio = RtcCallAudioSession(speakerOverride: port, routes: routes)
+        audio.prepare()
+        audio.didActivate()
+        audio.preferSpeaker()
+        #expect(!audio.speakerApplied, "a headset has the audio")
+        // Another route is still connected: nothing moves.
+        routes.connected = [.wired]
+        audio.routeChanged(.oldDeviceUnavailable)
+        #expect(!audio.speakerApplied)
+        // The last one leaves: the speaker.
+        routes.connected = []
+        audio.routeChanged(.oldDeviceUnavailable)
+        #expect(audio.speakerApplied && port.asked.last == true)
+        audio.didDeactivate()
+        audio.callEnded()
+    }
+
+    @Test func aHeadsetLeavingAfterTheMemberChoseARouteChangesNothing() {
+        let port = FlakySpeakerOverride()
+        let routes = FakeRoutes()
+        routes.connected = [.bluetooth]
+        let audio = RtcCallAudioSession(speakerOverride: port, routes: routes)
+        audio.prepare()
+        audio.didActivate()
+        audio.preferSpeaker()
+        audio.setSpeaker(false)
+        routes.connected = []
+        audio.routeChanged(.oldDeviceUnavailable)
+        #expect(!audio.speakerApplied && port.asked.last == false, "the member's route stands")
+        audio.didDeactivate()
+        audio.callEnded()
+    }
+
+    @Test func aHeadsetLeavingAVoiceCallOrAfterVideoWasDroppedDoesNotMoveItToTheSpeaker() {
+        let routes = FakeRoutes()
+        routes.connected = [.bluetooth]
+        let audio = RtcCallAudioSession(speakerOverride: FlakySpeakerOverride(), routes: routes)
+        audio.prepare()
+        audio.didActivate()
+        routes.connected = []
+        audio.routeChanged(.oldDeviceUnavailable)
+        #expect(!audio.speakerApplied, "a voice call")
+        routes.connected = [.bluetooth]
+        audio.preferSpeaker()
+        audio.videoDropped()
+        routes.connected = []
+        audio.routeChanged(.oldDeviceUnavailable)
+        #expect(!audio.speakerApplied, "video dropped: the route is left as it is")
+        audio.didDeactivate()
+        audio.callEnded()
+    }
+
+    /// A Bluetooth device that is connected but is not the route in use yet (it is still connecting) counts as connected.
+    @Test func aBluetoothDeviceNotYetTheCurrentRouteStillKeepsTheCallOffTheSpeaker() {
+        let port = FlakySpeakerOverride()
+        let routes = FakeRoutes()
+        routes.connected = [.bluetooth]
+        let audio = RtcCallAudioSession(speakerOverride: port, routes: routes)
+        audio.prepare()
+        audio.didActivate()
+        audio.preferSpeaker()
+        #expect(!audio.speakerApplied && !port.asked.contains(true))
+        audio.didDeactivate()
+        audio.callEnded()
     }
 
     @Test func portsMapToRoutes() {

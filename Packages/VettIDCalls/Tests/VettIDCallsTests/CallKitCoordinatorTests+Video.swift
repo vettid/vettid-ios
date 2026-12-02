@@ -200,6 +200,7 @@ extension CallKitCoordinatorTests {
         #expect(preferred() == 1, "video added: the speaker")
         c.apply(live(.active, .outgoing, media: .audio))
         #expect(preferred() == 1 && !audio.log.contains("speaker(false)"), "video dropped: the route is left as it is")
+        #expect(audio.log.contains("videoDropped"), "the session is told, so that a headset leaving no longer moves the call")
         c.apply(live(.active, .outgoing, media: .video))
         #expect(preferred() == 2, "video added again: the speaker again")
         c.apply(ended(.hungUp))

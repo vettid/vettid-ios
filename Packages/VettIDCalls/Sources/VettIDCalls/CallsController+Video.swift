@@ -20,9 +20,15 @@ extension CallsController {
     func answerWithVideoAfterAsking(seq: Int) {
         // A task of the call: it ends with the call (a hang-up, the ring's end, another device's answer), and the screen with it.
         guard let s = machine.session, s.seq == seq else { return }
-        s.launch { [weak self] in
-            guard let self, await machine.askCameraForAnswer() != .dismissed, !Task.isCancelled else { return }
+        guard s.answerAsking == nil else { return }
+        s.answerAsking = s.launch { [weak self] in
+            guard let self else { return }
+            let answer = await machine.askCameraForAnswer()
+            // Done asking, whatever the answer: a dismissed question leaves the call ringing and answerable.
+            if s.answerAsking != nil { s.answerAsking = nil }
+            guard answer != .dismissed, !Task.isCancelled else { return }
             guard machine.session?.seq == seq, case .live(let l) = machine.state, l.phase == .incoming else { return }
+            // Answered through CallKit next, whose answer asks the machine: the machine's own question is not held back by this one.
             performAnswer(true)
         }
     }

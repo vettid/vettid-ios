@@ -78,11 +78,14 @@ final class DeviceCamera: CameraCapturing, @unchecked Sendable {
                 if let capturer { return capturer }
                 let new = RTCCameraVideoCapturer(delegate: sink)
                 capturer = new
+                // A new capturer starts clean: nothing remembered of an earlier one counts.
+                watch.disarm()
                 observe(new.captureSession)
                 return new
             }
             made.startCapture(with: device, format: format, fps: max(fps, 1)) { [self] error in
                 guard error == nil else {
+                    watch.disarm()
                     completion(nil)
                     return done()
                 }
@@ -102,8 +105,6 @@ final class DeviceCamera: CameraCapturing, @unchecked Sendable {
 
     func stop() {
         step { [self] done in
-            // Stopped by the app (or after a failure): nothing of the session counts any more.
-            watch.disarm()
             let (held, seen) = lock.withLock { () -> (RTCCameraVideoCapturer?, [any NSObjectProtocol]) in
                 defer {
                     capturer = nil
@@ -112,6 +113,9 @@ final class DeviceCamera: CameraCapturing, @unchecked Sendable {
                 return (capturer, observers)
             }
             for o in seen { NotificationCenter.default.removeObserver(o) }
+            // Stopped by the app (or after a failure): nothing of the session counts any more. After the observers are gone, so that
+            // none can leave an error behind.
+            watch.disarm()
             guard let held else { return done() }
             held.stopCapture { done() }
         }
@@ -214,7 +218,8 @@ final class LocalVideoFeed: @unchecked Sendable {
     private var starting = false
     private var epoch = 0
 
-    /// [failed]: the camera failed while the app was in front; it has been stopped, black frames flow and the member's camera switch is off.
+    /// [failed]: the camera failed (also as the app was leaving the foreground); it has been stopped, black frames flow and the member's
+    /// camera switch is off.
     init(camera: any CameraCapturing, report: @escaping @Sendable (CameraPosition) -> Void, failed: @escaping @Sendable () -> Void = {}) {
         self.camera = camera
         self.report = report
@@ -301,7 +306,8 @@ final class LocalVideoFeed: @unchecked Sendable {
         epoch += 1
         let mine = epoch
         starting = true
-        lastToken = nil
+        // A fresh start has no token until it is up; a switch of the running camera keeps the one it has (its failures are still its own).
+        if !capturing { lastToken = nil }
         camera.start(position, sink: source) { [weak self] started in
             WebRtcRuntime.queue.async {
                 guard let self, mine == self.epoch else { return }

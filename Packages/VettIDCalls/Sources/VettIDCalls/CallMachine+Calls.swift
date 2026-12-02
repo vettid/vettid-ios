@@ -288,6 +288,9 @@ extension CallMachine {
     /// [video]: answered with video (the camera question is answered already). [notice]: said on the call's screen.
     func answerIncoming(_ s: CallSession, video: Bool, notice: VideoNotice.Kind? = nil) {
         guard let offer = s.offer else { return }
+        // The call leaves ringing: a camera question still up for it (the controller's, before CallKit) closes.
+        s.answerAsking?.cancel()
+        s.answerAsking = nil
         cancelTimer(s, .ringIn)
         s.phase = .connecting
         s.answeredAtMs = clock.elapsedMs()

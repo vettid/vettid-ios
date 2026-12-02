@@ -12,6 +12,7 @@ final class TestAudioSession: CallAudioSession {
     func didDeactivate() {}
     func setSpeaker(_ on: Bool) {}
     func preferSpeaker() {}
+    func videoDropped() {}
     func callEnded() {}
 }
 
