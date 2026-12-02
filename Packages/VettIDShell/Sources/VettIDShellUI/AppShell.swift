@@ -24,37 +24,6 @@ import VettIDUI
 import VettIDVotes
 import VettIDVotesUI
 
-/// What the shell asks of the calls (the app's `CallsHost`): whether a connection's page or a conversation shows a Call button
-/// now, a tap on it, and a conversation's call history.
-public struct ShellCalls {
-    public var canCall: @MainActor () -> Bool
-    public var call: @MainActor (String) -> Void
-    /// (C4) A tap on a Video call button; nil: none.
-    public var videoCall: (@MainActor (String) -> Void)?
-    /// The calls' availability for a conversation: ready, going on, or not (the default follows [canCall]).
-    public var availability: @MainActor () -> ConversationCallAvailability
-    /// The calls with a connection (the default has none); nil when they could not be read.
-    public var history: @MainActor (String) async -> ConversationCallHistory?
-
-    public init(
-        canCall: @escaping @MainActor () -> Bool, call: @escaping @MainActor (String) -> Void,
-        videoCall: (@MainActor (String) -> Void)? = nil,
-        availability: (@MainActor () -> ConversationCallAvailability)? = nil,
-        history: @escaping @MainActor (String) async -> ConversationCallHistory? = { _ in ConversationCallHistory() }
-    ) {
-        self.canCall = canCall
-        self.call = call
-        self.videoCall = videoCall
-        self.availability = availability ?? { canCall() ? .ready : .unavailable }
-        self.history = history
-    }
-
-    /// The calls as a conversation uses them.
-    var conversation: ConversationCalls {
-        ConversationCalls(availability: availability, history: history, call: call, videoCall: videoCall)
-    }
-}
-
 /// The open app (IOS-PLAN ID14): the slide-in drawer, the only top-level navigation (no tab bar), with its destinations in
 /// vettid-android's order; the owner check's banners above every screen; a navigation stack per destination for the
 /// screens pushed over it, with the system back gesture; the avatar sheet; and the owner check the member asks for
@@ -320,6 +289,11 @@ public struct AppShell: View {
             )
         }
         .environment(\.vettIDTagColors, tagColors?.colors ?? [:])
+        .environment(\.vettIDCallScreenShown, calls?.screenShown() ?? false)
+        // The member-asked check and the account sheet are presented over the shell without an `onDisappear`; the root's own
+        // presentations (the move's sheet, the canary alert) are not observable here, so a second counts through them.
+        .environment(\.vettIDOverlaid, model.asked != nil || model.showAccount)
+        .environment(\.vettIDOwnerCheckAsked, model.asked != nil)
         .onAppear { startTagColors() }
         .modifier(ApprovalsClock(points: approvalsChangeAt, now: $approvalsNow))
         .task(id: profiles.profile?.photo) {

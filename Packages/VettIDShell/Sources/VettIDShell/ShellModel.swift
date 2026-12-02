@@ -60,6 +60,21 @@ public final class ShellModel {
         if !path.isEmpty { path.removeLast() }
     }
 
+    /// The release gate replaces the shell and keeps its path: every request screen in it comes back as one opened after a
+    /// cover (``ShellRoute/approval(_:swapped:afterCover:)``), so that its decisions wait a second under where the gate's
+    /// button was. Keys, marks and order stay.
+    public func markApprovalsCovered() {
+        path = path.map {
+            if case .approval(let key, let swapped, _) = $0 { .approval(key, swapped: swapped, afterCover: true) } else { $0 }
+        }
+    }
+
+    /// Removes [route] itself from the path, whatever is on top (a screen whose answer lands while another screen is in front of
+    /// it): the topmost one equal to it when it is there more than once, nothing when the member has left it already.
+    public func close(_ route: ShellRoute) {
+        if let i = path.lastIndex(of: route) { path.remove(at: i) }
+    }
+
     /// Replaces the screen on top (the connect flow's scanner with the accept screen, and back), as vettid-android's
     /// `host.replace` does.
     public func replace(_ r: ShellRoute) {
@@ -84,7 +99,9 @@ public final class ShellModel {
     /// History and Settings (the lock; the daily check and the hold in Advanced security, over it) as drawer destinations, the others over the current screen: Shared with you
     /// and a share rule open their own screens (the rule editor, IOS-PLAN §8 I3.2). An item opens over the current screen;
     /// ``FeedTarget/sheet`` stays with the Notifications screen's sheet.
-    public func openFeedTarget(_ t: FeedTarget) {
+    /// [settling]: the tap had to wait for a screen to go away: the app lock, the daily check, the vault unlock, a cold start or
+    /// the release gate (``openApproval(_:settling:)``). The account sheet only stops a second from counting.
+    public func openFeedTarget(_ t: FeedTarget, settling: Bool = false) {
         if let d = Self.drawerDestination(t) {
             navigate(d)
             if t == .advancedSecurity { push(.advancedSecurity) }
@@ -94,7 +111,21 @@ public final class ShellModel {
         case .conversation(let id): openConversation(id)
         case .pairing: pushPairing(.pair(held: true, desktop: false))
         case .sheet: break
+        case .approval(let key): openApproval(key, settling: settling)
         default: if let r = Self.screen(t) { pushOnce(r) }
+        }
+    }
+
+    /// A request's screen from a notification or the feed. The same request in front stays. A request swapped in over another
+    /// request's screen opens swapped, and one opened by a tap that waited for a cover ([settling]: the app lock, the daily check,
+    /// the vault unlock, a cold start, the release gate) opens after a cover (``ShellRoute/approval(_:swapped:afterCover:)``: its decisions wait a second once it is in
+    /// front, so a tap meant for the screen it covers, or made as the cover went, cannot land on them); any other opening is
+    /// live at once.
+    func openApproval(_ key: String, settling: Bool = false) {
+        if case .approval(let front, _, _)? = path.last {
+            if front != key { push(.approval(key, swapped: true)) }
+        } else {
+            push(.approval(key, afterCover: settling))
         }
     }
 
@@ -113,10 +144,12 @@ public final class ShellModel {
     /// A notification's tap (ANDROID-PLAN §4 Notification modes 7): the item's screen, or the Notifications screen when
     /// it has none (its sheet is the Notifications screen's own) or the item is not in the feed. Mirrors the tap of
     /// vettid-android's `AppShell`.
-    public func openNotified(_ item: FeedItem?) {
+    /// [settling]: the tap waited for a cover (the app lock, the daily check, the vault unlock, a cold start, the release gate),
+    /// so a request it opens settles.
+    public func openNotified(_ item: FeedItem?, settling: Bool = false) {
         guard let item else { return openNotifications() }
         let t = FeedKinds.target(item)
-        if t == .sheet { openNotifications() } else { openFeedTarget(t) }
+        if t == .sheet { openNotifications() } else { openFeedTarget(t, settling: settling) }
     }
 
     /// Whether the shell is really in front for a notification's tap, the screen in front and the permission: not under
@@ -130,7 +163,7 @@ public final class ShellModel {
         switch path.last {
         case .notifications: .notifications
         case .conversation(let id): .target(.conversation(id))
-        case .approval(let key): .target(.approval(key: key))
+        case .approval(let key, _, _): .target(.approval(key: key))
         case .connection(let id): .target(.connection(id))
         case .vote(let c, let p): .target(.vote(connectionID: c, proposalID: p))
         default: nil

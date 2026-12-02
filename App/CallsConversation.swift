@@ -56,7 +56,8 @@ extension ShellCalls {
             canCall: { host.canCall }, call: { host.call($0) },
             videoCall: videoCall,
             availability: { ConversationCallAvailability(host.availability) },
-            history: { await host.history($0).map(ConversationCallHistory.init) }
+            history: { await host.history($0).map(ConversationCallHistory.init) },
+            screenShown: { host.screenShown }
         )
     }
 }

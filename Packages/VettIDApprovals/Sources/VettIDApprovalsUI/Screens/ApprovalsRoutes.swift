@@ -9,6 +9,8 @@ import VettIDUI
 public struct ApprovalsHost {
     public var onOpen: @MainActor (String) -> Void = { _ in }
     public var onBack: @MainActor () -> Void = {}
+    /// A screen whose request is answered closes itself (its own route), never the screen on top. Nil: ``onBack``.
+    public var onClose: (@MainActor () -> Void)?
 
     public init() {}
 }
@@ -68,12 +70,31 @@ public struct ApprovalDetailRoute: View {
     private let items: (any ItemsRepository)?
     private let host: ApprovalsHost
     @State private var model: ApprovalDetailViewModel?
+    @State private var settle: DecisionSettle
+    @State private var shown = false
+    /// The screen has just appeared (pushed, or uncovered by a pop) and not yet been in front: that second adds the slide.
+    @State private var pushed = false
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.vettIDDecisionSettleSleep) private var settleSleep
+    @Environment(\.vettIDCovered) private var covered
+    @Environment(\.vettIDLocked) private var locked
+    @Environment(\.vettIDCallScreenShown) private var callShown
+    @Environment(\.vettIDOverlaid) private var overlaid
+    @Environment(\.vettIDOwnerCheckAsked) private var checkAsked
 
-    /// [items]: the Vault list, whose items a category entry can be answered with.
+    /// [items]: the Vault list, whose items a category entry can be answered with. [swapped]: opened from a notification or the
+    /// feed over another request's screen. [afterCover]: opened by a tap that waited for a cover (the app lock, the daily check,
+    /// the vault unlock, a cold start, the release gate), or kept across the release gate. Either way its decisions wait a
+    /// second once it is in front; so do those of a screen a cover (the app lock, the daily check, the asked check) came up over
+    /// (``DecisionSettle``). [settle]: the tests' own, with virtual
+    /// time; [model]: theirs, to look at.
     public init(
-        _ key: String, approvals: any ApprovalsRepository, connections: (any ConnectionsRepository)? = nil,
-        items: (any ItemsRepository)? = nil, host: ApprovalsHost
+        _ key: String, swapped: Bool = false, afterCover: Bool = false, approvals: any ApprovalsRepository,
+        connections: (any ConnectionsRepository)? = nil, items: (any ItemsRepository)? = nil, host: ApprovalsHost,
+        settle: DecisionSettle? = nil, model: ApprovalDetailViewModel? = nil
     ) {
+        _model = State(initialValue: model)
+        _settle = State(initialValue: settle ?? DecisionSettle(swapped: swapped || afterCover))
         self.key = key
         self.approvals = approvals
         self.connections = connections
@@ -82,26 +103,63 @@ public struct ApprovalDetailRoute: View {
     }
 
     public var body: some View {
-        ApprovalDetailScreen(state: model?.state ?? ApprovalDetailState(key: key), actions: actions)
+        ApprovalDetailScreen(state: model?.state ?? ApprovalDetailState(key: key), actions: actions, settling: settle.settling)
             .onAppear {
+                pushed = true
+                shown = true
                 guard model == nil else { return }
                 model = ApprovalDetailViewModel(key: key, approvals: approvals, connections: connections, vault: items)
             }
+            .onDisappear {
+                shown = false
+                // Another screen is over this one, or it is gone: no question stays open under or over it.
+                model?.closeQuestions()
+            }
+            // A cover came up over this screen, swapped in or not: the app lock, the daily check (past its deadline or asked), or
+            // the credential-required cover (chosen; not in the spec). It settles at once, so that its first frame after the cover
+            // is not live, and counts its second once it is in front again. A question open on it closes: its confirm would do
+            // nothing while the screen settles. Only a plain background keeps a question.
+            .onChange(of: locked || covered || checkAsked, initial: true) { _, up in
+                guard up else { return }
+                settle.arm()
+                model?.closeQuestions()
+            }
+            // In front: the scene active, the view shown, and under neither a cover (a daily check, the app lock's) nor a call screen.
+            .onChange(
+                of: Self.inFront(
+                    active: scenePhase == .active, shown: shown, covered: covered || overlaid, locked: locked, callShown: callShown
+                ),
+                initial: true
+            ) { _, front in
+                settle.front(front, pushed: front && pushed, sleep: settleSleep)
+                if front { pushed = false }
+                // No question stays open, drawn live, over decisions that wait again. A screen not swapped in keeps its question
+                // through a plain background; a cover closes it (below) and one no longer shown has closed it already (`onDisappear`).
+                if !front, settle.swapped || !shown { model?.closeQuestions() }
+            }
     }
 
-    private var actions: DecisionActions {
+    /// Whether the screen is in front, where the second counts.
+    static func inFront(active: Bool, shown: Bool, covered: Bool, locked: Bool, callShown: Bool) -> Bool {
+        active && shown && !covered && !locked && !callShown
+    }
+
+    var actions: DecisionActions {
         guard let m = model else {
             var a = DecisionActions()
             a.onBack = host.onBack
+            a.onDone = host.onClose
             return a
         }
-        return Self.actions(m, host: host)
+        return Self.actions(m, host: host, settle: settle)
     }
 
-    /// The decision's actions for one render of [m]'s screen: what is approved or denied is what this render shows.
-    static func actions(_ m: ApprovalDetailViewModel, host: ApprovalsHost) -> DecisionActions {
+    /// The decision's actions for one render of [m]'s screen: what is approved or denied is what this render shows. While
+    /// [settle] is settling every decision is refused (``guarded(_:by:)``).
+    static func actions(_ m: ApprovalDetailViewModel, host: ApprovalsHost, settle: DecisionSettle? = nil) -> DecisionActions {
         var a = DecisionActions()
         a.onBack = host.onBack
+        a.onDone = host.onClose
         a.onPassword = { m.setPassword($0) }
         // The share items this render shows: a tap decides these, not a question a later batch changed (§10.12).
         var shown: [String]?
@@ -131,7 +189,37 @@ public struct ApprovalDetailRoute: View {
         a.onRetryItems = { m.retryItems() }
         a.onRetryCwd = { m.retryCwdRule() }
         a.onDocumentShownWhole = { m.documentShownWhole($0, generation: $1) }
-        return a
+        return guarded(a, by: settle)
     }
+
+    /// [a] with every decision refused while [settle] is settling, whatever asked (a tap, VoiceOver, a keyboard). Back, a
+    /// result's Finish, the typing of the password, the closing of a question and the screen's own upkeep are not decisions.
+    static func guarded(_ a: DecisionActions, by settle: DecisionSettle?) -> DecisionActions {
+        // swiftlint:disable:previous cyclomatic_complexity
+        var g = a
+        let live: @MainActor () -> Bool = { settle?.settling != true }
+        g.onApprove = { if live() { a.onApprove() } }
+        g.onDeny = { if live() { a.onDeny() } }
+        g.onAskBlock = { if !$0 || live() { a.onAskBlock($0) } }
+        g.onBlock = { if live() { a.onBlock() } }
+        g.onAskMute = { if !$0 || live() { a.onAskMute($0) } }
+        g.onMute = { if live() { a.onMute() } }
+        g.onToggleShareItem = { if live() { a.onToggleShareItem($0) } }
+        g.onToggleGrant = { if live() { a.onToggleGrant($0) } }
+        g.onAnswerGrant = { if live() { a.onAnswerGrant($0, $1) } }
+        g.onGrantUses = { if live() { a.onGrantUses($0) } }
+        g.onGrantExpiresIn = { if live() { a.onGrantExpiresIn($0) } }
+        g.onAskEndAccess = { if live() { a.onAskEndAccess() } }
+        g.onEndAccess = { if live() { a.onEndAccess() } }
+        g.onRetryDocument = { if live() { a.onRetryDocument() } }
+        g.onRetryItems = { if live() { a.onRetryItems() } }
+        g.onRetryCwd = { if live() { a.onRetryCwd() } }
+        g.onChooseSeconds = { if live() { a.onChooseSeconds($0) } }
+        return g
+    }
+}
+public extension EnvironmentValues {
+    /// How a request screen's ``DecisionSettle`` waits its second; nil: the clock. The tests' virtual time.
+    @Entry var vettIDDecisionSettleSleep: (@Sendable (Duration) async throws -> Void)?
 }
 #endif
