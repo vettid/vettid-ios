@@ -42,7 +42,7 @@ extension ApprovalDetailViewModel {
     func approveHeld(_ shown: ShownHeld) {
         // Only the request the member was shown, as bytes, and only while the screen shows it as it did: a request whose item or
         // field was renamed, or whose item list was read again, since the render is not approved
-        // (``ApprovalsRepository/approveDeviceRequest(_:generation:stillShown:)``).
+        // (``ApprovalsRepository/approveDeviceRequest(_:generation:target:stillShown:)``).
         let d = shown.request
         guard shown.show.approvable else { return }
         let way: AgentWay?

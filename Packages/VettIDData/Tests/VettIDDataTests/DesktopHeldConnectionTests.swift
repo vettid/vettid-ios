@@ -76,6 +76,14 @@ import VettIDDataTesting
         #expect(HeldApprovals.of(role: "desktop", type: "block.add", body: nil, pending: o) == .desktopConnection(DesktopConnection(remove: false, connectionID: "c1")))
     }
 
+    /// The held request's own `role` must be "desktop" too: one that says "agent" is the deny-only desktop row, whatever the event's.
+    @Test func aDesktopsBlockWhoseOwnRoleIsAnAgentsIsDenyOnly() throws {
+        let o = try StrictJson.parseObject(Array(#"{"approval_id":"h1","device_id":"D","role":"agent","name":"W","type":"block.add","body":{"connection_id":"c1"},"exp":"2026-11-02T12:05:00.000Z"}"#.utf8))
+        #expect(HeldApprovals.of(role: "desktop", type: "block.add", body: nil, pending: o) == .desktopStepUp)
+        let own = try StrictJson.parseObject(Array(#"{"approval_id":"h1","device_id":"D","role":"desktop","name":"W","type":"block.add","body":{"connection_id":"c1"},"exp":"2026-11-02T12:05:00.000Z"}"#.utf8))
+        #expect(HeldApprovals.of(role: "desktop", type: "block.add", body: nil, pending: own) == .desktopConnection(DesktopConnection(remove: false, connectionID: "c1")))
+    }
+
     @Test func itNamesNoItemAndPrintsNothingOfTheDesktops() throws {
         let h = try held("block.add", #"{"connection_id":"c1","note":"secret words"}"#)
         #expect(HeldApprovals.nameable(h, []))

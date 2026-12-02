@@ -139,6 +139,64 @@ import UIKit
         #expect(state(remove(), cs).heldShow == .desktopConnection(remove: true, target: t, note: nil))
     }
 
+    /// A service with both account names and a different display name is shown by its account name, as a person is.
+    @Test func aServiceWithAccountNamesIsShownByThemNotItsDisplayName() {
+        var c = person("c1", "Ana", "Lee", service: true)
+        c.name = "Acme Corp"
+        #expect(state(remove(), [c]).heldShow == .desktopConnection(remove: true, target: DesktopTargets.Shown(name: "Ana Lee", service: true), note: nil))
+        // Without account names it is shown by its display name.
+        var named = person("c1", "", "", service: true)
+        named.name = "Acme Corp"
+        #expect(state(remove(), [named]).heldShow == .desktopConnection(remove: true, target: DesktopTargets.Shown(name: "Acme Corp", service: true), note: nil))
+    }
+
+    /// A person and a name-only service with one shown name are two namesakes: each row names its connection's day, and only the
+    /// service's carries the "Service" line; with no day to tell them apart, neither is approvable.
+    @Test func aPersonAndAServiceOfTheSameNameAreToldApart() {
+        let other = day.addingTimeInterval(-86_400 * 40)
+        var service = person("c2", "", "", at: other, service: true)
+        service.name = "Acme Bank"
+        let cs = [person("c1", "Acme", "Bank", at: day), service]
+        let p = DesktopTargets.Shown(name: "Acme Bank", service: false, connectedOn: day)
+        let s = DesktopTargets.Shown(name: "Acme Bank", service: true, connectedOn: other)
+        #expect(state(remove("c1"), cs).heldShow == .desktopConnection(remove: true, target: p, note: nil))
+        #expect(state(remove("c2"), cs).heldShow == .desktopConnection(remove: true, target: s, note: nil))
+        #expect(p != s && !p.service && s.service && p.connectedOn != s.connectedOn)
+        let r = request(remove())
+        let (personRow, serviceRow) = (HeldFacts(request: r, show: .desktopConnection(remove: true, target: p, note: nil), now: Date()), HeldFacts(request: r, show: .desktopConnection(remove: true, target: s, note: nil), now: Date()))
+        #expect(height(serviceRow) > height(personRow), "only the service's carries its line")
+        var sameDay = service
+        sameDay.createdAt = day
+        #expect(state(remove("c1"), [person("c1", "Acme", "Bank", at: day), sameDay]).heldShow == .desktop, "the same day: deny only")
+    }
+
+    /// The service line read by its text: the name, any "(connected <date>)", then "Service", in that order.
+    @Test func theServiceLineReadsNameThenDateThenService() {
+        for on in [Date?.none, day] {
+            let t = DesktopTargets.Shown(name: "Acme Bank", service: true, connectedOn: on)
+            let texts = Self.texts(of: DesktopServiceLine(target: t).body)
+            #expect(texts == [ApprovalTexts.desktopTarget(t), "Service"], "\(on == nil ? "no namesake" : "a namesake")")
+            #expect(texts.first?.hasPrefix(iso("Acme Bank")) == true && (texts.first?.contains("(connected ") == (on != nil)))
+        }
+    }
+
+    /// The strings of the `Text`s of a view, in order: read through the view's own structure (the `body` of each view that has one).
+    private static func texts(of view: Any, depth: Int = 0) -> [String] {
+        guard depth < 60 else { return [] }
+        if view is Text { return firstString(in: view).map { [$0] } ?? [] }
+        if let v = view as? any View, let body = bodyOf(v) { return texts(of: body, depth: depth + 1) }
+        return Mirror(reflecting: view).children.flatMap { texts(of: $0.value, depth: depth + 1) }
+    }
+
+    /// The view's `body`; nil for a built-in view (its `Body` is `Never`), whose structure is read by reflection.
+    private static func bodyOf<V: View>(_ v: V) -> Any? { V.Body.self == Never.self ? nil : v.body }
+
+    private static func firstString(in value: Any, depth: Int = 0) -> String? {
+        if let s = value as? String { return s }
+        guard depth < 8 else { return nil }
+        return Mirror(reflecting: value).children.lazy.compactMap { firstString(in: $0.value, depth: depth + 1) }.first
+    }
+
     @Test func eachRowOnAStaleAndAServiceConnection() {
         for c in [person("c1", "Ana", "Lee", state: .stale), person("c1", "Acme", "Bank", service: true)] {
             for h in [block(note: "n"), remove()] {
