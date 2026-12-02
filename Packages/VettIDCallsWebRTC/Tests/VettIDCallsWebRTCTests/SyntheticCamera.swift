@@ -18,6 +18,8 @@ final class SyntheticCamera: CameraCapturing, @unchecked Sendable {
     static let luma: UInt8 = 200
 
     private var failure: (@Sendable (Int) -> Void)?
+    /// The camera fails at once after it has started, as the device's can (the start's completion is told first).
+    var failRightAfterStart = false
     private var tokens = 0
 
     func setFailureHandler(_ handler: @escaping @Sendable (Int) -> Void) { lock.withLock { failure = handler } }
@@ -52,7 +54,12 @@ final class SyntheticCamera: CameraCapturing, @unchecked Sendable {
             timer = source
             source.resume()
         }
-        completion(CameraStarted(position: actual, token: lock.withLock { tokens += 1; return tokens }))
+        let token = lock.withLock { () -> Int in
+            tokens += 1
+            return tokens
+        }
+        completion(CameraStarted(position: actual, token: token))
+        if failRightAfterStart { fail(token: token) }
     }
 
     func stop() {

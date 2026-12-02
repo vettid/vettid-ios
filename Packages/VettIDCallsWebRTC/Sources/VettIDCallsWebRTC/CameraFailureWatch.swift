@@ -18,6 +18,8 @@ final class CameraFailureWatch: @unchecked Sendable {
     enum Interruption: Equatable, Sendable {
         case inUseByAnotherClient
         case notAvailableWithMultipleForegroundApps
+        /// The system is under pressure and has taken the camera: it does not end on its own (chosen; not in the spec).
+        case systemPressure
         /// The media services were reset (a runtime error that the capturer recovers from by itself).
         case mediaServicesWereReset
         /// The app is not in the foreground: expected.
@@ -40,6 +42,8 @@ final class CameraFailureWatch: @unchecked Sendable {
     private var armed = false
     private var token = 0
     private var pending: Cancel?
+    /// A runtime error that came before the camera's start was armed (the start's completion is told first): it is reported at the arm.
+    private var early = false
 
     init(schedule: @escaping Schedule, failed: @escaping @Sendable (_ token: Int) -> Void) {
         self.schedule = schedule
@@ -49,31 +53,45 @@ final class CameraFailureWatch: @unchecked Sendable {
     /// The camera was started (or switched, on the running session): failures count from now, as those of [token]. A session that is
     /// interrupted already starts its grace at once; one that is interrupted still after a switch keeps the grace it had running.
     func arm(token: Int, sessionInterrupted: Bool = false) {
-        let old = lock.withLock { () -> Cancel? in
+        let (old, report) = lock.withLock { () -> (Cancel?, Bool) in
             armed = true
             self.token = token
-            guard sessionInterrupted else { return takePending() }
+            if early {
+                early = false
+                armed = false
+                return (takePending(), true)
+            }
+            guard sessionInterrupted else { return (takePending(), false) }
             if pending == nil { pending = schedule(Self.grace) { [weak self] in self?.fail() } }
-            return nil
+            return (nil, false)
         }
         old?()
+        if report { failed(token) }
     }
 
     /// The camera was stopped (by the app, or for good): nothing pending counts.
     func disarm() {
         let old = lock.withLock { () -> Cancel? in
             armed = false
+            early = false
             return takePending()
         }
         old?()
     }
 
-    func runtimeError() { fail() }
+    func runtimeError() {
+        // Before the start is armed it is remembered, not lost; after a stop it is forgotten with the stop (``disarm()``).
+        let wasArmed = lock.withLock { () -> Bool in
+            if !armed { early = true }
+            return armed
+        }
+        if wasArmed { fail() }
+    }
 
     func interrupted(_ reason: Interruption) {
         switch reason {
         case .notAvailableInBackground, .other: return
-        case .inUseByAnotherClient, .notAvailableWithMultipleForegroundApps, .mediaServicesWereReset: break
+        case .inUseByAnotherClient, .notAvailableWithMultipleForegroundApps, .mediaServicesWereReset, .systemPressure: break
         }
         let old = lock.withLock { () -> Cancel? in
             guard armed else { return nil }

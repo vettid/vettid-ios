@@ -16,6 +16,7 @@ extension CallMachine {
         case .appActive(let active):
             appActive = active
             s?.engine?.setAppActive(active)
+            if active, let s { sayCameraStopped(s) }
         case .mediaChosen(let seq, let media, let notice): if let s, s.seq == seq { settle(s, media, notice: notice) }
         case .requestVideo: if let s { requestVideo(s) }
         case .dropVideo: if let s { dropVideo(s) }
@@ -245,7 +246,21 @@ extension CallMachine {
         guard s.update.media == .video, s.cameraOn else { return }
         s.cameraOn = false
         s.engine?.setCamera(false)
-        if appActive { say(s, .cameraStopped) } else { publish(s) }
+        if appActive {
+            say(s, .cameraStopped)
+        } else {
+            // Landing as the app leaves the foreground: nothing fails silently, so the line is said when the app is back.
+            cameraStoppedPending = s.seq
+            publish(s)
+        }
+    }
+
+    /// The line of a failure that landed in the background, when the app is back: only for the call it belongs to, and only if the
+    /// camera is still off (the member may have turned it on).
+    private func sayCameraStopped(_ s: CallSession) {
+        guard cameraStoppedPending == s.seq else { return }
+        cameraStoppedPending = nil
+        if s.update.media == .video, !s.cameraOn { say(s, .cameraStopped) }
     }
 
     /// The engine says which camera it is using (a rear camera the phone does not have leaves the front one).

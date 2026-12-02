@@ -92,8 +92,9 @@ final class DeviceCamera: CameraCapturing, @unchecked Sendable {
                 }
                 // A session that is interrupted already (another client has the camera as it starts, or as it is switched) is no
                 // success to wait for: its grace starts now.
-                watch.arm(token: token, sessionInterrupted: Self.interrupted(made.captureSession))
+                // The completion is told first, so that a failure the arm reports at once finds its start known.
                 completion(CameraStarted(position: actual, token: token))
+                watch.arm(token: token, sessionInterrupted: Self.interrupted(made.captureSession))
                 done()
             }
         }
@@ -143,6 +144,7 @@ final class DeviceCamera: CameraCapturing, @unchecked Sendable {
                 switch raw.flatMap(AVCaptureSession.InterruptionReason.init(rawValue:)) {
                 case .videoDeviceInUseByAnotherClient: watch.interrupted(.inUseByAnotherClient)
                 case .videoDeviceNotAvailableWithMultipleForegroundApps: watch.interrupted(.notAvailableWithMultipleForegroundApps)
+                case .videoDeviceNotAvailableDueToSystemPressure: watch.interrupted(.systemPressure)
                 default: watch.interrupted(.other)
                 }
             },
@@ -188,8 +190,10 @@ final class LocalVideoFeed: @unchecked Sendable {
     private let camera: any CameraCapturing
     private let report: @Sendable (CameraPosition) -> Void
     private let failed: @Sendable () -> Void
-    /// The token of the camera start that is running (the camera's own), nil when none is: a failure of another start is stale.
-    private var startToken: Int?
+    /// The token of the last camera start that ran (the camera's own), nil while another start is not up yet: a failure of any other
+    /// start is stale. Kept when the camera is stopped (by the app's leaving the foreground, say): a failure that lands then is the
+    /// camera's own.
+    private var lastToken: Int?
     private(set) var source: RTCVideoSource?
     private var capturer: RTCVideoCapturer?
     private var timer: DispatchSourceTimer?
@@ -220,15 +224,14 @@ final class LocalVideoFeed: @unchecked Sendable {
         }
     }
 
-    /// The camera failed. Only a failure of a camera that runs counts, and only while the app is in front: the camera that stops in the
-    /// background is stopped by the app (an interruption that comes with it is no failure). The camera is stopped and the black frames
-    /// take over; the member's switch is off until the member turns it on.
+    /// The camera failed (the interruption that comes with the app's leaving the foreground is no failure: ``CameraFailureWatch``; one
+    /// that lands as the app leaves is, and is told, so that nothing fails silently). The camera is stopped and the black frames take
+    /// over; the member's switch is off until the member turns it on.
     /// [token]: the start of the camera that failed; a failure that is handled after the camera was stopped and started again (the new
     /// start has another token) is not this camera's and changes nothing.
     func cameraFailed(token: Int) {
         dispatchPrecondition(condition: .onQueue(WebRtcRuntime.queue))
-        guard token == startToken, appActive, source != nil, wantCamera, capturing else { return }
-        startToken = nil
+        guard token == lastToken, source != nil, wantCamera else { return }
         epoch += 1
         camera.stop()
         capturing = false
@@ -267,7 +270,7 @@ final class LocalVideoFeed: @unchecked Sendable {
         camera.stop()
         capturing = false
         starting = false
-        startToken = nil
+        lastToken = nil
         stopBlack()
         source = nil
         capturer = nil
@@ -289,7 +292,6 @@ final class LocalVideoFeed: @unchecked Sendable {
             camera.stop()
             capturing = false
             starting = false
-            startToken = nil
         }
         updateBlack()
     }
@@ -299,12 +301,13 @@ final class LocalVideoFeed: @unchecked Sendable {
         epoch += 1
         let mine = epoch
         starting = true
+        lastToken = nil
         camera.start(position, sink: source) { [weak self] started in
             WebRtcRuntime.queue.async {
                 guard let self, mine == self.epoch else { return }
                 self.starting = false
                 self.capturing = started != nil
-                self.startToken = started?.token
+                self.lastToken = started?.token
                 if let started {
                     self.position = started.position
                     self.report(started.position)

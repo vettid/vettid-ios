@@ -43,7 +43,7 @@ enum CallMessage: Sendable {
     /// (C4) The camera permission was asked for [purpose] of the call [seq]; [allowed] is its answer.
     case cameraAsked(seq: Int, CameraPurpose, CameraAnswer)
     /// (C4) The camera question of a video call to [connectionId] that is not placed yet has been answered.
-    case callCameraAsked(connectionId: String, CameraAnswer)
+    case callCameraAsked(token: Int, connectionId: String, CameraAnswer)
     case camera(Bool)
     case switchCamera
     case appActive(Bool)

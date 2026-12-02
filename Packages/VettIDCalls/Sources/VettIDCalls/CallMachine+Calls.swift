@@ -11,13 +11,17 @@ extension CallMachine {
         placing?.cancel()
         placing = nil
         guard video else { return startOutgoing(connectionId, video: false) }
+        placingToken += 1
+        let token = placingToken
         placing = Task { [self] in
             let answer = await askCamera()
-            if !Task.isCancelled { post(.callCameraAsked(connectionId: connectionId, answer)) }
+            if !Task.isCancelled { post(.callCameraAsked(token: token, connectionId: connectionId, answer)) }
         }
     }
 
-    func onPlaceCameraAsked(_ connectionId: String, _ answer: CameraAnswer) {
+    /// Only the question that is the latest counts: a late answer of one that was dropped places nothing.
+    func onPlaceCameraAsked(_ token: Int, _ connectionId: String, _ answer: CameraAnswer) {
+        guard token == placingToken, placing != nil else { return }
         placing = nil
         switch answer {
         case .allowed: startOutgoing(connectionId, video: true)

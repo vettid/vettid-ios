@@ -62,6 +62,7 @@ import Testing
         #expect(told.seen == [1])
         w.runtimeError()
         #expect(told.seen == [1], "a second error of the same start says nothing more")
+        w.disarm()
         w.arm(token: 2)
         w.runtimeError()
         #expect(told.seen == [1, 2], "a new start counts again, with its own token")
@@ -70,6 +71,7 @@ import Testing
     @Test func anInterruptionBecauseAnotherClientHasTheCameraIsAFailureWhenItDoesNotEndWithinTheGrace() {
         for reason in [
             CameraFailureWatch.Interruption.inUseByAnotherClient, .notAvailableWithMultipleForegroundApps, .mediaServicesWereReset,
+            .systemPressure,
         ] {
             let rig = watch()
         let (w, clock, told) = (rig.watch, rig.clock, rig.told)
@@ -135,5 +137,28 @@ import Testing
         other.watch.arm(token: 2, sessionInterrupted: false)
         other.clock.passTheGrace()
         #expect(other.told.count == 0)
+    }
+
+    @Test func aRuntimeErrorBeforeTheArmIsReportedAtTheArmWithItsToken() {
+        let rig = watch()
+        rig.watch.disarm()
+        rig.watch.runtimeError()
+        #expect(rig.told.count == 0, "not armed yet")
+        rig.watch.arm(token: 7)
+        #expect(rig.told.seen == [7])
+        // Reported once: the next start is clean.
+        rig.watch.disarm()
+        rig.watch.arm(token: 8)
+        rig.watch.runtimeError()
+        #expect(rig.told.seen == [7, 8])
+    }
+
+    @Test func aStopForgetsAnErrorThatCameBeforeTheArm() {
+        let rig = watch()
+        rig.watch.disarm()
+        rig.watch.runtimeError()
+        rig.watch.disarm()
+        rig.watch.arm(token: 9)
+        #expect(rig.told.count == 0)
     }
 }

@@ -154,6 +154,32 @@ extension CallsControllerTests {
         #expect(answers == [true])
     }
 
+    /// (C4) The camera question of **Answer with video** goes with its call: the screen closes and Allow afterwards opens nothing.
+    @Test func theCameraQuestionOfAnswerWithVideoEndsWithTheCall() async throws {
+        vault.gatewayFake.incomingResult = { _ in try self.incoming(media: "video") }
+        var answers: [Bool] = []
+        let explainer = CameraExplainer()
+        let authorizer = CameraPermissionTests.Authorizer(.undetermined, answer: true)
+        let c = CallsController(
+            vault: vault, engines: engines, microphone: FakeMicrophone(.granted), clock: clock, timings: Self.timings,
+            answering: { answers.append($0) }, cameras: { .both },
+            cameraAsk: { await CameraPermission(authorizer, explain: explainer.explain).ask() }
+        )
+        controllers.append(c)
+        await unlock()
+        vault.gatewayFake.send(offerEvent())
+        await settle()
+        c.answerWithVideo()
+        await settle()
+        #expect(explainer.asking)
+        c.decline()
+        await settle()
+        #expect(!explainer.asking, "the screen goes with the call")
+        explainer.allow()
+        await settle()
+        #expect(authorizer.asked == 0 && answers.isEmpty, "the system's prompt is never raised for a call that is gone")
+    }
+
     @Test func answerWithVideoOfAVoiceCallDoesNothing() async throws {
         vault.gatewayFake.incomingResult = { _ in try self.incoming() }
         var video = 0

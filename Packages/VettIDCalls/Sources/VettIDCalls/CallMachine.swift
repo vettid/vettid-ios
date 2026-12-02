@@ -45,6 +45,9 @@ package final class CallMachine {
     /// itself.
     /// (C4) The camera question of a video call that is not placed yet (it is placed only when the member has answered it).
     @ObservationIgnored var placing: Task<Void, Never>?
+    @ObservationIgnored var placingToken = 0
+    /// (C4) The camera failed while the app was in the background: the line is said when the app returns, if the call is still this one.
+    @ObservationIgnored var cameraStoppedPending: Int?
     @ObservationIgnored let cameraAllowed: @MainActor () async -> Bool
     /// (C4) Like ``cameraAllowed``, saying also that the member only closed our screen before the system's prompt; none: ``cameraAllowed``.
     @ObservationIgnored let cameraAsk: (@MainActor () async -> CameraAnswer)?
@@ -264,7 +267,7 @@ package final class CallMachine {
         let s = session
         switch m {
         case .call(let connectionId, let video): if s == nil { startCall(connectionId, video: video) }
-        case .callCameraAsked(let connectionId, let answer): if s == nil { onPlaceCameraAsked(connectionId, answer) }
+        case .callCameraAsked(let token, let connectionId, let answer): if s == nil { onPlaceCameraAsked(token, connectionId, answer) }
         case .answer(let video): if let s, s.phase == .incoming { answerOrAsk(s, video: video) }
         case .decline:
             if let s, s.phase == .incoming {

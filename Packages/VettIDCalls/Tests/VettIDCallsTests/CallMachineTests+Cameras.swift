@@ -52,22 +52,47 @@ extension CallMachineTests {
         #expect(second.kind == .cameraStopped && second.id != first.id)
     }
 
-    @Test func aFailureWhileTheAppIsInTheBackgroundSaysNothingButTheCameraIsOffAsTheEngineHasIt() async throws {
+    @Test func aFailureThatLandsInTheBackgroundIsSaidWhenTheAppIsBackAndNotBefore() async throws {
         let m = machine()
         let e = try await activeVideoCaller(m)
         m.setAppActive(false)
         await runCurrent()
-        // The interruption that comes with the background (the app stops the camera then, by design).
         e.failCamera()
         await runCurrent()
-        // No line, and the machine and the engine agree: off.
+        // Off as the engine has it, nothing said while nobody looks.
         #expect(try live(m).videoNotice == nil && !live(m).cameraOn && !e.cameraWanted)
         m.setAppActive(true)
         await runCurrent()
-        #expect(try live(m).videoNotice == nil && !live(m).cameraOn && !e.cameraWanted)
+        // Nothing fails silently: the line, once, when the app is back.
+        #expect(try live(m).videoNotice?.kind == .cameraStopped && !live(m).cameraOn)
+        m.clearVideoNotice()
+        m.setAppActive(false)
+        m.setAppActive(true)
+        await runCurrent()
+        #expect(try live(m).videoNotice == nil, "once")
         m.setCamera(true)
         await runCurrent()
         #expect(try live(m).cameraOn && e.cameraWanted)
+    }
+
+    @Test func aBackgroundFailureOfACallThatEndedMeanwhileSaysNothingToTheNextCall() async throws {
+        let m = machine()
+        let e = try await activeVideoCaller(m)
+        m.setAppActive(false)
+        e.failCamera()
+        await runCurrent()
+        m.hangUp()
+        await runCurrent()
+        m.setAppActive(true)
+        await runCurrent()
+        signalling.startResult = { PlacedCall(callId: "call-2", exp: at(45_000), formTwo: true) }
+        m.callWithVideo("conn-2")
+        await runCurrent()
+        #expect(try live(m).videoNotice == nil && live(m).cameraOn)
+        m.setAppActive(false)
+        m.setAppActive(true)
+        await runCurrent()
+        #expect(try live(m).videoNotice == nil)
     }
 
     @Test func theLineBelongsToItsCallAndNeverReachesTheNext() async throws {

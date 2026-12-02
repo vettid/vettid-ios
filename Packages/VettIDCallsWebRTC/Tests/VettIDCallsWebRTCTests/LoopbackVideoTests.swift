@@ -289,7 +289,18 @@ struct LoopbackVideoTests {
         #expect(!call.heardA.events.contains { if case .cameraFailed = $0 { true } else { false } })
     }
 
-    @Test func aCameraThatStoppedInTheBackgroundIsNoFailure() async throws {
+    @Test func aFailureRightAfterTheStartIsNotDroppedAsStale() async throws {
+        let call = try await videoCall()
+        defer { call.close() }
+        call.cameraA.failRightAfterStart = true
+        call.a.setCamera(true)
+        #expect(await call.wait { call.heardA.events.contains { if case .cameraFailed = $0 { true } else { false } } })
+        #expect(await call.wait { !call.cameraA.running })
+    }
+
+    /// A failure that lands as the app leaves the foreground (after the app stopped the camera) is the camera's own: it is told, and
+    /// the camera does not start again by itself on return.
+    @Test func aFailureThatLandsAfterTheAppStoppedTheCameraIsToldNotLost() async throws {
         let call = try await videoCall()
         defer { call.close() }
         let seenByB = FrameSink()
@@ -298,13 +309,12 @@ struct LoopbackVideoTests {
         #expect(await call.wait { seenByB.lastLuma > 150 })
         call.a.setAppActive(false)
         #expect(await call.wait { !call.cameraA.running })
-        // The interruption that comes with the background reaches the feed late: the app is not in front.
         call.cameraA.fail(whileStopped: true)
+        #expect(await call.wait { call.heardA.events.contains { if case .cameraFailed = $0 { true } else { false } } })
         call.a.setAppActive(true)
-        // The camera starts again by itself (still wanted), which the failure did not change: and nothing was said.
-        #expect(await call.wait { seenByB.lastLuma > 150 })
-        #expect(call.cameraA.running)
-        #expect(!call.heardA.events.contains { if case .cameraFailed = $0 { true } else { false } })
+        call.a.setCameraPosition(.rear)
+        #expect(await call.wait { seenByB.lastLuma < 40 })
+        #expect(!call.cameraA.running, "off until the member turns it on")
     }
 
     /// Rule 3: the other side's `a=ssrc:` and `a=ssrc-group:` lines are removed from the video section too, so that the receiver's
