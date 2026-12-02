@@ -69,6 +69,7 @@ public struct ApprovalDetailRoute: View {
     private let connections: (any ConnectionsRepository)?
     private let items: (any ItemsRepository)?
     private let host: ApprovalsHost
+    private let afterCover: Bool
     @State private var model: ApprovalDetailViewModel?
     @State private var settle: DecisionSettle
     @State private var shown = false
@@ -100,6 +101,7 @@ public struct ApprovalDetailRoute: View {
         self.connections = connections
         self.items = items
         self.host = host
+        self.afterCover = afterCover
     }
 
     public var body: some View {
@@ -116,12 +118,19 @@ public struct ApprovalDetailRoute: View {
                 model?.closeQuestions()
             }
             // A cover came up over this screen, swapped in or not: the app lock, the daily check (past its deadline or asked), or
-            // the credential-required cover (chosen; not in the spec). It settles at once, so that its first frame after the cover
+            // the credential-required cover, or a call's window coming up over it (chosen; not in the spec). It settles at once, so that its first frame after the cover
             // is not live, and counts its second once it is in front again. A question open on it closes: its confirm would do
             // nothing while the screen settles. Only a plain background keeps a question.
-            .onChange(of: locked || covered || checkAsked, initial: true) { _, up in
+            .onChange(of: locked || covered || checkAsked || callShown, initial: true) { _, up in
                 guard up else { return }
                 settle.arm()
+                model?.closeQuestions()
+            }
+            // The request on top of this screen answered and closed, revealing it: the shell marks its route (``ShellModel/close(_:)``),
+            // and the screen, kept as it was, settles as after a cover (chosen; not in the spec).
+            .onChange(of: afterCover) { _, marked in
+                guard marked else { return }
+                settle.armRevealed(sleep: settleSleep)
                 model?.closeQuestions()
             }
             // In front: the scene active, the view shown, and under neither a cover (a daily check, the app lock's) nor a call screen.

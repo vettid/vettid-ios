@@ -55,6 +55,9 @@ struct NotificationWiringSourceTests {
             "model.openNotified(opening.item, settling: opening.settling)",
             "Self.coverCameUp(locked, taps: notifications.taps)",
             "Self.coverCameUp(asked != nil, taps: notifications.taps)",
+            "Self.coverCameUp(finishing, taps: notifications.taps)",
+            "Self.coverCameUp(notifications.finishingMove(), taps: taps)",
+            "finishingMove = { [weak vault] in vault?.finishingMove ?? false }",
             ".modifier(ShellMounted(taps: notifications.taps))",
         ])
     }

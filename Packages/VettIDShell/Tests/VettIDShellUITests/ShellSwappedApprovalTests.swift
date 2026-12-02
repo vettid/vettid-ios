@@ -140,6 +140,8 @@ import VettIDVault
         let liveShot = await drawn(before)
         #expect(wait.started == 0, "live while the shell is up")
         before.isHidden = true
+        // The window is gone, not only hidden: the path's change below reaches no screen of it.
+        before.rootViewController = nil
         // The gate replaces the shell, and marks the screens its path keeps.
         model.markApprovalsCovered()
         #expect(model.path == [.approval("connection:p1", afterCover: true)])

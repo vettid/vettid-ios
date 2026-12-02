@@ -85,6 +85,21 @@ import VettIDVault
         #expect(apply(.open, taps, coverUp: false) == .init(item: item, settling: true))
     }
 
+    /// A tap met while "Finish the move" holds the screen (the shell stays mounted, the vault locks and unlocks under it) is
+    /// marked and opens settling; with no hold, nothing is marked.
+    @Test func aTapDuringTheFinishTheMoveHoldOpensSettling() {
+        let n = AppNotifications()
+        #expect(!n.finishingMove(), "unwired, no hold")
+        let taps = mounted()
+        ShellNotificationsHook.coverCameUp(n.finishingMove(), taps: taps)
+        #expect(apply(.open, taps, coverUp: false) == .init(item: item, settling: false), "nothing to wait for: live")
+        n.finishingMove = { true }
+        let held = mounted()
+        #expect(apply(.later, held, coverUp: false) == nil)
+        ShellNotificationsHook.coverCameUp(n.finishingMove(), taps: held)
+        #expect(apply(.open, held, coverUp: false) == .init(item: item, settling: true), "it waited for the hold")
+    }
+
     // MARK: Hosted
 
     private func host(_ view: some View) -> UIWindow {

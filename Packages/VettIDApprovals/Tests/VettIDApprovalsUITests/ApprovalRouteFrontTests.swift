@@ -21,6 +21,8 @@ final class FrontFlags {
     var call = false
     var overlaid = false
     var checkAsked = false
+    /// The shell has marked the route after the request on top of it closed (``ApprovalDetailRoute`` `afterCover`).
+    var revealed = false
     /// Another screen is pushed over the route (a stack harness).
     var pushedOver = false
     /// A window of a test has no scene: the phase is the test's.
@@ -52,6 +54,20 @@ private struct StackHarness: View {
         @Bindable var flags = flags
         NavigationStack {
             FrontHarness(flags: flags, route: route)
+                .navigationDestination(isPresented: $flags.pushedOver) { Text("over") }
+        }
+    }
+}
+
+/// A stack whose route is built again with the shell's mark, as the shell rebuilds it from its path.
+private struct RevealHarness: View {
+    let flags: FrontFlags
+    let make: (Bool) -> ApprovalDetailRoute
+
+    var body: some View {
+        @Bindable var flags = flags
+        NavigationStack {
+            FrontHarness(flags: flags, route: make(flags.revealed))
                 .navigationDestination(isPresented: $flags.pushedOver) { Text("over") }
         }
     }
@@ -331,8 +347,8 @@ private struct StackHarness: View {
         #expect(await eventually(within: .seconds(10)) { !s.settling }, "live after it")
     }
 
-    /// The background and a call's screen are no cover: a screen not swapped in stays live through them.
-    @Test func aScreenNotSwappedInStaysLiveThroughTheBackgroundAndACallScreen() async {
+    /// The plain background is no cover: a screen not swapped in stays live through it, and through another screen pushed over it.
+    @Test func aScreenNotSwappedInStaysLiveThroughTheBackground() async {
         let s = settle(swapped: false)
         let m = await model()
         let window = hostInStack(route(s, m))
@@ -342,16 +358,79 @@ private struct StackHarness: View {
         #expect(await eventually(within: .seconds(10)) { !s.inFront })
         flags.phase = .active
         #expect(await eventually(within: .seconds(10)) { s.inFront })
-        flags.call = true
-        #expect(await eventually(within: .seconds(10)) { !s.inFront })
-        flags.call = false
-        #expect(await eventually(within: .seconds(10)) { s.inFront })
         flags.pushedOver = true
         #expect(await eventually(within: .seconds(10)) { !s.inFront })
         flags.pushedOver = false
         #expect(await eventually(within: .seconds(10)) { s.inFront })
         for _ in 0..<50 { await Task.yield() }
         #expect(!s.settling && wait.started == 0)
+    }
+
+    /// The in-app call window is a cover: it coming up over a screen not swapped in settles it and closes its questions, so
+    /// that the first frame after the window closes is settling, and live after the second.
+    @Test func aCallWindowOverAScreenNotSwappedInSettlesItAfterItCloses() async {
+        let s = settle(swapped: false)
+        let m = await model()
+        let window = hostInStack(route(s, m))
+        defer { window.isHidden = true }
+        #expect(await eventually(within: .seconds(10)) { s.inFront })
+        #expect(!s.settling && wait.started == 0, "live at once")
+        m.askBlock(true)
+        flags.call = true
+        #expect(await eventually(within: .seconds(10)) { !s.inFront })
+        #expect(s.settling, "armed as the window comes up")
+        #expect(await eventually(within: .seconds(10)) { !m.state.confirmBlock }, "its question closed when the window came up")
+        flags.call = false
+        #expect(s.settling, "the first frame after the window closes is already settling")
+        #expect(await eventually(within: .seconds(10)) { wait.started == 1 })
+        #expect(s.settling && wait.durations == [DecisionSettle.delay])
+        wait.advance()
+        #expect(await eventually(within: .seconds(10)) { !s.settling }, "live after the second")
+    }
+
+    /// The request on top answered and closed, revealing this screen, which the shell marks (`afterCover`): the screen not swapped
+    /// in settles, whether the mark reaches it after it left the front (under the screen that closed) or while it is in front.
+    @Test(arguments: [true, false])
+    func aScreenRevealedByTheRequestOnTopClosingSettlesForASecond(overIt: Bool) async {
+        let s = settle(swapped: false)
+        let m = await model()
+        let window = RevealHost.window(flags: flags) { revealed in
+            ApprovalDetailRoute(
+                "connection:p1", swapped: false, afterCover: revealed, approvals: self.fake, connections: FakeConnections(),
+                host: ApprovalsHost(), settle: s, model: m
+            )
+        }
+        defer { window.isHidden = true }
+        #expect(await eventually(within: .seconds(10)) { s.inFront })
+        #expect(!s.settling && wait.started == 0, "live at once")
+        m.askBlock(true)
+        if overIt {
+            // Off the front with nothing that arms it (an overlay), as the screen is under the one that closed.
+            flags.overlaid = true
+            #expect(await eventually(within: .seconds(10)) { !s.inFront })
+            flags.revealed = true
+            #expect(await eventually(within: .seconds(10)) { s.settling }, "marked under the screen over it")
+            #expect(wait.started == 0, "no second counts while it is not in front")
+            flags.overlaid = false
+        } else {
+            flags.revealed = true
+        }
+        #expect(await eventually(within: .seconds(10)) { s.settling }, "marked: settling")
+        #expect(await eventually(within: .seconds(10)) { !m.state.confirmBlock }, "its question closed")
+        #expect(await eventually(within: .seconds(10)) { s.inFront }, "in front again")
+        #expect(await eventually(within: .seconds(10)) { wait.started == 1 }, "a second counts in front")
+        wait.advance()
+        #expect(await eventually(within: .seconds(10)) { !s.settling }, "live after it")
+    }
+}
+
+@MainActor
+private enum RevealHost {
+    static func window(flags: FrontFlags, make: @escaping (Bool) -> ApprovalDetailRoute) -> UIWindow {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = UIHostingController(rootView: RevealHarness(flags: flags, make: make))
+        window.isHidden = false
+        return window
     }
 }
 #endif

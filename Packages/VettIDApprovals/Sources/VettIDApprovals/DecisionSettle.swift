@@ -3,10 +3,11 @@ import Observation
 
 /// The second a request's screen takes no decision, so that a tap meant for what was on screen before cannot land on it
 /// (ANDROID-PLAN §4 "The approvals indicator" 9; vettid-android `ApprovalsDeciding`). It settles when
+/// - the request on top of it answered and closed, revealing it (the route is then marked ``swapped`` as after a cover);
 /// - it was swapped in by a notification or the feed over another request's screen, or opened by a tap that waited for a cover
 ///   (the app lock, the daily check, the vault unlock, a cold start, the release gate), or kept across the release gate: ``swapped``
 ///   (the route's `swapped` or `afterCover`);
-/// - a cover (the app lock, the daily check, the asked check, or the credential-required cover) came up over it, whether or not
+/// - a cover (the app lock, the daily check, the asked check, the credential-required cover, or the in-app call window) came up over it, whether or not
 ///   it was swapped in: ``arm()`` when the cover comes up, so that the first frame after it lifts is already settling, and
 ///   the second counts once it is in front again.
 /// Any other opening (the list, a direct open, a tap with nothing to wait for) is live at once, and a screen that merely went
@@ -62,7 +63,10 @@ public final class DecisionSettle {
         timer = nil
         if swapped { passed = false }
         guard now, swapped || armed else { return }
-        let sleep = override ?? sleep
+        startSecond(sleep: override ?? sleep, pushed: pushed)
+    }
+
+    private func startSecond(sleep: @escaping @Sendable (Duration) async throws -> Void, pushed: Bool) {
         let wait = pushed ? Self.delay + Self.pushAllowance : Self.delay
         timer = Task { [weak self] in
             do { try await sleep(wait) } catch { return }
@@ -71,11 +75,19 @@ public final class DecisionSettle {
         }
     }
 
-    /// A cover came up over the screen (the app lock, the daily check, the asked check, the credential-required cover; the account sheet and a call window only
-    /// stop the second from counting): a screen not swapped in settles at once, and counts its second
+    /// A cover came up over the screen (the app lock, the daily check, the asked check, the credential-required cover; the account sheet only
+    /// stops the second from counting): a screen not swapped in settles at once, and counts its second
     /// once it is in front again, so that its first frame after the cover is not live. A swapped screen settles on leaving the front.
     public func arm() {
         if !swapped && !armed { armed = true }
+    }
+
+    /// A screen the request on top of it closed to reveal: ``arm()``, and when it is in front already (it is shown before the mark
+    /// reaches it) the second starts at once. [sleep]: as in ``front(_:pushed:sleep:)``.
+    public func armRevealed(sleep override: (@Sendable (Duration) async throws -> Void)? = nil) {
+        guard !swapped && !armed else { return }
+        armed = true
+        if inFront && timer == nil { startSecond(sleep: override ?? sleep, pushed: false) }
     }
 
     private func finished() {

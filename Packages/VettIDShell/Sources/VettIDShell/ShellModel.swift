@@ -71,8 +71,17 @@ public final class ShellModel {
 
     /// Removes [route] itself from the path, whatever is on top (a screen whose answer lands while another screen is in front of
     /// it): the topmost one equal to it when it is there more than once, nothing when the member has left it already.
+    ///
+    /// A request screen on top that closes itself, over another request's screen, reveals that screen as one opened after a cover
+    /// (``ShellRoute/approval(_:swapped:afterCover:)``), so that its decisions wait a second: a tap meant for the screen that
+    /// closed cannot land on the one that appears (chosen; not in the spec). A Back by the member (``pop()``) is not this: the
+    /// screen it reveals is live, as is the list.
     public func close(_ route: ShellRoute) {
-        if let i = path.lastIndex(of: route) { path.remove(at: i) }
+        guard let i = path.lastIndex(of: route) else { return }
+        let wasTop = i == path.count - 1
+        path.remove(at: i)
+        guard wasTop, case .approval = route, case .approval(let key, let swapped, _)? = path.last else { return }
+        path[path.count - 1] = .approval(key, swapped: swapped, afterCover: true)
     }
 
     /// Replaces the screen on top (the connect flow's scanner with the accept screen, and back), as vettid-android's
