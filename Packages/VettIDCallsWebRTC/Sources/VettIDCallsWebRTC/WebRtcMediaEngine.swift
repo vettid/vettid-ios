@@ -162,8 +162,9 @@ public final class WebRtcMediaEngine: MediaEngine {
         guard !closed else { return }
         let core = core
         let renderer = (surface as? RTCVideoRenderer).map(SurfaceProxy.init)
-        // The proxy this side had is detached here, on the main thread, before the new one is handed on: no frame is drawn into a
-        // view after the screen has let it go (the core detaches what it replaces as well, which does nothing twice).
+        // The proxy this side had is detached here, on the main thread, before the new one is handed on: no frame is handed to a
+        // view after the screen has let it go (a frame being delivered finishes). The core detaches what it replaces as well, which
+        // does nothing twice.
         let replaced = side == .local ? localProxy : remoteProxy
         if side == .local { localProxy = renderer } else { remoteProxy = renderer }
         replaced?.detach()

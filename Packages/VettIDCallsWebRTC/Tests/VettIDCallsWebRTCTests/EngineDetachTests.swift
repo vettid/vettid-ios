@@ -51,9 +51,14 @@ struct EngineDetachTests {
         #expect(!local2.isDetached)
         #expect(second.remote == nil)
 
+        engine.setVideoSurface(watcher(), side: .remote)
+        WebRtcRuntime.queue.sync {}
+        let remote2 = try #require(proxies(engine).remote)
+        #expect(!remote2.isDetached)
         queueHeld {
             engine.close()
-            #expect(local2.isDetached, "a surface still set at the close is detached")
+            #expect(local2.isDetached, "the local surface still set at the close is detached")
+            #expect(remote2.isDetached, "the remote surface still set at the close is detached")
         }
     }
 
