@@ -48,7 +48,8 @@ public final class ShellModel {
     public func push(_ r: ShellRoute) {
         // A request's screen starts from the reveals it has seen already: only one that comes after this push settles it.
         // Popping and pushing the same request in one update keeps the old view, whose route carries the old push id: the model
-        // then closes it by the same-screen fallback of ``close(_:)``.
+        // then closes it by the same-screen fallback of ``close(_:)``, unless its push was closed already: its bottom Close then
+        // does nothing, and the navigation bar's Back or the swipe still leave.
         var r = r
         if case .approval(let key, let swapped, let afterCover, _) = r {
             revealedBase[key] = revealed[key, default: 0]
@@ -94,7 +95,8 @@ public final class ShellModel {
     public private(set) var revealedBase: [String: Int] = [:]
 
     /// The push ids of request screens that ``close(_:)`` removed: a second close with one of them (a double tap, an answer
-    /// landing twice) changes nothing. Ids are unique and rise, so the oldest are dropped past a bound; cleared by ``reset()``.
+    /// landing twice) changes nothing. Ids are unique and rise, so the oldest are dropped past a bound, being the least likely to be
+    /// closed again; cleared by ``reset()``.
     private var closedPushes: Set<Int> = []
     private static let closedPushesBound = 256
 
@@ -104,8 +106,8 @@ public final class ShellModel {
     /// request is on the path twice. When no copy has that push (a view kept across a pop and push of the same request carries
     /// the old one), the screen on top is removed if it is the same screen (key and `swapped`), which may be another copy of the
     /// same request; a different request's screen is never removed in its place, so a second close of a screen that is gone
-    /// removes nothing (chosen; not in the spec). A push that was closed already is not looked for again: a second close of
-    /// a copy that is gone, however many copies of the request are left, changes nothing (chosen; not in the spec). Any other
+    /// removes nothing. A push that was closed already is not looked for again: a second close of a copy that is gone, however
+    /// many copies of the request are left, changes nothing (both chosen; not in the spec). Any other
     /// route: the topmost one equal to it, or for a request's route built without a push, the topmost with its key and `swapped`.
     ///
     /// A request screen on top that closes itself, over another request's screen, reveals that screen as one opened after a cover

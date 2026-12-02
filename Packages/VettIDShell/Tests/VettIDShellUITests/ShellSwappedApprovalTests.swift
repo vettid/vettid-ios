@@ -329,11 +329,13 @@ import VettIDVault
         model.path.compactMap { if case .approval(_, _, _, let id) = $0 { id.value } else { nil } }
     }
 
-    /// A notification tap onto an open request pushes a copy of it over the screen in front: `[A, N, A]` in the real stack. The
-    /// copies are equal routes, yet each keeps its own push id there, so the lower one's close removes the lower copy and the
-    /// top one stays, and the top one's close removes the top copy.
+    /// A notification tap onto an open request pushes a copy of it over the screen in front: `[A, N, A]`. The copies are equal
+    /// routes, yet each keeps its own push id through the rendered stack, which writes no stale or swapped id back into the path
+    /// before or after a close, and the model's close of the lower copy removes the lower one and leaves the top one (the
+    /// reverse case too). The close is the model's: a rendered copy's own host (its Close button) cannot be driven from a test
+    /// without a change to the screen, so this does not tap it.
     @Test(arguments: [true, false])
-    func twoCopiesOfARequestInTheRealStackCloseEachOwn(lowerFirst: Bool) async {
+    func theRealStackKeepsEachCopysOwnPushThroughRenderingAndCloses(lowerFirst: Bool) async {
         let wait = ManualWait()
         let model = ShellModel(account: repo, vault: repo, ownerChecks: repo)
         model.push(.approval("connection:p1"))
@@ -343,18 +345,25 @@ import VettIDVault
         #expect(ids.count == 3 && Set(ids).count == 3 && model.path[0] == model.path[2])
         let window = hosted(model.path[0], model: model, path: model.path, wait: wait)
         defer { window.isHidden = true }
-        _ = await drawn(window)
-        #expect(await eventually(within: .seconds(30)) { pushIDs(model) == ids }, "the stack keeps every copy's own push")
+        let shot = await drawn(window)
+        try? await Task.sleep(for: .seconds(1))
+        #expect(pushIDs(model) == ids, "the stack wrote no other id into the path")
         let lower = model.path[0], top = model.path[2]
+        let left: [Int]
         if lowerFirst {
             #expect(model.close(lower))
-            #expect(pushIDs(model) == [ids[1], ids[2]] && model.path.last == top && model.revealed.isEmpty, "the top copy stays")
+            left = [ids[1], ids[2]]
+            #expect(model.path.last == top && model.revealed.isEmpty, "the top copy stays")
         } else {
             #expect(model.close(top))
-            #expect(pushIDs(model) == [ids[0], ids[1]] && model.path.first == lower)
-            #expect(model.revealed == ["connection:p0": 1], "the request under the top copy settles")
+            left = [ids[0], ids[1]]
+            #expect(model.path.first == lower && model.revealed == ["connection:p0": 1], "the request under the top copy settles")
         }
-        #expect(await eventually(within: .seconds(30)) { pushIDs(model).count == 2 }, "the stack settles on the two left")
+        #expect(pushIDs(model) == left, "the right copy is gone")
+        // The stack takes the new path in: it draws again, and writes nothing back (the exact ids, not a count).
+        #expect(await drawn(window).count == shot.count, "it still draws")
+        try? await Task.sleep(for: .seconds(1))
+        #expect(pushIDs(model) == left, "the stack wrote no other id into the path after the close")
     }
 }
 #endif
