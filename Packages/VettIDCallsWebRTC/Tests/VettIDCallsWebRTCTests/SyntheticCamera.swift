@@ -22,14 +22,17 @@ final class SyntheticCamera: CameraCapturing, @unchecked Sendable {
     var failRightAfterStart = false
     /// While set, a start's completion is held until ``finishHeldStart()`` (a switch that is still starting).
     var holdCompletion = false
-    private var heldCompletion: (@Sendable () -> Void)?
+    private var heldCompletions: [@Sendable () -> Void] = []
+    /// The next start fails (a switch whose configuration cannot be locked): its completion says none, and the camera that was running
+    /// goes on, as the stack's does, until it is stopped.
+    var failNextStart = false
 
     func finishHeldStart() {
-        let held = lock.withLock { () -> (@Sendable () -> Void)? in
-            defer { heldCompletion = nil }
-            return heldCompletion
+        let held = lock.withLock { () -> [@Sendable () -> Void] in
+            defer { heldCompletions = [] }
+            return heldCompletions
         }
-        held?()
+        for h in held { h() }
     }
     private var tokens = 0
 
@@ -52,6 +55,13 @@ final class SyntheticCamera: CameraCapturing, @unchecked Sendable {
 
     func start(_ position: CameraPosition, sink: any RTCVideoCapturerDelegate, completion: @escaping @Sendable (CameraStarted?) -> Void) {
         let actual = position == .rear && !hasRear ? CameraPosition.front : position
+        if lock.withLock({ () -> Bool in
+            defer { failNextStart = false }
+            if failNextStart { asked.append(position) }
+            return failNextStart
+        }) {
+            return completion(nil)
+        }
         lock.withLock {
             asked.append(position)
             timer?.cancel()
@@ -71,7 +81,7 @@ final class SyntheticCamera: CameraCapturing, @unchecked Sendable {
         }
         let finish: @Sendable () -> Void = { completion(CameraStarted(position: actual, token: token)) }
         if lock.withLock({ holdCompletion }) {
-            lock.withLock { heldCompletion = finish }
+            lock.withLock { heldCompletions.append(finish) }
             return
         }
         finish()

@@ -22,6 +22,7 @@ protocol ConnectedRoutes {
 /// The real ones: what the audio session has as inputs and as the current outputs.
 @MainActor
 struct SessionRoutes: ConnectedRoutes {
+    /// Headphones with no microphone are seen only through the current outputs (they are not among the available inputs).
     func external() -> Set<AudioRoute> {
         Set(RtcCallAudioSession.snapshot(AVAudioSession.sharedInstance()).available).intersection([.wired, .bluetooth])
     }
@@ -88,6 +89,9 @@ public final class RtcCallAudioSession: CallAudioSession {
         activated = true
         rtc.audioSessionDidActivate(AVAudioSession.sharedInstance())
         rtc.isAudioEnabled = true
+        // What is connected may have changed during an interruption (AirPods connecting, the last headset leaving): the video default
+        // is decided again.
+        if videoDefault { speakerWanted = routes.external().isEmpty }
         applySpeaker()
         observeRoutes()
         refresh()
@@ -161,17 +165,13 @@ public final class RtcCallAudioSession: CallAudioSession {
     func routeChanged(_ reason: AVAudioSession.RouteChangeReason?) {
         guard activated else { return }
         if reason == .newDeviceAvailable { speakerWanted = false }
-        if reason == .oldDeviceUnavailable {
-            speakerWanted = videoDefault && routes.external().isEmpty
-            // Asked of the session itself, whatever route it reports now.
-            if speakerWanted { applySpeaker() }
-        }
+        // The member's own speaker stands whatever leaves; only the video default (not chosen over by the member) moves to it.
+        let moveToSpeaker = reason == .oldDeviceUnavailable && videoDefault && routes.external().isEmpty
+        if moveToSpeaker { speakerWanted = true }
         // The system may have dropped the override with the route (not our own override's notification): applied again if the
-        // member still wants the speaker, and `speakerApplied` follows what is asked.
-        if speakerWanted, reason != .override, AVAudioSession.sharedInstance().currentRoute.outputs.first?.portType != .builtInSpeaker {
-            applySpeaker()
-        }
-        speakerApplied = speakerWanted
+        // member still wants the speaker; a move to the speaker is asked of the session itself, whatever route it reports now.
+        let dropped = reason != .override && AVAudioSession.sharedInstance().currentRoute.outputs.first?.portType != .builtInSpeaker
+        if speakerWanted, moveToSpeaker || dropped { applySpeaker() } else { speakerApplied = speakerWanted }
         refresh()
     }
 

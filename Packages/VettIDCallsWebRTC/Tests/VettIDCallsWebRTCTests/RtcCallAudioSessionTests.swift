@@ -269,6 +269,52 @@ struct RtcCallAudioSessionTests {
         audio.callEnded()
     }
 
+    /// The member's own Speaker stands when a headset leaves.
+    @Test func theMembersSpeakerStandsWhenAHeadsetLeaves() {
+        let port = FlakySpeakerOverride()
+        let routes = FakeRoutes()
+        let audio = RtcCallAudioSession(speakerOverride: port, routes: routes)
+        audio.prepare()
+        audio.didActivate()
+        routes.connected = [.bluetooth]
+        audio.setSpeaker(true)
+        routes.connected = []
+        audio.routeChanged(.oldDeviceUnavailable)
+        #expect(audio.speakerApplied && port.asked.last == true)
+        audio.didDeactivate()
+        audio.callEnded()
+    }
+
+    /// What is connected is looked at again when the session activates again (AirPods connecting, the last headset leaving, during an
+    /// interruption).
+    @Test func theVideoDefaultIsDecidedAgainAtEachActivation() {
+        let port = FlakySpeakerOverride()
+        let routes = FakeRoutes()
+        let audio = RtcCallAudioSession(speakerOverride: port, routes: routes)
+        audio.prepare()
+        audio.didActivate()
+        audio.preferSpeaker()
+        #expect(audio.speakerApplied)
+        // AirPods connect during an interruption: they keep the audio when it comes back.
+        audio.didDeactivate()
+        routes.connected = [.bluetooth]
+        audio.didActivate()
+        #expect(!audio.speakerApplied && port.asked.last == false)
+        // The last headset leaves during another one: the speaker.
+        audio.didDeactivate()
+        routes.connected = []
+        audio.didActivate()
+        #expect(audio.speakerApplied && port.asked.last == true)
+        // A route the member chose is not decided again.
+        audio.setSpeaker(false)
+        audio.didDeactivate()
+        routes.connected = []
+        audio.didActivate()
+        #expect(!audio.speakerApplied)
+        audio.didDeactivate()
+        audio.callEnded()
+    }
+
     @Test func portsMapToRoutes() {
         let expected: [(AVAudioSession.Port, AudioRoute?)] = [
             (.builtInReceiver, .earpiece), (.builtInSpeaker, .speaker), (.headphones, .wired), (.headsetMic, .wired),

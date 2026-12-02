@@ -161,4 +161,16 @@ import Testing
         rig.watch.arm(token: 9)
         #expect(rig.told.count == 0)
     }
+
+    /// The start is told after the watch is on its token and before an error held from before is reported: a report names a start
+    /// that is known by then.
+    @Test func theStartIsToldBeforeAnEarlyErrorIsReported() {
+        let rig = watch()
+        rig.watch.disarm()
+        rig.watch.runtimeError()
+        var order: [String] = []
+        let told = rig.told
+        rig.watch.arm(token: 4, started: { order.append("started(\(told.count))") })
+        #expect(order == ["started(0)"] && told.seen == [4])
+    }
 }

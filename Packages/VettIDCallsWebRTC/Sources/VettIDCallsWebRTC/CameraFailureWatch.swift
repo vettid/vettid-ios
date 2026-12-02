@@ -53,7 +53,9 @@ final class CameraFailureWatch: @unchecked Sendable {
 
     /// The camera was started (or switched, on the running session): failures count from now, as those of [token]. A session that is
     /// interrupted already starts its grace at once; one that is interrupted still after a switch keeps the grace it had running.
-    func arm(token: Int, sessionInterrupted: Bool = false) {
+    /// [started]: run once the watch is on [token] and before an immediate report (an error that came before the arm): the start is
+    /// told to its listener first, so that a report for it finds it known.
+    func arm(token: Int, sessionInterrupted: Bool = false, started: () -> Void = {}) {
         let (old, report) = lock.withLock { () -> (Cancel?, Bool) in
             armed = true
             self.token = token
@@ -67,6 +69,7 @@ final class CameraFailureWatch: @unchecked Sendable {
             return (nil, false)
         }
         old?()
+        started()
         if report { failed(token) }
     }
 

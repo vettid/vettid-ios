@@ -95,9 +95,11 @@ final class DeviceCamera: CameraCapturing, @unchecked Sendable {
                 }
                 // A session that is interrupted already (another client has the camera as it starts, or as it is switched) is no
                 // success to wait for: its grace starts now.
-                // The completion is told first, so that a failure the arm reports at once finds its start known.
-                completion(CameraStarted(position: actual, token: token))
-                watch.arm(token: token, sessionInterrupted: Self.interrupted(made.captureSession))
+                // The watch is on this start's token before the start is told, and an error it holds from before is reported after: a report
+                // always names a start that is known by then.
+                watch.arm(token: token, sessionInterrupted: Self.interrupted(made.captureSession)) {
+                    completion(CameraStarted(position: actual, token: token))
+                }
                 done()
             }
         }
@@ -194,9 +196,9 @@ final class LocalVideoFeed: @unchecked Sendable {
     private let camera: any CameraCapturing
     private let report: @Sendable (CameraPosition) -> Void
     private let failed: @Sendable () -> Void
-    /// The token of the last camera start that ran (the camera's own), nil while another start is not up yet: a failure of any other
-    /// start is stale. Kept when the camera is stopped (by the app's leaving the foreground, say): a failure that lands then is the
-    /// camera's own.
+    /// The token of the last camera start that was told as running (the camera's own), nil while a fresh start is not up yet. A failure
+    /// of an older start is stale. Kept when the camera is stopped (by the app's leaving the foreground, say): a failure that lands then
+    /// is the camera's own.
     private var lastToken: Int?
     private(set) var source: RTCVideoSource?
     private var capturer: RTCVideoCapturer?
@@ -236,11 +238,24 @@ final class LocalVideoFeed: @unchecked Sendable {
     /// start has another token) is not this camera's and changes nothing.
     func cameraFailed(token: Int) {
         dispatchPrecondition(condition: .onQueue(WebRtcRuntime.queue))
-        guard token == lastToken, source != nil, wantCamera else { return }
+        // Tokens only grow: a failure of a start newer than the last one told (a switch whose completion was dropped as stale, in a
+        // double switch or a background) is the camera's own; an older one is not.
+        guard let last = lastToken, token >= last, source != nil, wantCamera else { return }
         epoch += 1
         camera.stop()
         capturing = false
         starting = false
+        wantCamera = false
+        updateBlack()
+        failed()
+    }
+
+    /// A start (or a switch) of the camera failed. A switch leaves the old camera running, so the camera is stopped: no real frame goes on
+    /// while the member's switch shows off. It is a camera failure like any other: black frames, the switch off, and it is told.
+    private func startFailed() {
+        camera.stop()
+        capturing = false
+        guard wantCamera else { return updateBlack() }
         wantCamera = false
         updateBlack()
         failed()
@@ -312,12 +327,11 @@ final class LocalVideoFeed: @unchecked Sendable {
             WebRtcRuntime.queue.async {
                 guard let self, mine == self.epoch else { return }
                 self.starting = false
-                self.capturing = started != nil
-                self.lastToken = started?.token
-                if let started {
-                    self.position = started.position
-                    self.report(started.position)
-                }
+                guard let started else { return self.startFailed() }
+                self.capturing = true
+                self.lastToken = started.token
+                self.position = started.position
+                self.report(started.position)
                 self.updateBlack()
             }
         }

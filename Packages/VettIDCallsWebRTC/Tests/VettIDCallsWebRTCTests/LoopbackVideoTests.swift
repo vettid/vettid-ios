@@ -316,6 +316,46 @@ struct LoopbackVideoTests {
         #expect(await call.wait { !call.cameraA.running && seenByB.lastLuma < 40 })
     }
 
+    /// Two switches in a row, both still starting: a failure of the later start is the camera's own (tokens only grow), told and stopped.
+    @Test func aFailureAfterTwoHeldSwitchesIsNotDroppedAsStale() async throws {
+        let call = try await videoCall()
+        defer { call.close() }
+        let seenByB = FrameSink()
+        call.b.setVideoSurface(seenByB, side: .remote)
+        call.a.setCamera(true)
+        #expect(await call.wait { seenByB.lastLuma > 150 })
+        call.cameraA.holdCompletion = true
+        call.a.setCameraPosition(.rear)
+        call.a.setCameraPosition(.front)
+        #expect(await call.wait { call.cameraA.positions.count >= 3 })
+        call.cameraA.fail(token: call.cameraA.lastToken)
+        #expect(await call.wait { call.heardA.events.contains { if case .cameraFailed = $0 { true } else { false } } })
+        call.cameraA.finishHeldStart()
+        #expect(await call.wait { !call.cameraA.running && seenByB.lastLuma < 40 })
+    }
+
+    /// A switch that fails leaves the old camera running in the stack: it is stopped, and the failure is told like any other (Camera
+    /// shows off in the machine, and the line shows). No real frame goes on; the member can turn the camera on again.
+    @Test func aFailedSwitchStopsTheOldCameraAndIsToldAsAFailure() async throws {
+        let call = try await videoCall()
+        defer { call.close() }
+        let seenByB = FrameSink()
+        call.b.setVideoSurface(seenByB, side: .remote)
+        call.a.setCamera(true)
+        #expect(await call.wait { seenByB.lastLuma > 150 })
+        let stops = call.cameraA.stopCount
+        call.cameraA.failNextStart = true
+        call.a.setCameraPosition(.rear)
+        #expect(await call.wait { call.heardA.events.contains { if case .cameraFailed = $0 { true } else { false } } })
+        #expect(call.cameraA.stopCount > stops && !call.cameraA.running, "the old camera is stopped")
+        #expect(await call.wait { seenByB.lastLuma < 40 }, "only black frames from now")
+        // Camera off stays off; on again works.
+        call.a.setCamera(true)
+        #expect(await call.wait { call.cameraA.running && seenByB.lastLuma > 150 })
+        let failures = call.heardA.events.filter { if case .cameraFailed = $0 { true } else { false } }.count
+        #expect(failures == 1, "told once")
+    }
+
     /// A failure that lands as the app leaves the foreground (after the app stopped the camera) is the camera's own: it is told, and
     /// the camera does not start again by itself on return.
     @Test func aFailureThatLandsAfterTheAppStoppedTheCameraIsToldNotLost() async throws {
