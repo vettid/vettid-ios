@@ -173,7 +173,11 @@ import UIKit
         #expect(!personTexts.isEmpty && !personTexts.contains("Service"), "\(personTexts)")
         var sameDay = service
         sameDay.createdAt = day
-        #expect(state(remove("c1"), [person("c1", "Acme", "Bank", at: day), sameDay]).heldShow == .desktop, "the same day: deny only")
+        let sameDays = [person("c1", "Acme", "Bank", at: day), sameDay]
+        for id in ["c1", "c2"] {
+            let s = state(remove(id), sameDays)
+            #expect(s.heldShow == .desktop && !s.canApprove(), "the same day: deny only, for the person and for the service (\(id))")
+        }
     }
 
     /// The service line read by its text: the name, any "(connected <date>)", then "Service", in that order.
@@ -195,6 +199,22 @@ import UIKit
         }
     }
 
+    /// The list row's own Service line (not only the facts' and the line's own): a service's, name then "Service"; a person's
+    /// and a plain desktop's, none.
+    @Test func theListRowCarriesTheServiceLineInOrderAndOnlyForAService() {
+        let a = PendingApproval.device(request(remove()))
+        for on in [Date?.none, day] {
+            let t = DesktopTargets.Shown(name: "Acme Bank", service: true, connectedOn: on)
+            let row = ApprovalRow(approval: a, name: nil, held: .desktopConnection(remove: true, target: t, note: nil), onOpen: { _ in })
+            let texts = Self.texts(of: row.serviceLine)
+            #expect(Self.inOrder([ApprovalTexts.desktopTarget(t), "Service"], in: texts), "\(texts)")
+        }
+        let p = DesktopTargets.Shown(name: "Acme Bank", service: false, connectedOn: day)
+        for held in [HeldShow.desktopConnection(remove: true, target: p, note: nil), .desktop] {
+            #expect(Self.texts(of: ApprovalRow(approval: a, name: nil, held: held, onOpen: { _ in }).serviceLine).isEmpty, "\(held)")
+        }
+    }
+
     /// Whether [want] occurs in [texts] in order (other texts may lie between).
     private static func inOrder(_ want: [String], in texts: [String]) -> Bool {
         var rest = want[...]
@@ -206,11 +226,20 @@ import UIKit
     /// and the content of built-in views and of modifiers. It reads verbatim `String` text only: a `LocalizedStringKey` or a
     /// concatenated `Text` would not read correctly, and a change in SwiftUI's layout fails loudly (nothing read) rather than passing.
     private static func texts(of view: Any, depth: Int = 0) -> [String] {
-        guard depth < 60 else { return [] }
+        guard depth < depthCap else {
+            Issue.record("texts(of:) depth cap (\(depthCap)) reached at \(type(of: view))")
+            return []
+        }
         if view is Text { return firstString(in: view).map { [$0] } ?? [] }
+        // A shape's body holds the shape again (`_StrokedShape.body` is a `_ShapeView` of itself): it has no text, so stop there.
+        let name = String(describing: type(of: view))
+        if shapeNames.contains(where: name.hasPrefix) { return [] }
         if let v = view as? any View, let body = bodyOf(v) { return texts(of: body, depth: depth + 1) }
         return Mirror(reflecting: view).children.flatMap { texts(of: $0.value, depth: depth + 1) }
     }
+
+    private static let depthCap = 60
+    private static let shapeNames = ["_ShapeView", "_StrokedShape", "_FilledShape", "StrokeShapeView", "FillShapeView"]
 
     /// The view's `body`; nil for a built-in view (its `Body` is `Never`), whose structure is read by reflection.
     private static func bodyOf<V: View>(_ v: V) -> Any? { V.Body.self == Never.self ? nil : v.body }
