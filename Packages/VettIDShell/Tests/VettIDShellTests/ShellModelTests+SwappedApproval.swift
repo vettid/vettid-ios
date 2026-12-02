@@ -309,16 +309,54 @@ import VettIDVault
         #expect(m.close(top) && m.path == [.conversation("c1")])
     }
 
-    /// A second close of a lower copy that is gone removes the same request's copy on top, and counts a request it reveals.
-    @Test func aSecondCloseOfAGoneLowerCopyClosesTheSameRequestOnTop() {
+    /// A second close of a lower copy that is gone changes nothing: the same request's copy on top stays.
+    @Test func aSecondCloseOfAGoneLowerCopyChangesNothing() {
         let m = model
         m.push(.approval("grant:g1"))
         m.push(.approval("grant:g2"))
         m.push(.approval("grant:g1"))
         let lower = m.path[0]
+        let top = m.path[2]
         #expect(m.close(lower) && m.path.count == 2)
-        #expect(m.close(lower), "the same request on top is closed in its place")
-        #expect(m.path == [.approval("grant:g2")] && m.revealed == ["grant:g2": 1], "the request it reveals settles")
+        #expect(!m.close(lower), "that push was closed already")
+        #expect(m.path == [.approval("grant:g2"), .approval("grant:g1")] && m.revealed.isEmpty)
+        #expect(m.close(top) && m.path == [.approval("grant:g2")] && m.revealed == ["grant:g2": 1], "the copy on top still closes its own")
+    }
+
+    /// A fast double tap on a request screen's Close sends its route twice: one screen goes, the one it reveals is counted once,
+    /// and the screen under that stays, whether the one on top then is another request, the same key not swapped, or a copy.
+    @Test func aDoubleCloseRemovesOneScreenAndCountsTheRevealOnce() {
+        let m = model
+        m.push(.approval("grant:g0"))
+        m.push(.approval("grant:g1"))
+        m.push(.approval("grant:g2", swapped: true))
+        let route = m.path[2]
+        #expect(m.close(route) && !m.close(route))
+        #expect(m.path == [.approval("grant:g0"), .approval("grant:g1")] && m.revealed == ["grant:g1": 1])
+        // The screen now on top is the same request, not swapped in: it is another screen.
+        m.reset()
+        m.push(.approval("grant:g1"))
+        m.push(.approval("grant:g1", swapped: true))
+        let swapped = m.path[1]
+        #expect(m.close(swapped) && !m.close(swapped))
+        #expect(m.path == [.approval("grant:g1")] && m.revealed == ["grant:g1": 1])
+        // The screen now on top is an identical copy: the push that closed is not closed again.
+        m.reset()
+        m.push(.approval("grant:g1"))
+        m.push(.approval("grant:g1"))
+        let copy = m.path[1]
+        #expect(m.close(copy) && !m.close(copy))
+        #expect(m.path == [.approval("grant:g1")] && m.revealed == ["grant:g1": 1])
+    }
+
+    @Test func aResetForgetsTheClosedPushes() {
+        let m = model
+        m.push(.approval("grant:g1"))
+        let a = m.path[0]
+        #expect(m.close(a))
+        m.reset()
+        m.path = [a]
+        #expect(m.close(a), "a new session: the route is found by its own push again")
     }
 
     /// A second close of a screen that is gone removes nothing, and counts nothing.
@@ -334,7 +372,8 @@ import VettIDVault
         #expect(m.path == [.approval("grant:g0"), .approval("grant:g1")] && m.revealed == ["grant:g1": 1], "nothing else was closed")
     }
 
-    /// A view kept across a pop and push of the same request carries the old push: the same screen on top is closed, and counted.
+    /// A view kept across a pop and push of the same request carries the old push, which was never closed: the same screen on
+    /// top is closed, and counted.
     @Test func aStalePushIdClosesTheSameScreenOnTop() {
         let m = model
         m.push(.approval("grant:g0"))
