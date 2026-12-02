@@ -35,7 +35,10 @@ import Testing
     @Test func anAnswerLandingNeverPopsAnotherScreen() throws {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/VettIDApprovalsUI/Screens/ApprovalDetailScreen.swift")
-        guard FileManager.default.fileExists(atPath: file.path) else { return }
+        guard FileManager.default.fileExists(atPath: file.path) else {
+            Issue.record("the screen's source is not readable here")
+            return
+        }
         let code = try String(contentsOf: file, encoding: .utf8)
         #expect(code.contains("if let close = actions.onDone { _ = close() } else { actions.onBack() }"))
         #expect(!code.contains("if !close()") && !code.contains("if !(done?()"))

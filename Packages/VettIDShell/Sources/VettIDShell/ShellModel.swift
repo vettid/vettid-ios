@@ -97,8 +97,9 @@ public final class ShellModel {
     /// it), and tells whether it removed anything. A request's route that was pushed (``ShellPushID``) removes its own copy, found
     /// by that push, whatever its marks (the release gate sets `afterCover` under a close still in flight), also when the same
     /// request is on the path twice. When no copy has that push (a view kept across a pop and push of the same request carries
-    /// the old one), the screen on top is removed if it is the same screen (key and `swapped`); a different screen is never
-    /// removed in its place, so a second close of a screen that is gone removes nothing (chosen; not in the spec). Any other
+    /// the old one), the screen on top is removed if it is the same screen (key and `swapped`), which may be another copy of the
+    /// same request; a different request's screen is never removed in its place, so a second close of a screen that is gone
+    /// removes nothing (chosen; not in the spec). Any other
     /// route: the topmost one equal to it, or for a request's route built without a push, the topmost with its key and `swapped`.
     ///
     /// A request screen on top that closes itself, over another request's screen, reveals that screen as one opened after a cover
@@ -173,9 +174,9 @@ public final class ShellModel {
 
     /// A request's screen from a notification or the feed. The same request in front stays. A request swapped in over another
     /// request's screen opens swapped, and one opened by a tap that waited for a cover ([settling]: the app lock, the daily check,
-    /// the vault unlock, a cold start, the release gate) opens after a cover (``ShellRoute/approval(_:swapped:afterCover:push:)``: its decisions wait a second once it is in
-    /// front, so a tap meant for the screen it covers, or made as the cover went, cannot land on them); any other opening is
-    /// live at once.
+    /// the vault unlock, a cold start, the release gate) opens after a cover
+    /// (``ShellRoute/approval(_:swapped:afterCover:push:)``: its decisions wait a second once it is in front, so a tap meant for
+    /// the screen it covers, or made as the cover went, cannot land on them); any other opening is live at once.
     func openApproval(_ key: String, settling: Bool = false) {
         if case .approval(let front, _, _, _)? = path.last {
             if front != key { push(.approval(key, swapped: true)) }

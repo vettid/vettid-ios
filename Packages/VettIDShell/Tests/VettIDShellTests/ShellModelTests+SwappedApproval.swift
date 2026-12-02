@@ -309,6 +309,18 @@ import VettIDVault
         #expect(m.close(top) && m.path == [.conversation("c1")])
     }
 
+    /// A second close of a lower copy that is gone removes the same request's copy on top, and counts a request it reveals.
+    @Test func aSecondCloseOfAGoneLowerCopyClosesTheSameRequestOnTop() {
+        let m = model
+        m.push(.approval("grant:g1"))
+        m.push(.approval("grant:g2"))
+        m.push(.approval("grant:g1"))
+        let lower = m.path[0]
+        #expect(m.close(lower) && m.path.count == 2)
+        #expect(m.close(lower), "the same request on top is closed in its place")
+        #expect(m.path == [.approval("grant:g2")] && m.revealed == ["grant:g2": 1], "the request it reveals settles")
+    }
+
     /// A second close of a screen that is gone removes nothing, and counts nothing.
     @Test func aSecondCloseOfAScreenThatIsGoneChangesNothing() {
         let m = model
