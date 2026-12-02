@@ -334,6 +334,27 @@ struct LoopbackVideoTests {
         #expect(await call.wait { !call.cameraA.running && seenByB.lastLuma < 40 })
     }
 
+    /// A double tap on Switch camera: the second switch supersedes the first, and the first's failure (as the stack may report for a
+    /// switch still in progress) is not the camera failing. No failure is told, and the camera runs at the second position.
+    @Test func aDoubleTapOnSwitchCameraSupersedesTheFirstSwitchWithoutAFailure() async throws {
+        let call = try await videoCall()
+        defer { call.close() }
+        let seenByB = FrameSink()
+        call.b.setVideoSurface(seenByB, side: .remote)
+        call.a.setCamera(true)
+        #expect(await call.wait { seenByB.lastLuma > 150 })
+        let before = call.cameraA.positions.count
+        call.cameraA.failNextStart = true
+        call.a.setCameraPosition(.rear)
+        call.a.setCameraPosition(.front)
+        // A round trip through the engine's queue: both switches and the first one's completion are handled before this returns.
+        _ = await call.a.diagnostics()
+        #expect(await call.wait { call.cameraA.positions.count >= before + 2 })
+        #expect(await call.wait { call.cameraA.running && seenByB.lastLuma > 150 }, "the camera runs on")
+        #expect(call.cameraA.positions.last == .front)
+        #expect(!call.heardA.events.contains { if case .cameraFailed = $0 { true } else { false } }, "a superseded switch is no failure")
+    }
+
     /// A switch that fails leaves the old camera running in the stack: it is stopped, and the failure is told like any other (Camera
     /// shows off in the machine, and the line shows). No real frame goes on; the member can turn the camera on again.
     @Test func aFailedSwitchStopsTheOldCameraAndIsToldAsAFailure() async throws {
