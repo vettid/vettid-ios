@@ -344,7 +344,8 @@ final class DeinitWatcher: NSObject, RTCVideoRenderer, @unchecked Sendable {
     init(_ onDeinit: @escaping @Sendable (Bool) -> Void) { self.onDeinit = onDeinit }
     deinit { onDeinit(Thread.isMainThread) }
     func setSize(_ size: CGSize) {}
-    func renderFrame(_ frame: RTCVideoFrame?) {}
+    /// Takes a few milliseconds, so that a frame is likely in flight when the engine replaces, clears or closes the surface.
+    func renderFrame(_ frame: RTCVideoFrame?) { Thread.sleep(forTimeInterval: 0.004) }
 }
 
 extension LoopbackVideoTests {
