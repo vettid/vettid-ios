@@ -42,7 +42,11 @@ public final class ShellModel {
     /// Settings' back arrow: the start destination, as vettid-android's back stack returns to it.
     public func back() { navigate(.start) }
 
-    public func push(_ r: ShellRoute) { path.append(r) }
+    public func push(_ r: ShellRoute) {
+        // A request's screen starts from the reveals it has seen already: only one that comes after this push settles it.
+        if case .approval(let key, _, _) = r { revealedBase[key] = revealed[key, default: 0] }
+        path.append(r)
+    }
 
     /// "Change name" from the avatar sheet: the sheet closes and the name change opens over the current screen.
     public func changeName() {
@@ -69,10 +73,35 @@ public final class ShellModel {
         }
     }
 
+    /// How many times each request's screen was revealed by the request on top of it closing, by key. The screen reads its own
+    /// count (``ApprovalsHost/revealed``) and settles when it grows, so that the path, which the stack keeps as it was, is not
+    /// rewritten under a pop.
+    public private(set) var revealed: [String: Int] = [:]
+    /// ``revealed`` as it was when the request's screen was pushed: a screen first built after the count grew (not kept by the
+    /// stack) settles against it, and one the list opens afresh later starts live.
+    public private(set) var revealedBase: [String: Int] = [:]
+
     /// Removes [route] itself from the path, whatever is on top (a screen whose answer lands while another screen is in front of
-    /// it): the topmost one equal to it when it is there more than once, nothing when the member has left it already.
+    /// it): the topmost one equal to it when it is there more than once, nothing when the member has left it already. When none is
+    /// equal, a request's route matches by key and `swapped`, whatever its `afterCover` (the release gate sets it under a close still
+    /// in flight).
+    ///
+    /// A request screen on top that closes itself, over another request's screen, reveals that screen as one opened after a cover
+    /// (``revealed``), so that its decisions wait a second: a tap meant for the screen that closed cannot land on the one that
+    /// appears (chosen; not in the spec). That includes the result screen's Back and the bottom Back or Close of the gone, not-held
+    /// and withdrawn screens (they close through this). Only the system Back (the navigation bar's or the swipe, ``pop()``, a
+    /// plain pop) reveals live, as does the list.
     public func close(_ route: ShellRoute) {
-        if let i = path.lastIndex(of: route) { path.remove(at: i) }
+        guard let i = path.lastIndex(of: route) ?? path.lastIndex(where: { Self.sameScreen($0, route) }) else { return }
+        let wasTop = i == path.count - 1
+        path.remove(at: i)
+        guard wasTop, case .approval = route, case .approval(let key, _, _)? = path.last else { return }
+        revealed[key, default: 0] += 1
+    }
+
+    private static func sameScreen(_ a: ShellRoute, _ b: ShellRoute) -> Bool {
+        if case .approval(let ka, let sa, _) = a, case .approval(let kb, let sb, _) = b { return ka == kb && sa == sb }
+        return a == b
     }
 
     /// Replaces the screen on top (the connect flow's scanner with the accept screen, and back), as vettid-android's
@@ -282,6 +311,8 @@ public final class ShellModel {
         shown()
         checkCovers = false
         path = []
+        revealed = [:]
+        revealedBase = [:]
         destination = .start
     }
 

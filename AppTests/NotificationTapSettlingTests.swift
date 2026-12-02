@@ -85,6 +85,36 @@ import VettIDVault
         #expect(apply(.open, taps, coverUp: false) == .init(item: item, settling: true))
     }
 
+    /// A tap met while "Finish the move" holds the screen (the shell stays mounted, the vault locks and unlocks under it) is
+    /// marked and opens settling; with no hold, nothing is marked.
+    @Test func aTapDuringTheFinishTheMoveHoldOpensSettling() {
+        let n = AppNotifications()
+        #expect(n.finishingMove(), "unwired, a hold: a request settles rather than opens live")
+        n.finishingMove = { false }
+        let taps = mounted()
+        ShellNotificationsHook.coverCameUp(n.finishingMove(), taps: taps)
+        #expect(apply(.open, taps, coverUp: false) == .init(item: item, settling: false), "nothing to wait for: live")
+        n.finishingMove = { true }
+        let held = mounted()
+        #expect(apply(.later, held, coverUp: false) == nil)
+        ShellNotificationsHook.coverCameUp(n.finishingMove(), taps: held)
+        #expect(apply(.open, held, coverUp: false) == .init(item: item, settling: true), "it waited for the hold")
+    }
+
+    /// The hold of "Finish the move" beginning marks a tap waiting; its end makes the shell decide again, and marks nothing.
+    @Test func theMoveHoldMarksAWaitingTapAndItsEndDecidesAgain() {
+        let taps = mounted()
+        var updates = 0
+        ShellNotificationsHook.moveHoldChanged(true, taps: taps, update: { updates += 1 })
+        #expect(updates == 0, "nothing is decided under the hold")
+        ShellNotificationsHook.moveHoldChanged(false, taps: taps, update: { updates += 1 })
+        #expect(updates == 1, "decided again once it is over")
+        #expect(apply(.open, taps, coverUp: false) == .init(item: item, settling: true), "marked at the hold's beginning")
+        let live = mounted()
+        ShellNotificationsHook.moveHoldChanged(false, taps: live, update: {})
+        #expect(apply(.open, live, coverUp: false) == .init(item: item, settling: false), "its end alone marks nothing")
+    }
+
     // MARK: Hosted
 
     private func host(_ view: some View) -> UIWindow {

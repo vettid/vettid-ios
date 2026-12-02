@@ -174,6 +174,27 @@ final class ManualWait: @unchecked Sendable {
         #expect(!s.settling && wait.started == 1, "after its second the background arms nothing")
     }
 
+    /// A screen the request on top of it closed to reveal: marked before or after it is in front again, it settles and counts a
+    /// plain second once, and a second mark changes nothing.
+    @Test(arguments: [true, false])
+    func aRevealedScreenSettlesWhetherTheMarkComesBeforeOrAfterItIsInFront(markFirst: Bool) async {
+        let s = settle(swapped: false)
+        s.front(true)
+        s.front(false)
+        if markFirst { s.armRevealed() }
+        s.front(true)
+        if !markFirst { s.armRevealed() }
+        #expect(s.settling)
+        #expect(await eventually { wait.started == 1 })
+        s.armRevealed()
+        #expect(
+            wait.durations == [markFirst ? DecisionSettle.delay : DecisionSettle.delay + DecisionSettle.pushAllowance],
+            "a mark on a screen in front adds the slide of the pop that revealed it, once"
+        )
+        wait.advance()
+        #expect(await eventually { !s.settling })
+    }
+
     /// A cover's second broken off by the background is counted again, plain, when the screen is back.
     @Test func aCoversSecondBrokenOffIsCountedAgainOnReturn() async {
         let s = settle(swapped: false)

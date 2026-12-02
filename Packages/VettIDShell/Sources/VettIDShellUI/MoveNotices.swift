@@ -17,12 +17,19 @@ public struct MoveNotices: View {
     @Environment(\.vettIDCovered) private var covered
     let vault: any VaultRepository
     let phase: AppPhase
-    @State private var finishMoveOpen = false
+    @State private var finishMoveOpen: Bool
+    /// Told whether the sheet is presented, for ``MoveHoldScope``.
+    private let sheetUp: Binding<Bool>?
 
-    public init(vault: any VaultRepository, phase: AppPhase) {
+    /// [sheetOpen]: the sheet starts open (the tests'). [sheetUp]: set to whether the sheet is presented.
+    public init(vault: any VaultRepository, phase: AppPhase, sheetOpen: Bool = false, sheetUp: Binding<Bool>? = nil) {
         self.vault = vault
         self.phase = phase
+        _finishMoveOpen = State(initialValue: sheetOpen)
+        self.sheetUp = sheetUp
     }
+
+    private var sheetPresented: Bool { finishMoveOpen && showsSheet && !covered }
 
     /// The sheet is offered while the vault is open, and kept through the lock and unlock it sends.
     static func showsSheet(pending: Bool, phase: AppPhase, finishingMove: Bool) -> Bool {
@@ -64,7 +71,8 @@ public struct MoveNotices: View {
                 .accessibilityIdentifier("moved_away_banner")
             }
         }
-        .sheet(isPresented: Binding(get: { finishMoveOpen && showsSheet && !covered }, set: { if !covered { finishMoveOpen = $0 } })) {
+        .onChange(of: sheetPresented, initial: true) { _, up in sheetUp?.wrappedValue = up }
+        .sheet(isPresented: Binding(get: { sheetPresented }, set: { if !covered { finishMoveOpen = $0 } })) {
             FinishMoveRoute(vault: vault) { if !vault.finishingMove { finishMoveOpen = false } }
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)

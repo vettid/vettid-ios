@@ -17,6 +17,10 @@ public extension EnvironmentValues {
     /// counts time in front does not count it. Unlike ``vettIDCovered`` it closes nothing.
     @Entry var vettIDOverlaid: Bool = false
 
+    /// "Finish the move" holds the open app, or its sheet is up over it: a request screen that counts a second in front settles
+    /// and does not count it. Read only by that screen; unlike ``vettIDLocked`` it hides and mutes nothing.
+    @Entry var vettIDMoveHold: Bool = false
+
     /// The member-asked daily check is over the shell (the shell's `asked`): a request screen settles again once it is gone.
     @Entry var vettIDOwnerCheckAsked: Bool = false
 }

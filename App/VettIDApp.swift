@@ -166,8 +166,7 @@ struct AppRoot: View {
             // IOS-PLAN §4.4 (1): the vault does not count this phone as its credential's holder; over whatever sent the
             // request, which stays. Nothing is erased.
             // The notices of a move are the root's, above every phase (vettid-android `VettIdApp`).
-            VStack(spacing: 0) {
-                MoveNotices(vault: vault, phase: vault.phase)
+            MoveHoldScope(vault: vault, phase: vault.phase) {
                 content.credentialRequiredCover(
                     vault.credentialRequired, onRetry: { vault.credentialRequiredTryAgain() },
                     onLock: { Task { try? await vault.lock() } }
@@ -204,15 +203,13 @@ struct AppRoot: View {
             }
             // A lock (or anything that leaves the open app) starts the next open afresh, as vettid-android's new shell does.
             .onChange(of: vault.phase) { _, now in
-                // "Finish the move" locks and unlocks the vault under the screen that asked: the root stays as it was until
-                // the outcome (vettid-android `holdsRoot`).
+                // "Finish the move" locks and unlocks the vault under the screen that asked: the root stays as it was until the
+                // outcome (vettid-android `holdsRoot`).
                 if !vault.finishingMove { held = now }
                 closeIfNotOpen()
             }
             .onChange(of: vault.finishingMove) { _, finishing in
-                guard !finishing else { return }
-                held = vault.phase
-                closeIfNotOpen()
+                if !finishing { held = vault.phase; closeIfNotOpen() }
             }
             // SwiftUI hands Universal Links (`applinks:`) here too, as well as the `vettid` scheme and opened files.
             .onOpenURL { url in

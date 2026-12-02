@@ -47,12 +47,25 @@ import VettIDVault
     }
 
     /// [wait]: the screens' second is its virtual time, not the clock's, given through the environment.
-    private func hosted(_ route: ShellRoute, model: ShellModel? = nil, calls: ShellCalls? = nil, wait: ManualWait) -> UIWindow {
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    private func hosted(
+        _ route: ShellRoute, model: ShellModel? = nil, calls: ShellCalls? = nil, hold: MoveHold? = nil,
+        scope: FakeVaultRepository? = nil, wait: ManualWait
+    ) -> UIWindow {
+        // The move's sheet needs a window of the app's scene to be presented; the other tests' windows have none.
+        let scene = scope == nil ? nil : UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
         // A window of a test has no scene: its phase is the test's.
         let root = shell(route, model: model, calls: calls).vettIDTheme(.light).environment(\.scenePhase, .active)
             .environment(\.vettIDDecisionSettleSleep) { await wait.sleep($0) }
-        window.rootViewController = UIHostingController(rootView: root)
+        let held = HoldHarness(hold: hold ?? MoveHold(), content: root)
+        if let scope {
+            // The notices above it, with the move's sheet open: the cover is the scope's.
+            let covered = MoveHoldScope(vault: scope, phase: .unlocked, sheetOpen: true) { root }
+            window.rootViewController = UIHostingController(rootView: covered)
+        } else {
+            window.rootViewController = UIHostingController(rootView: held)
+        }
         window.isHidden = false
         return window
     }
@@ -140,6 +153,8 @@ import VettIDVault
         let liveShot = await drawn(before)
         #expect(wait.started == 0, "live while the shell is up")
         before.isHidden = true
+        // The window is gone, not only hidden: the path's change below reaches no screen of it.
+        before.rootViewController = nil
         // The gate replaces the shell, and marks the screens its path keeps.
         model.markApprovalsCovered()
         #expect(model.path == [.approval("connection:p1", afterCover: true)])
@@ -149,6 +164,15 @@ import VettIDVault
         #expect(await drawn(after) != liveShot, "the first render is settling")
         wait.advance()
         #expect(await eventually(within: .seconds(10)) { bottom(after) == liveShot }, "live after it")
+    }
+
+    /// Whether "Finish the move" holds the app, as the root feeds it to the shell.
+    @MainActor @Observable final class MoveHold { var finishing = false }
+
+    private struct HoldHarness<Content: View>: View {
+        let hold: MoveHold
+        let content: Content
+        var body: some View { content.modifier(MoveHoldCover(holding: hold.finishing)) }
     }
 
     /// Whether the app's call window is shown, as the app's calls feed it (`ShellCalls.screenShown`).
@@ -175,6 +199,69 @@ import VettIDVault
         #expect(wait.durations.last == DecisionSettle.delay, "a plain second")
         wait.advance()
         #expect(await eventually(within: .seconds(10)) { bottom(window) == live }, "live again after it")
+    }
+
+    /// "Finish the move" holds the app under a request screen that is open: it settles as the hold begins, counts no second under
+    /// it, and is drawn settling in its first frame after it, then live after its second.
+    @Test func aRequestOpenUnderTheMoveHoldSettlesFromItsFirstFrameAfterIt() async {
+        let wait = ManualWait()
+        let hold = MoveHold()
+        let window = hosted(.approval("connection:p1"), hold: hold, wait: wait)
+        defer { window.isHidden = true }
+        let live = await drawn(window)
+        #expect(wait.started == 0, "live while it is open")
+        hold.finishing = true
+        #expect(await eventually(within: .seconds(10)) { bottom(window) != live }, "settling under the hold")
+        for _ in 0..<50 { await Task.yield() }
+        #expect(wait.started == 0, "no second counts under the hold")
+        hold.finishing = false
+        #expect(bottom(window) != live, "the first frame after the hold is settling")
+        #expect(await eventually(within: .seconds(10)) { wait.started == 1 }, "its second counts once the hold is gone")
+        wait.advance()
+        #expect(await eventually(within: .seconds(10)) { bottom(window) == live }, "and it is live after it")
+    }
+
+    /// The move's sheet stays up after the hold ends (a failure is said in it): the cover lasts while it is up, so the second
+    /// counts only once the request is really in front.
+    @Test func aRequestOpenUnderTheMoveSheetCountsNoSecondUntilItIsGone() async {
+        let wait = ManualWait()
+        repo.finishMovePending = true
+        defer { repo.finishMovePending = false }
+        let window = hosted(.approval("connection:p1"), scope: repo, wait: wait)
+        defer { window.isHidden = true }
+        #expect(await eventually(within: .seconds(10)) { window.rootViewController?.presentedViewController != nil }, "the sheet is up")
+        for _ in 0..<100 { await Task.yield() }
+        #expect(wait.started == 0, "no second counts under the sheet")
+        repo.finishMovePending = false
+        #expect(await eventually(within: .seconds(10)) { wait.started == 1 }, "its second counts once the sheet is gone")
+    }
+
+    /// A request answered on top of another one's screen: the real stack keeps the revealed screen, which the count arms, so a
+    /// second starts for it (the one on top is gone) and it is drawn settling, then live. (Slow: the stack's pop takes a while in a
+    /// window of a test.)
+    @Test func aRequestAnsweredOnTopRevealsTheOneUnderItSettling() async {
+        let wait = ManualWait()
+        let model = ShellModel(account: repo, vault: repo, ownerChecks: repo)
+        let window = hosted(.approval("connection:p1"), model: model, wait: wait)
+        defer { window.isHidden = true }
+        let live = await drawn(window)
+        #expect(wait.started == 0, "live while it is the only screen")
+        let top = ShellRoute.approval("connection:p0", swapped: true)
+        model.path.append(top)
+        #expect(await eventually(within: .seconds(30)) { wait.started == 1 }, "the swapped screen on top counts its second")
+        wait.advance()
+        for _ in 0..<50 { await Task.yield() }
+        let before = wait.started
+        model.close(top)
+        #expect(model.path == [.approval("connection:p1")] && model.revealed == ["connection:p1": 1])
+        #expect(await eventually(within: .seconds(60)) { wait.started > before }, "a second starts for the revealed request")
+        #expect(await eventually(within: .seconds(30)) { bottom(window) != live }, "its decisions are drawn settling")
+        // The stack's pop hides and shows the revealed screen once more (slowly, in a window of a test, and at times after the
+        // advance): its second starts again in front. Every second it starts is advanced; at most that one more may start.
+        #expect(await eventually(within: .seconds(30)) { wait.advance(); return bottom(window) == live }, "and live after it")
+        try? await Task.sleep(for: .seconds(1))
+        #expect(bottom(window) == live, "it stays live")
+        #expect(wait.started - before <= 2, "its own second and at most one more from the stack's hide and show")
     }
 
     /// The screen's own route is what an answered request closes.

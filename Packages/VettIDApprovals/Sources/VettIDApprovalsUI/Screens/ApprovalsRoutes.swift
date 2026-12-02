@@ -11,6 +11,12 @@ public struct ApprovalsHost {
     public var onBack: @MainActor () -> Void = {}
     /// A screen whose request is answered closes itself (its own route), never the screen on top. Nil: ``onBack``.
     public var onClose: (@MainActor () -> Void)?
+    /// How many times the request on top of this screen closed and revealed it; the screen settles when it grows. Read in the
+    /// screen's body, so it must read observable state.
+    public var revealed: @MainActor () -> Int = { 0 }
+    /// ``revealed`` as it was when this screen was pushed: a screen built only after the count grew settles against it, and one
+    /// opened afresh later starts live.
+    public var revealedBase: @MainActor () -> Int = { 0 }
 
     public init() {}
 }
@@ -72,6 +78,8 @@ public struct ApprovalDetailRoute: View {
     @State private var model: ApprovalDetailViewModel?
     @State private var settle: DecisionSettle
     @State private var shown = false
+    /// The reveals this screen has dealt with; nil until it first appears (then ``ApprovalsHost/revealedBase``).
+    @State private var seenReveals: Int?
     /// The screen has just appeared (pushed, or uncovered by a pop) and not yet been in front: that second adds the slide.
     @State private var pushed = false
     @Environment(\.scenePhase) private var scenePhase
@@ -80,13 +88,15 @@ public struct ApprovalDetailRoute: View {
     @Environment(\.vettIDLocked) private var locked
     @Environment(\.vettIDCallScreenShown) private var callShown
     @Environment(\.vettIDOverlaid) private var overlaid
+    @Environment(\.vettIDMoveHold) private var moveHold
     @Environment(\.vettIDOwnerCheckAsked) private var checkAsked
 
     /// [items]: the Vault list, whose items a category entry can be answered with. [swapped]: opened from a notification or the
     /// feed over another request's screen. [afterCover]: opened by a tap that waited for a cover (the app lock, the daily check,
     /// the vault unlock, a cold start, the release gate), or kept across the release gate. Either way its decisions wait a
-    /// second once it is in front; so do those of a screen a cover (the app lock, the daily check, the asked check) came up over
-    /// (``DecisionSettle``). [settle]: the tests' own, with virtual
+    /// second once it is in front; so do those of a screen a cover (the app lock, the daily check, the asked check, the
+    /// credential-required cover, the in-app call window) came up over, and of one revealed by the request on top of it closing
+    /// (``ApprovalsHost/revealed``) (``DecisionSettle``). [settle]: the tests' own, with virtual
     /// time; [model]: theirs, to look at.
     public init(
         _ key: String, swapped: Bool = false, afterCover: Bool = false, approvals: any ApprovalsRepository,
@@ -107,6 +117,8 @@ public struct ApprovalDetailRoute: View {
             .onAppear {
                 pushed = true
                 shown = true
+                // A screen built at the reveal (the stack did not keep it) missed the change: the count it started from is older.
+                revealedNow(host.revealed(), since: seenReveals ?? host.revealedBase())
                 guard model == nil else { return }
                 model = ApprovalDetailViewModel(key: key, approvals: approvals, connections: connections, vault: items)
             }
@@ -116,18 +128,22 @@ public struct ApprovalDetailRoute: View {
                 model?.closeQuestions()
             }
             // A cover came up over this screen, swapped in or not: the app lock, the daily check (past its deadline or asked), or
-            // the credential-required cover (chosen; not in the spec). It settles at once, so that its first frame after the cover
+            // the credential-required cover, a call's window, or the move's hold coming up over it (chosen; not in the spec). It settles at once, so that its first frame after the cover
             // is not live, and counts its second once it is in front again. A question open on it closes: its confirm would do
             // nothing while the screen settles. Only a plain background keeps a question.
-            .onChange(of: locked || covered || checkAsked, initial: true) { _, up in
+            .onChange(of: locked || covered || checkAsked || callShown || moveHold, initial: true) { _, up in
                 guard up else { return }
                 settle.arm()
                 model?.closeQuestions()
             }
+            // The request on top of this screen answered and closed, revealing it (``ShellModel/close(_:)``): it settles as after a
+            // cover (chosen; not in the spec).
+            .onChange(of: host.revealed()) { old, now in revealedNow(now, since: seenReveals ?? old) }
             // In front: the scene active, the view shown, and under neither a cover (a daily check, the app lock's) nor a call screen.
             .onChange(
                 of: Self.inFront(
-                    active: scenePhase == .active, shown: shown, covered: covered || overlaid, locked: locked, callShown: callShown
+                    active: scenePhase == .active, shown: shown, covered: covered || overlaid, locked: locked || moveHold,
+                    callShown: callShown
                 ),
                 initial: true
             ) { _, front in
@@ -137,6 +153,14 @@ public struct ApprovalDetailRoute: View {
                 // through a plain background; a cover closes it (below) and one no longer shown has closed it already (`onDisappear`).
                 if !front, settle.swapped || !shown { model?.closeQuestions() }
             }
+    }
+
+    /// The count of reveals is [now]: more than [since] settles the screen as after a cover, once.
+    private func revealedNow(_ now: Int, since: Int) {
+        seenReveals = now
+        guard now > since else { return }
+        settle.armRevealed(sleep: settleSleep)
+        model?.closeQuestions()
     }
 
     /// Whether the screen is in front, where the second counts.

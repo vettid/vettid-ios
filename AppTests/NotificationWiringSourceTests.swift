@@ -55,7 +55,18 @@ struct NotificationWiringSourceTests {
             "model.openNotified(opening.item, settling: opening.settling)",
             "Self.coverCameUp(locked, taps: notifications.taps)",
             "Self.coverCameUp(asked != nil, taps: notifications.taps)",
+            "Self.moveHoldChanged(finishing, taps: notifications.taps, update: update)",
+            "Self.coverCameUp(notifications.finishingMove(), taps: taps)",
+            "finishingMove = { [weak vault] in vault?.finishingMove ?? true }",
             ".modifier(ShellMounted(taps: notifications.taps))",
+        ])
+    }
+
+    @Test(.enabled(if: NotificationWiringSourceTests.onSimulator, "the sources are not on a phone"))
+    func theRevealCountsAndTheirBaseAreHandedToTheRequestScreen() throws {
+        try pinned("Packages/VettIDShell/Sources/VettIDShellUI/AppShell+Activity.swift", [
+            "h.revealed = { model.revealed[key, default: 0] }",
+            "h.revealedBase = { model.revealedBase[key, default: 0] }",
         ])
     }
 
@@ -64,6 +75,7 @@ struct NotificationWiringSourceTests {
         try pinned("App/VettIDApp.swift", [
             ".modifier(GateCoversShell(notifications: notifications) { shell.markApprovalsCovered() })",
             "content.modifier(ShellNotificationsHook(notifications: notifications, model: model, feed: feed, checks: checks))",
+            "MoveHoldScope(vault: vault, phase: vault.phase) {",
         ])
     }
 }

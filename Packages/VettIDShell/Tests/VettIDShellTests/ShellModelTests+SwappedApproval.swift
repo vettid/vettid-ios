@@ -157,7 +157,122 @@ import VettIDVault
         let a = ShellRoute.approval("grant:g1")
         m.path = [.approval("grant:g0"), a]
         m.close(a)
-        #expect(m.path == [.approval("grant:g0")])
+        #expect(m.path == [.approval("grant:g0")] && m.revealed == ["grant:g0": 1], "the request revealed settles")
+    }
+
+    // MARK: A request that closes itself reveals another request
+
+    @Test func aRequestAnsweredOnTopRevealsTheRequestUnderItSettling() {
+        let m = model
+        let b = ShellRoute.approval("grant:g2", swapped: true)
+        m.path = [.conversation("c1"), .approval("grant:g1"), b]
+        m.close(b)
+        #expect(m.path == [.conversation("c1"), .approval("grant:g1")], "the path itself is not rewritten")
+        #expect(m.revealed == ["grant:g1": 1])
+        m.path = [.approval("grant:g0", swapped: true), b]
+        m.close(b)
+        #expect(m.revealed == ["grant:g1": 1, "grant:g0": 1])
+        m.path = [.approval("grant:g1"), b]
+        m.close(b)
+        #expect(m.revealed["grant:g1"] == 2, "each reveal counts")
+    }
+
+    /// Both requests end in one update: the lower one's close, built before, still closes its screen.
+    @Test func aCloseBuiltBeforeTheRevealStillClosesItsScreen() {
+        let m = model
+        let a = ShellRoute.approval("grant:g1")
+        let b = ShellRoute.approval("grant:g2", swapped: true)
+        m.path = [a, b]
+        m.close(b)
+        m.close(a)
+        #expect(m.path.isEmpty)
+    }
+
+    /// Only a request on top that closes reveals what is under it: one closed below a screen reveals nothing.
+    @Test func aRequestClosedUnderAnotherRequestCountsNothing() {
+        let m = model
+        let a = ShellRoute.approval("grant:g1")
+        let b = ShellRoute.approval("grant:g2")
+        let c = ShellRoute.approval("grant:g3", swapped: true)
+        m.path = [a, b, c]
+        m.close(b)
+        #expect(m.path == [a, c] && m.revealed.isEmpty, "C stays in front, nothing is revealed")
+    }
+
+    /// The count a screen settles against is the one when it was pushed, so a request opened afresh later starts live.
+    @Test func aRequestsBaseIsTheCountWhenItWasPushed() {
+        let m = model
+        let a = ShellRoute.approval("grant:g1")
+        m.push(a)
+        #expect(m.revealedBase["grant:g1"] == 0)
+        let b = ShellRoute.approval("grant:g2", swapped: true)
+        m.push(b)
+        m.close(b)
+        #expect(m.revealed == ["grant:g1": 1] && m.revealedBase["grant:g1"] == 0, "the screen under it sees the count grow")
+        m.close(a)
+        m.push(a)
+        #expect(m.revealedBase["grant:g1"] == 1, "opened afresh: starts from the count then")
+        m.reset()
+        #expect(m.revealed.isEmpty && m.revealedBase.isEmpty && m.path.isEmpty)
+    }
+
+    /// The release gate marks the path; a close built before it still finds its route.
+    @Test func aCloseInFlightAcrossTheGateStillClosesItsScreen() {
+        let m = model
+        let a = ShellRoute.approval("grant:g1")
+        m.path = [a]
+        m.markApprovalsCovered()
+        #expect(m.path == [.approval("grant:g1", afterCover: true)])
+        m.close(a)
+        #expect(m.path.isEmpty)
+    }
+
+    /// The exact route is preferred: the lower copy's answer closes the lower copy, not the front one.
+    @Test func theExactRouteIsClosedBeforeOneThatOnlyMatchesByKey() {
+        let m = model
+        let a = ShellRoute.approval("grant:g1")
+        let marked = ShellRoute.approval("grant:g1", afterCover: true)
+        m.path = [a, .alarm, marked]
+        m.close(a)
+        #expect(m.path == [.alarm, marked])
+        m.path = [marked, .alarm, a]
+        m.close(marked)
+        #expect(m.path == [.alarm, a])
+    }
+
+    /// Two copies differing in `swapped` are two screens: the lower one's close closes the lower one.
+    @Test func twoCopiesDifferingInSwappedCloseEachOwn() {
+        let m = model
+        let lower = ShellRoute.approval("grant:g1", swapped: true)
+        let top = ShellRoute.approval("grant:g1")
+        m.path = [lower, .alarm, top]
+        m.close(lower)
+        #expect(m.path == [.alarm, top])
+        m.path = [.approval("grant:g1", swapped: true, afterCover: true), .alarm, top]
+        m.close(lower)
+        #expect(m.path == [.alarm, top], "built before the mark: the lower copy, matched by key and swapped")
+    }
+
+    @Test func aRequestAnsweredOnTopRevealingNoRequestChangesNoCount() {
+        let m = model
+        let a = ShellRoute.approval("grant:g1")
+        m.path = [.conversation("c1"), a]
+        m.close(a)
+        #expect(m.path == [.conversation("c1")] && m.revealed.isEmpty)
+        m.path = [.approval("grant:g0"), .alarm, a]
+        m.close(a)
+        #expect(m.path == [.approval("grant:g0"), .alarm] && m.revealed.isEmpty, "a screen that is not a request is revealed as it was")
+        m.path = [a]
+        m.close(a)
+        #expect(m.path.isEmpty && m.revealed.isEmpty, "the list is revealed live")
+    }
+
+    @Test func aRequestUnderAnotherScreenIsNotCountedWhenAnotherOneCloses() {
+        let m = model
+        let a = ShellRoute.approval("grant:g1")
+        m.path = [.approval("grant:g0"), a, .conversation("c1")]
+        m.close(a)
+        #expect(m.path == [.approval("grant:g0"), .conversation("c1")] && m.revealed.isEmpty, "nothing is revealed")
     }
 
     @Test func anAnswerForAScreenAlreadyLeftChangesNothing() {
@@ -171,6 +286,6 @@ import VettIDVault
         let m = model
         m.path = [.approval("grant:g1"), .approval("grant:g2", swapped: true)]
         m.pop()
-        #expect(m.path == [.approval("grant:g1")])
+        #expect(m.path == [.approval("grant:g1")] && m.revealed.isEmpty, "a Back reveals the request live")
     }
 }
