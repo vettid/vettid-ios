@@ -101,6 +101,20 @@ import VettIDVault
         #expect(apply(.open, held, coverUp: false) == .init(item: item, settling: true), "it waited for the hold")
     }
 
+    /// The hold of "Finish the move" beginning marks a tap waiting; its end makes the shell decide again, and marks nothing.
+    @Test func theMoveHoldMarksAWaitingTapAndItsEndDecidesAgain() {
+        let taps = mounted()
+        var updates = 0
+        ShellNotificationsHook.moveHoldChanged(true, taps: taps, update: { updates += 1 })
+        #expect(updates == 0, "nothing is decided under the hold")
+        ShellNotificationsHook.moveHoldChanged(false, taps: taps, update: { updates += 1 })
+        #expect(updates == 1, "decided again once it is over")
+        #expect(apply(.open, taps, coverUp: false) == .init(item: item, settling: true), "marked at the hold's beginning")
+        let live = mounted()
+        ShellNotificationsHook.moveHoldChanged(false, taps: live, update: {})
+        #expect(apply(.open, live, coverUp: false) == .init(item: item, settling: false), "its end alone marks nothing")
+    }
+
     // MARK: Hosted
 
     private func host(_ view: some View) -> UIWindow {

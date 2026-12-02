@@ -188,6 +188,45 @@ import VettIDVault
         #expect(m.path.isEmpty)
     }
 
+    /// Only a request on top that closes reveals what is under it: one closed below a screen reveals nothing.
+    @Test func aRequestClosedUnderAnotherRequestCountsNothing() {
+        let m = model
+        let a = ShellRoute.approval("grant:g1")
+        let b = ShellRoute.approval("grant:g2")
+        let c = ShellRoute.approval("grant:g3", swapped: true)
+        m.path = [a, b, c]
+        m.close(b)
+        #expect(m.path == [a, c] && m.revealed.isEmpty, "C stays in front, nothing is revealed")
+    }
+
+    /// The count a screen settles against is the one when it was pushed, so a request opened afresh later starts live.
+    @Test func aRequestsBaseIsTheCountWhenItWasPushed() {
+        let m = model
+        let a = ShellRoute.approval("grant:g1")
+        m.push(a)
+        #expect(m.revealedBase["grant:g1"] == 0)
+        let b = ShellRoute.approval("grant:g2", swapped: true)
+        m.push(b)
+        m.close(b)
+        #expect(m.revealed == ["grant:g1": 1] && m.revealedBase["grant:g1"] == 0, "the screen under it sees the count grow")
+        m.close(a)
+        m.push(a)
+        #expect(m.revealedBase["grant:g1"] == 1, "opened afresh: starts from the count then")
+        m.reset()
+        #expect(m.revealed.isEmpty && m.revealedBase.isEmpty && m.path.isEmpty)
+    }
+
+    /// The release gate marks the path; a close built before it still finds its route.
+    @Test func aCloseInFlightAcrossTheGateStillClosesItsScreen() {
+        let m = model
+        let a = ShellRoute.approval("grant:g1")
+        m.path = [a]
+        m.markApprovalsCovered()
+        #expect(m.path == [.approval("grant:g1", afterCover: true)])
+        m.close(a)
+        #expect(m.path.isEmpty)
+    }
+
     @Test func aRequestAnsweredOnTopRevealingNoRequestChangesNoCount() {
         let m = model
         let a = ShellRoute.approval("grant:g1")

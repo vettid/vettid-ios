@@ -55,9 +55,9 @@ struct NotificationWiringSourceTests {
             "model.openNotified(opening.item, settling: opening.settling)",
             "Self.coverCameUp(locked, taps: notifications.taps)",
             "Self.coverCameUp(asked != nil, taps: notifications.taps)",
-            "Self.coverCameUp(finishing, taps: notifications.taps)",
+            "Self.moveHoldChanged(finishing, taps: notifications.taps, update: update)",
             "Self.coverCameUp(notifications.finishingMove(), taps: taps)",
-            "finishingMove = { [weak vault] in vault?.finishingMove ?? false }",
+            "finishingMove = { [weak vault] in vault?.finishingMove ?? true }",
             ".modifier(ShellMounted(taps: notifications.taps))",
         ])
     }
@@ -67,6 +67,7 @@ struct NotificationWiringSourceTests {
         try pinned("App/VettIDApp.swift", [
             ".modifier(GateCoversShell(notifications: notifications) { shell.markApprovalsCovered() })",
             "content.modifier(ShellNotificationsHook(notifications: notifications, model: model, feed: feed, checks: checks))",
+            ".modifier(MoveHoldCover(finishing: vault.finishingMove))",
         ])
     }
 }

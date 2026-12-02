@@ -179,8 +179,10 @@ struct AppRoot: View {
         }
             // The vault's time scale for every failure text below (STAGING-TIME-SCALE §5.2).
             .environment(\.vettIDTimeScale, vault.timeScale)
-            // The daily check covering the shell closes the root's own presentations too (the move's sheet, the canary alert).
+            // The daily check covering the shell closes the root's own presentations too (the move's sheet, the canary alert);
+            // "Finish the move" is a cover for the screens that count a second.
             .environment(\.vettIDCovered, shownPhase == .unlocked && shell.checkCovers)
+            .modifier(MoveHoldCover(finishing: vault.finishingMove))
             .task { try? await vault.refresh() }
             // A start before the first unlock (or while the iPhone was locked) read nothing: read again once the app is
             // active and protected data is available (IOS-PLAN §6.1, §6.3).
@@ -204,15 +206,13 @@ struct AppRoot: View {
             }
             // A lock (or anything that leaves the open app) starts the next open afresh, as vettid-android's new shell does.
             .onChange(of: vault.phase) { _, now in
-                // "Finish the move" locks and unlocks the vault under the screen that asked: the root stays as it was until
-                // the outcome (vettid-android `holdsRoot`).
+                // "Finish the move" locks and unlocks the vault under the screen that asked: the root stays as it was until the
+                // outcome (vettid-android `holdsRoot`).
                 if !vault.finishingMove { held = now }
                 closeIfNotOpen()
             }
             .onChange(of: vault.finishingMove) { _, finishing in
-                guard !finishing else { return }
-                held = vault.phase
-                closeIfNotOpen()
+                if !finishing { held = vault.phase; closeIfNotOpen() }
             }
             // SwiftUI hands Universal Links (`applinks:`) here too, as well as the `vettid` scheme and opened files.
             .onOpenURL { url in

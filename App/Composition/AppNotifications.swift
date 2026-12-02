@@ -82,7 +82,7 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         notifier.start()
         refreshAllowed()
         shellOpen = { [weak vault] in Self.shellOpen(vault) }
-        finishingMove = { [weak vault] in vault?.finishingMove ?? false }
+        finishingMove = { [weak vault] in vault?.finishingMove ?? true }
         // Leaving the foreground (owner decision of 2026-11-02): every item notification goes before the app is suspended.
         background = NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
@@ -221,7 +221,7 @@ struct ShellNotificationsHook: ViewModifier {
             }
             // "Finish the move" locks and unlocks the vault under this shell: a tap still waiting waited for it.
             .onChange(of: notifications.finishingMove()) { _, finishing in
-                Self.coverCameUp(finishing, taps: notifications.taps)
+                Self.moveHoldChanged(finishing, taps: notifications.taps, update: update)
             }
             .onChange(of: model.asked) { _, asked in
                 Self.coverCameUp(asked != nil, taps: notifications.taps)
@@ -299,6 +299,13 @@ struct ShellNotificationsHook: ViewModifier {
     /// The app lock went up, or the asked daily check started ([up]): a tap waiting marks that it waited for a cover.
     static func coverCameUp(_ up: Bool, taps: NotificationOpenInbox) {
         if up { taps.noteCoverWait() }
+    }
+
+    /// "Finish the move" began or ended ([finishing]): a tap waiting is marked as it begins, and the shell decides again as it
+    /// ends, as for the app lock and the asked check.
+    static func moveHoldChanged(_ finishing: Bool, taps: NotificationOpenInbox, update: () -> Void) {
+        coverCameUp(finishing, taps: taps)
+        if !finishing { update() }
     }
 
     /// What a decided tap opens: the item's screen (or the Notifications screen for nil), settling or live.

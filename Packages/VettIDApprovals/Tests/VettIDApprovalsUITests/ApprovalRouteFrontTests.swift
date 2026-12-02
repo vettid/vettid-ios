@@ -414,5 +414,28 @@ private struct StackHarness: View {
         wait.advance()
         #expect(await eventually(within: .seconds(10)) { !s.settling }, "live after it")
     }
+
+    /// A screen first built after the count grew (the stack did not keep it) settles against the count when it was pushed; one
+    /// opened afresh, with the same count as its base, starts live.
+    @Test(arguments: [true, false])
+    func aScreenBuiltAtTheRevealSettlesAndOneOpenedAfreshDoesNot(missed: Bool) async {
+        let s = settle(swapped: false)
+        let m = await model()
+        var host = ApprovalsHost()
+        host.revealed = { 2 }
+        host.revealedBase = { missed ? 1 : 2 }
+        let window = hostInStack(ApprovalDetailRoute(
+            "connection:p1", swapped: false, approvals: fake, connections: FakeConnections(), host: host, settle: s, model: m
+        ))
+        defer { window.isHidden = true }
+        #expect(await eventually(within: .seconds(10)) { s.inFront })
+        if missed {
+            #expect(s.settling && s.armed, "armed on appearing")
+            #expect(await eventually(within: .seconds(10)) { wait.started == 1 })
+        } else {
+            for _ in 0..<50 { await Task.yield() }
+            #expect(!s.settling && wait.started == 0, "live")
+        }
+    }
 }
 #endif

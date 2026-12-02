@@ -14,6 +14,9 @@ public struct ApprovalsHost {
     /// How many times the request on top of this screen closed and revealed it; the screen settles when it grows. Read in the
     /// screen's body, so it must read observable state.
     public var revealed: @MainActor () -> Int = { 0 }
+    /// ``revealed`` as it was when this screen was pushed: a screen built only after the count grew settles against it, and one
+    /// opened afresh later starts live.
+    public var revealedBase: @MainActor () -> Int = { 0 }
 
     public init() {}
 }
@@ -75,6 +78,8 @@ public struct ApprovalDetailRoute: View {
     @State private var model: ApprovalDetailViewModel?
     @State private var settle: DecisionSettle
     @State private var shown = false
+    /// The reveals this screen has dealt with; nil until it first appears (then ``ApprovalsHost/revealedBase``).
+    @State private var seenReveals: Int?
     /// The screen has just appeared (pushed, or uncovered by a pop) and not yet been in front: that second adds the slide.
     @State private var pushed = false
     @Environment(\.scenePhase) private var scenePhase
@@ -111,6 +116,8 @@ public struct ApprovalDetailRoute: View {
             .onAppear {
                 pushed = true
                 shown = true
+                // A screen built at the reveal (the stack did not keep it) missed the change: the count it started from is older.
+                revealedNow(host.revealed(), since: seenReveals ?? host.revealedBase())
                 guard model == nil else { return }
                 model = ApprovalDetailViewModel(key: key, approvals: approvals, connections: connections, vault: items)
             }
@@ -130,10 +137,7 @@ public struct ApprovalDetailRoute: View {
             }
             // The request on top of this screen answered and closed, revealing it (``ShellModel/close(_:)``): it settles as after a
             // cover (chosen; not in the spec).
-            .onChange(of: host.revealed()) { _, _ in
-                settle.armRevealed(sleep: settleSleep)
-                model?.closeQuestions()
-            }
+            .onChange(of: host.revealed()) { old, now in revealedNow(now, since: seenReveals ?? old) }
             // In front: the scene active, the view shown, and under neither a cover (a daily check, the app lock's) nor a call screen.
             .onChange(
                 of: Self.inFront(
@@ -147,6 +151,14 @@ public struct ApprovalDetailRoute: View {
                 // through a plain background; a cover closes it (below) and one no longer shown has closed it already (`onDisappear`).
                 if !front, settle.swapped || !shown { model?.closeQuestions() }
             }
+    }
+
+    /// The count of reveals is [now]: more than [since] settles the screen as after a cover, once.
+    private func revealedNow(_ now: Int, since: Int) {
+        seenReveals = now
+        guard now > since else { return }
+        settle.armRevealed(sleep: settleSleep)
+        model?.closeQuestions()
     }
 
     /// Whether the screen is in front, where the second counts.

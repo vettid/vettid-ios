@@ -81,7 +81,10 @@ extension AppShell {
         h.onBack = { model.pop() }
         if let route {
             h.onClose = { model.close(route) }
-            if case .approval(let key, _, _) = route { h.revealed = { model.revealed[key, default: 0] } }
+            if case .approval(let key, _, _) = route {
+                h.revealed = { model.revealed[key, default: 0] }
+                h.revealedBase = { model.revealedBase[key, default: 0] }
+            }
         }
         return h
     }
