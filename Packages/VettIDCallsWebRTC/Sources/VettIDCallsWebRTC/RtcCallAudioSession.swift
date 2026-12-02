@@ -159,7 +159,7 @@ public final class RtcCallAudioSession: CallAudioSession {
         }
     }
 
-    /// A headset that is plugged in or goes away changes the route (as on Android): the member's speaker request ends then.
+    /// A headset that is plugged in or goes away changes the route (as on Android). The member's own Speaker choice stands.
     /// The last headset, Bluetooth or CarPlay route leaving a video call whose route the member has not chosen moves it to the speaker
     /// (what is connected decides, not the route in use: a Bluetooth headset still connecting counts as connected).
     func routeChanged(_ reason: AVAudioSession.RouteChangeReason?) {

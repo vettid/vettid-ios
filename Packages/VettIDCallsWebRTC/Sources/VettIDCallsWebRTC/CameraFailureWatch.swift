@@ -43,7 +43,7 @@ final class CameraFailureWatch: @unchecked Sendable {
     private var armed = false
     private var token = 0
     private var pending: Cancel?
-    /// A runtime error that came before the camera's start was armed (the start's completion is told first): it is reported at the arm.
+    /// A runtime error that came before the camera's start was armed: it is reported at the arm, after the start is told.
     private var early = false
 
     init(schedule: @escaping Schedule, failed: @escaping @Sendable (_ token: Int) -> Void) {
@@ -59,6 +59,9 @@ final class CameraFailureWatch: @unchecked Sendable {
         let (old, report) = lock.withLock { () -> (Cancel?, Bool) in
             armed = true
             self.token = token
+            // The start is told inside the lock (it only queues the completion), so a runtime error racing the arm is queued after it
+            // and is never dropped as stale.
+            started()
             if early {
                 early = false
                 armed = false
@@ -69,7 +72,6 @@ final class CameraFailureWatch: @unchecked Sendable {
             return (nil, false)
         }
         old?()
-        started()
         if report { failed(token) }
     }
 
