@@ -139,6 +139,7 @@ struct RtcCallAudioSessionTests {
             func didActivate() { log.append("activate") }
             func didDeactivate() { log.append("deactivate") }
             func setSpeaker(_ on: Bool) { log.append("speaker") }
+            func preferSpeaker() { log.append("preferSpeaker") }
             func callEnded() { log.append("callEnded") }
         }
         _ = TestStack.ready
@@ -154,15 +155,63 @@ struct RtcCallAudioSessionTests {
         #expect(recorder.log == ["prepare"])
     }
 
+    /// A video call's default is the speaker, unless a headset, AirPods or another Bluetooth or CarPlay route is connected.
+    @Test func aVideoCallPrefersTheSpeakerUnlessAnExternalRouteIsConnected() {
+        let port = FlakySpeakerOverride()
+        let routes = FakeRoutes()
+        let audio = RtcCallAudioSession(speakerOverride: port, routes: routes)
+        audio.prepare()
+        audio.didActivate()
+        audio.preferSpeaker()
+        #expect(audio.speakerApplied && port.asked.last == true, "no headset: the speaker")
+        audio.callEnded()
+        for external in [AudioRoute.wired, .bluetooth] {
+            routes.connected = [external]
+            audio.didDeactivate()
+            audio.didActivate()
+            let before = port.asked.count
+            audio.preferSpeaker()
+            #expect(!audio.speakerApplied && port.asked.count == before, "\(external) keeps the audio")
+        }
+        audio.didDeactivate()
+        audio.callEnded()
+    }
+
+    /// Whatever the default did, the member's Speaker control still works, both ways, and the end of the call ends the request.
+    @Test func theMembersSpeakerControlStillWorksAfterTheDefault() {
+        let port = FlakySpeakerOverride()
+        let audio = RtcCallAudioSession(speakerOverride: port, routes: FakeRoutes())
+        audio.prepare()
+        audio.didActivate()
+        audio.preferSpeaker()
+        #expect(audio.speakerApplied)
+        audio.setSpeaker(false)
+        #expect(!audio.speakerApplied && port.asked.last == false)
+        audio.setSpeaker(true)
+        #expect(audio.speakerApplied && port.asked.last == true)
+        audio.didDeactivate()
+        audio.callEnded()
+        audio.didActivate()
+        #expect(!audio.speakerApplied, "the next call starts without it")
+        audio.didDeactivate()
+    }
+
     @Test func portsMapToRoutes() {
         let expected: [(AVAudioSession.Port, AudioRoute?)] = [
             (.builtInReceiver, .earpiece), (.builtInSpeaker, .speaker), (.headphones, .wired), (.headsetMic, .wired),
             (.usbAudio, .wired), (.bluetoothHFP, .bluetooth), (.bluetoothLE, .bluetooth), (.bluetoothA2DP, .bluetooth),
-            (.airPlay, nil), (.builtInMic, nil),
+            (.carAudio, .bluetooth), (.airPlay, nil), (.builtInMic, nil),
         ]
         for (port, route) in expected { #expect(RtcCallAudioSession.route(of: port) == route, "\(port.rawValue)") }
     }
 }
+/// TEST ONLY. The external routes connected, as the test says.
+@MainActor
+final class FakeRoutes: ConnectedRoutes {
+    var connected: Set<AudioRoute> = []
+    func external() -> Set<AudioRoute> { connected }
+}
+
 /// TEST ONLY. A speaker override that fails while ``fails`` is set; what it was asked, in order.
 @MainActor
 final class FlakySpeakerOverride: SpeakerOverride {

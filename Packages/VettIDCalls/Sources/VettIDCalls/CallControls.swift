@@ -39,7 +39,7 @@ public enum CallControls {
     /// active voice call Mute, Speaker and **Video**, then End; in a video call Mute, Speaker, **Camera**, **Switch camera**,
     /// **Voice only** and End.
     /// [cameras]: without a camera there is no **Video**; **Switch camera** needs the front and the rear one.
-    public static func rows(_ call: CallState.Live, cameras: CameraAvailability = .both) -> [[CallControl]] {
+    public static func rows(_ call: CallState.Live, cameras: CameraAvailability) -> [[CallControl]] {
         if isVideoScreen(call) {
             return [[.mute, .speaker, .camera], cameras.canSwitch ? [.switchCamera, .voiceOnly, .end] : [.voiceOnly, .end]]
         }
@@ -49,7 +49,7 @@ public enum CallControls {
 
     /// The buttons of the screen of a ringing call: a video call offers **Answer with video** and **Voice only**, with Decline.
     /// Without a camera there is no **Answer with video**.
-    public static func incoming(_ call: CallState.Live, cameras: CameraAvailability = .both) -> [IncomingControl] {
+    public static func incoming(_ call: CallState.Live, cameras: CameraAvailability) -> [IncomingControl] {
         call.media == .video && cameras.hasCamera ? [.decline, .answer, .answerWithVideo] : [.decline, .answer]
     }
 
@@ -101,6 +101,20 @@ public enum CallControls {
     public static let noticeLasts: Duration = .seconds(5)
 }
 
+/// What the call screen offers of a live call on this phone, from the screen's own state: what its views are given.
+public struct CallOffers: Equatable, Sendable {
+    public var rows: [[CallControl]]
+    public var incoming: [IncomingControl]
+    /// Whether the other member's question has **Turn on video** (without a camera there is only **Not now**).
+    public var canTurnOnVideo: Bool
+
+    public init(_ call: CallState.Live, cameras: CameraAvailability) {
+        rows = CallControls.rows(call, cameras: cameras)
+        incoming = CallControls.incoming(call, cameras: cameras)
+        canTurnOnVideo = cameras.hasCamera
+    }
+}
+
 /// What the call screens do with a failure already counted, as a rule without a view.
 public enum CallScreenRules {
     /// Whether "Couldn't change the call. It's still going." is shown now: when the count of failures has grown since the screen last
@@ -119,24 +133,29 @@ public enum VideoPromptCountdown {
     }
 }
 
-/// Holds the screen on while [keep] says so and lets it go the moment it does not (`UIApplication.isIdleTimerDisabled`, given as
-/// [set]). It tells [set] only when the value changes, and ``release()`` lets it go from every ending that does not go through the
-/// state (the window going away).
+/// Asks for the screen to stay on while a video call is on it and lets go of it the moment it is not (the app's reference-counted
+/// holder, `ScreenOn` of VettIDUI, which other screens use too: given as [hold] and [release]). It asks once and lets go once for
+/// each time the call state changes the answer, and ``release()`` lets go from every ending that does not go through the state (the
+/// window going away).
 @MainActor
 public final class ScreenWakeLock {
-    private let set: @MainActor (Bool) -> Void
+    private let hold: @MainActor () -> Void
+    private let release: @MainActor () -> Void
     public private(set) var held = false
 
-    public init(set: @escaping @MainActor (Bool) -> Void) { self.set = set }
+    public init(hold: @escaping @MainActor () -> Void, release: @escaping @MainActor () -> Void) {
+        self.hold = hold
+        self.release = release
+    }
 
-    /// Follows [state]: on while ``CallControls/keepsScreenOn(_:)``.
+    /// Follows [state]: held while ``CallControls/keepsScreenOn(_:)``.
     public func follow(_ state: CallState) { update(CallControls.keepsScreenOn(state)) }
 
-    public func release() { update(false) }
+    public func letGo() { update(false) }
 
     private func update(_ on: Bool) {
         guard on != held else { return }
         held = on
-        set(on)
+        if on { hold() } else { release() }
     }
 }

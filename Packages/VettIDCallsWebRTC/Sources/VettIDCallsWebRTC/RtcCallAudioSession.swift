@@ -11,6 +11,22 @@ protocol SpeakerOverride {
     func override(speaker: Bool) throws
 }
 
+/// The routes the phone has connected now (a headset, AirPods, another Bluetooth or a CarPlay route), behind a protocol so that a test
+/// says what is connected.
+@MainActor
+protocol ConnectedRoutes {
+    /// The external routes connected now: ``AudioRoute/wired`` and ``AudioRoute/bluetooth`` (CarPlay counts as Bluetooth).
+    func external() -> Set<AudioRoute>
+}
+
+/// The real ones: what the audio session has as inputs and as the current outputs.
+@MainActor
+struct SessionRoutes: ConnectedRoutes {
+    func external() -> Set<AudioRoute> {
+        Set(RtcCallAudioSession.snapshot(AVAudioSession.sharedInstance()).available).intersection([.wired, .bluetooth])
+    }
+}
+
 /// The real override: the stack's session's `overrideOutputAudioPort`.
 @MainActor
 struct RtcSpeakerOverride: SpeakerOverride {
@@ -39,13 +55,15 @@ public final class RtcCallAudioSession: CallAudioSession {
     private(set) var speakerApplied = false
     private var routeObserver: (any NSObjectProtocol)?
     private let speakerOverride: any SpeakerOverride
+    private let routes: any ConnectedRoutes
 
     /// The stack must not start its audio unit by itself, from the first track of the first engine: so the switches are set here,
     /// before any engine exists. (The audio unit starts only when CallKit has activated the session.)
-    public convenience init() { self.init(speakerOverride: RtcSpeakerOverride()) }
+    public convenience init() { self.init(speakerOverride: RtcSpeakerOverride(), routes: SessionRoutes()) }
 
-    init(speakerOverride: any SpeakerOverride) {
+    init(speakerOverride: any SpeakerOverride, routes: any ConnectedRoutes = SessionRoutes()) {
         self.speakerOverride = speakerOverride
+        self.routes = routes
         rtc.useManualAudio = true
         rtc.isAudioEnabled = false
     }
@@ -83,6 +101,12 @@ public final class RtcCallAudioSession: CallAudioSession {
         if let o = routeObserver { NotificationCenter.default.removeObserver(o) }
         routeObserver = nil
         publish(AudioState())
+    }
+
+    /// A video call is on the speaker unless a headset or another external route is connected (then it keeps the audio).
+    public func preferSpeaker() {
+        guard routes.external().isEmpty else { return }
+        setSpeaker(true)
     }
 
     public func callEnded() {
@@ -146,7 +170,7 @@ public final class RtcCallAudioSession: CallAudioSession {
         case .builtInReceiver: .earpiece
         case .builtInSpeaker: .speaker
         case .headphones, .headsetMic, .usbAudio: .wired
-        case .bluetoothHFP, .bluetoothLE, .bluetoothA2DP: .bluetooth
+        case .bluetoothHFP, .bluetoothLE, .bluetoothA2DP, .carAudio: .bluetooth
         default: nil
         }
     }

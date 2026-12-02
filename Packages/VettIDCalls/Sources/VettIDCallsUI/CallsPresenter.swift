@@ -110,6 +110,21 @@ struct CameraDialog: ViewModifier {
     }
 }
 
+/// Keeps the screen on while a video call is on it (``CallControls/keepsScreenOn(_:)``), through the app's own holder (`ScreenOn`, which
+/// the vault, update, transfer, unlock and recovery screens share: the screen sleeps again only when none of them asks). It follows
+/// the call's state itself, so every ending (a hang-up, the other member's, a lock, a failure) lets go with the call; the view going
+/// away does too.
+struct CallsScreenOn: ViewModifier {
+    let state: CallState
+    @State private var wake = ScreenWakeLock(hold: { ScreenOn.hold() }, release: { ScreenOn.release() })
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: CallControls.keepsScreenOn(state), initial: true) { _, _ in wake.follow(state) }
+            .onDisappear { wake.letGo() }
+    }
+}
+
 /// The calls' own window, above everything the app shows (sheets, full-screen covers and alerts included) and below the app
 /// lock's and the privacy shield's: a call keeps only its own screen up over the covered shell (IOS-PLAN §6.6), and a sheet
 /// the member had open under it does not hide an incoming call. The app lock is a UI gate only and ends no call (vettid-android):
@@ -205,19 +220,13 @@ private struct CallsWindowModifier: ViewModifier {
     let videoView: (@MainActor () -> UIView)?
     let screenshots: ScreenshotAllowance?
     @State private var scene: UIWindowScene?
-    /// Keeps the screen on while a video call is on it (``CallControls/keepsScreenOn(_:)``).
-    @State private var wake = ScreenWakeLock(set: { UIApplication.shared.isIdleTimerDisabled = $0 })
     @Environment(\.scenePhase) private var scenePhase
 
     func body(content: Content) -> some View {
         // Read in the body: the window follows the calls' state.
         let shown = host.screenShown
-        let state = host.uiState.call
         content
-            // Follows the call's state itself, so every ending (a hang-up, the other member's, a lock, a failure) lets the screen
-            // sleep again with the call; the window going away does too.
-            .onChange(of: CallControls.keepsScreenOn(state), initial: true) { _, _ in wake.follow(state) }
-            .onDisappear { wake.release() }
+            .modifier(CallsScreenOn(state: host.uiState.call))
             .background(SceneProbe { scene = $0 }.frame(width: 0, height: 0))
             .onChange(of: shown, initial: true) { _, _ in update() }
             .onChange(of: scene) { _, _ in update() }

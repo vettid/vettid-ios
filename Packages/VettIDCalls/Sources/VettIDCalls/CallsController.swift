@@ -125,9 +125,8 @@ package final class CallsController {
     package static let unlockWait: Duration = .seconds(10)
     /// The longest ``endCallBeforeLock()`` waits for the hang-up to go (the lock hook's budget in the data layer is the same).
     package static let lockWait: Duration = .seconds(2)
-    /// How long the probe waits before each try again after a failed read (two, so three reads in all). Short: an offer that
-    /// came with the unlock waits for the probe's answer to ring, within ``unlockWait``, and a slow vault takes part of that
-    /// already for each read.
+    /// How long the probe waits before each try again after a failed read (two, so three reads in all). Short: an offer that came
+    /// with the unlock waits for the probe's answer to ring, within ``unlockWait``, and a slow vault takes part of that for each read.
     private static let probeRetries: [Duration] = [.milliseconds(500), .milliseconds(1500)]
     private static let pollEvery: Duration = .milliseconds(50)
     /// How often a call ringing here looks whether the owner check came due (or the update screen came up) meanwhile. A look
@@ -141,7 +140,8 @@ package final class CallsController {
         clock: any CallClock = SystemCallClock(), timings: CallTimings = CallTimings(),
         config: @escaping @MainActor () -> MediaConfig = { MediaConfig() }, network: (any NetworkPathMonitor)? = nil,
         answering: (@MainActor (_ video: Bool) -> Void)? = nil, cameraAllowed: @escaping @MainActor () async -> Bool = { false },
-        cameras: @escaping @MainActor () -> CameraAvailability = { .noCamera }) {
+        cameras: @escaping @MainActor () -> CameraAvailability = { .noCamera }, cameraAsk: (@MainActor () async -> CameraAnswer)? = nil
+    ) {
         self.vault = vault
         self.microphone = microphone
         self.clock = clock
@@ -164,7 +164,7 @@ package final class CallsController {
         )
         let m = CallMachine(
             signalling: signalling, engines: engines, clock: clock, timings: timings, config: config, network: network,
-            cameraAllowed: cameraAllowed, cameras: cameras
+            cameraAllowed: cameraAllowed, cameras: cameras, cameraAsk: cameraAsk
         )
         machine = m
         performAnswer = answering ?? { if $0 { m.answerWithVideo() } else { m.answer() } }

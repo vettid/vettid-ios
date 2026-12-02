@@ -23,7 +23,11 @@ extension CallMachine {
             var media = CallMediaKind.audio
             var notice: VideoNotice.Kind?
             if video {
-                if await mayUseCamera() { media = .video } else { notice = .cameraNotAllowed }
+                switch await askCamera() {
+                case .allowed: media = .video
+                case .refused: notice = .cameraNotAllowed
+                case .dismissed: break
+                }
             }
             post(.mediaChosen(seq: s.seq, media, notice))
             let sdp = try await engine.createOffer(suite: first, media: media)
@@ -272,7 +276,11 @@ extension CallMachine {
             var answering = CallMediaKind.audio
             var notice: VideoNotice.Kind?
             if video, offer.media == .video {
-                if await mayUseCamera() { answering = .video } else { notice = .cameraNotAllowed }
+                switch await askCamera() {
+                case .allowed: answering = .video
+                case .refused: notice = .cameraNotAllowed
+                case .dismissed: break
+                }
             }
             post(.mediaChosen(seq: s.seq, answering, notice))
             // The cryptors are made for the suite chosen when the offer was checked, the one the keys will be for.

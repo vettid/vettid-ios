@@ -15,24 +15,25 @@ import Testing
     }
 
     @Test func aVoiceCallHasTheExistingButtonsAndVideoOnceMediaFlows() {
-        #expect(CallControls.rows(live(.calling)) == [[.mute, .end, .speaker]])
-        #expect(CallControls.rows(live(.connecting)) == [[.mute, .end, .speaker]])
-        #expect(CallControls.rows(live(.active)) == [[.mute, .speaker, .video], [.end]])
+        #expect(CallControls.rows(live(.calling), cameras: .both) == [[.mute, .end, .speaker]])
+        #expect(CallControls.rows(live(.connecting), cameras: .both) == [[.mute, .end, .speaker]])
+        #expect(CallControls.rows(live(.active), cameras: .both) == [[.mute, .speaker, .video], [.end]])
     }
 
     @Test func aVideoCallHasMuteSpeakerCameraSwitchCameraVoiceOnlyAndEnd() {
         let video = live(.active, media: .video)
         #expect(CallControls.isVideoScreen(video))
-        #expect(CallControls.rows(video).flatMap { $0 } == [.mute, .speaker, .camera, .switchCamera, .voiceOnly, .end])
+        #expect(CallControls.rows(video, cameras: .both).flatMap { $0 } == [.mute, .speaker, .camera, .switchCamera, .voiceOnly, .end])
         // Before media flows a video call placed shows the voice call's screen (chosen; not in the spec): nothing to switch yet.
         #expect(!CallControls.isVideoScreen(live(.calling, media: .video)))
-        #expect(CallControls.rows(live(.ringing, media: .video)) == [[.mute, .end, .speaker]])
+        #expect(CallControls.rows(live(.ringing, media: .video), cameras: .both) == [[.mute, .end, .speaker]])
         #expect(!CallControls.isVideoScreen(live(.active, media: .audio)))
     }
 
     @Test func aRingingVideoCallOffersAnswerWithVideoVoiceOnlyAndDecline() {
-        #expect(CallControls.incoming(live(.incoming, .incoming, media: .video)) == [.decline, .answer, .answerWithVideo])
-        #expect(CallControls.incoming(live(.incoming, .incoming)) == [.decline, .answer], "a voice call is answered as before")
+        #expect(CallControls.incoming(live(.incoming, .incoming, media: .video), cameras: .both) == [.decline, .answer, .answerWithVideo])
+        let voice = CallControls.incoming(live(.incoming, .incoming), cameras: .both)
+        #expect(voice == [.decline, .answer], "a voice call is answered as before")
         #expect(CallControls.label(.answer, media: .video) == "Voice only")
         #expect(CallControls.label(.answer, media: .audio) == "Answer")
         #expect(CallControls.label(.answerWithVideo, media: .video) == "Answer with video")
@@ -132,7 +133,7 @@ extension CallControlsTests {
         let ended: [CallEnd] = [.hungUp, .peerHungUp, .connectionLost, .locked, .failed, .notEncrypted]
         for reason in ended {
             var states: [Bool] = []
-            let lock = ScreenWakeLock { states.append($0) }
+            let lock = ScreenWakeLock(hold: { states.append(true) }, release: { states.append(false) })
             lock.follow(.live(live(.calling, media: .video)))
             #expect(states.isEmpty, "a call not yet on video leaves the timer alone")
             lock.follow(.live(live(.active, media: .video)))
@@ -143,14 +144,14 @@ extension CallControlsTests {
         }
         // Dropping video, the call going idle and the window going away let it go too.
         var states: [Bool] = []
-        let lock = ScreenWakeLock { states.append($0) }
+        let lock = ScreenWakeLock(hold: { states.append(true) }, release: { states.append(false) })
         lock.follow(.live(live(.active, media: .video)))
         lock.follow(.live(live(.active, media: .audio)))
         lock.follow(.live(live(.active, media: .video)))
         lock.follow(.idle)
         lock.follow(.live(live(.active, media: .video)))
-        lock.release()
-        lock.release()
+        lock.letGo()
+        lock.letGo()
         #expect(states == [true, false, true, false, true, false] && !lock.held)
     }
 }

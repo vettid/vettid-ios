@@ -36,6 +36,10 @@ public protocol CallAudioSession: AnyObject {
     /// The speaker, only when the member asks for it; false returns to the headset or the earpiece. The request outlives a
     /// deactivation (an interruption) and is applied again at the next activation, until ``callEnded()``.
     func setSpeaker(_ on: Bool)
+    /// A video call's default (owner decision): the speaker, unless a headset, AirPods or another Bluetooth or CarPlay route is
+    /// connected: then that route keeps the audio. Asked when a call has video (placed or answered with video, or video added to a
+    /// voice call), never when video is dropped. The member's Speaker control still decides after it (``setSpeaker(_:)``).
+    func preferSpeaker()
     /// The call is over: the speaker request ends with it.
     func callEnded()
 }

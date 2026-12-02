@@ -1,4 +1,5 @@
 #if os(iOS)
+import Observation
 import SwiftUI
 import Testing
 import UIKit
@@ -169,12 +170,124 @@ import VettIDUI
         }
     }
 
+    /// What the views are given, from the screen's state: no Video, Answer with video, Turn on video or Switch camera without the cameras.
+    @Test func theViewsAreGivenNoVideoWithoutTheCameras() throws {
+        func offers(_ state: CallUiState, _ cameras: CameraAvailability) throws -> CallOffers {
+            var s = state
+            s.cameras = cameras
+            guard case .live(let call) = s.call else { throw WrongCall() }
+            return CallOffers(call, cameras: s.cameras)
+        }
+        let one = CameraAvailability(positions: [.front])
+        let voice = Self.video(phase: .active, media: .audio)
+        #expect(try offers(voice, .noCamera).rows.flatMap { $0 } == [.mute, .speaker, .end])
+        #expect(try offers(voice, .both).rows.flatMap { $0 }.contains(.video))
+        let ringing = Self.video(phase: .incoming, direction: .incoming)
+        #expect(try offers(ringing, .noCamera).incoming == [.decline, .answer])
+        #expect(try offers(ringing, .both).incoming.contains(.answerWithVideo))
+        #expect(try !offers(voice, .noCamera).canTurnOnVideo && offers(voice, .both).canTurnOnVideo)
+        let video = Self.video()
+        #expect(try !offers(video, one).rows.flatMap { $0 }.contains(.switchCamera))
+        #expect(try offers(video, .both).rows.flatMap { $0 }.contains(.switchCamera))
+    }
+
+    struct WrongCall: Error {}
+
     @Test func theTimeIsCountedFromTheFirstMedia() {
         #expect(CallElapsed.text(since: Self.since, now: Self.since.addingTimeInterval(252)) == "4:12")
         #expect(CallElapsed.text(since: Self.since, now: Self.since.addingTimeInterval(3852)) == "1:04:12")
         #expect(CallElapsed.text(since: nil, now: Self.since) == "0:00")
         // A clock set back never shows a negative time.
         #expect(CallElapsed.text(since: Self.since, now: Self.since.addingTimeInterval(-5)) == "0:00")
+    }
+}
+
+/// (C4) The screen stays on while a video call is on it, through the app's own holder that other screens share.
+@MainActor
+@Observable final class CallModel {
+    var state: CallState = .idle
+}
+
+@MainActor
+@Suite(.serialized) struct CallsScreenOnTests {
+    struct Probe: View {
+        let model: CallModel
+        var body: some View { Color.clear.modifier(CallsScreenOn(state: model.state)) }
+    }
+
+    func settle() async {
+        for _ in 0..<5 { try? await Task.sleep(for: .milliseconds(20)) }
+    }
+
+    func video(_ phase: CallPhase = .active, media: CallMediaKind = .video) -> CallState {
+        .live(CallState.Live(connectionId: "c1", direction: .outgoing, phase: phase, media: media))
+    }
+
+    func hosted(_ model: CallModel) -> UIWindow {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        window.rootViewController = UIHostingController(rootView: Probe(model: model))
+        window.isHidden = false
+        window.layoutIfNeeded()
+        return window
+    }
+
+    @Test func theCallStateHoldsAndReleasesTheSharedHolderOnEveryEnding() async {
+        let before = ScreenOn.asking
+        let model = CallModel()
+        let w = hosted(model)
+        defer { w.isHidden = true }
+        await settle()
+        #expect(ScreenOn.asking == before)
+        let endings: [CallState] = [
+            .ended(CallState.Ended(connectionId: "c1", direction: .outgoing, reason: .hungUp)), video(media: .audio), .idle,
+        ]
+        for ending in endings {
+            model.state = video()
+            await settle()
+            #expect(ScreenOn.asking == before + 1)
+            model.state = ending
+            await settle()
+            #expect(ScreenOn.asking == before)
+        }
+        // A voice call and a call not yet on video do not hold it.
+        model.state = video(.calling)
+        await settle()
+        #expect(ScreenOn.asking == before)
+    }
+
+    @Test func theCallAndAnotherScreenShareTheScreenInEitherOrder() async {
+        let before = ScreenOn.asking
+        let model = CallModel()
+        let w = hosted(model)
+        defer { w.isHidden = true }
+        model.state = video()
+        await settle()
+        // Another screen asks too (a vault screen, say): the flag stays on until both are done, whichever goes first.
+        ScreenOn.hold()
+        #expect(ScreenOn.asking == before + 2)
+        model.state = .idle
+        await settle()
+        #expect(ScreenOn.asking == before + 1, "the other screen still asks")
+        model.state = video()
+        await settle()
+        ScreenOn.release()
+        #expect(ScreenOn.asking == before + 1, "the call still asks")
+        model.state = .idle
+        await settle()
+        #expect(ScreenOn.asking == before)
+    }
+
+    @Test func theViewGoingAwayReleasesTheHolder() async {
+        let before = ScreenOn.asking
+        let model = CallModel()
+        model.state = video()
+        let w = hosted(model)
+        await settle()
+        #expect(ScreenOn.asking == before + 1)
+        w.rootViewController = nil
+        w.isHidden = true
+        await settle()
+        #expect(ScreenOn.asking == before)
     }
 }
 #endif

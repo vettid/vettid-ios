@@ -41,7 +41,7 @@ enum CallMessage: Sendable {
     case acceptVideo
     case declineVideo
     /// (C4) The camera permission was asked for [purpose] of the call [seq]; [allowed] is its answer.
-    case cameraAsked(seq: Int, CameraPurpose, allowed: Bool)
+    case cameraAsked(seq: Int, CameraPurpose, CameraAnswer)
     case camera(Bool)
     case switchCamera
     case appActive(Bool)

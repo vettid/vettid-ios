@@ -268,9 +268,9 @@ private struct LiveCall: View {
         .padding(.trailing, inset)
         Spacer()
         if case .peerAsks(let until) = call.videoRequest {
+            let canTurnOn = CallOffers(call, cameras: state.cameras).canTurnOnVideo
             VideoPrompt(
-                name: name, until: until, now: now, onAccept: state.cameras.hasCamera ? actions.onAcceptVideo : nil,
-                onDecline: actions.onDeclineVideo
+                name: name, until: until, now: now, onAccept: canTurnOn ? actions.onAcceptVideo : nil, onDecline: actions.onDeclineVideo
             )
             Spacer().frame(height: Spacing.l)
         }
@@ -327,7 +327,7 @@ private struct IncomingButtons: View {
 
     var body: some View {
         HStack {
-            ForEach(Array(CallControls.incoming(call, cameras: cameras).enumerated()), id: \.offset) { _, control in
+            ForEach(Array(CallOffers(call, cameras: cameras).incoming.enumerated()), id: \.offset) { _, control in
                 Spacer()
                 button(control)
             }
@@ -363,7 +363,7 @@ private struct ActiveButtons: View {
     var body: some View {
         let size: CGFloat = onVideo ? 56 : 64
         VStack(spacing: Spacing.l) {
-            ForEach(Array(CallControls.rows(call, cameras: state.cameras).enumerated()), id: \.offset) { _, row in
+            ForEach(Array(CallOffers(call, cameras: state.cameras).rows.enumerated()), id: \.offset) { _, row in
                 HStack {
                     ForEach(Array(row.enumerated()), id: \.offset) { _, control in
                         Spacer()

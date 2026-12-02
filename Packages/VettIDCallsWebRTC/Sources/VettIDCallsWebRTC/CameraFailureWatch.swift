@@ -3,19 +3,23 @@ import Foundation
 /// Decides when the phone's camera has **failed** during a call, from what the capture session says (`AVCaptureSession`'s runtime
 /// error and interruption notifications), so that the rule has no hardware in it and the tests drive it with a clock of their own.
 ///
-/// - A runtime error is a failure at once.
+/// - A runtime error is a failure at once, except that the media services being reset (``Interruption/mediaServicesWereReset``: the
+///   stack's capturer recovers from it by itself) is treated as an interruption (chosen; not in the spec).
 /// - An interruption because another client has the camera, or because another app in the foreground has it (iPad multitasking), is
 ///   a failure only if it has not ended within ``grace`` (chosen; not in the spec): many of them pass by themselves (a phone call's
 ///   banner, Siri), and the camera comes back with the end of the interruption.
 /// - An interruption because the app went to the background is not a failure, whatever the reason says: the app stops the camera
 ///   then, by design, and starts it again on return.
 ///
-/// A failure is reported once for each time the camera was started (``arm()``); ``disarm()`` forgets what is pending.
+/// A failure is reported once for each time the camera was started (``arm(token:sessionInterrupted:)``), with the token of that start,
+/// so that a report that is handled late can be told from one of the start that is running now; ``disarm()`` forgets what is pending.
 final class CameraFailureWatch: @unchecked Sendable {
     /// Why capture was interrupted, as far as the rule tells them apart.
     enum Interruption: Equatable, Sendable {
         case inUseByAnotherClient
         case notAvailableWithMultipleForegroundApps
+        /// The media services were reset (a runtime error that the capturer recovers from by itself).
+        case mediaServicesWereReset
         /// The app is not in the foreground: expected.
         case notAvailableInBackground
         /// Any other reason (an audio device, system pressure, ...): not a failure of the camera.
@@ -32,21 +36,25 @@ final class CameraFailureWatch: @unchecked Sendable {
 
     private let lock = NSLock()
     private let schedule: Schedule
-    private let failed: @Sendable () -> Void
+    private let failed: @Sendable (_ token: Int) -> Void
     private var armed = false
+    private var token = 0
     private var pending: Cancel?
 
-    init(schedule: @escaping Schedule, failed: @escaping @Sendable () -> Void) {
+    init(schedule: @escaping Schedule, failed: @escaping @Sendable (_ token: Int) -> Void) {
         self.schedule = schedule
         self.failed = failed
     }
 
-    /// The camera was started: failures count from now.
-    func arm() {
+    /// The camera was started (or switched, on the running session): failures count from now, as those of [token]. A session that is
+    /// interrupted already starts its grace at once; one that is interrupted still after a switch keeps the grace it had running.
+    func arm(token: Int, sessionInterrupted: Bool = false) {
         let old = lock.withLock { () -> Cancel? in
             armed = true
-            defer { pending = nil }
-            return pending
+            self.token = token
+            guard sessionInterrupted else { return takePending() }
+            if pending == nil { pending = schedule(Self.grace) { [weak self] in self?.fail() } }
+            return nil
         }
         old?()
     }
@@ -55,8 +63,7 @@ final class CameraFailureWatch: @unchecked Sendable {
     func disarm() {
         let old = lock.withLock { () -> Cancel? in
             armed = false
-            defer { pending = nil }
-            return pending
+            return takePending()
         }
         old?()
     }
@@ -66,40 +73,37 @@ final class CameraFailureWatch: @unchecked Sendable {
     func interrupted(_ reason: Interruption) {
         switch reason {
         case .notAvailableInBackground, .other: return
-        case .inUseByAnotherClient, .notAvailableWithMultipleForegroundApps: break
+        case .inUseByAnotherClient, .notAvailableWithMultipleForegroundApps, .mediaServicesWereReset: break
         }
         let old = lock.withLock { () -> Cancel? in
             guard armed else { return nil }
-            defer { pending = nil }
-            return pending
+            let old = takePending()
+            pending = schedule(Self.grace) { [weak self] in self?.fail() }
+            return old
         }
         old?()
-        let cancel = schedule(Self.grace) { [weak self] in self?.fail() }
-        let keep = lock.withLock { () -> Bool in
-            guard armed else { return false }
-            pending = cancel
-            return true
-        }
-        if !keep { cancel() }
     }
 
     /// The interruption is over: the camera comes back by itself.
     func interruptionEnded() {
-        let old = lock.withLock { () -> Cancel? in
-            defer { pending = nil }
-            return pending
-        }
+        let old = lock.withLock { takePending() }
         old?()
     }
 
+    /// Under the lock.
+    private func takePending() -> Cancel? {
+        defer { pending = nil }
+        return pending
+    }
+
     private func fail() {
-        let report = lock.withLock { () -> Bool in
-            guard armed else { return false }
+        let reported = lock.withLock { () -> Int? in
+            guard armed else { return nil }
             armed = false
             pending = nil
-            return true
+            return token
         }
-        if report { failed() }
+        if let reported { failed(reported) }
     }
 }
 

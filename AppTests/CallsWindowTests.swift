@@ -22,30 +22,25 @@ struct CallsWindowTests {
         #expect(AppLockWindow.level < PrivacyShield.windowLevel)
     }
 
-    /// The screen stays on while a video call is on screen and sleeps again with every ending (`isIdleTimerDisabled` itself).
-    @Test func theScreenStaysOnInAVideoCallAndSleepsAgainAfterEachEnding() {
+    /// The call and another screen share the app's holder (`ScreenOn`): the idle timer stays off until both let go, in either order.
+    @Test func theIdleTimerStaysOffUntilTheCallAndAnotherScreenAreBothDone() {
         let was = UIApplication.shared.isIdleTimerDisabled
         defer { UIApplication.shared.isIdleTimerDisabled = was }
         UIApplication.shared.isIdleTimerDisabled = false
-        let wake = ScreenWakeLock(set: { UIApplication.shared.isIdleTimerDisabled = $0 })
-        let video = CallState.Live(connectionId: "c1", direction: .outgoing, phase: .active, media: .video)
-        let voice = CallState.Live(connectionId: "c1", direction: .outgoing, phase: .active, media: .audio)
-        wake.follow(.live(voice))
-        #expect(!UIApplication.shared.isIdleTimerDisabled, "a voice call is unchanged")
-        let endings: [CallState] = [
-            .ended(CallState.Ended(connectionId: "c1", direction: .outgoing, reason: .hungUp)),
-            .ended(CallState.Ended(connectionId: "c1", direction: .outgoing, reason: .connectionLost)),
-            .live(voice), .idle,
-        ]
-        for ending in endings {
-            wake.follow(.live(video))
-            #expect(UIApplication.shared.isIdleTimerDisabled)
-            wake.follow(ending)
-            #expect(!UIApplication.shared.isIdleTimerDisabled)
-        }
-        wake.follow(.live(video))
-        wake.release()
-        #expect(!UIApplication.shared.isIdleTimerDisabled, "the window going away")
+        let wake = ScreenWakeLock(hold: { ScreenOn.hold() }, release: { ScreenOn.release() })
+        let video = CallState.live(CallState.Live(connectionId: "c1", direction: .outgoing, phase: .active, media: .video))
+        let before = ScreenOn.asking
+        wake.follow(video)
+        ScreenOn.hold()
+        #expect(UIApplication.shared.isIdleTimerDisabled)
+        wake.follow(.idle)
+        #expect(UIApplication.shared.isIdleTimerDisabled, "the other screen still asks")
+        wake.follow(video)
+        ScreenOn.release()
+        #expect(UIApplication.shared.isIdleTimerDisabled, "the call still asks")
+        wake.letGo()
+        #expect(ScreenOn.asking == before)
+        if before == 0 { #expect(!UIApplication.shared.isIdleTimerDisabled) }
     }
 
     @Test func itIsOnePerSceneAndShowsAndHides() throws {

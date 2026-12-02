@@ -35,9 +35,10 @@ import Testing
 
     final class Told: @unchecked Sendable {
         private let lock = NSLock()
-        private var n = 0
-        var count: Int { lock.withLock { n } }
-        func add() { lock.withLock { n += 1 } }
+        private var tokens: [Int] = []
+        var count: Int { lock.withLock { tokens.count } }
+        var seen: [Int] { lock.withLock { tokens } }
+        func add(_ token: Int) { lock.withLock { tokens.append(token) } }
     }
 
     struct Rig {
@@ -49,8 +50,8 @@ import Testing
     private func watch() -> Rig {
         let clock = Clock()
         let told = Told()
-        let w = CameraFailureWatch(schedule: { clock.schedule($0, $1) }, failed: { told.add() })
-        w.arm()
+        let w = CameraFailureWatch(schedule: { clock.schedule($0, $1) }, failed: { told.add($0) })
+        w.arm(token: 1)
         return Rig(watch: w, clock: clock, told: told)
     }
 
@@ -58,16 +59,18 @@ import Testing
         let rig = watch()
         let (w, told) = (rig.watch, rig.told)
         w.runtimeError()
-        #expect(told.count == 1)
+        #expect(told.seen == [1])
         w.runtimeError()
-        #expect(told.count == 1, "a second error of the same start says nothing more")
-        w.arm()
+        #expect(told.seen == [1], "a second error of the same start says nothing more")
+        w.arm(token: 2)
         w.runtimeError()
-        #expect(told.count == 2, "a new start counts again")
+        #expect(told.seen == [1, 2], "a new start counts again, with its own token")
     }
 
     @Test func anInterruptionBecauseAnotherClientHasTheCameraIsAFailureWhenItDoesNotEndWithinTheGrace() {
-        for reason in [CameraFailureWatch.Interruption.inUseByAnotherClient, .notAvailableWithMultipleForegroundApps] {
+        for reason in [
+            CameraFailureWatch.Interruption.inUseByAnotherClient, .notAvailableWithMultipleForegroundApps, .mediaServicesWereReset,
+        ] {
             let rig = watch()
         let (w, clock, told) = (rig.watch, rig.clock, rig.told)
             w.interrupted(reason)
@@ -107,5 +110,30 @@ import Testing
         w.runtimeError()
         w.interrupted(.inUseByAnotherClient)
         #expect(told.count == 0 && clock.scheduled == 0)
+    }
+
+    @Test func aSessionThatIsInterruptedAsTheCameraStartsStartsItsGraceAtOnce() {
+        let rig = watch()
+        rig.watch.disarm()
+        rig.watch.arm(token: 5, sessionInterrupted: true)
+        #expect(rig.clock.delays == [CameraFailureWatch.grace] && rig.told.count == 0)
+        rig.clock.passTheGrace()
+        #expect(rig.told.seen == [5])
+    }
+
+    @Test func aSwitchKeepsTheGraceOfASessionStillInterruptedAndEndsOneThatIsNot() {
+        let rig = watch()
+        rig.watch.interrupted(.inUseByAnotherClient)
+        // Switched while the session is still interrupted: the running grace goes on (no second one, none cancelled).
+        rig.watch.arm(token: 2, sessionInterrupted: true)
+        #expect(rig.clock.delays.count == 1 && rig.clock.scheduled == 1)
+        rig.clock.passTheGrace()
+        #expect(rig.told.seen == [2], "reported for the start that is running")
+        // Switched when the interruption is over: nothing pending any more.
+        let other = watch()
+        other.watch.interrupted(.inUseByAnotherClient)
+        other.watch.arm(token: 2, sessionInterrupted: false)
+        other.clock.passTheGrace()
+        #expect(other.told.count == 0)
     }
 }

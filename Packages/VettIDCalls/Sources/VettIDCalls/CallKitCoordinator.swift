@@ -65,6 +65,8 @@ package final class CallKitCoordinator: CallKitEvents {
         /// (C4) The answer given in the app's own screen is **Answer with video**: CallKit's answer action then answers with video.
         /// CallKit's own screen never sets it, so its answer is voice only (the camera never starts from the lock screen).
         var answerWithVideo = false
+        /// (C4) The speaker was asked for as this call's video default (once for each time the call has video).
+        var videoSpeaker = false
     }
 
     @ObservationIgnored private var current: Tracked?
@@ -175,7 +177,22 @@ package final class CallKitCoordinator: CallKitEvents {
             muteReports(l, c)
         }
         current?.machineMuted = l.muted
+        videoSpeaker(l, c)
         updateTones()
+    }
+
+    /// A call that has video (media flowing, the call's media video) starts on the speaker unless a headset or another external route has
+    /// the audio: asked once each time the call has video, so adding video to a voice call does it too, dropping it leaves the route as
+    /// it is, and the member's own Speaker choice is not undone by the next state of the same call.
+    private func videoSpeaker(_ l: CallState.Live, _ c: Tracked) {
+        guard c.kit else { return }
+        let video = l.media == .video && l.phase == .active
+        if video, !c.videoSpeaker {
+            current?.videoSpeaker = true
+            audio.preferSpeaker()
+        } else if !video, c.videoSpeaker {
+            current?.videoSpeaker = false
+        }
     }
 
     /// A machine answered anyway (no screen should) for a call CallKit does not carry has no audio: it is ended here, once, with

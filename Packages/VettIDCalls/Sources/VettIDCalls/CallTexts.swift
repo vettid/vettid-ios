@@ -75,7 +75,7 @@ public struct CallUiState: Equatable, Sendable {
 
     public init(
         call: CallState = .idle, name: String? = nil, firstName: String? = nil, speaker: Bool = false, canSpeaker: Bool = false,
-        cameras: CameraAvailability = .both
+        cameras: CameraAvailability = .noCamera
     ) {
         self.cameras = cameras
         self.call = call

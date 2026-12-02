@@ -19,11 +19,11 @@ extension CallMachineTests {
         let m = machine()
         let e = try await activeVideoCaller(m)
         #expect(e.cameraWanted)
-        e.emit(.cameraFailed)
+        e.failCamera()
         await runCurrent()
         let l = try live(m)
         // Off as the member's own switch turns it off: no update, black frames, the call's media still video.
-        #expect(l.phase == .active && l.media == .video && !l.cameraOn && !e.cameraWanted)
+        #expect(l.phase == .active && l.media == .video && !l.cameraOn && l.cameraOn == e.cameraWanted)
         #expect(signalling.updates.isEmpty && updateCalls(e).isEmpty)
         #expect(l.videoNotice?.kind == .cameraStopped)
         #expect(CallTexts.notice(.cameraStopped, firstName: "Ada") == "Your camera stopped. The call is still going.")
@@ -32,64 +32,68 @@ extension CallMachineTests {
     @Test func theLineIsOncePerFailureAndTheMemberCanTurnTheCameraOnAgain() async throws {
         let m = machine()
         let e = try await activeVideoCaller(m)
-        e.emit(.cameraFailed)
+        e.failCamera()
         await runCurrent()
         let first = try #require(try live(m).videoNotice)
         m.clearVideoNotice()
         await runCurrent()
         #expect(try live(m).videoNotice == nil)
         // A camera that is off cannot fail again: nothing is said twice for one failure.
-        e.emit(.cameraFailed)
+        e.failCamera()
         await runCurrent()
         #expect(try live(m).videoNotice == nil)
         // On again by the member, and a second failure is a second line.
         m.setCamera(true)
         await runCurrent()
         #expect(try live(m).cameraOn && e.cameraWanted)
-        e.emit(.cameraFailed)
+        e.failCamera()
         await runCurrent()
         let second = try #require(try live(m).videoNotice)
         #expect(second.kind == .cameraStopped && second.id != first.id)
     }
 
-    @Test func aFailureWhileTheAppIsInTheBackgroundSaysNothingAndLeavesTheCameraSwitchAlone() async throws {
+    @Test func aFailureWhileTheAppIsInTheBackgroundSaysNothingButTheCameraIsOffAsTheEngineHasIt() async throws {
         let m = machine()
         let e = try await activeVideoCaller(m)
         m.setAppActive(false)
         await runCurrent()
         // The interruption that comes with the background (the app stops the camera then, by design).
-        e.emit(.cameraFailed)
+        e.failCamera()
         await runCurrent()
-        #expect(try live(m).videoNotice == nil && live(m).cameraOn)
+        // No line, and the machine and the engine agree: off.
+        #expect(try live(m).videoNotice == nil && !live(m).cameraOn && !e.cameraWanted)
         m.setAppActive(true)
         await runCurrent()
-        #expect(try live(m).videoNotice == nil && live(m).cameraOn && e.cameraWanted)
+        #expect(try live(m).videoNotice == nil && !live(m).cameraOn && !e.cameraWanted)
+        m.setCamera(true)
+        await runCurrent()
+        #expect(try live(m).cameraOn && e.cameraWanted)
     }
 
     @Test func theLineBelongsToItsCallAndNeverReachesTheNext() async throws {
         let m = machine()
         let e = try await activeVideoCaller(m)
-        e.emit(.cameraFailed)
+        e.failCamera()
         await runCurrent()
-        #expect(try live(m).videoNotice?.kind == .cameraStopped)
+        #expect(try live(m).videoNotice?.kind == .cameraStopped && !live(m).cameraOn)
         m.hangUp()
         await runCurrent()
-        // Another call, voice and then video: no line, and the camera switch is on again.
-        let n = machine(cameras: .both)
-        n.callWithVideo("conn-2")
+        // Another call on the same machine: no line, and the camera switch is on again.
+        signalling.startResult = { PlacedCall(callId: "call-2", exp: at(45_000), formTwo: true) }
+        m.callWithVideo("conn-2")
         await runCurrent()
-        let l = try live(n)
-        #expect(l.videoNotice == nil && l.cameraOn)
-        // A late failure of the first engine is not this call's.
-        e.emit(.cameraFailed)
+        let l = try live(m)
+        #expect(l.connectionId == "conn-2" && l.videoNotice == nil && l.cameraOn)
+        // A late failure of the first call's engine is not this call's.
+        e.failCamera()
         await runCurrent()
-        #expect(try live(n).videoNotice == nil)
+        #expect(try live(m).videoNotice == nil && live(m).cameraOn)
     }
 
     @Test func aFailureInAVoiceCallIsNotAnything() async throws {
         let m = machine()
         let e = try await activeCaller(m)
-        e.emit(.cameraFailed)
+        e.failCamera()
         await runCurrent()
         #expect(try live(m).videoNotice == nil)
     }
@@ -173,10 +177,71 @@ extension CallMachineTests {
         #expect(!explainer.asking && authorizer.asked == 0, "the system's prompt is not shown")
         let l = try live(m)
         #expect(l.media == .audio && !e.cameraWanted && l.videoRequest == .none)
+        #expect(l.videoNotice == nil, "no line: nothing was refused")
         #expect(signalling.updates.isEmpty && updateCalls(e).isEmpty, "no change of the call is started")
         // Nothing is left asking: a later tap on Video asks again as before.
         m.requestVideo()
         await runCurrent()
         #expect(explainer.asking)
+    }
+
+    @Test func aRealDenialOfTheCameraKeepsItsLine() async throws {
+        let explainer = CameraExplainer()
+        let authorizer = CameraPermissionTests.Authorizer(.denied, answer: false)
+        let m = CallMachine(
+            signalling: signalling, engines: engines, clock: clock,
+            cameraAllowed: { await CameraPermission(authorizer, explain: explainer.explain).allowed() },
+            cameras: { .both }, cameraAsk: { await CameraPermission(authorizer, explain: explainer.explain).ask() }
+        )
+        _ = try await activeCallee(m)
+        m.requestVideo()
+        await runCurrent()
+        #expect(try live(m).videoNotice?.kind == .cameraNotAllowed && authorizer.asked == 0 && !explainer.asking)
+    }
+
+    @Test func dismissingTheExplanationOfThePeersQuestionLeavesTheQuestionStanding() async throws {
+        let (m, x) = explaining()
+        let (explainer, authorizer) = (x.explainer, x.authorizer)
+        let e = try await activeCallee(m)
+        signalling.deliver(peer(.offer, 1, media: "video", sdp: Self.videoSdp))
+        await runCurrent()
+        m.acceptVideo()
+        await runCurrent()
+        #expect(explainer.asking)
+        explainer.notNow()
+        await runCurrent()
+        let l = try live(m)
+        #expect(!explainer.asking && authorizer.asked == 0)
+        #expect(l.videoNotice == nil && l.media == .audio && !e.cameraWanted)
+        #expect(updateCalls(e).isEmpty, "no answer was made")
+        guard case .peerAsks = l.videoRequest else { Issue.record("the question stands: \(l.videoRequest)"); return }
+        // The member can try again, and the time-out still answers audio.
+        m.acceptVideo()
+        await runCurrent()
+        #expect(explainer.asking)
+        await advance(25_001)
+        #expect(updateCalls(e) == ["prepareUpdateAnswer(audio)", "commitUpdateAnswer"])
+    }
+
+    @Test func dismissingTheExplanationOfAVideoCallOrAnAnswerLeavesAVoiceCallWithNoLine() async throws {
+        let (m, x) = explaining()
+        m.callWithVideo("conn-1")
+        await runCurrent()
+        #expect(x.explainer.asking)
+        x.explainer.notNow()
+        await runCurrent()
+        #expect(x.authorizer.asked == 0 && signalling.startedMedia == [.audio])
+        #expect(try live(m).media == .audio && live(m).videoNotice == nil)
+        m.hangUp()
+        await runCurrent()
+        signalling.deliver(videoOffer("call-2"))
+        await runCurrent()
+        m.answerWithVideo()
+        await runCurrent()
+        #expect(x.explainer.asking)
+        x.explainer.notNow()
+        await runCurrent()
+        #expect(x.authorizer.asked == 0 && engines.last.answeredMedia == [.audio])
+        #expect(try live(m).videoNotice == nil)
     }
 }

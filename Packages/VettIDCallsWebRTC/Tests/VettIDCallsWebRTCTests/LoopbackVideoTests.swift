@@ -261,11 +261,32 @@ struct LoopbackVideoTests {
         #expect(!call.cameraA.running)
         let reading = try #require(await call.a.diagnostics())
         #expect(reading.videoSendCryptor == .ok)
-        // It stays off until the member turns it on: a return from the background does not start it.
+        // It stays off until the member turns it on.
         call.a.setAppActive(false)
         call.a.setAppActive(true)
         call.a.setCamera(true)
         #expect(await call.wait { seenByB.lastLuma > 150 })
+    }
+
+    @Test func aFailureHandledAfterTheCameraWasTurnedOffAndOnAgainDoesNotKillTheNewStart() async throws {
+        let call = try await videoCall()
+        defer { call.close() }
+        let seenByB = FrameSink()
+        call.b.setVideoSurface(seenByB, side: .remote)
+        call.a.setCamera(true)
+        #expect(await call.wait { seenByB.lastLuma > 150 })
+        let old = call.cameraA.lastToken
+        call.a.setCamera(false)
+        #expect(await call.wait { !call.cameraA.running })
+        call.a.setCamera(true)
+        #expect(await call.wait { call.cameraA.running && call.cameraA.lastToken != old })
+        // The old start's failure reaches the feed only now.
+        call.cameraA.fail(token: old)
+        call.a.setCameraPosition(.rear)
+        #expect(await call.wait { call.cameraA.positions.last == .rear })
+        #expect(call.cameraA.running)
+        #expect(await call.wait { seenByB.lastLuma > 150 })
+        #expect(!call.heardA.events.contains { if case .cameraFailed = $0 { true } else { false } })
     }
 
     @Test func aCameraThatStoppedInTheBackgroundIsNoFailure() async throws {
