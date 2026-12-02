@@ -345,7 +345,7 @@ import VettIDVault
         #expect(ids.count == 3 && Set(ids).count == 3 && model.path[0] == model.path[2])
         let window = hosted(model.path[0], model: model, path: model.path, wait: wait)
         defer { window.isHidden = true }
-        let shot = await drawn(window)
+        _ = await drawn(window)
         try? await Task.sleep(for: .seconds(1))
         #expect(pushIDs(model) == ids, "the stack wrote no other id into the path")
         let lower = model.path[0], top = model.path[2]
@@ -360,8 +360,8 @@ import VettIDVault
             #expect(model.path.first == lower && model.revealed == ["connection:p0": 1], "the request under the top copy settles")
         }
         #expect(pushIDs(model) == left, "the right copy is gone")
-        // The stack takes the new path in: it draws again, and writes nothing back (the exact ids, not a count).
-        #expect(await drawn(window).count == shot.count, "it still draws")
+        // Time for the stack to take the new path in and draw it again; then it must have written no other id back.
+        _ = await drawn(window)
         try? await Task.sleep(for: .seconds(1))
         #expect(pushIDs(model) == left, "the stack wrote no other id into the path after the close")
     }

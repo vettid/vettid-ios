@@ -363,13 +363,14 @@ import VettIDVault
             return (m, [old, m.path[1]])
         }
         var (m, routes) = setup()
-        var old = routes[0], new = routes[1]
+        var old = routes[0]
         #expect(pushIDs(m).count == 2)
         #expect(m.close(old) && pushIDs(m).count == 1, "the fallback closed the new copy")
         #expect(!m.close(old), "the old push is remembered")
         #expect(m.path.count == 1 && m.revealed == ["grant:g1": 1], "the first copy stays, revealed once by the first close")
         (m, routes) = setup()
-        old = routes[0]; new = routes[1]
+        old = routes[0]
+        let new = routes[1]
         #expect(m.close(old) && m.path.count == 1)
         #expect(!m.close(new), "the copy that was closed in its place is remembered by its own push")
         #expect(m.path.count == 1 && m.revealed == ["grant:g1": 1], "the first copy stays, revealed once")
