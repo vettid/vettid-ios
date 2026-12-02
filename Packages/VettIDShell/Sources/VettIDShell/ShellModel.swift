@@ -82,15 +82,17 @@ public final class ShellModel {
     public private(set) var revealedBase: [String: Int] = [:]
 
     /// Removes [route] itself from the path, whatever is on top (a screen whose answer lands while another screen is in front of
-    /// it): the topmost one equal to it when it is there more than once, nothing when the member has left it already. A request's
-    /// route matches by key and `swapped`, whatever its `afterCover` (the release gate sets it under a close still in flight).
+    /// it): the topmost one equal to it when it is there more than once, nothing when the member has left it already. When none is
+    /// equal, a request's route matches by key and `swapped`, whatever its `afterCover` (the release gate sets it under a close still
+    /// in flight).
     ///
     /// A request screen on top that closes itself, over another request's screen, reveals that screen as one opened after a cover
     /// (``revealed``), so that its decisions wait a second: a tap meant for the screen that closed cannot land on the one that
-    /// appears (chosen; not in the spec). That includes the result screen's own Back (it finishes through this). Only the system
-    /// Back (``pop()``, a plain pop) reveals live, as does the list.
+    /// appears (chosen; not in the spec). That includes the result screen's Back and the bottom Back or Close of the gone, not-held
+    /// and withdrawn screens (they close through this). Only the system Back (the navigation bar's or the swipe, ``pop()``, a
+    /// plain pop) reveals live, as does the list.
     public func close(_ route: ShellRoute) {
-        guard let i = path.lastIndex(where: { Self.sameScreen($0, route) }) else { return }
+        guard let i = path.lastIndex(of: route) ?? path.lastIndex(where: { Self.sameScreen($0, route) }) else { return }
         let wasTop = i == path.count - 1
         path.remove(at: i)
         guard wasTop, case .approval = route, case .approval(let key, _, _)? = path.last else { return }

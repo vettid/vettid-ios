@@ -88,6 +88,7 @@ public struct ApprovalDetailRoute: View {
     @Environment(\.vettIDLocked) private var locked
     @Environment(\.vettIDCallScreenShown) private var callShown
     @Environment(\.vettIDOverlaid) private var overlaid
+    @Environment(\.vettIDMoveHold) private var moveHold
     @Environment(\.vettIDOwnerCheckAsked) private var checkAsked
 
     /// [items]: the Vault list, whose items a category entry can be answered with. [swapped]: opened from a notification or the
@@ -127,10 +128,10 @@ public struct ApprovalDetailRoute: View {
                 model?.closeQuestions()
             }
             // A cover came up over this screen, swapped in or not: the app lock, the daily check (past its deadline or asked), or
-            // the credential-required cover, or a call's window coming up over it (chosen; not in the spec). It settles at once, so that its first frame after the cover
+            // the credential-required cover, a call's window, or the move's hold coming up over it (chosen; not in the spec). It settles at once, so that its first frame after the cover
             // is not live, and counts its second once it is in front again. A question open on it closes: its confirm would do
             // nothing while the screen settles. Only a plain background keeps a question.
-            .onChange(of: locked || covered || checkAsked || callShown, initial: true) { _, up in
+            .onChange(of: locked || covered || checkAsked || callShown || moveHold, initial: true) { _, up in
                 guard up else { return }
                 settle.arm()
                 model?.closeQuestions()
@@ -141,7 +142,8 @@ public struct ApprovalDetailRoute: View {
             // In front: the scene active, the view shown, and under neither a cover (a daily check, the app lock's) nor a call screen.
             .onChange(
                 of: Self.inFront(
-                    active: scenePhase == .active, shown: shown, covered: covered || overlaid, locked: locked, callShown: callShown
+                    active: scenePhase == .active, shown: shown, covered: covered || overlaid, locked: locked || moveHold,
+                    callShown: callShown
                 ),
                 initial: true
             ) { _, front in

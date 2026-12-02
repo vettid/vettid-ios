@@ -48,13 +48,24 @@ import VettIDVault
 
     /// [wait]: the screens' second is its virtual time, not the clock's, given through the environment.
     private func hosted(
-        _ route: ShellRoute, model: ShellModel? = nil, calls: ShellCalls? = nil, hold: MoveHold? = nil, wait: ManualWait
+        _ route: ShellRoute, model: ShellModel? = nil, calls: ShellCalls? = nil, hold: MoveHold? = nil,
+        scope: FakeVaultRepository? = nil, wait: ManualWait
     ) -> UIWindow {
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        // The move's sheet needs a window of the app's scene to be presented; the other tests' windows have none.
+        let scene = scope == nil ? nil : UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
         // A window of a test has no scene: its phase is the test's.
         let root = shell(route, model: model, calls: calls).vettIDTheme(.light).environment(\.scenePhase, .active)
             .environment(\.vettIDDecisionSettleSleep) { await wait.sleep($0) }
-        window.rootViewController = UIHostingController(rootView: HoldHarness(hold: hold ?? MoveHold(), content: root))
+        let held = HoldHarness(hold: hold ?? MoveHold(), content: root)
+        if let scope {
+            // The notices above it, with the move's sheet open: the cover is the scope's.
+            let covered = MoveHoldScope(vault: scope, phase: .unlocked, sheetOpen: true) { root }
+            window.rootViewController = UIHostingController(rootView: covered)
+        } else {
+            window.rootViewController = UIHostingController(rootView: held)
+        }
         window.isHidden = false
         return window
     }
@@ -161,7 +172,7 @@ import VettIDVault
     private struct HoldHarness<Content: View>: View {
         let hold: MoveHold
         let content: Content
-        var body: some View { content.modifier(MoveHoldCover(finishing: hold.finishing)) }
+        var body: some View { content.modifier(MoveHoldCover(holding: hold.finishing)) }
     }
 
     /// Whether the app's call window is shown, as the app's calls feed it (`ShellCalls.screenShown`).
@@ -208,6 +219,21 @@ import VettIDVault
         #expect(await eventually(within: .seconds(10)) { wait.started == 1 }, "its second counts once the hold is gone")
         wait.advance()
         #expect(await eventually(within: .seconds(10)) { bottom(window) == live }, "and it is live after it")
+    }
+
+    /// The move's sheet stays up after the hold ends (a failure is said in it): the cover lasts while it is up, so the second
+    /// counts only once the request is really in front.
+    @Test func aRequestOpenUnderTheMoveSheetCountsNoSecondUntilItIsGone() async {
+        let wait = ManualWait()
+        repo.finishMovePending = true
+        defer { repo.finishMovePending = false }
+        let window = hosted(.approval("connection:p1"), scope: repo, wait: wait)
+        defer { window.isHidden = true }
+        #expect(await eventually(within: .seconds(10)) { window.rootViewController?.presentedViewController != nil }, "the sheet is up")
+        for _ in 0..<100 { await Task.yield() }
+        #expect(wait.started == 0, "no second counts under the sheet")
+        repo.finishMovePending = false
+        #expect(await eventually(within: .seconds(10)) { wait.started == 1 }, "its second counts once the sheet is gone")
     }
 
     /// A request answered on top of another one's screen: the real stack keeps the revealed screen, which the count arms, so a

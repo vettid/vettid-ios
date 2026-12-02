@@ -21,6 +21,8 @@ final class FrontFlags {
     var call = false
     var overlaid = false
     var checkAsked = false
+    /// "Finish the move" holds the app, or its sheet is up (``EnvironmentValues/vettIDMoveHold``).
+    var moveHold = false
     /// How many times the request on top of the route closed and revealed it (``ApprovalsHost/revealed``).
     var revealed = 0
     /// Another screen is pushed over the route (a stack harness).
@@ -40,6 +42,7 @@ private struct FrontHarness: View {
             .environment(\.vettIDCallScreenShown, flags.call)
             .environment(\.vettIDOverlaid, flags.overlaid)
             .environment(\.vettIDOwnerCheckAsked, flags.checkAsked)
+            .environment(\.vettIDMoveHold, flags.moveHold)
             .environment(\.scenePhase, flags.phase)
             .vettIDTheme(.light)
     }
@@ -436,6 +439,54 @@ private struct StackHarness: View {
             for _ in 0..<50 { await Task.yield() }
             #expect(!s.settling && wait.started == 0, "live")
         }
+    }
+
+    /// The move's hold and an outer lock are covers that count no second under them: a screen not swapped in settles as they come
+    /// up, closes its questions, and counts a second only once they are gone.
+    @Test(arguments: ["the move's hold", "an outer lock"])
+    func aCoverThatCountsNoSecondSettlesAScreenNotSwappedIn(cover: String) async {
+        let s = settle(swapped: false)
+        let m = await model()
+        let window = hostInStack(route(s, m))
+        defer { window.isHidden = true }
+        #expect(await eventually(within: .seconds(10)) { s.inFront })
+        #expect(!s.settling && wait.started == 0, "live at once")
+        m.askBlock(true)
+        if cover == "an outer lock" { flags.locked = true } else { flags.moveHold = true }
+        #expect(await eventually(within: .seconds(10)) { !s.inFront && s.settling })
+        #expect(await eventually(within: .seconds(10)) { !m.state.confirmBlock }, "its question closed")
+        for _ in 0..<50 { await Task.yield() }
+        #expect(wait.started == 0, "no second counts under it")
+        if cover == "an outer lock" { flags.locked = false } else { flags.moveHold = false }
+        ApprovalDetailRoute.actions(m, host: ApprovalsHost(), settle: s).onAskBlock(true)
+        #expect(!m.state.confirmBlock, "the first frame after it is settling")
+        #expect(await eventually(within: .seconds(10)) { wait.started == 1 })
+        wait.advance()
+        #expect(await eventually(within: .seconds(10)) { !s.settling }, "live after the second")
+    }
+
+    /// A reveal dealt with is not dealt with again: a later system Back to the screen reveals it live.
+    @Test func aRevealAlreadyDealtWithDoesNotSettleAgainOnALaterBack() async {
+        let s = settle(swapped: false)
+        let m = await model()
+        var host = ApprovalsHost()
+        let flags = flags
+        host.revealed = { flags.revealed }
+        let window = hostInStack(ApprovalDetailRoute(
+            "connection:p1", swapped: false, approvals: fake, connections: FakeConnections(), host: host, settle: s, model: m
+        ))
+        defer { window.isHidden = true }
+        #expect(await eventually(within: .seconds(10)) { s.inFront })
+        flags.revealed += 1
+        #expect(await eventually(within: .seconds(10)) { wait.started == 1 })
+        wait.advance()
+        #expect(await eventually(within: .seconds(10)) { !s.settling })
+        flags.pushedOver = true
+        #expect(await eventually(within: .seconds(10)) { !s.inFront })
+        flags.pushedOver = false
+        #expect(await eventually(within: .seconds(10)) { s.inFront })
+        for _ in 0..<50 { await Task.yield() }
+        #expect(!s.settling && wait.started == 1, "live again, no new second")
     }
 }
 #endif

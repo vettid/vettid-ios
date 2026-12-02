@@ -11,6 +11,9 @@ public struct DecisionActions {
     /// The screen's own request is answered: the screen closes itself, not whichever screen is on top by then (an answer can land
     /// while another request's screen is in front of this one). Nil: ``onBack``.
     public var onDone: (@MainActor () -> Void)?
+    /// What the bottom Back or Close of a screen that says its request is over does: it closes the screen's own route like an
+    /// answer does (``onDone``), so a screen under it settles; only the navigation bar's Back (``onBack``) is a plain pop.
+    var closing: @MainActor () -> Void { onDone ?? onBack }
     public var onPassword: @MainActor (String) -> Void = { _ in }
     public var onApprove: @MainActor () -> Void = {}
     /// An access-session request's length chosen, in seconds.
@@ -116,7 +119,7 @@ public struct ApprovalDetailScreen: View {
     private var gone: some View {
         FormScaffold(
             title: ApprovalsStrings.goneTitle, message: ApprovalsStrings.goneBody, primaryLabel: ApprovalsStrings.back,
-            onPrimary: actions.onBack, onBack: actions.onBack
+            onPrimary: actions.closing, onBack: actions.onBack
         ) { LeftEndAccess(state: state, actions: actions).disabled(settling) }
         .endAccessConfirmation(state, actions)
         .accessibilityElement(children: .contain)
@@ -128,7 +131,7 @@ public struct ApprovalDetailScreen: View {
     private var notHeld: some View {
         FormScaffold(
             title: ApprovalsStrings.notHeldTitle, message: ApprovalsStrings.notHeldBody, primaryLabel: ApprovalsStrings.back,
-            onPrimary: actions.onBack, onBack: actions.onBack
+            onPrimary: actions.closing, onBack: actions.onBack
         ) { LeftEndAccess(state: state, actions: actions).disabled(settling) }
         .endAccessConfirmation(state, actions)
         .accessibilityElement(children: .contain)
@@ -143,7 +146,7 @@ public struct ApprovalDetailScreen: View {
         let who = AccountNames.isolateOrNull(state.connectionName) ?? ApprovalsStrings.aConnection
         return FormScaffold(
             title: ApprovalTexts.title(a, name: state.connectionName), primaryLabel: ApprovalsStrings.withdrawnClose,
-            onPrimary: actions.onBack, onBack: actions.onBack,
+            onPrimary: actions.closing, onBack: actions.onBack,
             titleAccessibilityLabel: Self.titleSpoken(a, state),
             header: { TitleServiceLabel(shown: Self.labelsTitle(a, state)) }
         ) {

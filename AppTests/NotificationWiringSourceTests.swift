@@ -63,11 +63,19 @@ struct NotificationWiringSourceTests {
     }
 
     @Test(.enabled(if: NotificationWiringSourceTests.onSimulator, "the sources are not on a phone"))
+    func theRevealCountsAndTheirBaseAreHandedToTheRequestScreen() throws {
+        try pinned("Packages/VettIDShell/Sources/VettIDShellUI/AppShell+Activity.swift", [
+            "h.revealed = { model.revealed[key, default: 0] }",
+            "h.revealedBase = { model.revealedBase[key, default: 0] }",
+        ])
+    }
+
+    @Test(.enabled(if: NotificationWiringSourceTests.onSimulator, "the sources are not on a phone"))
     func theReleaseGateMarksTheShellsPath() throws {
         try pinned("App/VettIDApp.swift", [
             ".modifier(GateCoversShell(notifications: notifications) { shell.markApprovalsCovered() })",
             "content.modifier(ShellNotificationsHook(notifications: notifications, model: model, feed: feed, checks: checks))",
-            ".modifier(MoveHoldCover(finishing: vault.finishingMove))",
+            "MoveHoldScope(vault: vault, phase: vault.phase) {",
         ])
     }
 }

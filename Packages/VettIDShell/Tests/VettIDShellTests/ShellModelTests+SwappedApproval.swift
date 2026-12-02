@@ -227,6 +227,32 @@ import VettIDVault
         #expect(m.path.isEmpty)
     }
 
+    /// The exact route is preferred: the lower copy's answer closes the lower copy, not the front one.
+    @Test func theExactRouteIsClosedBeforeOneThatOnlyMatchesByKey() {
+        let m = model
+        let a = ShellRoute.approval("grant:g1")
+        let marked = ShellRoute.approval("grant:g1", afterCover: true)
+        m.path = [a, .alarm, marked]
+        m.close(a)
+        #expect(m.path == [.alarm, marked])
+        m.path = [marked, .alarm, a]
+        m.close(marked)
+        #expect(m.path == [.alarm, a])
+    }
+
+    /// Two copies differing in `swapped` are two screens: the lower one's close closes the lower one.
+    @Test func twoCopiesDifferingInSwappedCloseEachOwn() {
+        let m = model
+        let lower = ShellRoute.approval("grant:g1", swapped: true)
+        let top = ShellRoute.approval("grant:g1")
+        m.path = [lower, .alarm, top]
+        m.close(lower)
+        #expect(m.path == [.alarm, top])
+        m.path = [.approval("grant:g1", swapped: true, afterCover: true), .alarm, top]
+        m.close(lower)
+        #expect(m.path == [.alarm, top], "built before the mark: the lower copy, matched by key and swapped")
+    }
+
     @Test func aRequestAnsweredOnTopRevealingNoRequestChangesNoCount() {
         let m = model
         let a = ShellRoute.approval("grant:g1")

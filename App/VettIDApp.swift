@@ -166,8 +166,7 @@ struct AppRoot: View {
             // IOS-PLAN §4.4 (1): the vault does not count this phone as its credential's holder; over whatever sent the
             // request, which stays. Nothing is erased.
             // The notices of a move are the root's, above every phase (vettid-android `VettIdApp`).
-            VStack(spacing: 0) {
-                MoveNotices(vault: vault, phase: vault.phase)
+            MoveHoldScope(vault: vault, phase: vault.phase) {
                 content.credentialRequiredCover(
                     vault.credentialRequired, onRetry: { vault.credentialRequiredTryAgain() },
                     onLock: { Task { try? await vault.lock() } }
@@ -179,10 +178,8 @@ struct AppRoot: View {
         }
             // The vault's time scale for every failure text below (STAGING-TIME-SCALE §5.2).
             .environment(\.vettIDTimeScale, vault.timeScale)
-            // The daily check covering the shell closes the root's own presentations too (the move's sheet, the canary alert);
-            // "Finish the move" is a cover for the screens that count a second.
+            // The daily check covering the shell closes the root's own presentations too (the move's sheet, the canary alert).
             .environment(\.vettIDCovered, shownPhase == .unlocked && shell.checkCovers)
-            .modifier(MoveHoldCover(finishing: vault.finishingMove))
             .task { try? await vault.refresh() }
             // A start before the first unlock (or while the iPhone was locked) read nothing: read again once the app is
             // active and protected data is available (IOS-PLAN §6.1, §6.3).
