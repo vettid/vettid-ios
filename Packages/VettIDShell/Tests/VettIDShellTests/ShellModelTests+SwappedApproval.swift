@@ -65,7 +65,7 @@ import VettIDVault
     }
 
     private func swappedRoutes(_ m: ShellModel) -> [ShellRoute] {
-        m.path.filter { if case .approval(_, true, _) = $0 { true } else { false } }
+        m.path.filter { if case .approval(_, true, _, _) = $0 { true } else { false } }
     }
 
     @Test func theMarkNeverCarriesToAnotherRequest() {
@@ -287,5 +287,96 @@ import VettIDVault
         m.path = [.approval("grant:g1"), .approval("grant:g2", swapped: true)]
         m.pop()
         #expect(m.path == [.approval("grant:g1")] && m.revealed.isEmpty, "a Back reveals the request live")
+    }
+
+    private func pushIDs(_ m: ShellModel) -> [Int] {
+        m.path.compactMap { if case .approval(_, _, _, let id) = $0 { id.value } else { nil } }
+    }
+
+    /// A tap on a request already open lower in the stack pushes a copy (equal to the first): each copy's close removes that copy.
+    @Test func twoIdenticalCopiesOfOneRequestCloseEachOwn() {
+        let m = model
+        m.push(.approval("grant:g1"))
+        m.push(.conversation("c1"))
+        m.push(.approval("grant:g1"))
+        #expect(m.path[0] == m.path[2], "a copy is an equal route")
+        let lower = m.path[0], top = m.path[2]
+        let ids = pushIDs(m)
+        #expect(ids.count == 2 && ids[0] != ids[1])
+        #expect(m.close(lower))
+        #expect(m.path == [.conversation("c1"), .approval("grant:g1")] && pushIDs(m) == [ids[1]], "the lower copy went, the top stays")
+        #expect(m.revealed.isEmpty, "the top request was not on top of anything revealed")
+        #expect(m.close(top) && m.path == [.conversation("c1")])
+    }
+
+    /// A second close of a lower copy that is gone removes the same request's copy on top, and counts a request it reveals.
+    @Test func aSecondCloseOfAGoneLowerCopyClosesTheSameRequestOnTop() {
+        let m = model
+        m.push(.approval("grant:g1"))
+        m.push(.approval("grant:g2"))
+        m.push(.approval("grant:g1"))
+        let lower = m.path[0]
+        #expect(m.close(lower) && m.path.count == 2)
+        #expect(m.close(lower), "the same request on top is closed in its place")
+        #expect(m.path == [.approval("grant:g2")] && m.revealed == ["grant:g2": 1], "the request it reveals settles")
+    }
+
+    /// A second close of a screen that is gone removes nothing, and counts nothing.
+    @Test func aSecondCloseOfAScreenThatIsGoneChangesNothing() {
+        let m = model
+        m.push(.approval("grant:g0"))
+        m.push(.approval("grant:g1"))
+        m.push(.approval("grant:g2", swapped: true))
+        let a = m.path[2]
+        #expect(m.close(a))
+        #expect(m.path == [.approval("grant:g0"), .approval("grant:g1")] && m.revealed == ["grant:g1": 1])
+        #expect(!m.close(a))
+        #expect(m.path == [.approval("grant:g0"), .approval("grant:g1")] && m.revealed == ["grant:g1": 1], "nothing else was closed")
+    }
+
+    /// A view kept across a pop and push of the same request carries the old push: the same screen on top is closed, and counted.
+    @Test func aStalePushIdClosesTheSameScreenOnTop() {
+        let m = model
+        m.push(.approval("grant:g0"))
+        m.push(.approval("grant:g1"))
+        let old = m.path[1]
+        guard case .approval(_, _, _, let oldID) = old else { return }
+        m.pop()
+        m.push(.approval("grant:g1"))
+        #expect(pushIDs(m).last != oldID.value, "the new copy has another push")
+        #expect(m.close(old))
+        #expect(m.path == [.approval("grant:g0")] && m.revealed == ["grant:g0": 1], "removed and counted as a top close")
+    }
+
+    @Test func aDifferentScreenOnTopIsNeverClosedInItsPlace() {
+        let m = model
+        m.push(.approval("grant:g1"))
+        let a = m.path[0]
+        m.pop()
+        m.push(.approval("grant:g2"))
+        #expect(!m.close(a))
+        #expect(m.path == [.approval("grant:g2")] && m.revealed.isEmpty)
+    }
+
+    /// The release gate marks the copies as opened after a cover; a close built before still finds its own copy.
+    @Test func aPushedCopyIsFoundAfterTheGateMarkedIt() {
+        let m = model
+        m.push(.approval("grant:g1"))
+        m.push(.alarm)
+        m.push(.approval("grant:g1"))
+        let lower = m.path[0]
+        m.markApprovalsCovered()
+        #expect(m.close(lower))
+        #expect(m.path == [.alarm, .approval("grant:g1", afterCover: true)])
+    }
+
+    @Test func closeSaysWhetherItRemovedAnything() {
+        let m = model
+        let a = ShellRoute.approval("grant:g1")
+        m.path = [a, .alarm]
+        #expect(m.close(a))
+        #expect(!m.close(a), "gone already")
+        #expect(!m.close(.approval("grant:g9")))
+        #expect(m.close(.alarm) && m.path.isEmpty)
     }
 }

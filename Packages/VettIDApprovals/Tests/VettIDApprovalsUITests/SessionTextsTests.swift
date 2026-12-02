@@ -40,6 +40,8 @@ import Testing
         #expect(ApprovalTexts.sessionSupporting(request(seconds: 930), now: Samples.t0) == "Agent · for 15 minutes")
         #expect(ApprovalTexts.sessionSupporting(request(seconds: 30), now: Samples.t0) == "Agent · for 1 minute")
         #expect(ApprovalTexts.sessionSupporting(request(role: "desktop", seconds: nil), now: Samples.t0) == "Desktop")
+        #expect(ApprovalTexts.sessionSupporting(request(seconds: 86_400), now: Samples.t0) == "Agent · for 24 hours")
+        #expect(ApprovalTexts.sessionSupporting(request(seconds: 99_960), now: Samples.t0) == "Agent", "over 24 hours: no length")
         var waiting = request()
         waiting.exp = Samples.t0.addingTimeInterval(8 * 60 + 30)
         #expect(ApprovalTexts.sessionSupporting(waiting, now: Samples.t0) == "Agent · for 1 hour · Waiting for 8 more minutes")

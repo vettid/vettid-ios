@@ -46,6 +46,23 @@ public enum TopLevelDestination: String, CaseIterable, Sendable {
     public var available: Bool { self == .settings || self == .help }
 }
 
+/// Which push put a request's route on the path: ``ShellModel/push(_:)`` numbers them. Every id is equal to every other and hashes
+/// alike, so that paths compare as they did before the ids (NavigationStack's diffing and the existing path comparisons are
+/// unchanged, and a tap on a request already open lower in the stack still pushes an equal copy); ``ShellModel/close(_:)`` reads
+/// ``value`` to tell the copies apart.
+public struct ShellPushID: Hashable, Sendable {
+    /// 0: not pushed (a route a test or a caller built).
+    let value: Int
+
+    init(_ value: Int) { self.value = value }
+
+    /// Not pushed through ``ShellModel/push(_:)``.
+    public static let none = ShellPushID(0)
+
+    public static func == (_: ShellPushID, _: ShellPushID) -> Bool { true }
+    public func hash(into hasher: inout Hasher) {}
+}
+
 /// The screens pushed over a top-level screen so far (vettid-android's routes of `feature/settings`,
 /// `feature/credential`, `feature/connections`, `feature/messages`, `feature/notifications`, `feature/approvals`,
 /// `feature/history` and `feature/items`).
@@ -111,8 +128,10 @@ public enum ShellRoute: Hashable, Sendable {
     /// ``ShellModel/openFeedTarget(_:settling:)``), or kept across the release gate (``ShellModel/markApprovalsCovered()``).
     /// Either way its decisions wait a second after it comes to the front (vettid-android `ApprovalDetailRoute.swapped`). A
     /// screen also settles when a cover comes up over it, whatever its marks (``DecisionSettle``). Every other opening (the
-    /// list, a direct open, a tap with nothing to wait for) is live at once.
-    case approval(String, swapped: Bool = false, afterCover: Bool = false)
+    /// list, a direct open, a tap with nothing to wait for) is live at once. [push]: which push put this copy on the path
+    /// (``ShellModel/push(_:)`` sets it), so that ``ShellModel/close(_:)`` finds its own copy when the same request is on the path
+    /// twice; never part of what routes are compared or hashed by.
+    case approval(String, swapped: Bool = false, afterCover: Bool = false, push: ShellPushID = .none)
     /// One History entry by its `seq` (VAULT-MESSAGING §10.9), from History or a connection's History.
     case historyEntry(Int64)
     /// One item of the Vault (VAULT-MESSAGING §10.7), from the Vault, a History entry or a feed item.

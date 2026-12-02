@@ -7,14 +7,14 @@ import Observation
 /// - it was swapped in by a notification or the feed over another request's screen, or opened by a tap that waited for a cover
 ///   (the app lock, the daily check, the vault unlock, a cold start, the release gate), or kept across the release gate: ``swapped``
 ///   (the route's `swapped` or `afterCover`);
-/// - a cover (the app lock, the daily check, the asked check, the credential-required cover, or the in-app call window) came up over it, whether or not
-///   it was swapped in: ``arm()`` when the cover comes up, so that the first frame after it lifts is already settling, and
-///   the second counts once it is in front again.
+/// - a cover (the app lock, the daily check, the asked check, the credential-required cover, the in-app call window, or the move's
+///   hold: "Finish the move" running or its sheet up) came up over it, whether or not it was swapped in: ``arm()`` when the cover
+///   comes up, so that the first frame after it lifts is already settling, and the second counts once it is in front again.
 /// Any other opening (the list, a direct open, a tap with nothing to wait for) is live at once, and a screen that merely went
 /// to the background and came back, with no cover shown, follows the same rules as before.
 ///
 /// The second counts only while the screen is in front (``front(_:pushed:sleep:)``: the scene active, the view
-/// shown, no cover, no call screen). Leaving the front takes the decisions away at once and arms the second again (for a
+/// shown, no cover, no call screen, no move hold). Leaving the front takes the decisions away at once and arms the second again (for a
 /// screen not swapped in, only while a cover's second has not passed). Back is never blocked: it is not a decision and does
 /// not read ``settling``.
 @MainActor
@@ -75,8 +75,8 @@ public final class DecisionSettle {
         }
     }
 
-    /// A cover came up over the screen (the app lock, the daily check, the asked check, the credential-required cover; the account sheet only
-    /// stops the second from counting): a screen not swapped in settles at once, and counts its second
+    /// A cover came up over the screen (the app lock, the daily check, the asked check, the credential-required cover, the move's
+    /// hold; the account sheet only stops the second from counting): a screen not swapped in settles at once, and counts its second
     /// once it is in front again, so that its first frame after the cover is not live. A swapped screen settles on leaving the front.
     public func arm() {
         if !swapped && !armed { armed = true }

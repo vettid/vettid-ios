@@ -199,8 +199,9 @@ enum ApprovalTexts {
     /// A session request's row line: "Agent · for 1 hour · Waiting for 8 more minutes".
     static func sessionSupporting(_ d: DeviceRequest, now: Date) -> String {
         let kind = kindWord(d)
-        // The length the choice preselects, so the row and the screen agree; a request under a minute reads "1 minute".
-        let first = d.seconds.map { ApprovalsStrings.sessionFor(kind, sessionLength(DeviceAsks.rowLength($0) ?? $0)) } ?? kind
+        // The length the choice preselects, so the row and the screen agree; a request under a minute reads "1 minute". One over
+        // the longest choice says no length, as the screen preselects a standard one instead.
+        let first = d.seconds.flatMap { DeviceAsks.rowLength($0) }.map { ApprovalsStrings.sessionFor(kind, sessionLength($0)) } ?? kind
         return [first, waitingText(d.exp, now: now)].compactMap { $0 }.joined(separator: " · ")
     }
 
