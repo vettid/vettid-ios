@@ -351,13 +351,19 @@ extension LoopbackVideoTests {
     @Test func aSurfaceTheEngineLetsGoIsDeallocatedOnTheMainThreadAfterAClearAndAfterTheTeardown() async throws {
         let call = try await videoCall()
         let results = Guarded<[Bool]>([])
-        func watcher() -> DeinitWatcher { DeinitWatcher { main in results.update { $0.append(main) } } }
+        // The test's own references are never the last: each surface gets one more, let go on the main thread after the call.
+        func give(_ side: VideoSide, to engine: WebRtcMediaEngine) {
+            let held = Unmanaged.passRetained(DeinitWatcher { main in results.update { $0.append(main) } })
+            nonisolated(unsafe) let extra = held
+            engine.setVideoSurface(held.takeUnretainedValue(), side: side)
+            DispatchQueue.main.async { extra.release() }
+        }
         // Replaced and cleared while attached.
-        call.a.setVideoSurface(watcher(), side: .remote)
-        call.a.setVideoSurface(watcher(), side: .local)
+        give(.remote, to: call.a)
+        give(.local, to: call.a)
         #expect(await call.wait { call.a.core.attachedRemoteIsSet && call.a.core.attachedLocalIsSet })
         call.a.setVideoSurface(nil, side: .remote)
-        call.a.setVideoSurface(watcher(), side: .local)
+        give(.local, to: call.a)
         #expect(await call.wait { results.value.count == 2 })
         // Still held at the teardown.
         call.close()
