@@ -344,26 +344,21 @@ final class DeinitWatcher: NSObject, RTCVideoRenderer, @unchecked Sendable {
     init(_ onDeinit: @escaping @Sendable (Bool) -> Void) { self.onDeinit = onDeinit }
     deinit { onDeinit(Thread.isMainThread) }
     func setSize(_ size: CGSize) {}
-    func renderFrame(_ frame: RTCVideoFrame?) {}
+    /// Takes a few milliseconds, so that a frame is likely in flight when the engine replaces, clears or closes the surface.
+    func renderFrame(_ frame: RTCVideoFrame?) { Thread.sleep(forTimeInterval: 0.004) }
 }
 
 extension LoopbackVideoTests {
     @Test func aSurfaceTheEngineLetsGoIsDeallocatedOnTheMainThreadAfterAClearAndAfterTheTeardown() async throws {
         let call = try await videoCall()
         let results = Guarded<[Bool]>([])
-        // The test's own references are never the last: each surface gets one more, let go on the main thread after the call.
-        func give(_ side: VideoSide, to engine: WebRtcMediaEngine) {
-            let held = Unmanaged.passRetained(DeinitWatcher { main in results.update { $0.append(main) } })
-            nonisolated(unsafe) let extra = held
-            engine.setVideoSurface(held.takeUnretainedValue(), side: side)
-            DispatchQueue.main.async { extra.release() }
-        }
+        func watcher() -> DeinitWatcher { DeinitWatcher { main in results.update { $0.append(main) } } }
         // Replaced and cleared while attached.
-        give(.remote, to: call.a)
-        give(.local, to: call.a)
+        call.a.setVideoSurface(watcher(), side: .remote)
+        call.a.setVideoSurface(watcher(), side: .local)
         #expect(await call.wait { call.a.core.attachedRemoteIsSet && call.a.core.attachedLocalIsSet })
         call.a.setVideoSurface(nil, side: .remote)
-        give(.local, to: call.a)
+        call.a.setVideoSurface(watcher(), side: .local)
         #expect(await call.wait { results.value.count == 2 })
         // Still held at the teardown.
         call.close()

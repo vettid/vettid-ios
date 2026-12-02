@@ -5,7 +5,9 @@ import Foundation
 /// the decoder's) and keeps a reference to the renderer for the length of such a call, so a surface added to a track directly may find
 /// its last reference dropped by a frame thread, where a UIKit view must not be deallocated. This proxy holds the one strong reference
 /// to the surface, hands frames to it without taking another, and gives its reference up only on the main thread: at ``detach()`` when
-/// no frame is being delivered, otherwise when the last frame in flight returns.
+/// no frame is being delivered, otherwise when the last frame in flight returns. (Holding the surface in a property that is replaced
+/// has the same risk with no frame thread: the old value and the bindings that read it are references of the engine's own queue,
+/// which may outlive a release queued on the main thread.)
 final class SurfaceProxy: NSObject, RTCVideoRenderer, @unchecked Sendable {
     private let lock = NSLock()
     /// The surface, for calls: not a reference of its own; the retained reference below is the one that keeps it alive.

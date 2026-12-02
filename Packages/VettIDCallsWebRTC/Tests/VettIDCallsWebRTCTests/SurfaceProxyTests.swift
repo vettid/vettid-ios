@@ -45,9 +45,9 @@ private func drainMain() {
     done.wait()
 }
 
-private func frameOnAnotherThread(_ proxy: SurfaceProxy) -> DispatchSemaphore {
-    let finished = DispatchSemaphore(value: 0)
-    nonisolated(unsafe) let proxy = proxy
+/// A frame on a new thread; [finished] is signaled when the call returns (several frames may share one).
+@discardableResult
+private func frameOnAnotherThread(_ proxy: SurfaceProxy, finished: DispatchSemaphore = DispatchSemaphore(value: 0)) -> DispatchSemaphore {
     Thread.detachNewThread {
         proxy.renderFrame(nil)
         finished.signal()
@@ -81,6 +81,40 @@ struct SurfaceProxyTests {
         #expect(results.value == [true], "let go once, on the main thread, not on the frame's")
     }
 
+    @Test func aSurfaceStaysUntilTheLastOfTwoFramesInFlightReturns() {
+        let results = Guarded<[Bool]>([])
+        let rig = rig(blocks: true) { main in results.update { $0.append(main) } }
+        let finished = DispatchSemaphore(value: 0)
+        frameOnAnotherThread(rig.proxy, finished: finished)
+        frameOnAnotherThread(rig.proxy, finished: finished)
+        rig.entered.wait()
+        rig.entered.wait()
+        rig.proxy.detach()
+        rig.proceed.signal()
+        finished.wait()
+        drainMain()
+        #expect(results.value.isEmpty, "one frame is still being delivered")
+        rig.proceed.signal()
+        finished.wait()
+        drainMain()
+        #expect(results.value == [true])
+    }
+
+    @Test func aSizeChangeDuringAFrameKeepsTheSurfaceUntilBothReturn() {
+        let results = Guarded<[Bool]>([])
+        let rig = rig(blocks: true) { main in results.update { $0.append(main) } }
+        let finished = frameOnAnotherThread(rig.proxy)
+        rig.entered.wait()
+        rig.proxy.setSize(CGSize(width: 2, height: 2))
+        rig.proxy.detach()
+        drainMain()
+        #expect(results.value.isEmpty)
+        rig.proceed.signal()
+        finished.wait()
+        drainMain()
+        #expect(results.value == [true])
+    }
+
     @Test func aFrameAfterTheDetachIsNotForwarded() {
         let results = Guarded<[Bool]>([])
         let rig = rig(blocks: false) { main in results.update { $0.append(main) } }
@@ -105,6 +139,7 @@ struct SurfaceProxyTests {
         finished.wait()
         drainMain()
         #expect(results.value == [true])
+        #expect(old.frames.value == 1, "the replaced surface gets no frame after the detach")
         new.proxy.detach()
         drainMain()
         #expect(results.value == [true, true])
