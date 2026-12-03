@@ -91,12 +91,20 @@ import Testing
         #expect(OpenApprovalRules.changesAt([Self.auth("a", Self.sec(500))]) == [Self.sec(380), Self.sec(440), Self.sec(500)])
     }
 
-    @Test func theGateNeedsTheIndicatorAndNothingOverTheApp() {
-        func may(shown: Bool = true, locked: Bool = false, covered: Bool = false, call: Bool = false, background: Bool = false) -> Bool {
-            ExpiryAnnouncements.mayAnnounce(indicatorShown: shown, locked: locked, covered: covered, callScreenShown: call, inBackground: background)
+    @Test func theGateNeedsTheIndicatorTheShellInFrontAndAnActiveScene() {
+        func may(shown: Bool = true, front: Bool = true, covered: Bool = false, call: Bool = false, active: Bool = true) -> Bool {
+            ExpiryAnnouncements.mayAnnounce(indicatorShown: shown, shellInFront: front, covered: covered, callScreenShown: call, sceneActive: active)
         }
         #expect(may())
-        #expect(!may(shown: false) && !may(locked: true) && !may(covered: true) && !may(call: true) && !may(background: true))
+        #expect(!may(shown: false) && !may(front: false) && !may(covered: true) && !may(call: true) && !may(active: false))
+    }
+
+    @Test func theSoonestEntryIsTheIndicatorsToo() {
+        let list = [Self.auth("soon", Self.sec(100), conn: "c-s"), Self.auth("later", Self.sec(110), conn: "c-p"), Self.auth("none", nil)]
+        let soonest = OpenApprovalRules.soonestCritical(list, now: Self.now)
+        #expect(soonest?.key == list[0].key)
+        #expect(OpenApprovalsTests.of(list).critical?.deadline == soonest?.exp)
+        #expect(OpenApprovalRules.soonestCritical([Self.auth("past", Self.sec(-1))], now: Self.now) == nil)
     }
 }
 

@@ -41,28 +41,31 @@ extension AppShell {
         )
     }
 
-    /// The instants at which the open approvals change by time alone (each deadline and the start of its last 2 minutes).
+    /// The instants at which the open approvals change by time alone (each deadline, the start of its last 2 minutes and its
+    /// last minute).
     var approvalsChangeAt: [Date] { OpenApprovalRules.changesAt(approvals?.approvals ?? []) }
 
     /// Whether an expiry announcement may be spoken now (``ExpiryAnnouncements/mayAnnounce``): the indicator is on the screen in
-    /// front, and nothing covers the app.
-    func expiryGateOpen(covered: Bool, inBackground: Bool) -> Bool {
+    /// front, the shell is in front (``ShellModel/inFront(appLocked:)``: no app lock, member-asked check or check past its
+    /// deadline over it, and no account sheet), nothing covers the app, and the scene is active.
+    func expiryGateOpen(covered: Bool, sceneActive: Bool) -> Bool {
         let shown = model.path.last.map { detailIndicator($0, indicator) } ?? rootIndicator(indicator)
         return ExpiryAnnouncements.mayAnnounce(
-            indicatorShown: shown != nil, locked: appLocked, covered: covered,
-            callScreenShown: calls?.screenShown() ?? false, inBackground: inBackground
+            indicatorShown: shown != nil, shellInFront: model.inFront(appLocked: appLocked) && !model.showAccount, covered: covered,
+            callScreenShown: calls?.screenShown() ?? false, sceneActive: sceneActive
         )
     }
 
     /// Tells VoiceOver, politely, that the soonest time-critical request has 2 minutes or 1 minute left (IOS-PLAN §4.12), at most
-    /// once per entry and threshold ([memory]), and only while the indicator is on the screen in front (not held, due, locked,
-    /// covered, under the call screen or in the background). Called when the time moves on, the list changes or the gate opens.
-    func announceExpiry(memory: ExpiryMemory, covered: Bool = false, inBackground: Bool = false) {
+    /// once per entry and threshold ([memory]), and only while the gate is open (``expiryGateOpen(covered:sceneActive:)``).
+    /// [now] is the time now, not ``approvalsNow``, which only moves at the change points: the caller gives the later of the two
+    /// (a reopened gate or an arrival speaks the time left then). Called when the time moves on, the list changes or the gate opens.
+    func announceExpiry(memory: ExpiryMemory, now: Date, covered: Bool = false, sceneActive: Bool = true) {
         let names = Dictionary((connections?.connections ?? []).map { ($0.id, $0.displayName) }, uniquingKeysWith: { a, _ in a })
         let list = approvals?.approvals ?? []
         memory.prune(keeping: Set(list.map(\.key)))
-        guard expiryGateOpen(covered: covered, inBackground: inBackground), let a = ExpiryAnnouncements.next(
-            list, now: approvalsNow, announced: memory.marks, connectionName: { AccountNames.cleaned(names[$0]) }
+        guard expiryGateOpen(covered: covered, sceneActive: sceneActive), let a = ExpiryAnnouncements.next(
+            list, now: now, announced: memory.marks, connectionName: { AccountNames.cleaned(names[$0]) }
         ), let label = AccountNames.isolateOrNull(a.name) else { return }
         memory.marks.insert(a.mark)
         Announcer.announce(expiryAnnouncementText(label: label, seconds: a.seconds), .polite)
@@ -78,6 +81,12 @@ extension AppShell {
     func detailIndicator(_ route: ShellRoute, _ i: ApprovalsIndicator?) -> ApprovalsIndicator? {
         ShellIndicator.hidden(route) ? nil : i
     }
+}
+
+extension EnvironmentValues {
+    /// What time it is for the approvals' deadlines and how the shell sleeps to the next (the real ones; the tests' own, with
+    /// fake time).
+    @Entry var vettIDApprovalsClock = DeadlineClock()
 }
 
 /// The (entry, threshold) pairs already announced (``ExpiryAnnouncements``): kept across re-renders, not across a relaunch.
@@ -96,13 +105,14 @@ final class ExpiryMemory {
 /// vettid-android `deadlineClock` with its `resumed`.
 struct ApprovalsClock: ViewModifier {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.vettIDApprovalsClock) private var clock
     let points: [Date]
     @Binding var now: Date
 
     func body(content: Content) -> some View {
         content.task(id: Self.key(points, scenePhase)) {
             guard scenePhase != .background else { return }
-            await DeadlineClock().run(points) { now = $0 }
+            await clock.run(points) { now = $0 }
         }
     }
 
@@ -121,17 +131,21 @@ struct ExpiryWatch: ViewModifier {
     @State private var memory = ExpiryMemory()
     @Environment(\.vettIDCovered) private var covered
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.vettIDApprovalsClock) private var clock
 
     func body(content: Content) -> some View {
-        let background = scenePhase == .background
+        let active = scenePhase == .active
         content
             .onChange(of: shell.approvalsNow) { _, _ in say() }
             .onChange(of: shell.approvals?.approvals ?? []) { _, _ in say() }
-            .onChange(of: shell.expiryGateOpen(covered: covered, inBackground: background)) { _, open in if open { say() } }
+            .onChange(of: shell.expiryGateOpen(covered: covered, sceneActive: active)) { _, open in if open { say() } }
     }
 
+    /// At the time now: the later of the clock's last point and the real time (a clock point read a hair early would lose the
+    /// 1-minute announcement, and ``AppShell/approvalsNow`` alone is stale between points).
     private func say() {
-        shell.announceExpiry(memory: memory, covered: covered, inBackground: scenePhase == .background)
+        let now = max(shell.approvalsNow, clock.time())
+        shell.announceExpiry(memory: memory, now: now, covered: covered, sceneActive: scenePhase == .active)
     }
 }
 #endif

@@ -39,9 +39,7 @@ public enum ExpiryAnnouncements {
     public static func next(
         _ list: [PendingApproval], now: Date, announced: Set<Mark>, connectionName: (String) -> String? = { _ in nil }
     ) -> ExpiryAnnouncement? {
-        let critical = list.filter { OpenApprovalRules.counts($0, now: now) && OpenApprovalRules.timeCritical($0, now: now) }
-        guard let soonest = critical.filter({ $0.exp != nil }).min(by: { ($0.exp ?? .distantFuture) < ($1.exp ?? .distantFuture) }),
-              let exp = soonest.exp else { return nil }
+        guard let soonest = OpenApprovalRules.soonestCritical(list, now: now), let exp = soonest.exp else { return nil }
         let left = exp.timeIntervalSince(now)
         guard left > 0, let threshold = thresholds.last(where: { left <= TimeInterval($0) }) else { return nil }
         guard !announced.contains(Mark(key: soonest.key, threshold: threshold)),
@@ -50,9 +48,13 @@ public enum ExpiryAnnouncements {
     }
 
     /// Whether the announcement may be spoken now: only while the approvals indicator is on the screen in front (so not
-    /// while the vault is held, the check is due, the app is locked or there is nothing open), and nothing covers the app,
-    /// the in-app call window is not over it, and the app is in front.
-    public static func mayAnnounce(indicatorShown: Bool, locked: Bool, covered: Bool, callScreenShown: Bool, inBackground: Bool) -> Bool {
-        indicatorShown && !locked && !covered && !callScreenShown && !inBackground
+    /// while the vault is held, the check is due, the app is locked or there is nothing open), the shell is in front (no
+    /// app lock, member-asked check or account sheet over it), nothing else covers the app, the in-app call window is not
+    /// over it, and the scene is active (not in the background, and not under CallKit's screen, Notification Center or the
+    /// app switcher, which make it inactive).
+    public static func mayAnnounce(
+        indicatorShown: Bool, shellInFront: Bool, covered: Bool, callScreenShown: Bool, sceneActive: Bool
+    ) -> Bool {
+        indicatorShown && shellInFront && !covered && !callScreenShown && sceneActive
     }
 }

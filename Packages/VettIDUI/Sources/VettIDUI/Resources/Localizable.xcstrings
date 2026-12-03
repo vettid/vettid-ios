@@ -533,7 +533,7 @@
         }
       }
     },
-    "approvals_expires_announce": {
+    "approval_expires_announce": {
       "extractionState": "manual",
       "localizations": {
         "en": {
