@@ -166,29 +166,23 @@ public struct ApprovalsScreen: View {
             .padding(.bottom, Spacing.xxl)
         }
         .accessibilityIdentifier("approvals")
+        .onAppear(perform: resort)
+        .onChange(of: ApprovalOrder.identity(state.entries)) { resort() }
     }
 
     /// The rows, time-critical first by soonest deadline (ANDROID-PLAN §4 "The approvals indicator" 5). (chosen; not in the
-    /// spec) The order is computed only when the list's content changes (an arrival or a removal) and when the screen appears,
-    /// held in [order]; as time passes the countdowns tick but no row moves, and an entry that expires keeps its place, without
-    /// its line. One ``TimelineView`` always: every second while a row has a countdown and the screen is not covered
-    /// (``vettIDCovered``), else at the instants something changes by time alone (a deadline, and 2 minutes before it).
+    /// spec) The order is computed only when the list's content changes (an arrival or a removal) and when the screen appears
+    /// (see ``resort()``), held in [order]; as time passes the countdowns tick but no row moves, and an entry that expires
+    /// keeps its place, without its line. One ``TimelineView`` always, on ``ApprovalsListClock`` (nothing while covered by
+    /// ``vettIDCovered``).
     private var rows: some View {
-        let now = Date()
         let entries = state.entries
-        let countdowns = entries.compactMap { ApprovalOrder.countdown($0, now: now) }
-        let clock = ApprovalsClock(
-            ticks: !countdowns.isEmpty && !covered, anchor: countdowns.map(\.deadline).min(),
-            points: covered ? [] : OpenApprovalRules.changesAt(state.approvals)
-        )
-        return TimelineView(clock) { context in
-            ForEach(ApprovalOrder.arranged(entries, order: order), id: \.key) { e in row(e, now: context.date) }
-        }
-        .onAppear { order = ApprovalOrder.ordered(entries, now: Date()).map(\.key) }
-        .onChange(of: ApprovalOrder.identity(entries)) {
-            order = ApprovalOrder.ordered(entries, now: Date()).map(\.key)
+        return TimelineView(ApprovalsListClock(times: ApprovalsListTimes(state.approvals, covered: covered))) { context in
+            ForEach(ApprovalOrder.arranged(entries, order: order, now: Date()), id: \.key) { e in row(e, now: context.date) }
         }
     }
+
+    private func resort() { order = ApprovalOrder.ordered(state.entries, now: Date()).map(\.key) }
 
     @ViewBuilder private func row(_ e: ApprovalEntry, now: Date) -> some View {
         switch e {
@@ -404,20 +398,13 @@ struct ExpiresLine: View {
         }
     }
 }
-/// The Approvals screen's clock: whole seconds aligned to [anchor] (the soonest deadline, so that a countdown changes as its
-/// seconds do, as the indicator's does) while a row [ticks]; else only [points], the instants something changes by time alone.
-/// Nothing ticks while covered (no [points], [ticks] off). The start is always the first instant.
-struct ApprovalsClock: TimelineSchedule {
-    let ticks: Bool
-    let anchor: Date?
-    let points: [Date]
+/// The Approvals list's clock: the instants of ``ApprovalsListTimes``, which depend on the approvals alone, so the one
+/// `TimelineView` follows a countdown's window boundaries without its schedule being built again.
+struct ApprovalsListClock: TimelineSchedule {
+    let times: ApprovalsListTimes
 
     func entries(from start: Date, mode: TimelineScheduleMode) -> AnySequence<Date> {
-        guard ticks else { return AnySequence([start] + points.filter { $0 > start }.sorted()) }
-        let base = anchor ?? start
-        var next = base.addingTimeInterval(ceil(start.timeIntervalSince(base)))
-        if next <= start { next = next.addingTimeInterval(1) }
-        return AnySequence(sequence(first: start) { $0 == start ? next : $0.addingTimeInterval(1) })
+        AnySequence(times.instants(from: start))
     }
 }
 #endif

@@ -73,12 +73,60 @@ public enum ApprovalOrder {
     /// [entries] as the held [order] (entry keys) has them: the order is computed only when the list's content changes or the
     /// screen appears (``ordered(_:now:)``), so that no row moves under the member's finger as time passes: an entry that
     /// expires stays where it is, one entering its last 2 minutes does not jump. (chosen; not in the spec) Entries the order
-    /// does not name yet follow it, as given; an empty order leaves [entries] as given.
-    public static func arranged(_ entries: [ApprovalEntry], order: [String]) -> [ApprovalEntry] {
+    /// does not name yet follow it, as given; an order that names none of [entries] (none held yet) is the sort at [now], so
+    /// that the first frame is not shown unsorted.
+    public static func arranged(_ entries: [ApprovalEntry], order: [String], now: Date) -> [ApprovalEntry] {
+        let known = Set(order)
+        guard entries.contains(where: { known.contains($0.key) }) else { return ordered(entries, now: now) }
         let rank = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
         return entries.enumerated().sorted { a, b in
             let ra = rank[a.element.key] ?? Int.max, rb = rank[b.element.key] ?? Int.max
             return ra != rb ? ra < rb : a.offset < b.offset
         }.map(\.element)
+    }
+}
+
+/// The instants the Approvals list's clock stops at, a pure function of the open [approvals] (the screen drives a
+/// `TimelineView` with it, which never rebuilds its schedule): every second inside each entry's countdown window (from when
+/// it becomes time-critical, its deadline less 2 minutes, or from the start when it is critical from arrival, up to its
+/// deadline, the seconds aligned to that deadline), and elsewhere the instants something changes by time alone
+/// (``OpenApprovalRules/changesAt(_:)``). [covered]: nothing.
+public struct ApprovalsListTimes: Sendable {
+    private let windows: [(from: Date, deadline: Date)]
+    private let points: [Date]
+    private let covered: Bool
+
+    public init(_ approvals: [PendingApproval], covered: Bool) {
+        self.covered = covered
+        let open = approvals.filter(\.needsDecision)
+        windows = open.compactMap { a in
+            a.exp.map { exp in
+                let opens = exp.addingTimeInterval(-OpenApprovalRules.approvalUrgentSeconds)
+                return (OpenApprovalRules.criticalFromArrival(a) ? .distantPast : opens, exp)
+            }
+        }
+        points = OpenApprovalRules.changesAt(approvals)
+    }
+
+    /// The first instant after [t] (nil: none left).
+    public func next(after t: Date) -> Date? {
+        if covered { return nil }
+        var best = points.filter { $0 > t }.min()
+        for w in windows where t < w.deadline {
+            let c: Date
+            if t < w.from {
+                c = w.from
+            } else {
+                let k = (w.deadline.timeIntervalSince(t)).rounded(.up) - 1
+                c = w.deadline.addingTimeInterval(-k)
+            }
+            if c > t, best.map({ c < $0 }) ?? true { best = c }
+        }
+        return best
+    }
+
+    /// [start], then every instant after it.
+    public func instants(from start: Date) -> some Sequence<Date> {
+        sequence(first: start) { next(after: $0) }
     }
 }

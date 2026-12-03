@@ -120,7 +120,7 @@ import Testing
         #expect(held == [list[1].key, list[0].key, list[2].key])
         // Later, a-soon has expired and g-late is in its last 2 minutes: sorting again would move them, holding does not.
         #expect(ApprovalOrder.ordered(entries, now: Open.sec(390)).map(\.key) != held)
-        #expect(ApprovalOrder.arranged(entries, order: held).map(\.key) == held)
+        #expect(ApprovalOrder.arranged(entries, order: held, now: Self.now.addingTimeInterval(390)).map(\.key) == held)
         #expect(ApprovalOrder.identity(entries) == ApprovalOrder.identity(AskBatches.group(list.reversed())))
         // An arrival changes the content: the order is computed again, at that moment.
         let arrival = Open.auth("a-new", Open.sec(80), conn: "c-4", at: Open.sec(0))
@@ -129,9 +129,34 @@ import Testing
         let resorted = ApprovalOrder.ordered(more, now: Self.now).map(\.key)
         #expect(resorted.first == arrival.key)
         // Until then a new key follows the held order.
-        #expect(ApprovalOrder.arranged(more, order: held).map(\.key) == held + [arrival.key])
-        #expect(ApprovalOrder.arranged(more, order: resorted).map(\.key) == resorted)
-        #expect(ApprovalOrder.arranged(entries, order: []).map(\.key) == entries.map(\.key))
+        #expect(ApprovalOrder.arranged(more, order: held, now: Self.now.addingTimeInterval(390)).map(\.key) == held + [arrival.key])
+        #expect(ApprovalOrder.arranged(more, order: resorted, now: Self.now.addingTimeInterval(390)).map(\.key) == resorted)
+        // No order held yet (or none of its keys is here): the sort at that moment, not the list as given.
+        let sorted = ApprovalOrder.ordered(entries, now: Self.now).map(\.key)
+        #expect(sorted != entries.map(\.key))
+        #expect(ApprovalOrder.arranged(entries, order: [], now: Self.now).map(\.key) == sorted)
+        #expect(ApprovalOrder.arranged(entries, order: ["gone"], now: Self.now).map(\.key) == sorted)
+    }
+
+    /// The list's clock is a function of the approvals alone: no tick before a grant's countdown window opens at its deadline
+    /// less 2 minutes, then a tick each second (aligned to its deadline) up to the deadline, then the change points again.
+    @Test func theListClockTicksInsideEachCountdownWindow() {
+        let start = Self.now
+        let list = [Open.grant("g", Open.sec(300), conn: "c-1")]
+        func instants(_ l: [PendingApproval], covered: Bool = false) -> [Date] { Array(ApprovalsListTimes(l, covered: covered).instants(from: start)) }
+        let all = instants(list)
+        #expect(all.first == start && all[1] == Open.sec(180))  // nothing in between: no countdown at the start
+        let window = all.dropFirst(1).prefix(121).map(\.timeIntervalSinceReferenceDate)
+        #expect(window.count == 121 && zip(window, window.dropFirst()).allSatisfy { abs($1 - $0 - 1) < 0.001 })
+        #expect(all.last == Open.sec(300) && all.count == 122)
+        // Already inside the window (and critical from arrival): ticks from the start, aligned to the deadline.
+        let inside = Array(ApprovalsListTimes([Open.auth("a", Open.sec(10.5), conn: "c-2")], covered: false).instants(from: start))
+        #expect(inside.count == 12 && inside[1] == Open.sec(0.5) && inside.last == Open.sec(10.5))
+        // A quiet entry far off waits for its window; one with no deadline never ticks; covered: the start alone.
+        #expect(instants([Open.grant("q", Open.sec(900), conn: "c-3")])[1] == Open.sec(780))
+        #expect(instants([Open.grant("n", nil, conn: "c-3")]) == [start])
+        #expect(instants(list, covered: true) == [start])
+        #expect(instants([]) == [start])
     }
 }
 // swiftlint:enable line_length

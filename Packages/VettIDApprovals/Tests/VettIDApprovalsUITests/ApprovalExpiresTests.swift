@@ -79,18 +79,14 @@ enum Deadlines {
         #expect(height(expired, now: Deadlines.now) == plain)
     }
 
-    /// The clock: whole seconds from the soonest deadline's own while a countdown shows; else only the instants something
-    /// changes; nothing when covered.
-    @Test func theClockTicksOnlyWhileACountdownShows() {
-        let start = Deadlines.now
-        let deadline = start.addingTimeInterval(80.4)
-        let change = start.addingTimeInterval(40)
-        func dates(_ c: ApprovalsClock, _ n: Int) -> [Date] { Array(c.entries(from: start, mode: .normal).prefix(n)) }
-        let ticking = ApprovalsClock(ticks: true, anchor: deadline, points: [change])
-        let t = dates(ticking, 3)
-        #expect(t[0] == start && abs(t[1].timeIntervalSince(start) - 0.4) < 0.001 && abs(t[2].timeIntervalSince(t[1]) - 1) < 0.001)
-        #expect(dates(ApprovalsClock(ticks: false, anchor: deadline, points: [change, start.addingTimeInterval(-5)]), 5) == [start, change])
-        #expect(dates(ApprovalsClock(ticks: false, anchor: nil, points: []), 5) == [start])
+    /// The screen's clock yields its instants as the pure function does (the schedule never has to be built again).
+    @Test func theListClockFollowsTheApprovals() {
+        let list = [Deadlines.grant("g", Deadlines.sec(300))]
+        let clock = ApprovalsListClock(times: ApprovalsListTimes(list, covered: false))
+        let dates = Array(clock.entries(from: Deadlines.now, mode: .normal))
+        #expect(dates.count == 122 && dates[1] == Deadlines.sec(180) && dates.last == Deadlines.sec(300))
+        let covered = ApprovalsListClock(times: ApprovalsListTimes(list, covered: true))
+        #expect(Array(covered.entries(from: Deadlines.now, mode: .normal)) == [Deadlines.now])
     }
 }
 #endif
