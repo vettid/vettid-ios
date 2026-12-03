@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import VettIDData
 import VettIDUI
@@ -39,3 +40,4 @@ public struct MoveHoldScope<Content: View>: View {
         .modifier(MoveHoldCover(holding: vault.finishingMove || sheetUp))
     }
 }
+#endif
