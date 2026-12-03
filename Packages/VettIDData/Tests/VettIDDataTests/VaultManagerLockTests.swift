@@ -87,12 +87,18 @@ import VettIDKeys
         service.announcesUnlockID = true
         try await openVault()
         let (relays, members) = (service.relayLocks, service.memberLocks)
+        let timing = m.config.lockTiming
+        #expect(try #require(timing.relayAnswerOf?()) > timing.relayAnswer, "roomy while the vault runs and answers")
         service.holdMessages = true
+        #expect(timing.relayAnswerOf?() == timing.relayAnswer, "short while what the vault sends is held")
         try await m.lock()
         #expect(!m.lockPending)
         #expect(m.phase == .locked && !service.isOpen)
         #expect(service.relayLocks == relays + 1 && service.memberLocks == members + 1)
+        // The member lock was bound to the same opening as the relay's, so its `not_running` confirmed it.
+        #expect(service.memberLockNamed.last != nil && service.memberLockNamed.last == service.relayLockNamed.last)
         service.holdMessages = false
+        #expect(await eventually { service.mailboxCounts.queued == 0 }, "the held answer and vault.locking arrive")
         try await Task.sleep(for: .milliseconds(400))
         #expect(service.relayLocks == relays + 1 && service.memberLocks == members + 1, "no second lock after the late answer")
         #expect(m.phase == .locked && !m.lockPending && !service.isOpen)
