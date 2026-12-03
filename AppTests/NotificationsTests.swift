@@ -2,7 +2,8 @@ import Foundation
 import Testing
 import UserNotifications
 @testable import VettID
-import VettIDData
+import VettIDApprovals
+@testable import VettIDData
 import VettIDNotify
 import VettIDOnboarding
 
@@ -25,6 +26,38 @@ struct NotificationsTests {
         n.taps.offer("f1")
         n.reset()
         #expect(n.taps.itemID == nil && n.previews.previews == .names)
+    }
+
+    /// One alert, not two: the in-app banner showing the request takes the banner and the sound from its notification.
+    @Test func aNotificationForTheRequestTheBannerShowsGoesToTheListOnly() {
+        #expect(AppNotifications.presentation(.active, bannerShowing: true) == [.list])
+        #expect(AppNotifications.presentation(.timeSensitive, bannerShowing: true) == [.list])
+        #expect(AppNotifications.presentation(.active, bannerShowing: false) == [.banner, .list, .sound])
+        #expect(AppNotifications.presentation(.passive, bannerShowing: false) == [.list])
+    }
+
+    /// The reset of what waits and shows, from a wipe, the app lock's cover and the background.
+    @Test func theCoverTheBackgroundAndAWipeClearTheArrivalBanner() {
+        func auth(_ id: String) -> PendingApproval {
+            .authentication(AuthenticationRequest(
+                requestID: id, connectionID: "c1", context: nil, receivedAt: Date(), exp: nil, purpose: .signin
+            ))
+        }
+        let clears: [(String, (AppNotifications) -> Void)] = [
+            ("wipe", { $0.reset() }), ("cover", { $0.covered() }), ("background", { $0.enteredBackground() }),
+        ]
+        for (name, clear) in clears {
+            let n = AppNotifications()
+            n.arrivals.arrived(kind: "connection.authenticate.requested", ref: "a1", itemID: "i1")
+            n.arrivals.update(entries: [auth("a1")], mayShow: true) { $0.key }
+            #expect(n.arrivals.current != nil, "\(name): shows")
+            clear(n)
+            #expect(n.arrivals.current == nil, "\(name): what showed is gone")
+            n.arrivals.arrived(kind: "connection.authenticate.requested", ref: "a2", itemID: "i2")
+            clear(n)
+            n.arrivals.update(entries: [auth("a2")], mayShow: true) { $0.key }
+            #expect(n.arrivals.current == nil, "\(name): what waited is gone")
+        }
     }
 
     @Test func passiveNotificationsDoNotBannerInTheForeground() {

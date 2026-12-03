@@ -26,7 +26,8 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     private(set) lazy var arrivals = ArrivalBanner(
         taps: taps,
         assistive: { UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning },
-        announce: { Announcer.announce($0, .polite) }
+        announce: { Announcer.announce($0, .polite) },
+        covered: { [weak self] in self?.appCovered() ?? false }
     )
     /// Whether the app lock covers the app now, read live (the shell's environment value can lag the lock by an update).
     var appCovered: @MainActor () -> Bool = { false }
@@ -83,13 +84,8 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         )
         self.notifier = notifier
         previews.onSet = { [weak notifier] in notifier?.previewsChanged($0) }
-        vault.feed.onArrival = { [weak notifier, weak self] in
-            notifier?.arrived($0)
-            self?.arrivals.arrived(kind: $0.kind, ref: $0.ref, itemID: $0.itemID)
-        }
+        wireArrivals(vault.feed, notifier)
         vault.feed.onWaitingAsk = { [weak notifier] in notifier?.replayed($0) }
-        vault.feed.onItems = { [weak notifier] in notifier?.itemsChanged($0) }
-        vault.feed.onCleared = { [weak notifier] in notifier?.cleared() }
         notifier.start()
         refreshAllowed()
         shellOpen = { [weak vault] in Self.shellOpen(vault) }
@@ -99,6 +95,25 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.enteredBackground() }
+        }
+    }
+
+    /// The feed's arrivals, changes and clears, to the notifier and to the in-app banner (a replayed waiting ask,
+    /// ``FeedManager/onWaitingAsk``, goes to the notifier only).
+    private func wireArrivals(_ feed: FeedManager, _ notifier: FeedNotifier) {
+        feed.onArrival = { [weak notifier, weak self] in
+            notifier?.arrived($0)
+            self?.arrivals.arrived(kind: $0.kind, ref: $0.ref, itemID: $0.itemID)
+        }
+        feed.onItems = { [weak notifier, weak self] items in
+            notifier?.itemsChanged(items)
+            self?.arrivals.itemsChanged(items.map {
+                ArrivalFeedItem(itemID: $0.itemID, kind: $0.kind, connectionID: $0.connectionID, count: $0.count)
+            })
+        }
+        feed.onCleared = { [weak notifier, weak self] in
+            notifier?.cleared()
+            self?.arrivals.feedCleared()
         }
     }
 
@@ -187,7 +202,18 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        SystemNotificationPoster.presentation(notification.request.content.interruptionLevel)
+        let level = notification.request.content.interruptionLevel
+        let item = SystemNotificationPoster.itemID(notification.request.content.userInfo)
+        let showing = await MainActor.run { item.map { arrivals.isShowing(itemID: $0) } ?? false }
+        return Self.presentation(level, bannerShowing: showing)
+    }
+
+    /// One alert, not two (chosen; not in the spec): while the in-app banner shows this item's request, its notification goes to
+    /// the list only (no banner, no sound), so VoiceOver hears the in-app banner alone; otherwise as ``SystemNotificationPoster``.
+    nonisolated static func presentation(
+        _ level: UNNotificationInterruptionLevel, bannerShowing: Bool
+    ) -> UNNotificationPresentationOptions {
+        bannerShowing ? [.list] : SystemNotificationPoster.presentation(level)
     }
 
     /// A tap: the item, for the open app's shell (after the app lock, the unlock and the daily check).

@@ -30,24 +30,54 @@ public struct ApprovalArrival: Equatable, Sendable {
     }
 }
 
+/// A feed item as the batch rule reads it: what ``ApprovalArrivals/itemsChanged(_:at:)`` needs of ``FeedItem``.
+public struct ArrivalFeedItem: Equatable, Sendable {
+    public var itemID: String
+    public var kind: String
+    public var connectionID: String?
+    public var count: Int?
+
+    public init(itemID: String, kind: String, connectionID: String?, count: Int?) {
+        self.itemID = itemID
+        self.kind = kind
+        self.connectionID = connectionID
+        self.count = count
+    }
+}
+
 /// Which new entries get a banner (ANDROID-PLAN §4 "The approvals indicator" 5 (a) and 7), pure. An arrival is a feed item that
 /// reached the app as new (``FeedManager/onArrival``), never a waiting ask replayed after a passed check
 /// (``FeedManager/onWaitingAsk``) and never an entry a list read brought back: a read of the open asks after a hold, a lock or
 /// a restart cannot tell those from a request that came just now. The item is matched to its Approvals entry by key
 /// (``FeedAsks/approvalKey(_:ref:)``), which may be listed a moment after the item; each entry is yielded once.
+///
+/// A connection's later sign-in within the batch window (VAULT-MESSAGING §10.4.1) changes its batch's feed item (its `count`
+/// grows; the item keeps the first ask's `ref`, and the status the member left, so ``FeedManager/onArrival`` may not fire). That
+/// change is read from the items (``itemsChanged(_:at:)``) and takes the connection's newest challenge entry not yet shown
+/// (all chosen; not in the spec).
 public struct ApprovalArrivals: Equatable, Sendable {
     /// The most arrivals kept while their entries are not listed yet (the oldest go first).
     static let waitingLimit = 64
     /// The most keys remembered as announced; past it, those no longer listed are forgotten.
     static let shownLimit = 256
+    /// How long an arrival waits for its entry to be listed (chosen; not in the spec).
+    static let waitingLife: TimeInterval = 30
+    /// How much older than a batch's change an entry may be and still be its new ask (chosen; not in the spec).
+    static let batchSlack: TimeInterval = 10
+    static let challengeKind = "connection.authenticate.requested"
 
-    private var waiting: [(key: String, itemID: String)] = []
+    private struct Waiting: Equatable, Sendable { var key: String; var itemID: String; var at: Date }
+    private struct Batch: Equatable, Sendable { var connectionID: String; var itemID: String; var at: Date }
+    private var waiting: [Waiting] = []
+    private var batches: [Batch] = []
+    private var counts: [String: Int] = [:]
     private var shown: Set<String> = []
 
     public init() {}
 
     public static func == (a: ApprovalArrivals, b: ApprovalArrivals) -> Bool {
-        a.shown == b.shown && a.waiting.map(\.key) == b.waiting.map(\.key) && a.waiting.map(\.itemID) == b.waiting.map(\.itemID)
+        a.shown == b.shown && a.counts == b.counts && a.waiting.map(\.key) == b.waiting.map(\.key)
+            && a.waiting.map(\.itemID) == b.waiting.map(\.itemID) && a.batches.map(\.itemID) == b.batches.map(\.itemID)
     }
 
     /// The text kind of [entry] when it is time-critical from arrival (``OpenApprovalRules/criticalFromArrival(_:)``), else nil: a
@@ -66,21 +96,39 @@ public struct ApprovalArrivals: Equatable, Sendable {
         }
     }
 
-    /// A feed item of [kind] with [ref] and [itemID] arrived as new. Nothing for a kind that is not time-critical from arrival.
-    public mutating func arrived(kind: String, ref: String?, itemID: String) {
+    /// A feed item of [kind] with [ref] and [itemID] arrived as new at [at]. Nothing for a kind that is not time-critical from
+    /// arrival.
+    public mutating func arrived(kind: String, ref: String?, itemID: String, at: Date = Date()) {
         guard let key = FeedAsks.approvalKey(kind, ref: ref), key.hasPrefix("auth:") || key.hasPrefix("device:") else { return }
         guard !shown.contains(key), !waiting.contains(where: { $0.key == key }) else { return }
-        waiting.append((key, itemID))
+        waiting.append(Waiting(key: key, itemID: itemID, at: at))
         if waiting.count > Self.waitingLimit { waiting.removeFirst(waiting.count - Self.waitingLimit) }
     }
 
+    /// The feed's items changed. A challenge batch whose `count` grew since it was last seen has a new ask at [at]. An item
+    /// seen for the first time (a full read, the first items after the feed was cleared) only sets the count: it is never a
+    /// change.
+    public mutating func itemsChanged(_ items: [ArrivalFeedItem], at: Date = Date()) {
+        for i in items where i.kind == Self.challengeKind {
+            let count = i.count ?? 1
+            if let before = counts[i.itemID], count > before, let c = i.connectionID {
+                batches.append(Batch(connectionID: c, itemID: i.itemID, at: at))
+            }
+            counts[i.itemID] = count
+        }
+    }
+
     /// Whether an arrival waits for its entry to be listed.
-    public var isWaiting: Bool { !waiting.isEmpty }
+    public var isWaiting: Bool { !waiting.isEmpty || !batches.isEmpty }
 
     /// The arrivals whose entries are in [entries] now, oldest first, each once for ever (until ``reset()``); an arrival whose
-    /// entry is not there stays waiting. An entry that is not time-critical from arrival is consumed and yields nothing.
-    public mutating func take(_ entries: [PendingApproval]) -> [ApprovalArrival] {
-        guard !waiting.isEmpty else { return [] }
+    /// entry is not there stays waiting for ``waitingLife`` after [now]. An entry that is not time-critical from arrival is
+    /// consumed and yields nothing. A batch change yields its connection's newest challenge entry not shown yet that came with
+    /// the change; the older ones are not shown later.
+    public mutating func take(_ entries: [PendingApproval], now: Date = Date()) -> [ApprovalArrival] {
+        waiting.removeAll { now.timeIntervalSince($0.at) > Self.waitingLife }
+        batches.removeAll { now.timeIntervalSince($0.at) > Self.waitingLife }
+        guard isWaiting else { return [] }
         let byKey = Dictionary(entries.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
         var out: [ApprovalArrival] = []
         waiting.removeAll { w in
@@ -90,11 +138,32 @@ public struct ApprovalArrivals: Equatable, Sendable {
             }
             return true
         }
+        batches.removeAll { b in
+            let fresh = entries.filter { e in
+                guard case .authentication(let a) = e, a.connectionID == b.connectionID, !shown.contains(e.key) else { return false }
+                return e.receivedAt >= b.at.addingTimeInterval(-Self.batchSlack)
+            }
+            guard let newest = fresh.max(by: { $0.receivedAt < $1.receivedAt }) else { return false }
+            shown.formUnion(fresh.map(\.key))
+            if let kind = Self.kind(of: newest) {
+                out.append(ApprovalArrival(key: newest.key, itemID: b.itemID, kind: kind, entry: newest))
+            }
+            return true
+        }
         if shown.count > Self.shownLimit { shown.formIntersection(byKey.keys) }
         return out
     }
 
     /// The vault locked, a hold or the app lock began, or the app went to the background: what waits is forgotten (it would
     /// come as a banner long after), and what was announced stays so.
-    public mutating func reset() { waiting = [] }
+    public mutating func reset() {
+        waiting = []
+        batches = []
+    }
+
+    /// The feed was cleared (a lock, a hold, a wipe): the batch counts go, so that the next read sets them again without a change.
+    public mutating func forgetFeed() {
+        counts = [:]
+        reset()
+    }
 }

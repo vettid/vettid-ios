@@ -54,7 +54,7 @@ extension AppShell {
     @ViewBuilder var arrivalBanner: some View {
         if let arrivals, let shown = arrivals.current {
             InfoBanner(
-                shown.text, actionLabel: ApprovalArrivalTexts.view, onAction: { arrivals.view() }, onDismiss: { arrivals.dismiss() }
+                shown.text, actionLabel: ApprovalArrivalTexts.view, onAction: { arrivals.view() }, onDismiss: { arrivals.close() }
             )
             .accessibilityIdentifier("arrival_banner")
         }
