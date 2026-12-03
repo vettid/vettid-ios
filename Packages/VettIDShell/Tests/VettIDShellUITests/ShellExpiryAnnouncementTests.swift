@@ -62,8 +62,8 @@ final class FakeApprovalsClock: @unchecked Sendable {
         approvals = FakeApprovals(connections: connections)
         model = ShellModel(account: repo, vault: repo, ownerChecks: repo)
         var c = ConnectionInfo(id: "c1", name: "", state: .active)
-        c.firstName = "Sam"
-        c.lastName = "Lee"
+        c.firstName = "Quinn"
+        c.lastName = "Expiry"
         connections.connections = [c]
     }
 
@@ -84,11 +84,11 @@ final class FakeApprovalsClock: @unchecked Sendable {
         ))
     }
 
-    /// What the shell says while [body] runs (the polite expiry lines only).
+    /// What the shell says while [body] runs (the polite lines about this suite's connection only: other suites may speak into the global sink meanwhile).
     func said(_ body: () -> Void) -> [String] {
         let saved = Announcer.sink
         var texts: [String] = []
-        Announcer.sink = { if case let .announcement(t, .polite) = $0, t.contains("expires in") { texts.append(t) } }
+        Announcer.sink = { if case let .announcement(t, .polite) = $0, t.contains("Quinn Expiry") { texts.append(t) } }
         body()
         Announcer.sink = saved
         return texts
@@ -106,7 +106,7 @@ final class FakeApprovalsClock: @unchecked Sendable {
                 rootView: shell.vettIDTheme(.light).environment(\.scenePhase, phase).environment(\.vettIDApprovalsClock, clock)
             )
             window.isHidden = false
-            Announcer.sink = { [self] in if case let .announcement(t, .polite) = $0, t.contains("expires in") { texts.append(t) } }
+            Announcer.sink = { [self] in if case let .announcement(t, .polite) = $0, t.contains("Quinn Expiry") { texts.append(t) } }
         }
 
         func end() {
@@ -121,7 +121,7 @@ final class FakeApprovalsClock: @unchecked Sendable {
     /// Time for something that must not happen to have happened.
     func settle() async { try? await Task.sleep(for: .milliseconds(300)) }
 
-    let name = "\u{2068}Sam Lee\u{2069}"
+    let name = "\u{2068}Quinn Expiry\u{2069}"
 
     // The shell-level rules, with the time given.
 
