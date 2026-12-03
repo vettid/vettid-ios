@@ -1,9 +1,11 @@
 #if os(iOS)
 import Foundation
+import Observation
 import SwiftUI
 import Testing
 import UIKit
 @testable import VettIDData
+import VettIDApprovals
 import VettIDDataTesting
 import VettIDOnboarding
 import VettIDShell
@@ -26,14 +28,12 @@ import VettIDUI
         model = ShellModel(account: repo, vault: repo, ownerChecks: repo)
     }
 
-    func shell(
-        gated: Bool = false, calls: ShellCalls? = nil, messages: (any MessagesRepository)? = nil, approvals own: FakeApprovals? = nil
-    ) -> AppShell {
+    func shell(gated: Bool = false, calls: ShellCalls? = nil, approvals own: FakeApprovals? = nil) -> AppShell {
         let gate = OwnerCheckGate(gated: gated, warning: false, holdOff: false, notices: [], presenceUnrecorded: false)
         return AppShell(
             account: repo, vault: repo, ownerChecks: repo, credential: repo, profiles: repo, appLock: StillAppLock(),
             model: model, gate: gate, now: Date(), version: AppVersion(name: "2.0.0", build: 1), installedFrom: .apple,
-            promptReason: "Unlock VettID", connections: connections, connectionRequests: connections, messages: messages,
+            promptReason: "Unlock VettID", connections: connections, connectionRequests: connections,
             approvals: own ?? approvals, votes: votes, calls: calls
         ) {}
     }
@@ -99,32 +99,12 @@ import VettIDUI
         #expect(s.detailIndicator(.conversation("c1"), i) == i && s.detailIndicator(.connection("c1"), i) == i)
     }
 
-    /// The call screen over the app hides it on every route, and it comes back once the screen is gone (vettid-android
-    /// `hiddenUnderACall`).
-    @Test func hiddenUnderACall() {
-        approvals.listed = [Self.grant("g1", conn: "c1")]
-        var shown = true
-        let calls = ShellCalls(canCall: { true }, call: { _ in }, screenShown: { shown })
-        #expect(shell(calls: calls).approvalsIndicator(locked: false) == nil)
-        #expect(shell(calls: calls).indicator == nil)
-        shown = false
-        #expect(shell(calls: calls).approvalsIndicator(locked: false) != nil)
-        #expect(shell().approvalsIndicator(locked: false) != nil, "no calls: never hidden by one")
-    }
-
     /// The clock starts again when its points change and on a return from the background, not when the app is only inactive.
     @Test func theClockRestartsOnNewPointsAndAReturnFromTheBackground() {
         let p = [Date(timeIntervalSince1970: 100)]
         #expect(ApprovalsClock.key(p, .active) == ApprovalsClock.key(p, .inactive))
         #expect(ApprovalsClock.key(p, .active) != ApprovalsClock.key(p, .background))
         #expect(ApprovalsClock.key(p, .active) != ApprovalsClock.key(p + [Date(timeIntervalSince1970: 200)], .active))
-    }
-
-    /// A change of the wall clock while the app is in front starts it again (it counts from the old time otherwise).
-    @Test func theClockRestartsOnAChangeOfTheWallClock() {
-        let p = [Date(timeIntervalSince1970: 100)]
-        #expect(ApprovalsClock.key(p, .active, timeChanges: 0) != ApprovalsClock.key(p, .active, timeChanges: 1))
-        #expect(ApprovalsClock.key(p, .active, timeChanges: 1) == ApprovalsClock.key(p, .inactive, timeChanges: 1))
     }
 
     /// Time-critical: the soonest entry's connection by its title, bidi-isolated, and its deadline.
@@ -141,13 +121,37 @@ import VettIDUI
 
     // MARK: through the drawn shell
 
-    /// The shell drawn in a window. [phase]: a test's window has no scene, so its phase is the test's.
-    private func drawn(_ shell: AppShell, phase: ScenePhase = .active) -> UIWindow {
+    /// The time the approvals clock reads, moved by hand.
+    final class FakeNow: @unchecked Sendable {
+        private let lock = NSLock()
+        private var date: Date
+        init(_ date: Date) { self.date = date }
+        var value: Date {
+            get { lock.withLock { date } }
+            set { lock.withLock { date = newValue } }
+        }
+    }
+
+    /// Whether the app's call screen is shown, as the app's calls feed it (`ShellCalls.screenShown`).
+    @Observable final class CallWindow { var shown = false }
+
+    /// The shell drawn in a window. [phase]: a test's window has no scene, so its phase is the test's. [now] and [wait]: the
+    /// approvals clock's time and sleep, by hand.
+    private func drawn(_ shell: AppShell, phase: ScenePhase = .active, now: FakeNow? = nil, wait: ManualWait? = nil) -> UIWindow {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        let root = shell.vettIDTheme(.light).environment(\.scenePhase, phase)
+        let clock = DeadlineClock(now: { now?.value ?? Date() }, sleep: { seconds in
+            if let wait { await wait.sleep(.seconds(seconds)) } else { try await Task.sleep(for: .seconds(seconds)) }
+        })
+        let root = shell.vettIDTheme(.light).environment(\.scenePhase, phase).environment(\.vettIDApprovalsClock, clock)
         window.rootViewController = UIHostingController(rootView: root)
         window.isHidden = false
         return window
+    }
+
+    /// A shell with no approvals at all, on the same screen: what the top bar is with no indicator.
+    private func control(now: FakeNow? = nil, wait: ManualWait? = nil) -> UIWindow {
+        model.navigate(.messages)
+        return drawn(shell(approvals: FakeApprovals(connections: connections)), now: now, wait: wait)
     }
 
     /// The top bar of the window as drawn: where the indicator is.
@@ -167,32 +171,73 @@ import VettIDUI
         return data
     }
 
-    /// An entry with an `exp` stops counting once the shell's clock passes it, with no new read: the indicator goes, and the
-    /// top bar is what it is with no approvals at all.
-    @Test func anEntryDropsByTimeThroughTheShell() async {
-        model.navigate(.messages)
-        let none = drawn(shell(approvals: FakeApprovals(connections: connections)))
+    /// The call screen over the app hides it on every route, and it comes back once the screen is gone, on a shell that stays
+    /// drawn (vettid-android `hiddenUnderACall`).
+    @Test func hiddenUnderACall() async {
+        let none = control()
         defer { none.isHidden = true }
-        approvals.listed = [Self.grant("g1", conn: "c1", exp: Date().addingTimeInterval(2))]
-        let window = drawn(shell())
+        approvals.listed = [Self.grant("g1", conn: "c1")]
+        let call = CallWindow()
+        let calls = ShellCalls(canCall: { true }, call: { _ in }, screenShown: { call.shown })
+        let window = drawn(shell(calls: calls))
         defer { window.isHidden = true }
-        _ = await eventually(within: .seconds(10)) { topBar(window) != topBar(none) }
-        #expect(topBar(window) != topBar(none), "it counts first")
-        #expect(await eventually(within: .seconds(15)) { topBar(window) == topBar(none) }, "the clock drops it")
+        #expect(await eventually(within: .seconds(10)) { topBar(window) != topBar(none) }, "it shows")
+        call.shown = true
+        #expect(await eventually(within: .seconds(10)) { topBar(window) == topBar(none) }, "the call screen hides it")
+        call.shown = false
+        #expect(await eventually(within: .seconds(10)) { topBar(window) != topBar(none) }, "it is back once the screen is gone")
     }
 
-    /// Backgrounded, the shell's clock does not run: an entry past its deadline is still counted until the app is back
-    /// (vettid-android `noTickWhileTheScreenIsBehind`).
-    @Test func nothingTicksInTheBackground() async {
-        model.navigate(.messages)
-        let none = drawn(shell(approvals: FakeApprovals(connections: connections)))
+    /// An entry with an `exp` stops counting once the shell's clock passes it, with no new read: the indicator goes, and the
+    /// top bar is what it is with no approvals at all. The clock's time and sleep are the test's own.
+    @Test func anEntryDropsByTimeThroughTheShell() async {
+        let base = Date()
+        let now = FakeNow(base)
+        let wait = ManualWait()
+        let none = control(now: now, wait: wait)
         defer { none.isHidden = true }
-        approvals.listed = [Self.grant("g1", conn: "c1", exp: Date().addingTimeInterval(1))]
-        let window = drawn(shell(), phase: .background)
+        approvals.listed = [Self.grant("g1", conn: "c1", exp: base.addingTimeInterval(10))]
+        let window = drawn(shell(), now: now, wait: wait)
         defer { window.isHidden = true }
-        _ = await eventually(within: .seconds(10)) { topBar(window) != topBar(none) }
-        try? await Task.sleep(for: .seconds(4))
-        #expect(topBar(window) != topBar(none), "no tick moved the time past the deadline")
+        #expect(await eventually(within: .seconds(10)) { topBar(window) != topBar(none) && wait.started >= 1 }, "it counts first")
+        now.value = base.addingTimeInterval(11)
+        wait.advance()
+        #expect(await eventually(within: .seconds(10)) { topBar(window) == topBar(none) }, "the clock drops it")
+    }
+
+    /// A change of the wall clock while the app is in front restarts the clock: it reads the time again, through the real
+    /// notification, and an entry that the new time has passed goes.
+    @Test func aChangeOfTheWallClockRestartsTheClock() async {
+        let base = Date()
+        let now = FakeNow(base)
+        let wait = ManualWait()
+        let none = control(now: now, wait: wait)
+        defer { none.isHidden = true }
+        approvals.listed = [Self.grant("g1", conn: "c1", exp: base.addingTimeInterval(60))]
+        let window = drawn(shell(), now: now, wait: wait)
+        defer { window.isHidden = true }
+        #expect(await eventually(within: .seconds(10)) { topBar(window) != topBar(none) && wait.started >= 1 }, "it counts first")
+        now.value = base.addingTimeInterval(120)
+        NotificationCenter.default.post(name: UIApplication.significantTimeChangeNotification, object: nil)
+        #expect(await eventually(within: .seconds(10)) { topBar(window) == topBar(none) }, "the new time drops it")
+    }
+
+    /// Backgrounded, the shell's clock does not run at all: an entry that the time has passed is still counted until the app
+    /// is back, where the same time drops it (vettid-android `noTickWhileTheScreenIsBehind`).
+    @Test func nothingTicksInTheBackground() async {
+        let base = Date()
+        let now = FakeNow(base.addingTimeInterval(120))
+        let wait = ManualWait()
+        let none = control(now: now, wait: wait)
+        defer { none.isHidden = true }
+        approvals.listed = [Self.grant("g1", conn: "c1", exp: base.addingTimeInterval(60))]
+        let front = drawn(shell(), now: now, wait: wait)
+        defer { front.isHidden = true }
+        #expect(await eventually(within: .seconds(10)) { topBar(front) == topBar(none) }, "in front, the time drops it")
+        let behind = drawn(shell(), phase: .background, now: now, wait: wait)
+        defer { behind.isHidden = true }
+        try? await Task.sleep(for: .milliseconds(500))
+        #expect(topBar(behind) != topBar(none), "backgrounded, it is still counted: nothing read the time")
     }
 }
 #endif

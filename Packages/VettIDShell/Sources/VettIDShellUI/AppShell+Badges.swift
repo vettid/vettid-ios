@@ -59,14 +59,16 @@ extension AppShell {
 
 /// Moves [now] on at each of [points] without a new read (ANDROID-PLAN §4 "The approvals indicator" 3), and reads the time
 /// again whenever the app comes back from the background (a sleep does not run while the phone sleeps) or the wall clock
-/// changes (a time zone, a set time, daylight saving, the carrier's update). It keeps going while
-/// the app is only inactive (Notification Center over it), so an entry stops counting at its deadline there too.
-/// vettid-android `deadlineClock` with its `resumed`.
+/// changes (a time zone, a set time, daylight saving, the carrier's update). It keeps going while the app is only inactive
+/// (Notification Center over it), so an entry stops counting at its deadline there too. vettid-android `deadlineClock` with
+/// its `resumed`.
 struct ApprovalsClock: ViewModifier {
     @Environment(\.scenePhase) private var scenePhase
     let points: [Date]
     @Binding var now: Date
-    /// How many times the wall clock changed while the app was in front.
+    @Environment(\.vettIDApprovalsClock) private var clock
+    /// How many wall-clock changes were noticed: each one restarts the clock. One that came while the app was suspended is
+    /// delivered on its return and counted then, which reads the time again as it should.
     @State private var timeChanges = 0
 
     func body(content: Content) -> some View {
@@ -76,7 +78,7 @@ struct ApprovalsClock: ViewModifier {
             }
             .task(id: Self.key(points, scenePhase, timeChanges: timeChanges)) {
                 guard scenePhase != .background else { return }
-                await DeadlineClock().run(points) { now = $0 }
+                await clock.run(points) { now = $0 }
             }
     }
 
@@ -90,5 +92,10 @@ struct ApprovalsClock: ViewModifier {
         let background: Bool
         let timeChanges: Int
     }
+}
+
+extension EnvironmentValues {
+    /// The time and the sleep the approvals clock uses (the tests' own, to move time by hand).
+    @Entry var vettIDApprovalsClock = DeadlineClock()
 }
 #endif

@@ -116,6 +116,9 @@ public struct ApprovalsIndicatorButton: View {
         }
     }
 
+    /// A button, and `.updatesFrequently` while the face ticks (VoiceOver then does not announce each change).
+    static func traits(ticking: Bool) -> AccessibilityTraits { ticking ? [.isButton, .updatesFrequently] : .isButton }
+
     @ViewBuilder
     func face(_ left: Int64?, ticking: Bool) -> some View {
         let description = indicator.description(left)
@@ -128,7 +131,7 @@ public struct ApprovalsIndicatorButton: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(description)
-        .accessibilityAddTraits(ticking ? [.isButton, .updatesFrequently] : .isButton)
+        .accessibilityAddTraits(Self.traits(ticking: ticking))
         // The element ignores its children, so the button inside is not reachable: a double tap runs the tap itself.
         .accessibilityAction { indicator.onTap() }
         .accessibilityShowsLargeContentViewer { Label { Text(description) } icon: { VettIDSymbol.approvals.image } }
