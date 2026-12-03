@@ -56,6 +56,8 @@ extension AppShell {
             InfoBanner(
                 shown.text, actionLabel: ApprovalArrivalTexts.view, onAction: { arrivals.view() }, onDismiss: { arrivals.close() }
             )
+            // The first second takes no tap, and looks and reads so, as the request screens' decisions do.
+            .disabled(!arrivals.armed)
             .accessibilityIdentifier("arrival_banner")
         }
     }

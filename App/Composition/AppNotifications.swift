@@ -102,8 +102,9 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// ``FeedManager/onWaitingAsk``, goes to the notifier only).
     private func wireArrivals(_ feed: FeedManager, _ notifier: FeedNotifier) {
         feed.onArrival = { [weak notifier, weak self] in
-            notifier?.arrived($0)
+            // The banner's claim first, so that the notification's presentation, which waits for it, finds it.
             self?.arrivals.arrived(kind: $0.kind, ref: $0.ref, itemID: $0.itemID)
+            notifier?.arrived($0)
         }
         feed.onItems = { [weak notifier, weak self] items in
             notifier?.itemsChanged(items)
@@ -204,9 +205,29 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     ) async -> UNNotificationPresentationOptions {
         let level = notification.request.content.interruptionLevel
         let item = SystemNotificationPoster.itemID(notification.request.content.userInfo)
-        let showing = await MainActor.run { item.map { arrivals.isShowing(itemID: $0) } ?? false }
+        let showing = await Self.bannerShows(item, arrivals: arrivals)
         return Self.presentation(level, bannerShowing: showing)
     }
+
+    /// Whether the in-app banner shows [itemID]'s request. The notification is posted with the feed's arrival and the banner shows
+    /// once the shell has the entry listed, a turn later, so while the item is claimed by the banner this waits for it: up to
+    /// ``bannerWaitSteps`` steps of ``bannerWaitStep`` on [sleep], then reads it (a claim that never becomes a banner gives the
+    /// notification its normal presentation; chosen; not in the spec).
+    nonisolated static func bannerShows(
+        _ itemID: String?, arrivals: ArrivalBanner,
+        sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+    ) async -> Bool {
+        guard let itemID else { return false }
+        var steps = 0
+        while steps < bannerWaitSteps, await MainActor.run(body: { arrivals.claims(itemID: itemID) }) {
+            await sleep(bannerWaitStep)
+            steps += 1
+        }
+        return await MainActor.run { arrivals.isShowing(itemID: itemID) }
+    }
+
+    nonisolated static let bannerWaitStep: Duration = .milliseconds(100)
+    nonisolated static let bannerWaitSteps = 10
 
     /// One alert, not two (chosen; not in the spec): while the in-app banner shows this item's request, its notification goes to
     /// the list only (no banner, no sound), so VoiceOver hears the in-app banner alone; otherwise as ``SystemNotificationPoster``.

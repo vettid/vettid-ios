@@ -107,6 +107,9 @@ public final class ArrivalBanner {
         }
     }
 
+    /// Whether [itemID] waits for its entry to be listed, to be shown as a banner then (``isShowing(itemID:)``).
+    public func claims(itemID: String) -> Bool { arrivals.claims(itemID: itemID) }
+
     /// Whether the banner shows [itemID]'s request now (a notification for it then goes to the list only).
     public func isShowing(itemID: String) -> Bool { current?.arrival.itemID == itemID }
 

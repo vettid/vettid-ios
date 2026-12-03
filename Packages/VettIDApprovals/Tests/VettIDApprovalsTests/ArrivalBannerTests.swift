@@ -280,6 +280,26 @@ import Testing
         #expect(b.current?.arrival.key == "auth:a2")
     }
 
+    /// A batch keeps its first ask's kind (§10.4.1): a challenge may join a grant batch.
+    @Test func aChallengeJoiningABatchOfAnotherKindGetsItsBanner() {
+        let b = banner(now: Self.t)
+        let grants = { (n: Int?) in [ArrivalFeedItem(itemID: "batch-g", kind: "grant.request", connectionID: "c1", count: n)] }
+        b.itemsChanged(grants(nil))
+        b.itemsChanged(grants(2))
+        #expect(b.claims(itemID: "batch-g"))
+        b.update(entries: [Samples.grant("g1", conn: "c1"), Self.ask("a1")], mayShow: true, text: Self.text)
+        #expect(b.current?.arrival.key == "auth:a1" && b.current?.arrival.itemID == "batch-g")
+        #expect(!b.claims(itemID: "batch-g"))
+    }
+
+    @Test func aClaimIsHeldWhileAnItemWaitsForItsEntry() {
+        let b = banner(now: Self.t)
+        Self.arrive(b, item: "batch-1")
+        #expect(b.claims(itemID: "batch-1") && !b.claims(itemID: "other"))
+        b.update(entries: [Self.ask("a1")], mayShow: true, text: Self.text)
+        #expect(!b.claims(itemID: "batch-1") && b.isShowing(itemID: "batch-1"))
+    }
+
     @Test func aFirstAskThatEndedBeforeItsEntryCameDoesNotWaitForEver() {
         var a = ApprovalArrivals()
         a.arrived(kind: "connection.authenticate.requested", ref: "a1", itemID: "batch-1", at: Self.t)

@@ -51,7 +51,8 @@ public struct ArrivalFeedItem: Equatable, Sendable {
 /// a restart cannot tell those from a request that came just now. The item is matched to its Approvals entry by key
 /// (``FeedAsks/approvalKey(_:ref:)``), which may be listed a moment after the item; each entry is yielded once.
 ///
-/// A connection's later sign-in within the batch window (VAULT-MESSAGING §10.4.1) changes its batch's feed item (its `count`
+/// A connection's later sign-in within the batch window (VAULT-MESSAGING §10.4.1) changes its batch's feed item, whatever kind the
+/// batch started as (it keeps its first ask's kind, so every ask kind is watched; its `count`
 /// grows; the item keeps the first ask's `ref`, and the status the member left, so ``FeedManager/onArrival`` may not fire). That
 /// change is read from the items (``itemsChanged(_:at:)``) and takes the connection's newest challenge entry not yet shown
 /// (all chosen; not in the spec).
@@ -64,7 +65,6 @@ public struct ApprovalArrivals: Equatable, Sendable {
     static let waitingLife: TimeInterval = 30
     /// How much older than a batch's change an entry may be and still be its new ask (chosen; not in the spec).
     static let batchSlack: TimeInterval = 10
-    static let challengeKind = "connection.authenticate.requested"
 
     private struct Waiting: Equatable, Sendable { var key: String; var itemID: String; var at: Date }
     private struct Batch: Equatable, Sendable { var connectionID: String; var itemID: String; var at: Date }
@@ -109,13 +109,18 @@ public struct ApprovalArrivals: Equatable, Sendable {
     /// seen for the first time (a full read, the first items after the feed was cleared) only sets the count: it is never a
     /// change.
     public mutating func itemsChanged(_ items: [ArrivalFeedItem], at: Date = Date()) {
-        for i in items where i.kind == Self.challengeKind {
+        for i in items where FeedAsks.askKinds.contains(i.kind) {
             let count = i.count ?? 1
             if let before = counts[i.itemID], count > before, let c = i.connectionID {
                 batches.append(Batch(connectionID: c, itemID: i.itemID, at: at))
             }
             counts[i.itemID] = count
         }
+    }
+
+    /// Whether the feed item [itemID] has an arrival or a batch change waiting for its entry to be listed.
+    public func claims(itemID: String) -> Bool {
+        waiting.contains { $0.itemID == itemID } || batches.contains { $0.itemID == itemID }
     }
 
     /// Whether an arrival waits for its entry to be listed.
