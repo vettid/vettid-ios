@@ -216,7 +216,10 @@ private final class Player {}
         await settle()
         await clock.runCurrent()
         guard case .ended = m.state else { throw WrongState(state: m.state) }
-        #expect(signalling.sent.suffix(2) == ["answer(\(callId))", "end(\(callId), failed)"], "answered, then failed: not a decline")
+        // The machine publishes "connecting" before its answer is on its way, so the coordinator's end (told at once) and the
+        // answer (after the engine's) are two chains with no order between them: both go out, as a failure and not a decline.
+        #expect(Set(signalling.sent.suffix(2)) == ["answer(\(callId))", "end(\(callId), failed)"], "answered and failed: not a decline")
+        #expect(!signalling.sent.contains("end(\(callId), decline)"))
         #expect(!audio.log.contains("activate"))
         c.stop()
     }
