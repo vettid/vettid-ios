@@ -48,11 +48,13 @@ public final class ShellModel {
     public func push(_ r: ShellRoute) {
         // A request's screen starts from the reveals it has seen already: only one that comes after this push settles it.
         // Popping and pushing the same request in one update keeps the old view, whose route carries the old push id: the model
-        // then closes it by the same-screen fallback of ``close(_:)``, unless its push was closed already: its bottom Close then
-        // does nothing, and the navigation bar's Back or the swipe still leave.
+        // then closes it by the same-screen fallback of ``close(_:)``. Any later push of the same screen, in this update or a
+        // later one, forgets the closes of that screen's earlier pushes, so that a kept view's bottom Close works again and
+        // closes the screen on top when that is the same screen; the navigation bar's Back and the swipe leave as always.
         var r = r
         if case .approval(let key, let swapped, let afterCover, _) = r {
             revealedBase[key] = revealed[key, default: 0]
+            closedPushes.removeAll { $0.key == key && $0.swapped == swapped }
             pushCount += 1
             r = .approval(key, swapped: swapped, afterCover: afterCover, push: ShellPushID(pushCount))
         }
@@ -94,10 +96,12 @@ public final class ShellModel {
     /// stack) settles against it, and one the list opens afresh later starts live.
     public private(set) var revealedBase: [String: Int] = [:]
 
-    /// The push ids of request screens that ``close(_:)`` removed: a second close with one of them (a double tap, an answer
-    /// landing twice) changes nothing. Ids are unique and rise, so the oldest are dropped past a bound, being the least likely to be
-    /// closed again; cleared by ``reset()``.
-    private var closedPushes: Set<Int> = []
+    /// The push ids of request screens that ``close(_:)`` removed, with their screens, oldest first: a second close with one of
+    /// them (a double tap, an answer landing twice) changes nothing, unless the same screen was pushed again since
+    /// (``push(_:)`` forgets them). The oldest recorded are dropped past a bound, being the least likely to be closed again;
+    /// cleared by ``reset()``.
+    private var closedPushes: [ClosedPush] = []
+    private struct ClosedPush { let push: Int; let key: String; let swapped: Bool }
     private static let closedPushesBound = 256
 
     /// Removes [route] itself from the path, whatever is on top (a screen whose answer lands while another screen is in front of
@@ -107,7 +111,8 @@ public final class ShellModel {
     /// the old one), the screen on top is removed if it is the same screen (key and `swapped`), which may be another copy of the
     /// same request; a different request's screen is never removed in its place, so a second close of a screen that is gone
     /// removes nothing. A push that was closed already is not looked for again: a second close of a copy that is gone, however
-    /// many copies of the request are left, changes nothing (both chosen; not in the spec). Any other
+    /// many copies of the request are left, changes nothing, until the same screen is pushed again, which forgets the closes of its
+    /// earlier copies, so that a kept view's bottom Close works again (all chosen; not in the spec). Any other
     /// route: the topmost one equal to it, or for a request's route built without a push, the topmost with its key and `swapped`.
     ///
     /// A request screen on top that closes itself, over another request's screen, reveals that screen as one opened after a cover
@@ -117,20 +122,20 @@ public final class ShellModel {
     /// plain pop) reveals live, as does the list.
     @discardableResult
     public func close(_ route: ShellRoute) -> Bool {
-        if case .approval(_, _, _, let push) = route, closedPushes.contains(push.value) { return false }
+        if case .approval(_, _, _, let push) = route, closedPushes.contains(where: { $0.push == push.value }) { return false }
         guard let i = index(of: route) else { return false }
         let wasTop = i == path.count - 1
-        if case .approval(_, _, _, let own) = path[i] { remember(own.value) }
-        if case .approval(_, _, _, let push) = route { remember(push.value) }
+        if case .approval(let key, let swapped, _, let own) = path[i] { remember(own.value, key, swapped) }
+        if case .approval(let key, let swapped, _, let push) = route { remember(push.value, key, swapped) }
         path.remove(at: i)
         if wasTop, case .approval = route, case .approval(let key, _, _, _)? = path.last { revealed[key, default: 0] += 1 }
         return true
     }
 
-    private func remember(_ push: Int) {
-        guard push != 0 else { return }
-        closedPushes.insert(push)
-        if closedPushes.count > Self.closedPushesBound, let oldest = closedPushes.min() { closedPushes.remove(oldest) }
+    private func remember(_ push: Int, _ key: String, _ swapped: Bool) {
+        guard push != 0, !closedPushes.contains(where: { $0.push == push }) else { return }
+        closedPushes.append(ClosedPush(push: push, key: key, swapped: swapped))
+        if closedPushes.count > Self.closedPushesBound { closedPushes.removeFirst() }
     }
 
     private func index(of route: ShellRoute) -> Int? {

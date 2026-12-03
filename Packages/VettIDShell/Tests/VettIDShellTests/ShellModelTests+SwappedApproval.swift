@@ -376,23 +376,51 @@ import VettIDVault
         #expect(m.path.count == 1 && m.revealed == ["grant:g1": 1], "the first copy stays, revealed once")
     }
 
-    /// The closed pushes are bounded: past 256 the oldest are forgotten first, the recent ones still refused.
+    /// The closed pushes are bounded: past 256 the one recorded first is forgotten first, whatever its id (here the highest ids
+    /// are recorded first, so the lowest are the newest records), the recent ones still refused.
     @Test func theClosedPushesAreBoundedAndTheOldestAreDroppedFirst() {
         let m = model
-        m.push(.approval("grant:g1"))
-        let first = m.path[0]
-        #expect(m.close(first))
-        var recent = first
-        for _ in 0..<256 {
-            m.push(.approval("grant:g1"))
-            recent = m.path[0]
-            #expect(m.close(recent))
-        }
-        // The same screen on top: a close that is not refused finds it by the fallback, one that is refused removes nothing.
-        m.push(.approval("grant:g1"))
-        #expect(!m.close(recent), "the newest push is still remembered")
+        for _ in 0..<259 { m.push(.approval("grant:g1")) }
+        let routes = m.path
+        // Close every copy but the first, highest push first: 258 records, so the two recorded first (the highest ids) go.
+        for route in routes.dropFirst().reversed() { #expect(m.close(route)) }
+        #expect(m.path == [routes[0]])
+        #expect(!m.close(routes[1]), "the lowest closed id was recorded last: still remembered")
         #expect(m.path.count == 1)
-        #expect(m.close(first) && m.path.isEmpty, "the oldest was forgotten: its close is not refused")
+        #expect(m.close(routes[258]) && m.path.isEmpty, "the first recorded was forgotten: its close finds the copy on top")
+    }
+
+    /// A close of a push that was closed, when the same screen was pushed again since (a view the stack kept across the pop and
+    /// push still carries the old push), closes the new copy through the fallback; a second close changes nothing.
+    @Test func aClosedPushIsForgottenWhenItsScreenIsPushedAgain() {
+        let m = model
+        m.push(.approval("grant:g0"))
+        m.push(.approval("grant:g1"))
+        let old = m.path[1]
+        let oldID = pushIDs(m)[1]
+        #expect(m.close(old) && m.path.count == 1)
+        m.push(.approval("grant:g1"))
+        #expect(m.path.count == 2 && pushIDs(m)[1] != oldID, "a new copy with its own push")
+        #expect(m.close(old), "the same screen was pushed again: the kept view's Close works")
+        #expect(m.path == [.approval("grant:g0")] && m.revealed == ["grant:g0": 2], "each close revealed g0 once")
+        #expect(!m.close(old), "now closed again")
+        #expect(m.path == [.approval("grant:g0")] && m.revealed == ["grant:g0": 2])
+    }
+
+    /// Pushing another screen (another request, or the same one swapped in) forgets no closed push.
+    @Test func pushingADifferentScreenForgetsNoClosedPush() {
+        let m = model
+        m.push(.approval("grant:g1"))
+        m.push(.approval("grant:g1"))
+        let old = m.path[0]
+        #expect(m.close(old) && m.path.count == 1)
+        m.push(.approval("grant:g2"))
+        m.push(.approval("grant:g1", swapped: true))
+        m.pop()
+        m.pop()
+        // The copy of g1 is on top again, so a close that is not refused would remove it by the fallback.
+        #expect(!m.close(old), "g2 and the swapped g1 are other screens: the close is still remembered")
+        #expect(m.path.count == 1 && m.revealed.isEmpty)
     }
 
     @Test func aResetForgetsTheClosedPushes() {
