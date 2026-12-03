@@ -8,7 +8,7 @@ import VettIDApprovals
 import VettIDData
 import VettIDDataTesting
 import VettIDOnboarding
-import VettIDShell
+@testable import VettIDShell
 @testable import VettIDShellUI
 import VettIDUI
 import VettIDVault
@@ -27,10 +27,10 @@ import VettIDVault
         connections.requests = [.incoming(request)]
     }
 
-    private func shell(_ route: ShellRoute, model: ShellModel? = nil, calls: ShellCalls? = nil) -> AppShell {
+    private func shell(_ route: ShellRoute, model: ShellModel? = nil, calls: ShellCalls? = nil, path: [ShellRoute]? = nil) -> AppShell {
         let model = model ?? ShellModel(account: repo, vault: repo, ownerChecks: repo)
         model.navigate(.approvals)
-        model.path = [route]
+        model.path = path ?? [route]
         let gate = OwnerCheckGate(gated: false, warning: false, holdOff: false, notices: [], presenceUnrecorded: false)
         return AppShell(
             account: repo, vault: repo, ownerChecks: repo, credential: repo, profiles: repo, appLock: StillAppLock(),
@@ -49,14 +49,14 @@ import VettIDVault
     /// [wait]: the screens' second is its virtual time, not the clock's, given through the environment.
     private func hosted(
         _ route: ShellRoute, model: ShellModel? = nil, calls: ShellCalls? = nil, hold: MoveHold? = nil,
-        scope: FakeVaultRepository? = nil, wait: ManualWait
+        scope: FakeVaultRepository? = nil, path: [ShellRoute]? = nil, wait: ManualWait
     ) -> UIWindow {
         // The move's sheet needs a window of the app's scene to be presented; the other tests' windows have none.
         let scene = scope == nil ? nil : UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
         // A window of a test has no scene: its phase is the test's.
-        let root = shell(route, model: model, calls: calls).vettIDTheme(.light).environment(\.scenePhase, .active)
+        let root = shell(route, model: model, calls: calls, path: path).vettIDTheme(.light).environment(\.scenePhase, .active)
             .environment(\.vettIDDecisionSettleSleep) { await wait.sleep($0) }
         let held = HoldHarness(hold: hold ?? MoveHold(), content: root)
         if let scope {
@@ -323,6 +323,47 @@ import VettIDVault
         _ = s.approvalsHost(closing: a).onClose?()
         #expect(s.model.path == [.approval("connection:p1", swapped: true)])
         #expect(s.approvalsHost.onClose == nil, "the list's host keeps Back as its close")
+    }
+
+    private func pushIDs(_ model: ShellModel) -> [Int] {
+        model.path.compactMap { if case .approval(_, _, _, let id) = $0 { id.value } else { nil } }
+    }
+
+    /// A notification tap onto an open request pushes a copy of it over the screen in front: `[A, N, A]`. The copies are equal
+    /// routes, yet each keeps its own push id through the rendered stack, which writes no stale or swapped id back into the path
+    /// before or after a close, and the model's close of the lower copy removes the lower one and leaves the top one (the
+    /// reverse case too). The close is the model's: a rendered copy's own host (its Close button) cannot be driven from a test
+    /// without a change to the screen, so this does not tap it.
+    @Test(arguments: [true, false])
+    func theRealStackKeepsEachCopysOwnPushThroughRenderingAndCloses(lowerFirst: Bool) async {
+        let wait = ManualWait()
+        let model = ShellModel(account: repo, vault: repo, ownerChecks: repo)
+        model.push(.approval("connection:p1"))
+        model.push(.approval("connection:p0"))
+        model.push(.approval("connection:p1"))
+        let ids = pushIDs(model)
+        #expect(ids.count == 3 && Set(ids).count == 3 && model.path[0] == model.path[2])
+        let window = hosted(model.path[0], model: model, path: model.path, wait: wait)
+        defer { window.isHidden = true }
+        _ = await drawn(window)
+        try? await Task.sleep(for: .seconds(1))
+        #expect(pushIDs(model) == ids, "the stack wrote no other id into the path")
+        let lower = model.path[0], top = model.path[2]
+        let left: [Int]
+        if lowerFirst {
+            #expect(model.close(lower))
+            left = [ids[1], ids[2]]
+            #expect(model.path.last == top && model.revealed.isEmpty, "the top copy stays")
+        } else {
+            #expect(model.close(top))
+            left = [ids[0], ids[1]]
+            #expect(model.path.first == lower && model.revealed == ["connection:p0": 1], "the request under the top copy settles")
+        }
+        #expect(pushIDs(model) == left, "the right copy is gone")
+        // Time for the stack to take the new path in and draw it again; then it must have written no other id back.
+        _ = await drawn(window)
+        try? await Task.sleep(for: .seconds(1))
+        #expect(pushIDs(model) == left, "the stack wrote no other id into the path after the close")
     }
 }
 #endif
