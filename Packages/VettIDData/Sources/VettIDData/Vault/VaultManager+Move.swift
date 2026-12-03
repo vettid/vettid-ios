@@ -30,7 +30,7 @@ extension VaultManager: MoveRepository {
         if moveFlags.book.redeeming > 0 { throw VaultFailure(.enrollmentStarted, code: Self.codeRedeemUnderWay) }
         // A new move: the notice of how the last one ended goes, whatever this one does.
         transferEnd = nil
-        moveFlags.book.lastEnd = nil
+        moveFlags.book.forgetKeptEnd()
         // A refresh while this runs resumes nothing: the start may be written before its handshake is saved, and a start
         // that nothing pinned is cleared at a resume (``resumeTransferIn(_:)``).
         moveFlags.book.startingIn += 1
@@ -169,6 +169,7 @@ extension VaultManager: MoveRepository {
         try await guarded {
             let s = try await openSession()
             let started = record.value.transferStartedMs
+            let ends = moveFlags.book.sessionEnds
             try refuseIfOver(s, background: background)
             // One device per transfer: a foreground after a background takes this session back (``takeBackTransferSession()``).
             moveFlags.book.transferSession = s
@@ -194,7 +195,7 @@ extension VaultManager: MoveRepository {
             } catch let rejected as PairingRejected {
                 // Rejected: nothing was approved, so nothing changes; the handshake state is dropped.
                 await dropTransfer(s.device)
-                noteEnd(.declined, of: started)
+                noteEnd(.declined, of: started, unlessEndedSince: ends)
                 throw rejected
             } catch let notCompleted as PairingNotCompleted {
                 // The fin was refused for good at its first deposit: the pairing cannot finish; the same.
@@ -203,7 +204,7 @@ extension VaultManager: MoveRepository {
             } catch is TransferWithoutUserGuid {
                 // (§6.7.1) A malformed `device.paired`, dropped unapplied: the move stopped on this phone.
                 await dropTransfer(s.device)
-                noteEnd(.stopped, of: started)
+                noteEnd(.stopped, of: started, unlessEndedSince: ends)
                 throw VaultFailure(.other, code: Self.codeTransferSessionEnded)
             }
             switch settled {
@@ -265,8 +266,7 @@ extension VaultManager: MoveRepository {
             let sessionEnds = moveFlags.book.sessionEnds
             let result = await runSettle(s, collect: collect, guid: guid)
             moveFlags.book.settling = nil
-            // A wipe or a sign-out meanwhile cleared the kept end: this settlement's is not kept again.
-            if moveFlags.book.sessionEnds == sessionEnds, !record.closed { noteEnd(Self.transferEnd(of: result), of: started) }
+            noteEnd(Self.transferEnd(of: result), of: started, unlessEndedSince: sessionEnds)
             // Its session is held no longer than its transfer is waited for.
             if moveFlags.book.waitingIn == 0 { moveFlags.book.transferSession = nil }
             return result

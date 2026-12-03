@@ -72,6 +72,11 @@ final class MoveBook {
     /// A background wait asked for while the screen's ran (its `quiet`), started when that ends
     /// (``VaultManager/waitForTransferInBackground(quiet:)``).
     var backgroundAfterScreen: Bool?
+    /// A new move forgets the kept end and the start a deferred wait was asked for.
+    func forgetKeptEnd() {
+        lastEnd = nil
+        backgroundAfterScreenStart = nil
+    }
     /// The transfer's start that wait was asked for (its end is told for that start, even once the start is cleared).
     var backgroundAfterScreenStart: Int64?
     /// The ``VaultManager/awaitTransferIn()`` calls under way (the screen's, the background's).

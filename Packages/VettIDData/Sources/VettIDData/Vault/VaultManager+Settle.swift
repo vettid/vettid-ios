@@ -393,9 +393,15 @@ extension VaultManager {
         }
     }
 
+    /// The start a background wait is launched for: the stored one, else the one a deferred request captured, else (a screen's
+    /// wait running, the transfer ended in it and its start cleared) the start of the end it kept, so that the end is told.
+    private func launchedStart(_ deferred: Int64?) -> Int64? {
+        record.value.transferStartedMs ?? deferred ?? (moveFlags.book.screenWaits > 0 ? moveFlags.book.lastEnd?.start : nil)
+    }
+
     /// ``waitForTransferInBackground()``; [quiet]: its end sets no ``transferEnd`` notice.
     func waitForTransferInBackground(quiet: Bool, launchedFor deferred: Int64? = nil) {
-        guard moveFlags.book.transferWaiter == nil, let launched = deferred ?? record.value.transferStartedMs,
+        guard moveFlags.book.transferWaiter == nil, let launched = launchedStart(deferred),
               !deferredBehindScreen(quiet: quiet, launched: launched) else { return }
         moveFlags.book.transferWaiter = Task { @MainActor [weak self] in
             var end: TransferEnd?

@@ -94,6 +94,13 @@ extension VaultManager {
         moveFlags.book.lastEnd = end.flatMap { e in start.map { EndedTransfer(end: e, start: $0) } }
     }
 
+    /// ``noteEnd(_:of:)``, unless a wipe or a sign-out (``MoveBook/sessionEnds`` moved since [sessionEnds]) or a closed record
+    /// cleared the kept end meanwhile: that end is not kept again.
+    func noteEnd(_ end: TransferEnd?, of start: Int64?, unlessEndedSince sessionEnds: Int) {
+        guard moveFlags.book.sessionEnds == sessionEnds, !record.closed else { return }
+        noteEnd(end, of: start)
+    }
+
     /// The end a background wait tells, started for [launched]: a late one's is the kept end of its own transfer, if no one
     /// told it. Whatever it tells (or finds stale) is not told again.
     func consumeEnd(_ end: TransferEnd?, late: Bool, launched: Int64) -> TransferEnd? {
