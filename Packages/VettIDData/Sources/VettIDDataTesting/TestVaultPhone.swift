@@ -402,10 +402,10 @@ public final class TestVaultPhone {
         // Weak: the device outlives the test (its collection and requests end later), and must not keep the fake running.
         c.requestTimeoutOf = { [weak service] in service?.unanswered($0) ?? true ? short : roomy }
         // The relay lock's answer: roomy while the vault runs and answers it (the answer ends the wait at once, so a loaded
-        // machine cannot send the lock to the member API instead), short when the test makes it go unanswered.
+        // machine cannot send the lock to the member API instead), short when the test makes it go unanswered or holds what the vault sends (the answer cannot arrive).
         let unansweredLock = c.lockTiming.relayAnswer
         c.lockTiming.relayAnswerOf = { [weak service] in
-            guard let service, service.relayLockAnswer == .lock, service.isOpen else { return unansweredLock }
+            guard let service, service.relayLockAnswer == .lock, service.isOpen, !service.holdMessages else { return unansweredLock }
             return roomy
         }
         // The owner check's wait for the status read after a failed check (5 s) is roomy while the vault answers: the read

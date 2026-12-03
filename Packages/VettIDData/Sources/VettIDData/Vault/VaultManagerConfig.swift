@@ -96,7 +96,7 @@ public struct LockTiming: Sendable {
     public var backoff: @Sendable (Int) -> Duration
     /// How the lock waits (``realLockSleep`` in the app).
     public var sleep: LockSleep
-    /// When set, read at each relay `vault.lock` in place of ``relayAnswer`` (nil in the app). The tests wait long for an
+    /// TEST ONLY: when set, read at each relay `vault.lock` in place of ``relayAnswer`` (nil in the app). The tests wait long for an
     /// answer their vault will give and short for one it will not.
     public var relayAnswerOf: (@Sendable () -> TimeInterval)?
 

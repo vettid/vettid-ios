@@ -78,6 +78,26 @@ import VettIDKeys
         try await locking.value
     }
 
+    /// The relay's lock reaches the vault and locks it, but the answer and `vault.locking` are held: the relay wait runs out
+    /// and the lock goes to the member API, which says `not_running` (the vault is closed). The held answer then arrives late.
+    /// Pins that the call returns with nothing pending, the phone is locked, exactly one relay lock and one member lock were
+    /// sent (none after the late answer), and the vault stays closed.
+    @Test func aRelayAnswerThatArrivesAfterTheMemberLockSendsNothingMore() async throws {
+        defer { phone.close() }
+        service.announcesUnlockID = true
+        try await openVault()
+        let (relays, members) = (service.relayLocks, service.memberLocks)
+        service.holdMessages = true
+        try await m.lock()
+        #expect(!m.lockPending)
+        #expect(m.phase == .locked && !service.isOpen)
+        #expect(service.relayLocks == relays + 1 && service.memberLocks == members + 1)
+        service.holdMessages = false
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(service.relayLocks == relays + 1 && service.memberLocks == members + 1, "no second lock after the late answer")
+        #expect(m.phase == .locked && !m.lockPending && !service.isOpen)
+    }
+
     /// Background, then foreground before the background work ended: the collection runs on.
     @Test func aReturnToTheForegroundKeepsTheCollection() async throws {
         defer { phone.close() }
