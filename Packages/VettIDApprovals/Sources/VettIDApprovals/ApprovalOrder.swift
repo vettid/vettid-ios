@@ -1,0 +1,66 @@
+import Foundation
+import VettIDData
+
+/// The countdown a time-critical row shows (ANDROID-PLAN §4 "The approvals indicator" 5): [deadline] is the entry's soonest
+/// deadline, [urgent] whether it is other than a sign-in (urgency color; a sign-in's is neutral).
+public struct ApprovalCountdown: Equatable, Sendable {
+    public var deadline: Date
+    public var urgent: Bool
+
+    public init(deadline: Date, urgent: Bool) {
+        self.deadline = deadline
+        self.urgent = urgent
+    }
+}
+
+/// The order of the Approvals list and a row's countdown (ANDROID-PLAN §4 "The approvals indicator" 5; IOS-PLAN §4.12): time-critical
+/// entries first, soonest deadline first, then the others as they are (newest first). The rules of what is time-critical, open
+/// and a sign-in are ``OpenApprovalRules``'. A batch counts by the earliest deadline among its asks, and is time-critical when
+/// any of its asks is. An entry whose deadline has passed is no longer time-critical. Pure; [now] comes from the screen's clock.
+public enum ApprovalOrder {
+    private static func asks(_ e: ApprovalEntry) -> [PendingApproval] {
+        switch e {
+        case .one(let a): [a]
+        case .batch(_, let asks): asks
+        }
+    }
+
+    /// The open asks of [e] at [now] that are time-critical.
+    private static func critical(_ e: ApprovalEntry, now: Date) -> [PendingApproval] {
+        asks(e).filter { OpenApprovalRules.counts($0, now: now) && OpenApprovalRules.timeCritical($0, now: now) }
+    }
+
+    /// Whether [e] is time-critical at [now]: any of its open asks is.
+    public static func isTimeCritical(_ e: ApprovalEntry, now: Date) -> Bool { !critical(e, now: now).isEmpty }
+
+    /// The entry's countdown at [now]: nil unless it is time-critical and an open ask of it has a deadline. The deadline is
+    /// the earliest among its open asks (a batch's); urgent when any time-critical ask is other than a sign-in.
+    public static func countdown(_ e: ApprovalEntry, now: Date) -> ApprovalCountdown? {
+        let critical = critical(e, now: now)
+        guard !critical.isEmpty else { return nil }
+        let open = asks(e).filter { OpenApprovalRules.counts($0, now: now) }
+        guard let deadline = open.compactMap(\.exp).min() else { return nil }
+        return ApprovalCountdown(deadline: deadline, urgent: critical.contains { !OpenApprovalRules.signIn($0) })
+    }
+
+    /// [entries] (newest first) at [now]: time-critical entries with a deadline by soonest deadline, then time-critical entries
+    /// with none (the clock alone), then the rest, each group in the order given.
+    public static func ordered(_ entries: [ApprovalEntry], now: Date) -> [ApprovalEntry] {
+        struct Ranked {
+            var index: Int
+            var entry: ApprovalEntry
+            var group: Int
+            var deadline: Date
+        }
+        let ranked = entries.enumerated().map { i, e -> Ranked in
+            if let c = countdown(e, now: now) { return Ranked(index: i, entry: e, group: 0, deadline: c.deadline) }
+            if isTimeCritical(e, now: now) { return Ranked(index: i, entry: e, group: 1, deadline: .distantFuture) }
+            return Ranked(index: i, entry: e, group: 2, deadline: .distantFuture)
+        }
+        return ranked.sorted { a, b in
+            if a.group != b.group { return a.group < b.group }
+            if a.deadline != b.deadline { return a.deadline < b.deadline }
+            return a.index < b.index
+        }.map(\.entry)
+    }
+}

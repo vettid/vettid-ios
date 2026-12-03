@@ -3,6 +3,15 @@ import Foundation
 // The Approvals screens' texts for grants, critical uses, shares, batches, paused connections and devices: vettid-android
 // `feature/approvals` `strings.xml`, word for word, under its string names.
 extension ApprovalsStrings {
+    /// A time-critical row's countdown: "Expires in 1:20" ([time] is M:SS, or its spoken form for VoiceOver).
+    static func expiresIn(_ time: String) -> String {
+        String(
+            localized: "approvals_expires_in",
+            defaultValue: "Expires in \(time)",
+            bundle: .module
+        )
+    }
+
     static func criticalBody(_ value: String) -> String {
         String(
             localized: "approvals_critical_body",

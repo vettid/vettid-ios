@@ -43,6 +43,10 @@ public struct ApprovalsState: Equatable, Sendable, CustomStringConvertible, Cust
     /// The rows: one per approval, a connection's asks within 10 minutes as one batch (§10.4.1).
     public var entries: [ApprovalEntry] { AskBatches.group(approvals) }
 
+    /// The rows at [now] in the list's order: time-critical first, soonest deadline first, then newest first
+    /// (``ApprovalOrder``).
+    public func ordered(now: Date) -> [ApprovalEntry] { ApprovalOrder.ordered(entries, now: now) }
+
     /// Nothing to list at all (the empty state, or the failure).
     public var nothing: Bool { approvals.isEmpty && peerDeclines.isEmpty && paused.isEmpty }
 

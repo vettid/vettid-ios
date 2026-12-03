@@ -24,6 +24,7 @@ public struct ApprovalsActions {
 public struct ApprovalsScreen: View {
     @Environment(\.vettIDColors) private var colors
     @Environment(\.vettIDTimeScale) private var timeScale
+    @Environment(\.vettIDCovered) private var covered
     let state: ApprovalsState
     let chrome: ShellChrome
     let actions: ApprovalsActions
@@ -158,24 +159,38 @@ public struct ApprovalsScreen: View {
                 }
                 // 0.23.0 §10.4.1: paused after several declines, with the actions that end it.
                 ForEach(state.paused) { c in PausedNotice(connection: c, busy: state.busy, actions: actions) }
-                ForEach(state.entries, id: \.key) { e in row(e) }
+                rows
             }
             .padding(.bottom, Spacing.xxl)
         }
         .accessibilityIdentifier("approvals")
     }
 
-    @ViewBuilder private func row(_ e: ApprovalEntry) -> some View {
+    /// The rows, time-critical first by soonest deadline (ANDROID-PLAN §4 "The approvals indicator" 5). A one-second tick
+    /// re-orders them and counts down, only while one has a countdown and the screen is not covered (``vettIDCovered``).
+    @ViewBuilder private var rows: some View {
+        if !covered, state.entries.contains(where: { ApprovalOrder.countdown($0, now: Date()) != nil }) {
+            TimelineView(.periodic(from: .now, by: 1)) { context in rows(now: context.date) }
+        } else {
+            rows(now: Date())
+        }
+    }
+
+    @ViewBuilder private func rows(now: Date) -> some View {
+        ForEach(state.ordered(now: now), id: \.key) { e in row(e, now: now) }
+    }
+
+    @ViewBuilder private func row(_ e: ApprovalEntry, now: Date) -> some View {
         switch e {
         case .one(let a):
             ApprovalRow(
                 approval: a, name: state.connectionName(a.connectionID), service: state.isService(a), held: state.heldShow(a),
-                onOpen: actions.onOpen
+                now: now, onOpen: actions.onOpen
             )
         case .batch(let connectionID, let asks):
             BatchRow(
                 key: e.key, asks: asks, receivedAt: e.receivedAt, name: state.connectionName(connectionID),
-                service: state.isService(connectionID), open: expanded.contains(e.key), onOpen: actions.onOpen
+                service: state.isService(connectionID), open: expanded.contains(e.key), now: now, onOpen: actions.onOpen
             ) {
                 if expanded.contains(e.key) { expanded.remove(e.key) } else { expanded.insert(e.key) }
             }
@@ -191,6 +206,8 @@ struct ApprovalRow: View {
     var service = false
     /// What an agent's held request shows (its title and line), from the member's item list.
     var held: HeldShow?
+    /// The screen's clock, for the countdown of a time-critical row (nil: none shown).
+    var now: Date?
     let onOpen: @MainActor (String) -> Void
 
     var body: some View {
@@ -198,7 +215,7 @@ struct ApprovalRow: View {
             // "Waiting for 8 more minutes" is read again every 20 seconds while shown (as Android's `rememberNow`).
             TimelineView(.periodic(from: .now, by: 20)) { context in row(now: context.date) }
         } else {
-            row(now: Date())
+            row(now: now ?? Date())
         }
     }
 
@@ -213,7 +230,11 @@ struct ApprovalRow: View {
             service: service,
             onTap: { onOpen(approval.key) }
         ) {
-            serviceLine
+            VStack(alignment: .leading, spacing: 0) {
+                serviceLine
+                // The screen's clock (one second), not a held row's own 20-second one.
+                if let clock = self.now { ExpiresLine(countdown: ApprovalOrder.countdown(.one(approval), now: clock), now: clock) }
+            }
         }
         .accessibilityIdentifier("approval_\(approval.key)")
     }
@@ -240,6 +261,8 @@ struct BatchRow: View {
     let name: String?
     var service = false
     let open: Bool
+    /// The screen's clock, for the batch's countdown (nil: none shown).
+    var now: Date?
     let onOpen: @MainActor (String) -> Void
     let onToggle: @MainActor () -> Void
 
@@ -253,7 +276,9 @@ struct BatchRow: View {
                 emphasized: true,
                 service: service,
                 onTap: onToggle
-            )
+            ) {
+                if let now { ExpiresLine(countdown: ApprovalOrder.countdown(.batch(connectionID: "", asks: asks), now: now), now: now) }
+            }
             NoticeAction(
                 label: open ? ApprovalsStrings.batchHide : ApprovalsStrings.batchShow, identifier: "approval_batch_toggle_\(key)",
                 action: onToggle
@@ -261,7 +286,7 @@ struct BatchRow: View {
             .padding(.leading, Spacing.gutter)
             if open {
                 ForEach(asks, id: \.key) { a in
-                    ApprovalRow(approval: a, name: name, service: service, onOpen: onOpen).padding(.leading, Spacing.xl)
+                    ApprovalRow(approval: a, name: name, service: service, now: now, onOpen: onOpen).padding(.leading, Spacing.xl)
                 }
             }
         }
@@ -331,6 +356,42 @@ enum ApprovalTimes {
             return d.formatted(.dateTime.weekday(.abbreviated))
         }
         return d.formatted(date: .abbreviated, time: .omitted)
+    }
+}
+
+/// A time-critical row's countdown (ANDROID-PLAN §4 "The approvals indicator" 5): a clock and "Expires in 1:20" in bold, in the
+/// urgency color for an urgent row and the normal text color for a sign-in. VoiceOver reads "Expires in 1 minute, 20 seconds".
+/// Nothing without a [countdown].
+struct ExpiresLine: View {
+    @Environment(\.vettIDColors) private var colors
+    let countdown: ApprovalCountdown?
+    let now: Date
+
+    /// The whole seconds left at [now], rounded up as the indicator's are.
+    static func left(_ c: ApprovalCountdown, _ now: Date) -> Int64 { ApprovalsIndicator.secondsUntil(c.deadline, now) }
+
+    /// The line: "Expires in 1:20".
+    static func text(_ left: Int64) -> String { ApprovalsStrings.expiresIn(ApprovalsIndicator.face(left)) }
+
+    /// What VoiceOver says: "Expires in 1 minute, 20 seconds".
+    static func spoken(_ left: Int64) -> String { ApprovalsStrings.expiresIn(spokenDuration(left)) }
+
+    static func color(urgent: Bool, _ c: VettIDColors) -> ThemeColor { urgent ? c.error : c.onSurface }
+
+    var body: some View {
+        if let countdown {
+            let left = Self.left(countdown, now)
+            HStack(spacing: Spacing.xs) {
+                VettIDSymbol.schedule.image.scaledIcon(size: 16, weight: .regular)
+                Text(verbatim: Self.text(left)).vettIDFont(.labelLarge, weight: .bold).monospacedDigit()
+            }
+            .foregroundStyle(Self.color(urgent: countdown.urgent, colors))
+            .padding(.top, Spacing.xs)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Self.spoken(left))
+            .accessibilityAddTraits(.updatesFrequently)
+            .accessibilityIdentifier(countdown.urgent ? "approval_expires_urgent" : "approval_expires")
+        }
     }
 }
 #endif
