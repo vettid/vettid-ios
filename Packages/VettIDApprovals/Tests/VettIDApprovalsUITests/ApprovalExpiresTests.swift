@@ -61,5 +61,36 @@ enum Deadlines {
         #expect(height(expired, now: Deadlines.now) == plain)
         #expect(ApprovalOrder.countdown(.one(quiet), now: Deadlines.now) == nil)
     }
+
+    /// A batch's row shows its line for a time-critical batch only.
+    @Test func aBatchRowShowsTheLineWhileTimeCritical() {
+        func height(_ asks: [PendingApproval], now: Date?) -> CGFloat {
+            let row = BatchRow(
+                key: "b", asks: asks, receivedAt: Deadlines.now, name: "Sam", open: false, now: now, onOpen: { _ in }, onToggle: {}
+            )
+            return UIHostingController(rootView: row.vettIDTheme(.light)).sizeThatFits(in: CGSize(width: 390, height: 844)).height
+        }
+        let critical = [Deadlines.auth("a1", Deadlines.sec(80)), Deadlines.grant("g1", Deadlines.sec(600))]
+        let quiet = [Deadlines.grant("g2", Deadlines.sec(900)), Deadlines.grant("g3", Deadlines.sec(600))]
+        let expired = [Deadlines.auth("e1", Deadlines.sec(-9)), Deadlines.auth("e2", Deadlines.sec(-3))]
+        let plain = height(quiet, now: Deadlines.now)
+        #expect(height(critical, now: Deadlines.now) > plain)
+        #expect(height(critical, now: nil) == plain)
+        #expect(height(expired, now: Deadlines.now) == plain)
+    }
+
+    /// The clock: whole seconds from the soonest deadline's own while a countdown shows; else only the instants something
+    /// changes; nothing when covered.
+    @Test func theClockTicksOnlyWhileACountdownShows() {
+        let start = Deadlines.now
+        let deadline = start.addingTimeInterval(80.4)
+        let change = start.addingTimeInterval(40)
+        func dates(_ c: ApprovalsClock, _ n: Int) -> [Date] { Array(c.entries(from: start, mode: .normal).prefix(n)) }
+        let ticking = ApprovalsClock(ticks: true, anchor: deadline, points: [change])
+        let t = dates(ticking, 3)
+        #expect(t[0] == start && abs(t[1].timeIntervalSince(start) - 0.4) < 0.001 && abs(t[2].timeIntervalSince(t[1]) - 1) < 0.001)
+        #expect(dates(ApprovalsClock(ticks: false, anchor: deadline, points: [change, start.addingTimeInterval(-5)]), 5) == [start, change])
+        #expect(dates(ApprovalsClock(ticks: false, anchor: nil, points: []), 5) == [start])
+    }
 }
 #endif

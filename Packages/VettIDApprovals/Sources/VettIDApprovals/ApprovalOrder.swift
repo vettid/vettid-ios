@@ -63,4 +63,22 @@ public enum ApprovalOrder {
             return a.index < b.index
         }.map(\.entry)
     }
+
+    /// What the list's content is: each entry's key and its asks' keys, sorted. It changes on an arrival or a removal (or a
+    /// batch gaining or losing an ask), never by time alone.
+    public static func identity(_ entries: [ApprovalEntry]) -> [String] {
+        entries.map { e in ([e.key] + asks(e).map(\.key)).joined(separator: "|") }.sorted()
+    }
+
+    /// [entries] as the held [order] (entry keys) has them: the order is computed only when the list's content changes or the
+    /// screen appears (``ordered(_:now:)``), so that no row moves under the member's finger as time passes: an entry that
+    /// expires stays where it is, one entering its last 2 minutes does not jump. (chosen; not in the spec) Entries the order
+    /// does not name yet follow it, as given; an empty order leaves [entries] as given.
+    public static func arranged(_ entries: [ApprovalEntry], order: [String]) -> [ApprovalEntry] {
+        let rank = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        return entries.enumerated().sorted { a, b in
+            let ra = rank[a.element.key] ?? Int.max, rb = rank[b.element.key] ?? Int.max
+            return ra != rb ? ra < rb : a.offset < b.offset
+        }.map(\.element)
+    }
 }

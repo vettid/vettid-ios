@@ -6,8 +6,8 @@ import Testing
 // Fixtures stay on one line each.
 // swiftlint:disable line_length
 
-/// The Approvals list's order and a row's countdown (ANDROID-PLAN §4 "The approvals indicator" 5; IOS-PLAN §4.12). Mirrors
-/// vettid-android's list-order tests; a grant request stands in for a location request, time-critical in its last 2 minutes.
+/// The Approvals list's order and a row's countdown (ANDROID-PLAN §4 "The approvals indicator" 5; IOS-PLAN §4.12). Android has
+/// not built it; a grant request stands in for a location request, time-critical in its last 2 minutes.
 @Suite struct ApprovalOrderTests {
     typealias Open = OpenApprovalsTests
     static let now = Open.now
@@ -97,6 +97,41 @@ import Testing
         var s = ApprovalsState()
         s.approvals = [Open.grant("g-new", nil, conn: "c-1", at: Open.sec(-10)), Open.auth("a1", Open.sec(90), conn: "c-2", at: Open.sec(-500))]
         #expect(s.ordered(now: Self.now).map(\.key) == [Open.auth("a1", nil).key, Open.grant("g-new", nil).key])
+    }
+
+    /// A batch's expired ask does not count: its deadline is the earliest among the asks still open.
+    @Test func aBatchsExpiredAskDoesNotCount() {
+        let batch = ApprovalEntry.batch(connectionID: "c-a", asks: [Open.auth("old", Open.sec(-30), conn: "c-a"), Open.grant("g", Open.sec(60), conn: "c-a")])
+        #expect(ApprovalOrder.countdown(batch, now: Self.now) == ApprovalCountdown(deadline: Open.sec(60), urgent: true))
+        let allGone = ApprovalEntry.batch(connectionID: "c-a", asks: [Open.auth("o1", Open.sec(-30), conn: "c-a"), Open.auth("o2", Open.sec(-5), conn: "c-a")])
+        #expect(ApprovalOrder.countdown(allGone, now: Self.now) == nil && !ApprovalOrder.isTimeCritical(allGone, now: Self.now))
+    }
+
+    /// Rows do not move as time passes: the order is held from the last change of the list's content, and only an arrival (or a
+    /// removal) sorts again.
+    @Test func timeAloneDoesNotMoveRows() {
+        let list: [PendingApproval] = [
+            Open.grant("g-new", nil, conn: "c-1", at: Open.sec(-10)),
+            Open.auth("a-soon", Open.sec(100), conn: "c-2", at: Open.sec(-500)),
+            Open.grant("g-late", Open.sec(500), conn: "c-3", at: Open.sec(-50)),
+        ]
+        let entries = AskBatches.group(list)
+        let held = ApprovalOrder.ordered(entries, now: Self.now).map(\.key)
+        #expect(held == [list[1].key, list[0].key, list[2].key])
+        // Later, a-soon has expired and g-late is in its last 2 minutes: sorting again would move them, holding does not.
+        #expect(ApprovalOrder.ordered(entries, now: Open.sec(390)).map(\.key) != held)
+        #expect(ApprovalOrder.arranged(entries, order: held).map(\.key) == held)
+        #expect(ApprovalOrder.identity(entries) == ApprovalOrder.identity(AskBatches.group(list.reversed())))
+        // An arrival changes the content: the order is computed again, at that moment.
+        let arrival = Open.auth("a-new", Open.sec(80), conn: "c-4", at: Open.sec(0))
+        let more = AskBatches.group(list + [arrival])
+        #expect(ApprovalOrder.identity(more) != ApprovalOrder.identity(entries))
+        let resorted = ApprovalOrder.ordered(more, now: Self.now).map(\.key)
+        #expect(resorted.first == arrival.key)
+        // Until then a new key follows the held order.
+        #expect(ApprovalOrder.arranged(more, order: held).map(\.key) == held + [arrival.key])
+        #expect(ApprovalOrder.arranged(more, order: resorted).map(\.key) == resorted)
+        #expect(ApprovalOrder.arranged(entries, order: []).map(\.key) == entries.map(\.key))
     }
 }
 // swiftlint:enable line_length

@@ -1,7 +1,8 @@
 import Foundation
 
 // The Approvals screens' texts for grants, critical uses, shares, batches, paused connections and devices: vettid-android
-// `feature/approvals` `strings.xml`, word for word, under its string names.
+// `feature/approvals` `strings.xml`, word for word, under its string names; except `approvals_expires_in`, a placeholder text
+// from ANDROID-PLAN §4 "The approvals indicator" 5 and IOS-PLAN §4.12 pending approval.
 extension ApprovalsStrings {
     /// A time-critical row's countdown: "Expires in 1:20" ([time] is M:SS, or its spoken form for VoiceOver).
     static func expiresIn(_ time: String) -> String {
