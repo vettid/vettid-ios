@@ -330,12 +330,12 @@ import VettIDVault
     }
 
     /// A notification tap onto an open request pushes a copy of it over the screen in front: `[A, N, A]`. The copies are equal
-    /// routes, yet each keeps its own push id through the rendered stack, which writes no stale or swapped id back into the path
-    /// before or after a close, and the model's close of the lower copy removes the lower one and leaves the top one (the
-    /// reverse case too). The close is the model's: a rendered copy's own host (its Close button) cannot be driven from a test
-    /// without a change to the screen, so this does not tap it.
+    /// routes, yet the path keeps each copy's own push id while the real stack renders it, and writes no
+    /// stale or swapped id back before or after a close, and the model's close of the lower copy removes the lower one and
+    /// leaves the top one (the reverse case too). It does not pin the route each rendered view receives, and the close is the
+    /// model's: a rendered copy's own host (its Close button) is not driven.
     @Test(arguments: [true, false])
-    func theRealStackKeepsEachCopysOwnPushThroughRenderingAndCloses(lowerFirst: Bool) async {
+    func thePathKeepsEachCopysOwnPushThroughTheRealStacksRenderingAndAModelClose(lowerFirst: Bool) async {
         let wait = ManualWait()
         let model = ShellModel(account: repo, vault: repo, ownerChecks: repo)
         model.push(.approval("connection:p1"))
