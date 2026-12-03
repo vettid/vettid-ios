@@ -2,6 +2,7 @@
 import Foundation
 import SwiftUI
 import Testing
+import VettIDApprovals
 @testable import VettIDData
 import VettIDDataTesting
 import VettIDOnboarding
@@ -114,6 +115,36 @@ import VettIDUI
         approvals.listed = [Self.grant("g1", conn: "c1", exp: exp)]
         let i = try #require(shell().approvalsIndicator(locked: false))
         #expect(i.critical && i.urgent && i.deadline == exp && i.label == "\u{2068}Sam Lee\u{2069}")
+    }
+
+    /// The banner for a new time-critical request shows only on another screen (ANDROID-PLAN §4 "The approvals indicator" 7, 8):
+    /// not on Approvals, a request or a full-screen flow, not held or due, not at the app lock, not while the app is not active.
+    @Test func theBannerMayShowOnlyOnAnotherScreen() {
+        model.navigate(.messages)
+        #expect(shell().arrivalGates(locked: false, active: true).mayShow)
+        model.path = [.conversation("c1")]
+        #expect(shell().arrivalGates(locked: false, active: true).mayShow)
+        #expect(!shell(gated: true).arrivalGates(locked: false, active: true).mayShow)
+        #expect(!shell().arrivalGates(locked: true, active: true).mayShow)
+        #expect(!shell().arrivalGates(locked: false, active: false).mayShow)
+        model.path = [.approval("auth:a1")]
+        #expect(!shell().arrivalGates(locked: false, active: true).mayShow)
+        model.path = [.transferOut]
+        #expect(!shell().arrivalGates(locked: false, active: true).mayShow)
+        model.navigate(.approvals)
+        #expect(!shell().arrivalGates(locked: false, active: true).mayShow)
+        // A screen pushed over Approvals is another screen.
+        model.path = [.conversation("c1")]
+        #expect(shell().arrivalGates(locked: false, active: true).mayShow)
+    }
+
+    @Test func theBannerIsNotShownOverTheAccountSheetOrAnAskedCheck() {
+        model.navigate(.messages)
+        model.showAccount = true
+        #expect(!shell().arrivalGates(locked: false, active: true).mayShow)
+        model.showAccount = false
+        model.checkCovers = true
+        #expect(!shell().arrivalGates(locked: false, active: true).mayShow)
     }
 }
 #endif

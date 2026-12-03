@@ -32,3 +32,17 @@ extension ApprovalsStrings {
         String(localized: "approvals_session_allowed_plain", defaultValue: "Access allowed", bundle: .module)
     }
 }
+
+extension ApprovalsStrings {
+    // The in-app banner for a new time-critical request (IOS-PLAN §4.12; ANDROID-PLAN §4 "The approvals indicator" 11): the signin,
+    // approval and session lines are the screens' own titles (`approvals_auth_signin_title`, `approvals_auth_approval_title`,
+    // `approvals_session_title`); the line for a challenge with no purpose and the button are new keys.
+
+    /// A challenge with no purpose: [value] starts the sentence.
+    static func arrivedConfirm(_ value: String) -> String {
+        String(localized: "approvals_arrived_confirm", defaultValue: "\(value) asks you to confirm it is you", bundle: .module)
+    }
+
+    /// The banner's button (placeholder pending the owner; chosen; not in the spec).
+    static var arrivedView: String { String(localized: "approvals_arrived_view", defaultValue: "View", bundle: .module) }
+}

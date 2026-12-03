@@ -361,7 +361,7 @@ struct AppRoot: View {
                         messages: vault.messages, attachments: vault.attachments, feed: vault.feed, approvals: vault.approvals,
                         history: vault.history, historyExport: vault.historyExport, items: vault.items, sharing: vault.sharing,
                         votes: vault.votes, devices: vault.devices, itemWays: vault.itemWays, pairing: vault.pairing, move: move,
-                        calls: calls.map { ShellCalls($0) }
+                        calls: calls.map { ShellCalls($0) }, arrivals: notifications?.arrivals
                     ) { openPortal() }
                     .environment(\.accountDeletionURL, AccountDeletion.url(origin: environment.apiOrigin))
                     .modifier(OptionalNotificationsHook(

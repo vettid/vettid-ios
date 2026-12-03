@@ -794,6 +794,28 @@
         }
       }
     },
+    "approvals_arrived_confirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ asks you to confirm it is you"
+          }
+        }
+      }
+    },
+    "approvals_arrived_view": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View"
+          }
+        }
+      }
+    },
     "approvals_auth_signin_title": {
       "extractionState": "manual",
       "localizations": {

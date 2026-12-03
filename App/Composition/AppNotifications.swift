@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 import UIKit
 import UserNotifications
+import VettIDApprovals
 import VettIDData
 import VettIDNotify
 import VettIDOnboarding
@@ -20,6 +21,13 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     let visibility = NotifyVisibility()
     /// A tap waiting for the open app's shell.
     let taps = NotificationOpenInbox()
+    /// The banner for a new time-critical request while the app is open (IOS-PLAN §4.12): shown for 10 s, 20 s with VoiceOver or
+    /// Switch Control running; View goes through ``taps``, as a notification's tap does.
+    private(set) lazy var arrivals = ArrivalBanner(
+        taps: taps,
+        assistive: { UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning },
+        announce: { Announcer.announce($0, .polite) }
+    )
     /// Whether the app lock covers the app now, read live (the shell's environment value can lag the lock by an update).
     var appCovered: @MainActor () -> Bool = { false }
     /// Whether the app lock is up now: locked or pending. Unlike ``appCovered`` it is not true merely because the app went to
@@ -75,7 +83,10 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         )
         self.notifier = notifier
         previews.onSet = { [weak notifier] in notifier?.previewsChanged($0) }
-        vault.feed.onArrival = { [weak notifier] in notifier?.arrived($0) }
+        vault.feed.onArrival = { [weak notifier, weak self] in
+            notifier?.arrived($0)
+            self?.arrivals.arrived(kind: $0.kind, ref: $0.ref, itemID: $0.itemID)
+        }
         vault.feed.onWaitingAsk = { [weak notifier] in notifier?.replayed($0) }
         vault.feed.onItems = { [weak notifier] in notifier?.itemsChanged($0) }
         vault.feed.onCleared = { [weak notifier] in notifier?.cleared() }
@@ -100,6 +111,7 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
             MainActor.assumeIsolated { task.end(app) }
         }
         notifier?.backgrounded()
+        arrivals.reset()
         Task { @MainActor in
             try? await Task.sleep(for: Self.clearTime)
             task.end(app)
@@ -158,12 +170,16 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// The app lock covers the app: every item notification goes, as when the app leaves the foreground.
-    func covered() { notifier?.cleared() }
+    func covered() {
+        notifier?.cleared()
+        arrivals.reset()
+    }
 
     /// A wipe: "Show in notifications" back to its default, and no tap waiting.
     func reset() {
         previews.reset()
         taps.consume()
+        arrivals.reset()
     }
 
     /// In the foreground: a banner (the notifier posts nothing about the screen in front); Vault activity and an update in

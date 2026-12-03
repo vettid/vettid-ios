@@ -45,12 +45,12 @@ public struct AppShell: View {
     private let promptReason: String
     private let canary: (any CanaryManifestRepository)?
     private let canaryInbox: CanaryManifestInbox?
-    private let releaseUpdates: (any ReleaseUpdateRepository)?
+    let releaseUpdates: (any ReleaseUpdateRepository)?
     private let releaseNotes: (any ReleaseNotesRepository)?
-    private let releaseInbox: ReleaseUpdateInbox?
+    let releaseInbox: ReleaseUpdateInbox?
     let connections: (any ConnectionsRepository)?
-    private let connectionRequests: (any ConnectionRequestsRepository)?
-    private let inviteInbox: InviteLinkInbox?
+    let connectionRequests: (any ConnectionRequestsRepository)?
+    let inviteInbox: InviteLinkInbox?
     let messages: (any MessagesRepository)?
     private let attachments: (any AttachmentsRepository)?
     let feed: (any FeedRepository)?
@@ -65,6 +65,8 @@ public struct AppShell: View {
     let pairing: (any PairingRepository)?
     private let move: (any MoveRepository)?
     let calls: ShellCalls?
+    /// The banner for a new time-critical request (IOS-PLAN §4.12), fed by the app's notifications; nil without notifications.
+    let arrivals: ArrivalBanner?
     private let onOpenPortal: @MainActor () -> Void
     /// The member's own profile photo (VAULT-MESSAGING §10.8), decoded once per photo, for the top bar's avatar, the avatar
     /// sheet and the account card (vettid-android `rememberProfilePhoto(ownPhoto)`).
@@ -77,6 +79,7 @@ public struct AppShell: View {
     /// The time the open approvals are judged at (``ApprovalsClock``).
     @State var approvalsNow = Date()
     @Environment(\.vettIDLocked) var appLocked
+    @Environment(\.scenePhase) var scenePhase
 
     /// [model]: where the member is, owned above the owner check's gate. [gate]: the owner check at [now] (the root re-reads
     /// it as time passes). [promptReason]: what the Face ID, Touch ID or passcode prompt says when the app lock is turned on.
@@ -124,6 +127,7 @@ public struct AppShell: View {
         pairing: (any PairingRepository)? = nil,
         move: (any MoveRepository)? = nil,
         calls: ShellCalls? = nil,
+        arrivals: ArrivalBanner? = nil,
         onOpenPortal: @escaping @MainActor () -> Void
     ) {
         self.account = account
@@ -138,6 +142,7 @@ public struct AppShell: View {
         self.version = version
         self.installedFrom = installedFrom
         self.promptReason = promptReason
+        self.arrivals = arrivals
         self.canary = canary
         self.canaryInbox = canaryInbox
         self.releaseUpdates = releaseUpdates
@@ -234,6 +239,7 @@ public struct AppShell: View {
                 VStack(spacing: 0) {
                     // Up to eight banners: a third of the screen at most, scrolling beyond that.
                     BannerArea {
+                        arrivalBanner
                         alarmBanner
                         RelayRefusedBanner(vault: vault, model: model)
                         OwnerCheckBanners(gate: gate, now: now, onCheckNow: { model.ownerCheck(holdOff: false) },
@@ -296,24 +302,14 @@ public struct AppShell: View {
         .environment(\.vettIDOwnerCheckAsked, model.asked != nil)
         .onAppear { startTagColors() }
         .modifier(ApprovalsClock(points: approvalsChangeAt, now: $approvalsNow))
+        .onChange(of: arrivalTrigger) { _, _ in updateArrivals() }
+        .onDisappear { arrivals?.reset() }
         .task(id: profiles.profile?.photo) {
             let decoded = await ProfilePhotos.decoded(profiles.profile?.photo)
             // A decode that began before the photo changed or was cleared does not show it after (IOS-PLAN §4.7).
             guard !Task.isCancelled else { return }
             ownPhoto = decoded
         }
-    }
-
-    private func openRequestedUpdate() {
-        guard let inbox = releaseInbox, inbox.pending else { return }
-        inbox.consume()
-        if releaseUpdates != nil, model.path.last != .releaseUpdate { model.push(.releaseUpdate) }
-    }
-
-    private func openInvite() {
-        guard let inbox = inviteInbox, let link = inbox.link else { return }
-        inbox.consume()
-        if connections != nil, connectionRequests != nil { model.openInvite(link) }
     }
 
     var chrome: ShellChrome {
