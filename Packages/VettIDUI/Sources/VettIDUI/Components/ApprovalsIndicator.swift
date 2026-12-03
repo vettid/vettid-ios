@@ -129,6 +129,8 @@ public struct ApprovalsIndicatorButton: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(description)
         .accessibilityAddTraits(ticking ? [.isButton, .updatesFrequently] : .isButton)
+        // The element ignores its children, so the button inside is not reachable: a double tap runs the tap itself.
+        .accessibilityAction { indicator.onTap() }
         .accessibilityShowsLargeContentViewer { Label { Text(description) } icon: { VettIDSymbol.approvals.image } }
         .accessibilityIdentifier(capsule ? (indicator.urgent ? "approvals_pill_urgent" : "approvals_pill") : "top_bar_approvals")
     }
