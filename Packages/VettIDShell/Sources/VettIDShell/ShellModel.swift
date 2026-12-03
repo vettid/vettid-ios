@@ -48,9 +48,9 @@ public final class ShellModel {
     public func push(_ r: ShellRoute) {
         // A request's screen starts from the reveals it has seen already: only one that comes after this push settles it.
         // Popping and pushing the same request in one update keeps the old view, whose route carries the old push id: the model
-        // then closes it by the same-screen fallback of ``close(_:)``. If the old push was closed already (its answer landed in
-        // the same update), pushing the same screen again forgets that close, so that the kept view's bottom Close works again
-        // and closes the new copy; the navigation bar's Back and the swipe leave as always.
+        // then closes it by the same-screen fallback of ``close(_:)``. Any later push of the same screen, in this update or a
+        // later one, forgets the closes of that screen's earlier pushes, so that a kept view's bottom Close works again and
+        // closes the screen on top when that is the same screen; the navigation bar's Back and the swipe leave as always.
         var r = r
         if case .approval(let key, let swapped, let afterCover, _) = r {
             revealedBase[key] = revealed[key, default: 0]
