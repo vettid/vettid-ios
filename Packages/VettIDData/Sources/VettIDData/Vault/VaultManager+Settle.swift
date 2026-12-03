@@ -365,9 +365,11 @@ extension VaultManager {
     /// two never wait at once (``awaitTransferIn()``). A wait asked for with its notice keeps it. True when deferred. Not
     /// while the settlement runs: the screen's wait joined it, which its cancellation does not end, and the background's
     /// joins it too (no second wait for the `device.paired`), so that a drop or a rejection is told.
-    private func deferredBehindScreen(quiet: Bool) -> Bool {
+    private func deferredBehindScreen(quiet: Bool, launched: Int64) -> Bool {
         guard moveFlags.book.screenWaits > 0, moveFlags.book.settling == nil else { return false }
         moveFlags.book.backgroundAfterScreen = quiet && moveFlags.book.backgroundAfterScreen != false
+        // The start it is asked for: kept now, as the transfer may end (and its start be cleared) before the screen's wait does.
+        if moveFlags.book.backgroundAfterScreenStart == nil { moveFlags.book.backgroundAfterScreenStart = launched }
         return true
     }
 
@@ -392,9 +394,9 @@ extension VaultManager {
     }
 
     /// ``waitForTransferInBackground()``; [quiet]: its end sets no ``transferEnd`` notice.
-    func waitForTransferInBackground(quiet: Bool) {
-        guard moveFlags.book.transferWaiter == nil, let launched = record.value.transferStartedMs,
-              !deferredBehindScreen(quiet: quiet) else { return }
+    func waitForTransferInBackground(quiet: Bool, launchedFor deferred: Int64? = nil) {
+        guard moveFlags.book.transferWaiter == nil, let launched = deferred ?? record.value.transferStartedMs,
+              !deferredBehindScreen(quiet: quiet, launched: launched) else { return }
         moveFlags.book.transferWaiter = Task { @MainActor [weak self] in
             var end: TransferEnd?
             var failed = false

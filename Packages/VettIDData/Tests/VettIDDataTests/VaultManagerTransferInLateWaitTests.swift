@@ -179,6 +179,83 @@ extension VaultManagerTransferInTests {
         #expect(m.moveFlags.book.lastEnd == nil, "forgotten")
     }
 
+    // MARK: - Ends that are not kept, and ends that are told
+
+    /// A wipe during a settlement clears the kept end, and the settlement's own end is not noted after it.
+    @Test func aWipeDuringASettlementLeavesNoNotedEnd() async throws {
+        defer { phone.close() }
+        _ = try await scanned()
+        phone.clockAhead = 600
+        await suspendCollector()
+        phone.windowPauses.holding = true
+        let screen = Task { try await m.awaitTransferInWaiting() }
+        #expect(await deadlineWaiting())
+        phone.clockAhead = 700
+        phone.deadlinePauses.release()
+        #expect(await eventually { !phone.windowPauses.lengths.isEmpty }, "the window runs")
+        // What a wipe does first (``VaultManager/detachForWipe()``).
+        m.moveFlags.book.sessionEnds += 1
+        m.moveFlags.book.lastEnd = nil
+        phone.windowPauses.release()
+        #expect(await eventually(within: .seconds(30)) { m.moveFlags.book.settling == nil })
+        _ = try? await screen.value
+        #expect(m.moveFlags.book.lastEnd == nil, "\(String(describing: m.moveFlags.book.lastEnd))")
+    }
+
+    /// A malformed `device.paired` is the end "stopped" for its start, kept for a background wait that begins after it.
+    @Test func aMalformedAnswerIsKeptAsStoppedForALateWait() async throws {
+        defer { phone.close() }
+        service.transferWithoutUserGuid = true
+        _ = try await m.transferIn(code: try code())
+        let started = try #require(m.record.value.transferStartedMs)
+        m.moveFlags.book.transferWaiter?.cancel()
+        m.moveFlags.book.transferWaiter = nil
+        service.approveTransferIn()
+        let error = await vaultFailure { _ = try await m.awaitTransferInWaiting() }
+        #expect(error?.code == VaultManager.codeTransferSessionEnded, "\(String(describing: error))")
+        #expect(m.moveFlags.book.lastEnd == EndedTransfer(end: .stopped, start: started))
+        try lateWaitAgain(for: started)
+        #expect(await eventually { m.transferEnd == .stopped }, "\(String(describing: m.transferEnd))")
+    }
+
+    /// The transfer ends in the moments between the wait's first check and the settlement at its deadline: no window runs and
+    /// nothing is told as "timed out" (the wait is over, nothing is waited for).
+    @Test func aTransferThatEndedBeforeTheDeadlinesSettlementIsNotTimedOut() async throws {
+        defer { phone.close() }
+        _ = try await scanned()
+        m.moveFlags.book.transferWaiter?.cancel()
+        m.moveFlags.book.transferWaiter = nil
+        #expect(await eventually { m.moveFlags.book.waitingIn == 0 }, "the earlier wait ended")
+        let before = phone.deadlinePauses.lengths.count
+        let waiting = Task { try await m.awaitTransferInWaiting(background: true) }
+        #expect(await deadlineWaiting(before + 1))
+        await m.dropTransfer(try #require(m.session?.device))
+        phone.clockAhead = 700
+        phone.deadlinePauses.release()
+        let failure = await vaultFailure { _ = try await waiting.value }
+        #expect(failure?.code == VaultManager.codeTransferNothingWaiting, "\(String(describing: failure))")
+        #expect(m.moveFlags.book.lastEnd?.end != .timedOut && phone.windowPauses.lengths.isEmpty, "no window")
+    }
+
+    /// A rejection that arrives while the screen hands its wait over (the background's request is deferred behind it, and
+    /// the start is cleared before the screen's wait ends) is still told by the background's wait.
+    @Test func aRejectionDuringTheHandOverIsToldToTheBackgroundWait() async throws {
+        defer { phone.close() }
+        _ = try await scanned()
+        let started = try #require(m.record.value.transferStartedMs)
+        m.moveFlags.book.transferWaiter?.cancel()
+        m.moveFlags.book.transferWaiter = nil
+        m.moveFlags.book.screenWaits += 1
+        m.waitForTransferInBackground() // deferred behind the screen's wait
+        #expect(m.moveFlags.book.transferWaiter == nil && m.moveFlags.book.backgroundAfterScreen == false)
+        await m.dropTransfer(try #require(m.session?.device)) // the rejection's drop clears the start
+        m.moveFlags.book.lastEnd = EndedTransfer(end: .declined, start: started)
+        m.moveFlags.book.screenWaits -= 1
+        m.startBackgroundAfterScreen()
+        #expect(await eventually { m.transferEnd == .declined }, "\(String(describing: m.transferEnd))")
+        #expect(m.moveFlags.book.lastEnd == nil && m.moveFlags.book.backgroundAfterScreenStart == nil)
+    }
+
     // MARK: - What the check lets through
 
     /// Over: no start, unpaired, nothing pinned, no settlement.

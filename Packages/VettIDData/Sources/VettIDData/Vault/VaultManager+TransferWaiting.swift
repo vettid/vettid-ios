@@ -104,11 +104,13 @@ extension VaultManager {
 
     /// The background's wait asked for while the screen's ran (``waitForTransferInBackground(quiet:)``), started once the
     /// last of them ended: only for a transfer still waiting (its start stored, the phone not paired).
-    private func startBackgroundAfterScreen() {
+    func startBackgroundAfterScreen() {
         guard moveFlags.book.screenWaits == 0, let quiet = moveFlags.book.backgroundAfterScreen else { return }
+        let launched = moveFlags.book.backgroundAfterScreenStart
         moveFlags.book.backgroundAfterScreen = nil
+        moveFlags.book.backgroundAfterScreenStart = nil
         guard !halted, !record.closed, session?.device.deviceID == nil else { return }
-        waitForTransferInBackground(quiet: quiet)
+        waitForTransferInBackground(quiet: quiet, launchedFor: launched)
     }
 
     /// The transfer the screen takes up as it opens, or reads back when it asks again (the phase says one waits, or a start is

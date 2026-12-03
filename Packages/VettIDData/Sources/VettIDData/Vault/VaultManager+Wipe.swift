@@ -54,6 +54,9 @@ extension VaultManager {
     /// The session, its observers and its collection stop; the device is kept for its forget.
     private func detachForWipe() async {
         // A settlement window ends here, before anything is erased: a long poll that wakes after it writes nothing.
+        // The kept end and the held session are cleared here too, and not only by ``forgetEveryDevice()`` in the erase: the
+        // wipe runs this again after a failed erase, and a marker that cannot be written never reaches the erase, so that a
+        // wait still going would otherwise find them for a phone that is being wiped.
         moveFlags.book.sessionEnds += 1
         moveFlags.book.lastEnd = nil
         moveFlags.book.transferSession = nil

@@ -72,6 +72,8 @@ final class MoveBook {
     /// A background wait asked for while the screen's ran (its `quiet`), started when that ends
     /// (``VaultManager/waitForTransferInBackground(quiet:)``).
     var backgroundAfterScreen: Bool?
+    /// The transfer's start that wait was asked for (its end is told for that start, even once the start is cleared).
+    var backgroundAfterScreenStart: Int64?
     /// The ``VaultManager/awaitTransferIn()`` calls under way (the screen's, the background's).
     var waitingIn = 0
     /// The ``VaultManager/transferIn(code:)`` calls under way: a start's resume waits for none to run (its start may be

@@ -185,7 +185,10 @@ extension VaultManager: MoveRepository {
                 } else {
                     switch try await awaitPairedOrDeadline(s.device) {
                     case .paired(let guid): settled = await settleTransfer(s, collect: false, guid: guid)
-                    case .deadline: settled = await settleTransfer(s, collect: true, guid: nil)
+                    case .deadline:
+                        // Ended since the check above (its start cleared): no window, no "timed out". A settlement under way is joined.
+                        try refuseIfOver(s, background: background)
+                        settled = await settleTransfer(s, collect: true, guid: nil)
                     }
                 }
             } catch let rejected as PairingRejected {
@@ -200,6 +203,7 @@ extension VaultManager: MoveRepository {
             } catch is TransferWithoutUserGuid {
                 // (§6.7.1) A malformed `device.paired`, dropped unapplied: the move stopped on this phone.
                 await dropTransfer(s.device)
+                noteEnd(.stopped, of: started)
                 throw VaultFailure(.other, code: Self.codeTransferSessionEnded)
             }
             switch settled {
@@ -258,9 +262,11 @@ extension VaultManager: MoveRepository {
         if let running = moveFlags.book.settling { return await running.value }
         let task = Task { @MainActor [self] in
             let started = record.value.transferStartedMs
+            let sessionEnds = moveFlags.book.sessionEnds
             let result = await runSettle(s, collect: collect, guid: guid)
             moveFlags.book.settling = nil
-            noteEnd(Self.transferEnd(of: result), of: started)
+            // A wipe or a sign-out meanwhile cleared the kept end: this settlement's is not kept again.
+            if moveFlags.book.sessionEnds == sessionEnds, !record.closed { noteEnd(Self.transferEnd(of: result), of: started) }
             // Its session is held no longer than its transfer is waited for.
             if moveFlags.book.waitingIn == 0 { moveFlags.book.transferSession = nil }
             return result
