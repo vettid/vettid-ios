@@ -44,6 +44,30 @@ extension AppShell {
     /// The instants at which the open approvals change by time alone (each deadline and the start of its last 2 minutes).
     var approvalsChangeAt: [Date] { OpenApprovalRules.changesAt(approvals?.approvals ?? []) }
 
+    /// Whether an expiry announcement may be spoken now (``ExpiryAnnouncements/mayAnnounce``): the indicator is on the screen in
+    /// front, and nothing covers the app.
+    func expiryGateOpen(covered: Bool, inBackground: Bool) -> Bool {
+        let shown = model.path.last.map { detailIndicator($0, indicator) } ?? rootIndicator(indicator)
+        return ExpiryAnnouncements.mayAnnounce(
+            indicatorShown: shown != nil, locked: appLocked, covered: covered,
+            callScreenShown: calls?.screenShown() ?? false, inBackground: inBackground
+        )
+    }
+
+    /// Tells VoiceOver, politely, that the soonest time-critical request has 2 minutes or 1 minute left (IOS-PLAN §4.12), at most
+    /// once per entry and threshold ([memory]), and only while the indicator is on the screen in front (not held, due, locked,
+    /// covered, under the call screen or in the background). Called when the time moves on, the list changes or the gate opens.
+    func announceExpiry(memory: ExpiryMemory, covered: Bool = false, inBackground: Bool = false) {
+        let names = Dictionary((connections?.connections ?? []).map { ($0.id, $0.displayName) }, uniquingKeysWith: { a, _ in a })
+        let list = approvals?.approvals ?? []
+        memory.prune(keeping: Set(list.map(\.key)))
+        guard expiryGateOpen(covered: covered, inBackground: inBackground), let a = ExpiryAnnouncements.next(
+            list, now: approvalsNow, announced: memory.marks, connectionName: { AccountNames.cleaned(names[$0]) }
+        ), let label = AccountNames.isolateOrNull(a.name) else { return }
+        memory.marks.insert(a.mark)
+        Announcer.announce(expiryAnnouncementText(label: label, seconds: a.seconds), .polite)
+    }
+
     /// The approvals indicator for the screens of the stack, each of which may opt out.
     var indicator: ApprovalsIndicator? { approvalsIndicator(locked: appLocked) }
 
@@ -54,6 +78,16 @@ extension AppShell {
     func detailIndicator(_ route: ShellRoute, _ i: ApprovalsIndicator?) -> ApprovalsIndicator? {
         ShellIndicator.hidden(route) ? nil : i
     }
+}
+
+/// The (entry, threshold) pairs already announced (``ExpiryAnnouncements``): kept across re-renders, not across a relaunch.
+/// Not observable, so remembering one redraws nothing.
+@MainActor
+final class ExpiryMemory {
+    var marks: Set<ExpiryAnnouncements.Mark> = []
+
+    /// Forgets the entries that are gone.
+    func prune(keeping keys: Set<String>) { marks = marks.filter { keys.contains($0.key) } }
 }
 
 /// Moves [now] on at each of [points] without a new read (ANDROID-PLAN §4 "The approvals indicator" 3), and reads the time
@@ -78,6 +112,26 @@ struct ApprovalsClock: ViewModifier {
     struct Key: Equatable {
         let points: [Date]
         let background: Bool
+    }
+}
+/// The expiry announcements' wiring: as time moves on, as an entry arrives, and when what held them back goes away. Its
+/// memory is in the view tree, so it survives re-renders.
+struct ExpiryWatch: ViewModifier {
+    let shell: AppShell
+    @State private var memory = ExpiryMemory()
+    @Environment(\.vettIDCovered) private var covered
+    @Environment(\.scenePhase) private var scenePhase
+
+    func body(content: Content) -> some View {
+        let background = scenePhase == .background
+        content
+            .onChange(of: shell.approvalsNow) { _, _ in say() }
+            .onChange(of: shell.approvals?.approvals ?? []) { _, _ in say() }
+            .onChange(of: shell.expiryGateOpen(covered: covered, inBackground: background)) { _, open in if open { say() } }
+    }
+
+    private func say() {
+        shell.announceExpiry(memory: memory, covered: covered, inBackground: scenePhase == .background)
     }
 }
 #endif

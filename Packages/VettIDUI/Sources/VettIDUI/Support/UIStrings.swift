@@ -59,6 +59,11 @@ enum UIStrings {
             bundle: .module
         )
     }
+    /// The polite announcement that the soonest time-critical request is running out (IOS-PLAN §14 `approval_expires_announce`;
+    /// placeholder text).
+    static func approvalsExpiresAnnounce(label: String, time: String) -> String {
+        String(localized: "approvals_expires_announce", defaultValue: "\(label) expires in \(time)", bundle: .module)
+    }
     static func approvalsIndicatorTime(_ minutes: Int64, _ seconds: Int64) -> String {
         String(format: "%lld:%02lld", minutes, seconds)
     }

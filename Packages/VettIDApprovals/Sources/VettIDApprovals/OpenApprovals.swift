@@ -78,10 +78,12 @@ public enum OpenApprovalRules {
         )
     }
 
-    /// The instants at which ``of(_:now:connectionName:)`` can change by time alone: each deadline, and the start of its last
-    /// 2 minutes.
+    /// The instants at which ``of(_:now:connectionName:)`` and ``ExpiryAnnouncements`` can change by time alone: each
+    /// deadline, the start of its last 2 minutes, and its last minute (the second announcement).
     public static func changesAt(_ list: [PendingApproval]) -> [Date] {
-        list.filter(\.needsDecision).compactMap(\.exp).flatMap { [$0.addingTimeInterval(-approvalUrgentSeconds), $0] }
+        list.filter(\.needsDecision).compactMap(\.exp).flatMap {
+            [$0.addingTimeInterval(-approvalUrgentSeconds), $0.addingTimeInterval(-ExpiryAnnouncements.lastMinute), $0]
+        }
     }
 
     /// The name an entry carries: its connection's, a connection request's own, else its device's; nil when it names none.

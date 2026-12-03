@@ -296,6 +296,7 @@ public struct AppShell: View {
         .environment(\.vettIDOwnerCheckAsked, model.asked != nil)
         .onAppear { startTagColors() }
         .modifier(ApprovalsClock(points: approvalsChangeAt, now: $approvalsNow))
+        .modifier(ExpiryWatch(shell: self))
         .task(id: profiles.profile?.photo) {
             let decoded = await ProfilePhotos.decoded(profiles.profile?.photo)
             // A decode that began before the photo changed or was cleared does not show it after (IOS-PLAN §4.7).
