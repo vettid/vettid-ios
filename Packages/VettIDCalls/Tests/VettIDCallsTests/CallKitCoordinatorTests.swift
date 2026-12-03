@@ -210,7 +210,7 @@ private final class Player {}
         await clock.runCurrent()
         await settle()
         #expect(kit.events.isEmpty)
-        // The app's screen calls the machine directly: the answer goes through, then the coordinator ends the call as failed.
+        // The app's screen calls the machine directly: the machine answers, and the coordinator ends the call as failed.
         m.answer()
         await clock.runCurrent()
         await settle()
