@@ -16,7 +16,7 @@ public protocol NotificationCenterOps: AnyObject {
 
 extension UNUserNotificationCenter: NotificationCenterOps {
     public func add(_ request: UNNotificationRequest, landed: @escaping @Sendable (Bool) -> Void) {
-        add(request) { @Sendable error in landed(error == nil) }
+        add(request, withCompletionHandler: { @Sendable error in landed(error == nil) })
     }
 
     public func removePending(_ ids: [String]) { removePendingNotificationRequests(withIdentifiers: ids) }
