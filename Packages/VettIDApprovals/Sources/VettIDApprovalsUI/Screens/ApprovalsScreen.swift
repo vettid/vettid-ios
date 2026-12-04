@@ -31,6 +31,8 @@ public struct ApprovalsScreen: View {
     @State private var expanded: Set<String> = []
     /// The rows' keys in the order shown (see ``rows``).
     @State private var order: [String] = []
+    /// Test hook: each draw of the list, with the clock's instant, the keys in the order drawn and whether it was covered.
+    var onDraw: (@MainActor (Date, [String], Bool) -> Void)?
 
     public init(state: ApprovalsState, chrome: ShellChrome, actions: ApprovalsActions) {
         self.state = state
@@ -173,13 +175,25 @@ public struct ApprovalsScreen: View {
     /// The rows, time-critical first by soonest deadline (ANDROID-PLAN §4 "The approvals indicator" 5). (chosen; not in the
     /// spec) The order is computed only when the list's content changes (an arrival or a removal) and when the screen appears
     /// (see ``resort()``), held in [order]; as time passes the countdowns tick but no row moves, and an entry that expires
-    /// keeps its place, without its line. One ``TimelineView`` always, on ``ApprovalsListClock`` (nothing while covered by
-    /// ``vettIDCovered``).
-    private var rows: some View {
+    /// keeps its place, without its line. One ``TimelineView`` on ``ApprovalsListClock``, none while covered by
+    /// ``vettIDCovered`` (the list is then drawn without a clock, and a clock is begun when it is uncovered).
+    @ViewBuilder private var rows: some View {
         let entries = state.entries
-        return TimelineView(ApprovalsListClock(times: ApprovalsListTimes(state.approvals, covered: covered))) { context in
-            ForEach(ApprovalOrder.arranged(entries, order: order, now: Date()), id: \.key) { e in row(e, now: context.date) }
+        let times = ApprovalsListTimes(state.approvals, covered: covered)
+        if covered {
+            list(entries, now: Date())
+        } else {
+            TimelineView(ApprovalsListClock(times: times)) { context in list(entries, now: context.date) }
+                // SwiftUI keeps a TimelineView's schedule as first given: a new schedule needs a new view. The key holds
+                // only the schedule's inputs (the deadlines), never the time, so nothing is reset by a tick.
+                .id(times.key)
         }
+    }
+
+    private func list(_ entries: [ApprovalEntry], now: Date) -> some View {
+        let arranged = ApprovalOrder.arranged(entries, order: order, now: Date())
+        onDraw?(now, arranged.map(\.key), covered)
+        return ForEach(arranged, id: \.key) { e in row(e, now: now) }
     }
 
     private func resort() { order = ApprovalOrder.ordered(state.entries, now: Date()).map(\.key) }
@@ -398,8 +412,9 @@ struct ExpiresLine: View {
         }
     }
 }
-/// The Approvals list's clock: the instants of ``ApprovalsListTimes``, which depend on the approvals alone, so the one
-/// `TimelineView` follows a countdown's window boundaries without its schedule being built again.
+/// The Approvals list's clock: the instants of ``ApprovalsListTimes``, which depend on the approvals and on `covered` alone.
+/// The one `TimelineView` follows a countdown's window boundaries by itself, and is built again (``ApprovalsListTimes/key``)
+/// when the inputs change.
 struct ApprovalsListClock: TimelineSchedule {
     let times: ApprovalsListTimes
 
