@@ -210,13 +210,18 @@ private final class Player {}
         await clock.runCurrent()
         await settle()
         #expect(kit.events.isEmpty)
-        // The app's screen calls the machine directly: the answer goes through, then the coordinator ends the call as failed.
+        // The app's screen calls the machine directly: the machine answers, and the coordinator ends the call as failed.
         m.answer()
         await clock.runCurrent()
         await settle()
         await clock.runCurrent()
         guard case .ended = m.state else { throw WrongState(state: m.state) }
-        #expect(signalling.sent.suffix(2) == ["answer(\(callId))", "end(\(callId), failed)"], "answered, then failed: not a decline")
+        // The machine publishes "connecting" before its answer is on its way, so the coordinator's end (told at once) and the
+        // answer (after the engine's) are two chains with no order between them: both go out, as a failure and not a decline.
+        #expect(Set(signalling.sent.suffix(2)) == ["answer(\(callId))", "end(\(callId), failed)"], "answered and failed: not a decline")
+        #expect(signalling.sent.filter { $0 == "answer(\(callId))" }.count == 1, "answered once")
+        #expect(signalling.sent.filter { $0 == "end(\(callId), failed)" }.count == 1, "ended once")
+        #expect(!signalling.sent.contains("end(\(callId), decline)"))
         #expect(!audio.log.contains("activate"))
         c.stop()
     }
