@@ -83,7 +83,10 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
             refreshVotes: { [weak vault] in await vault?.votes.readQuietly() ?? false },
             voteListWait: FeedNotifier.defaultVoteListWait,
             // Whether the iPhone lets a notification show a banner now: read when the in-app banner asks.
-            canAlert: { Self.alerts(await center.notificationSettings().alertSetting) }
+            canAlert: {
+                let s = await center.notificationSettings()
+                return Self.alerts(s.alertSetting, style: s.alertStyle)
+            }
         )
         self.notifier = notifier
         previews.onSet = { [weak notifier] in notifier?.previewsChanged($0) }
@@ -169,8 +172,11 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    /// Whether a notification may show a banner (Settings → Notifications → VettID → Banners/Alerts).
-    nonisolated static func alerts(_ setting: UNNotificationSetting) -> Bool { setting == .enabled }
+    /// Whether a notification may show a banner: the alert setting is on and the style is not "None" (with Banners off, iOS
+    /// sets the style to none while the alert setting stays on for the Lock Screen or Notification Center).
+    nonisolated static func alerts(_ setting: UNNotificationSetting, style: UNAlertStyle) -> Bool {
+        setting == .enabled && style != .none
+    }
 
     nonisolated static func allows(_ status: UNAuthorizationStatus) -> Bool {
         switch status {

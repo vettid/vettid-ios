@@ -58,8 +58,10 @@ struct NotificationsTests {
 
     /// Only banners switched on let a notification alert (a sound alone does not show a banner for VoiceOver).
     @Test func onlyEnabledBannersCountAsAlerting() {
-        #expect(AppNotifications.alerts(.enabled))
-        #expect(!AppNotifications.alerts(.disabled) && !AppNotifications.alerts(.notSupported))
+        #expect(AppNotifications.alerts(.enabled, style: .banner) && AppNotifications.alerts(.enabled, style: .alert))
+        #expect(!AppNotifications.alerts(.disabled, style: .banner) && !AppNotifications.alerts(.notSupported, style: .banner))
+        // Banners off: the style is none while the setting stays on (Lock Screen or Notification Center).
+        #expect(!AppNotifications.alerts(.enabled, style: .none))
     }
 
     /// The reset of what waits and shows, from a wipe, the app lock's cover and the background.

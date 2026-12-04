@@ -81,7 +81,8 @@ struct NotificationWiringSourceTests {
         try pinned("App/Composition/AppNotifications.swift", [
             "announce: { Announcer.announce($0, .polite) },",
             "alerted: { [weak self] in await self?.notifier?.takeAlerted($0) ?? false },",
-            "canAlert: { Self.alerts(await center.notificationSettings().alertSetting) }",
+            "return Self.alerts(s.alertSetting, style: s.alertStyle)",
+            "let s = await center.notificationSettings()",
         ])
     }
 

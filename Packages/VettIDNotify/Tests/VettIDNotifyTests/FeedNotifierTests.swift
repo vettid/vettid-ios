@@ -355,6 +355,46 @@ import VettIDVault
         #expect(!String(describing: n).contains("Sam") && !String(reflecting: n).contains("secret"))
     }
 
+    /// An earlier add that ends after a re-arrival started another one changes nothing: only the current add sets the mark.
+    @Test func aStaleAddCannotSetOrClearTheMarkOfALaterOne() async {
+        let ask = "connection.authenticate.requested"
+        // The first add (it will fail) is slow; the re-arrival's add succeeds first; then the stale failure comes.
+        let w = World()
+        w.poster.held = true
+        w.arrive(item("s1", kind: ask, ref: "a1"))
+        w.notifier.cleared()
+        w.arrive(item("s1", kind: ask, ref: "a1"))
+        #expect(w.poster.answers.count == 2)
+        let first = w.poster.answers[0]
+        let second = w.poster.answers[1]
+        second(true)
+        first(false)
+        #expect(await w.notifier.takeAlerted("s1"), "the stale failure did not clear the mark")
+        // The other way round: the stale success must not set a mark for a later add that failed.
+        let v = World()
+        v.poster.held = true
+        v.arrive(item("s2", kind: ask, ref: "a2"))
+        v.notifier.cleared()
+        v.arrive(item("s2", kind: ask, ref: "a2"))
+        let firstV = v.poster.answers[0]
+        let secondV = v.poster.answers[1]
+        secondV(false)
+        firstV(true)
+        #expect(await !v.notifier.takeAlerted("s2"), "the stale success did not set the mark")
+        // A stale answer while the later add is still under way leaves the ask waiting for the later one.
+        let u = World()
+        u.poster.held = true
+        u.arrive(item("s3", kind: ask, ref: "a3"))
+        u.notifier.cleared()
+        u.arrive(item("s3", kind: ask, ref: "a3"))
+        async let answer = u.notifier.takeAlerted("s3")
+        for _ in 0..<20 { await Task.yield() }
+        u.poster.answers[0](false)
+        for _ in 0..<20 { await Task.yield() }
+        u.poster.answers[1](true)
+        #expect(await answer == true)
+    }
+
     /// The in-app banner speaks only when an alerting notification was presented for the arrival (asked once per arrival).
     @Test func anAlertingNotificationIsRememberedOncePerArrivalForTheBanner() async {
         let ask = "connection.authenticate.requested"

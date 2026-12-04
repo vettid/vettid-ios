@@ -53,7 +53,8 @@ public final class FeedNotifier {
     /// not allowed or the Notifications list is in front.
     private(set) var alerted = Set<String>()
     /// The items whose alerting notification is being added to the center, and the banner's asks waiting for the answer.
-    private var adding = Set<String>()
+    private var adding: [String: Int] = [:]
+    private var adds = 0
     private var waiters: [String: [CheckedContinuation<Bool, Never>]] = [:]
     /// Whether the iPhone's settings let a notification alert now (banners on), read when asked.
     private let canAlert: @MainActor () async -> Bool
@@ -137,7 +138,7 @@ public final class FeedNotifier {
         let posted: Bool
         if alerted.remove(itemID) != nil {
             posted = true
-        } else if adding.contains(itemID) {
+        } else if adding[itemID] != nil {
             posted = await withCheckedContinuation { waiters[itemID, default: []].append($0) }
         } else {
             posted = false
@@ -147,8 +148,10 @@ public final class FeedNotifier {
     }
 
     /// The center answered the add of [id]'s alerting notification.
-    private func addEnded(_ id: String, _ stands: Bool) {
-        guard adding.remove(id) != nil else { return }
+    /// Only the current add of the item counts: an earlier one that ends after a re-arrival started another changes nothing.
+    private func addEnded(_ id: String, generation: Int, _ stands: Bool) {
+        guard adding[id] == generation else { return }
+        adding[id] = nil
         if let asking = waiters.removeValue(forKey: id), !asking.isEmpty {
             for w in asking { w.resume(returning: stands) }
         } else if stands {
@@ -159,7 +162,7 @@ public final class FeedNotifier {
     private func forget(_ ids: some Sequence<String>) {
         for id in ids {
             alerted.remove(id)
-            adding.remove(id)
+            adding[id] = nil
             for w in waiters.removeValue(forKey: id) ?? [] { w.resume(returning: false) }
         }
     }
@@ -208,14 +211,16 @@ public final class FeedNotifier {
         alerted.remove(item.itemID)
         guard !n.update, category.level != .passive else { return poster.post(n) }
         let id = item.itemID
-        adding.insert(id)
-        poster.post(n) { [weak self] ok in self?.addEnded(id, ok) }
+        adds += 1
+        let generation = adds
+        adding[id] = generation
+        poster.post(n) { [weak self] ok in self?.addEnded(id, generation: generation, ok) }
     }
 
     /// The feed's items now (``FeedManager/onItems``): those read, archived or deleted here or on another device go.
     public func itemsChanged(_ items: [FeedItem]) {
         let active = Set(items.filter { $0.status == FeedManager.statusActive }.map(\.itemID))
-        forget(alerted.union(adding).union(waiters.keys).filter { !active.contains($0) })
+        forget(alerted.union(adding.keys).union(waiters.keys).filter { !active.contains($0) })
         let gone = posted.subtracting(active)
         guard !gone.isEmpty else { return }
         posted.subtract(gone)
@@ -227,7 +232,7 @@ public final class FeedNotifier {
     public func cleared() {
         let all = posted.sorted()
         posted = []
-        forget(alerted.union(adding).union(waiters.keys))
+        forget(alerted.union(adding.keys).union(waiters.keys))
         if !all.isEmpty { poster.remove(all) }
         poster.removeLeftovers()
     }
