@@ -219,6 +219,8 @@ private final class Player {}
         // The machine publishes "connecting" before its answer is on its way, so the coordinator's end (told at once) and the
         // answer (after the engine's) are two chains with no order between them: both go out, as a failure and not a decline.
         #expect(Set(signalling.sent.suffix(2)) == ["answer(\(callId))", "end(\(callId), failed)"], "answered and failed: not a decline")
+        #expect(signalling.sent.filter { $0 == "answer(\(callId))" }.count == 1, "answered once")
+        #expect(signalling.sent.filter { $0 == "end(\(callId), failed)" }.count == 1, "ended once")
         #expect(!signalling.sent.contains("end(\(callId), decline)"))
         #expect(!audio.log.contains("activate"))
         c.stop()
