@@ -16,7 +16,10 @@ func filled(_ n: Int, _ byte: UInt8) -> [UInt8] { [UInt8](repeating: byte, count
 
 /// Virtual time: nothing sleeps for real. `advance(by:)` and `runCurrent()` are `advanceTimeBy` and `runCurrent` of
 /// kotlinx-coroutines-test, which the Android tests use: `advance(by:)` runs what is due before the new time, `runCurrent()`
-/// what is due now. Everything runs on the main actor, so letting the other tasks go by (``settle()``) is deterministic.
+/// what is due now. The machines and fakes run on the main actor, but ``settle()`` only yields it: a hop through the cooperative
+/// pool (`for await` over an `AsyncStream` at this deployment target) is not counted by those yields, and a loaded runner can
+/// outrun them. What it guarantees is that the main-actor work already queued has run; a test that depends on a chain with such
+/// hops waits for its state (``CallMachineTests/waitFor(_:)``, ``eventually(_:)``), as one that waits for an engine does.
 @MainActor
 final class TestClock: CallClock {
     private struct Sleeper {
@@ -361,8 +364,7 @@ class FakeSignalling: CallSignalling {
     func events() -> AsyncThrowingStream<SignalEvent, Error> {
         let source = channel
         return AsyncThrowingStream { c in
-            // On the main actor, where ``TestClock/settle()`` yields, said outright: not left to the build closure's isolation.
-            let t = Task { @MainActor in
+            let t = Task {
                 for await e in source { c.yield(e) }
                 c.finish()
             }

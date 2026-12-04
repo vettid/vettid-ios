@@ -26,17 +26,51 @@ extension CallMachineTests {
         return Pair(x: x, caller: machine(x.caller, a), callee: machine(x.callee, b), callerEngines: a, calleeEngines: b)
     }
 
-    /// Call, ring, answer, and what the two media stacks then do with the keys they were given.
+    /// Waits (up to 20 s of wall-clock time) until [condition] holds, letting what is due now run between looks. The machines are
+    /// reached through hops of the cooperative pool that `runCurrent()`'s yields do not count, so a state is waited for, not
+    /// counted in turns.
+    func waitFor(_ condition: () -> Bool) async -> Bool {
+        let end = ContinuousClock.now + .seconds(20)
+        while !condition() {
+            if ContinuousClock.now >= end { return false }
+            await runCurrent()
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return true
+    }
+
+    private func isEnded(_ m: CallMachine) -> Bool {
+        if case .ended = m.state { return true }
+        return false
+    }
+
+    private func isLive(_ m: CallMachine, _ phase: CallPhase? = nil) -> Bool {
+        guard case .live(let l) = m.state else { return false }
+        return phase.map { l.phase == $0 } ?? true
+    }
+
+    /// Call, ring, answer, and what the two media stacks then do with the keys they were given: each step is waited for, up to
+    /// where the call ends (a changed list or choice ends it before it rings, or before it is live).
     func talk(_ p: Pair) async throws {
         p.caller.call("peer")
-        await runCurrent()
+        let rings = await waitFor { isLive(p.caller, .ringing) || isEnded(p.caller) }
+        #expect(rings)
         #expect(try live(p.caller).phase == .ringing)
         p.callee.answer()
-        await runCurrent()
-        var bothLive = false
-        if case .live = p.caller.state, case .live = p.callee.state { bothLive = true }
-        if bothLive { p.x.connect(p.callerEngines.last, p.calleeEngines.last) }
-        await runCurrent()
+        // Each machine has either ended or is live with its engine keyed.
+        let keyed = await waitFor {
+            [(p.caller, p.callerEngines), (p.callee, p.calleeEngines)].allSatisfy { m, e in
+                isEnded(m) || (isLive(m) && e.created.last.map { ($0 as? FakeEngine)?.sendKey != nil } == true)
+            }
+        }
+        #expect(keyed, "both machines are keyed or ended")
+        if isLive(p.caller), isLive(p.callee) {
+            p.x.connect(p.callerEngines.last, p.calleeEngines.last)
+        }
+        let settled = await waitFor {
+            [p.caller, p.callee].allSatisfy { isEnded($0) || isLive($0, .active) }
+        }
+        #expect(settled, "both machines are active or ended")
     }
 
     @Test func aSuiteOneDeviceAndASuiteOneAndTwoDeviceTalkOnSuiteOne() async throws {

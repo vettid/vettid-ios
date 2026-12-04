@@ -68,7 +68,7 @@ struct FakeTransferStore {
     var opensAtDelete = false
     var collectGateWait: Int?
     var longPollHeldWait: Int?
-    var longPollsHeld = 0
+    var longPollGate: FakeHTTPServer.Gate?
     var collectAnswersLost = 0
     var visibility = 60
     var registerRefused = false
@@ -367,21 +367,27 @@ extension FakeVaultService {
         set { locked { transfer.collectGateWait = newValue } }
     }
 
-    /// While set, a collect of this `wait` stays out at the relay, answered when this is cleared (or its client gives up),
-    /// so that a test can stop the collector while a request is certainly out: the fake otherwise answers a long poll
-    /// within 50 ms, and a stop that falls between two requests cuts none.
+    /// While set, a collect of this `wait` stays out at the relay and is answered (empty) when this is cleared, so that a test
+    /// can stop the collector while a request is certainly out: the fake otherwise answers a long poll within 50 ms, and a stop
+    /// that falls between two requests cuts none.
     public var holdsLongPollsOfWait: Int? {
         get { locked { transfer.longPollHeldWait } }
         set {
-            locked {
+            let open: FakeHTTPServer.Gate? = locked {
                 transfer.longPollHeldWait = newValue
-                cond.broadcast()
+                if newValue != nil {
+                    if transfer.longPollGate == nil { transfer.longPollGate = FakeHTTPServer.Gate() }
+                    return nil
+                }
+                defer { transfer.longPollGate = nil }
+                return transfer.longPollGate
             }
+            open?.open()
         }
     }
 
     /// How many long polls ``holdsLongPollsOfWait`` holds now.
-    public var longPollsHeld: Int { locked { transfer.longPollsHeld } }
+    public var longPollsHeld: Int { locked { transfer.longPollGate?.waiting ?? 0 } }
 
     /// The long polls held out (``holdsCollectAnswers``) answer when the mailbox is deleted (a wipe), before its answer.
     public var opensHeldCollectsAtMailboxDelete: Bool {
