@@ -15,7 +15,7 @@ public enum ApprovalArrivalKind: Equatable, Sendable {
 }
 
 /// A new time-critical request to announce: its Approvals [entry] (its [key] is ``PendingApproval/key``), the feed item that
-/// announced it ([itemID], which View opens as a notification tap does) and its [kind].
+/// announced it ([itemID], the item View marks read; View opens the entry by its [key]) and its [kind].
 public struct ApprovalArrival: Equatable, Sendable {
     public var key: String
     public var itemID: String
@@ -116,11 +116,9 @@ public struct ApprovalArrivals: Equatable, Sendable {
             }
             counts[i.itemID] = count
         }
-    }
-
-    /// Whether the feed item [itemID] has an arrival or a batch change waiting for its entry to be listed.
-    public func claims(itemID: String) -> Bool {
-        waiting.contains { $0.itemID == itemID } || batches.contains { $0.itemID == itemID }
+        // Items no longer in the feed (answered, archived, deleted) are forgotten.
+        let listed = Set(items.map(\.itemID))
+        counts = counts.filter { listed.contains($0.key) }
     }
 
     /// Whether an arrival waits for its entry to be listed.

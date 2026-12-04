@@ -42,4 +42,16 @@ import Testing
         #expect(a.take([]).isEmpty && a.isWaiting)
         #expect(a.take([Samples.auth("a1")]).count == 1 && !a.isWaiting)
     }
+
+    /// A batch item that left the feed is forgotten: when it comes back it is first seen, not a change.
+    @Test func aBatchItemThatLeftTheFeedComesBackAsFirstSeen() {
+        var a = ApprovalArrivals()
+        func item(_ n: Int) -> [ArrivalFeedItem] {
+            [ArrivalFeedItem(itemID: "b1", kind: "connection.authenticate.requested", connectionID: "c1", count: n)]
+        }
+        a.itemsChanged(item(1))
+        a.itemsChanged([])
+        a.itemsChanged(item(3))
+        #expect(!a.isWaiting)
+    }
 }

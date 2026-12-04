@@ -28,39 +28,17 @@ struct NotificationsTests {
         #expect(n.taps.itemID == nil && n.previews.previews == .names)
     }
 
-    /// One alert, not two: the in-app banner showing the request takes the banner and the sound from its notification.
-    @Test func aNotificationForTheRequestTheBannerShowsGoesToTheListOnly() {
-        #expect(AppNotifications.presentation(.active, bannerShowing: true) == [.list])
-        #expect(AppNotifications.presentation(.timeSensitive, bannerShowing: true) == [.list])
-        #expect(AppNotifications.presentation(.active, bannerShowing: false) == [.banner, .list, .sound])
-        #expect(AppNotifications.presentation(.passive, bannerShowing: false) == [.list])
-    }
-
-    /// The notification is presented a turn before the shell lists the entry and shows the banner: it waits for the claim.
-    @Test func aNotificationPresentedBeforeTheEntryIsListedWaitsForTheBanner() async {
+    /// The system notification is presented as before (banner and sound), whatever the in-app banner shows.
+    @Test func aNotificationIsPresentedAsBeforeWhateverTheBannerShows() {
         let n = AppNotifications()
         let request = PendingApproval.authentication(AuthenticationRequest(
             requestID: "a1", connectionID: "c1", context: nil, receivedAt: Date(), exp: nil, purpose: .signin
         ))
         n.arrivals.arrived(kind: "connection.authenticate.requested", ref: "a1", itemID: "i1")
-        let arrivals = n.arrivals
-        // The shell lists the entry during the wait's first step.
-        let shows = await AppNotifications.bannerShows("i1", arrivals: arrivals) { _ in
-            await MainActor.run { arrivals.update(entries: [request], mayShow: true) { $0.key } }
-        }
-        #expect(shows)
-        #expect(AppNotifications.presentation(.active, bannerShowing: shows) == [.list])
-    }
-
-    @Test func aClaimThatNeverBecomesABannerGivesTheNormalPresentationWithinTheBound() async {
-        let n = AppNotifications()
-        n.arrivals.arrived(kind: "connection.authenticate.requested", ref: "a1", itemID: "i1")
-        let steps = SleepCount()
-        let shows = await AppNotifications.bannerShows("i1", arrivals: n.arrivals) { _ in steps.add() }
-        #expect(!shows && steps.count == AppNotifications.bannerWaitSteps)
-        #expect(AppNotifications.presentation(.active, bannerShowing: shows) == [.banner, .list, .sound])
-        #expect(await AppNotifications.bannerShows("other", arrivals: n.arrivals) { _ in steps.add() } == false)
-        #expect(steps.count == AppNotifications.bannerWaitSteps, "an item nobody claims waits for nothing")
+        n.arrivals.update(entries: [request], mayShow: true) { $0.key }
+        #expect(n.arrivals.current != nil)
+        #expect(SystemNotificationPoster.presentation(.active) == [.banner, .list, .sound])
+        #expect(SystemNotificationPoster.presentation(.timeSensitive) == [.banner, .list, .sound])
     }
 
     /// The reset of what waits and shows, from a wipe, the app lock's cover and the background.
@@ -155,12 +133,4 @@ struct NotificationShellOpenTests {
     @Test func withoutTheVaultTheShellIsNotOpen() {
         #expect(!AppNotifications().shellOpen())
     }
-}
-
-/// Counts the steps of a wait.
-final class SleepCount: @unchecked Sendable {
-    private let lock = NSLock()
-    private var n = 0
-    var count: Int { lock.withLock { n } }
-    func add() { lock.withLock { n += 1 } }
 }

@@ -29,6 +29,9 @@ public final class NotifyVisibility {
 @Observable
 public final class NotificationOpenInbox: CustomStringConvertible, CustomDebugStringConvertible {
     public private(set) var itemID: String?
+    /// The request's Approvals key the tap opens instead of the item's own target: the in-app banner names one ask of a batch
+    /// (VAULT-MESSAGING §10.4.1), whose feed item names the first. Nil for a notification's tap.
+    public private(set) var approvalKey: String?
     /// The wait for the tapped item to reach the feed is over (it came, or the time ran out): the shell decides again, with
     /// what is in front then.
     public private(set) var waitOver = false
@@ -54,9 +57,10 @@ public final class NotificationOpenInbox: CustomStringConvertible, CustomDebugSt
         self.now = now
     }
 
-    public func offer(_ itemID: String) {
+    public func offer(_ itemID: String, approvalKey: String? = nil) {
         // The same item tapped again while it waits: the wait under way stands, from this tap.
         offeredAt = now()
+        self.approvalKey = approvalKey
         guard itemID != self.itemID else { return }
         self.itemID = itemID
         waitOver = false
@@ -102,6 +106,7 @@ public final class NotificationOpenInbox: CustomStringConvertible, CustomDebugSt
     public func consume() {
         offeredAt = nil
         itemID = nil
+        approvalKey = nil
         waitOver = false
         waiting = nil
         coverWaited = false

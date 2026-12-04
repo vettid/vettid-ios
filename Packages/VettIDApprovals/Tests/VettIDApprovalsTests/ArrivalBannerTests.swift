@@ -45,11 +45,9 @@ import Testing
 
     let taps = NotificationOpenInbox()
     let clock = TestSleep()
-    var spoken = OSAllocatedUnfairLock(initialState: [String]())
 
     func banner(assistive: Bool = false, covered: @escaping @MainActor () -> Bool = { false }, now: Date = Date()) -> ArrivalBanner {
-        let spoken = spoken
-        return ArrivalBanner(taps: taps, assistive: { assistive }, announce: { t in spoken.withLock { $0.append(t) } }, covered: covered, now: { now }, sleep: { try await clock.sleep($0) })
+        return ArrivalBanner(taps: taps, assistive: { assistive }, covered: covered, now: { now }, sleep: { try await clock.sleep($0) })
     }
 
     /// The second after a banner appears runs out.
@@ -69,24 +67,24 @@ import Testing
         let b = banner()
         Self.arrive(b)
         b.update(entries: [Self.auth], mayShow: true, text: Self.text)
-        #expect(b.current?.text == "T:auth:a1" && spoken.withLock { $0 } == ["T:auth:a1"])
+        #expect(b.current?.text == "T:auth:a1")
         b.dismiss()
         // The same entry again: read again, delivered again by the feed as a changed item, listed again.
         Self.arrive(b)
         b.update(entries: [Self.auth], mayShow: true, text: Self.text)
         b.update(entries: [Self.auth], mayShow: true, text: Self.text)
-        #expect(b.current == nil && spoken.withLock { $0 }.count == 1)
+        #expect(b.current == nil)
     }
 
     /// A waiting ask replayed after a passed check, and an entry a read brought back, reach the list without a feed arrival.
     @Test func aReplayOfWaitingAsksShowsNothing() {
         let b = banner()
         b.update(entries: [Self.auth, Samples.device("approval.pending")], mayShow: true, text: Self.text)
-        #expect(b.current == nil && spoken.withLock { $0 }.isEmpty)
+        #expect(b.current == nil)
         // One that arrived shows; the replayed one beside it does not.
         Self.arrive(b, "d1", kind: "approval.pending")
         b.update(entries: [Self.auth, Samples.device("approval.pending")], mayShow: true, text: Self.text)
-        #expect(b.current?.arrival.key == "device:approval.pending:d1" && spoken.withLock { $0 }.count == 1)
+        #expect(b.current?.arrival.key == "device:approval.pending:d1")
     }
 
     @Test func anEntryListedAfterItsItemShowsWhenListed() {
@@ -181,7 +179,6 @@ import Testing
         await clock.waitForAsks(2)
         // Each banner has its own ten seconds; the first one's ran out of its place when the second came.
         #expect(clock.asked == [.seconds(10), .seconds(10)] && b.current?.arrival.key == "auth:a2")
-        #expect(spoken.withLock { $0 } == ["T:auth:a1", "T:auth:a2"])
     }
 
     @Test func viewOpensTheRequestAsANotificationTapDoes() async {
@@ -190,7 +187,45 @@ import Testing
         b.update(entries: [Self.auth], mayShow: true, text: Self.text)
         await arm(b)
         b.view()
-        #expect(taps.itemID == "item-7" && b.current == nil)
+        #expect(taps.itemID == "item-7" && taps.approvalKey == "auth:a1" && b.current == nil)
+    }
+
+    /// The feed item of a batch names its first ask: View carries the banner's own ask, the later one.
+    @Test func viewForALaterAskInABatchOpensThatAsk() async {
+        let b = banner(now: Self.t)
+        b.itemsChanged(Self.batch(nil))
+        Self.arrive(b, item: "batch-1")
+        b.update(entries: [Self.ask("a1")], mayShow: true, text: Self.text)
+        b.dismiss()
+        b.itemsChanged(Self.batch(2))
+        b.update(entries: [Self.ask("a1"), Self.ask("a2")], mayShow: true, text: Self.text)
+        await arm(b, arms: 2)
+        b.view()
+        #expect(taps.itemID == "batch-1" && taps.approvalKey == "auth:a2")
+    }
+
+    @Test func viewForAChallengeJoiningAnotherKindsBatchOpensTheChallenge() async {
+        let b = banner(now: Self.t)
+        let grants = { (n: Int?) in [ArrivalFeedItem(itemID: "batch-g", kind: "grant.request", connectionID: "c1", count: n)] }
+        b.itemsChanged(grants(nil))
+        b.itemsChanged(grants(2))
+        b.update(entries: [Samples.grant("g1", conn: "c1"), Self.ask("a1")], mayShow: true, text: Self.text)
+        await arm(b)
+        b.view()
+        #expect(taps.itemID == "batch-g" && taps.approvalKey == "auth:a1")
+    }
+
+    @Test func viewAfterTheFirstAskWasAnsweredOpensTheLaterAskNotTheGoneOne() async {
+        let b = banner(now: Self.t)
+        b.itemsChanged(Self.batch(nil))
+        Self.arrive(b, item: "batch-1")
+        b.update(entries: [Self.ask("a1")], mayShow: true, text: Self.text)
+        b.update(entries: [], mayShow: true, text: Self.text)
+        b.itemsChanged(Self.batch(2))
+        b.update(entries: [Self.ask("a2")], mayShow: true, text: Self.text)
+        await arm(b, arms: 2)
+        b.view()
+        #expect(taps.approvalKey == "auth:a2" && taps.approvalKey != "auth:a1")
     }
 
     @Test func aTapOnViewOrCloseBeforeASecondDoesNothingAndAfterItActs() async {
@@ -230,12 +265,12 @@ import Testing
         #expect(taps.itemID == "item-2")
     }
 
-    @Test func nothingShowsOrIsSaidWhileTheLockIsComingUp() {
+    @Test func nothingShowsWhileTheLockIsComingUp() {
         let lock = OSAllocatedUnfairLock(initialState: true)
         let b = banner(covered: { lock.withLock { $0 } })
         Self.arrive(b)
         b.update(entries: [Self.auth], mayShow: true, text: Self.text)
-        #expect(b.current == nil && spoken.withLock { $0 }.isEmpty)
+        #expect(b.current == nil)
         lock.withLock { $0 = false }
         b.update(entries: [Self.auth], mayShow: true, text: Self.text)
         #expect(b.current == nil, "used up while covered")
@@ -266,7 +301,6 @@ import Testing
         b.itemsChanged(Self.batch(2))
         b.update(entries: [Self.ask("a1"), Self.ask("a2")], mayShow: true, text: Self.text)
         #expect(b.current?.arrival.key == "auth:a2" && b.current?.arrival.itemID == "batch-1")
-        #expect(spoken.withLock { $0 }.count == 2)
     }
 
     @Test func theSameAfterTheFirstWasDecided() {
@@ -286,18 +320,8 @@ import Testing
         let grants = { (n: Int?) in [ArrivalFeedItem(itemID: "batch-g", kind: "grant.request", connectionID: "c1", count: n)] }
         b.itemsChanged(grants(nil))
         b.itemsChanged(grants(2))
-        #expect(b.claims(itemID: "batch-g"))
         b.update(entries: [Samples.grant("g1", conn: "c1"), Self.ask("a1")], mayShow: true, text: Self.text)
         #expect(b.current?.arrival.key == "auth:a1" && b.current?.arrival.itemID == "batch-g")
-        #expect(!b.claims(itemID: "batch-g"))
-    }
-
-    @Test func aClaimIsHeldWhileAnItemWaitsForItsEntry() {
-        let b = banner(now: Self.t)
-        Self.arrive(b, item: "batch-1")
-        #expect(b.claims(itemID: "batch-1") && !b.claims(itemID: "other"))
-        b.update(entries: [Self.ask("a1")], mayShow: true, text: Self.text)
-        #expect(!b.claims(itemID: "batch-1") && b.isShowing(itemID: "batch-1"))
     }
 
     @Test func aFirstAskThatEndedBeforeItsEntryCameDoesNotWaitForEver() {
@@ -317,7 +341,6 @@ import Testing
         b.itemsChanged(Self.batch(3))
         b.update(entries: [Self.ask("a1", at: old), Self.ask("a2", at: old), Self.ask("a3", at: old)], mayShow: true, text: Self.text)
         #expect(b.current == nil, "the count grew but no entry from the change is there: an older one is not the new ask")
-        #expect(spoken.withLock { $0 }.isEmpty)
     }
 
     @Test func aFullReadOrAReplayOfABatchShowsNothing() {
@@ -325,7 +348,7 @@ import Testing
         // First seen with its count (a full read, the first items after a clear): no change.
         b.itemsChanged(Self.batch(3))
         b.update(entries: [Self.ask("a1"), Self.ask("a2"), Self.ask("a3")], mayShow: true, text: Self.text)
-        #expect(b.current == nil && spoken.withLock { $0 }.isEmpty)
+        #expect(b.current == nil)
         b.feedCleared()
         b.itemsChanged(Self.batch(4))
         b.update(entries: [Self.ask("a1"), Self.ask("a2"), Self.ask("a3"), Self.ask("a4")], mayShow: true, text: Self.text)

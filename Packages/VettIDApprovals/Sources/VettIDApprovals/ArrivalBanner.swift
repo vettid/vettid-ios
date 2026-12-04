@@ -3,8 +3,9 @@ import Observation
 import VettIDData
 
 /// The in-app banner for a new time-critical request (IOS-PLAN §4.12 and §14; ANDROID-PLAN §4 "The approvals indicator" 7):
-/// at most one at a time, shown while the shell says it may, announced politely, put away after ``duration`` and by **View**,
-/// which opens the request as a notification's tap does (the same inbox, so the same guards).
+/// at most one at a time, shown while the shell says it may, put away after its duration and by **View**, which opens the
+/// banner's own request as a notification's tap does (the same inbox, so the same guards). The banner is silent (chosen; not in
+/// the spec): the request's system notification, presented as before with its banner and sound, is what VoiceOver hears, once.
 @MainActor
 @Observable
 public final class ArrivalBanner {
@@ -35,23 +36,19 @@ public final class ArrivalBanner {
     @ObservationIgnored private let covered: @MainActor () -> Bool
     @ObservationIgnored private let taps: NotificationOpenInbox
     @ObservationIgnored private let assistive: @MainActor () -> Bool
-    @ObservationIgnored private let announce: @MainActor (String) -> Void
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
 
-    /// [taps]: where View goes (the notification's inbox). [assistive]: VoiceOver or Switch Control is running. [announce]:
-    /// speaks a text politely. [covered]: the app lock covers the app now, read live (the environment's value can lag the lock
+    /// [taps]: where View goes (the notification's inbox). [assistive]: VoiceOver or Switch Control is running. [covered]: the app lock covers the app now, read live (the environment's value can lag the lock
     /// by an update). [sleep]: how time passes (a test's own).
     public init(
         taps: NotificationOpenInbox,
         assistive: @escaping @MainActor () -> Bool = { false },
-        announce: @escaping @MainActor (String) -> Void = { _ in },
         covered: @escaping @MainActor () -> Bool = { false },
         now: @escaping @MainActor () -> Date = { Date() },
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.taps = taps
         self.assistive = assistive
-        self.announce = announce
         self.covered = covered
         self.now = now
         self.sleep = sleep
@@ -92,7 +89,6 @@ public final class ArrivalBanner {
         arming?.cancel()
         current = s
         armed = false
-        announce(s.text)
         let length = assistive() ? Self.assistiveDuration : Self.shortDuration
         let sleep = sleep
         arming = Task { [weak self] in
@@ -107,16 +103,12 @@ public final class ArrivalBanner {
         }
     }
 
-    /// Whether [itemID] waits for its entry to be listed, to be shown as a banner then (``isShowing(itemID:)``).
-    public func claims(itemID: String) -> Bool { arrivals.claims(itemID: itemID) }
-
-    /// Whether the banner shows [itemID]'s request now (a notification for it then goes to the list only).
-    public func isShowing(itemID: String) -> Bool { current?.arrival.itemID == itemID }
-
-    /// **View**: the request opens as a notification tap opens it; the banner goes.
+    /// **View**: the banner's own request opens as a notification tap opens it (the same guards and settling), by its key: the
+    /// feed item names a batch's first ask, which may be another request or one already answered. The item is the one a tap
+    /// would mark read. The banner goes.
     public func view() {
         guard armed, let c = current else { return }
-        taps.offer(c.arrival.itemID)
+        taps.offer(c.arrival.itemID, approvalKey: c.arrival.key)
         dismiss()
     }
 
