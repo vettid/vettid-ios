@@ -772,6 +772,17 @@
         }
       }
     },
+    "approvals_expires_in": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expires in %@"
+          }
+        }
+      }
+    },
     "approvals_auth_body": {
       "extractionState": "manual",
       "localizations": {

@@ -120,8 +120,8 @@ import Testing
         #expect(OpenApprovalRules.of([a], now: Self.now) { _ in " Dr\u{202E} Lee " }.critical?.label == "Dr Lee")
     }
 
-    @Test func changesAtEachDeadlineAndTwoMinutesBefore() {
-        #expect(OpenApprovalRules.changesAt([Self.grant("g", Self.sec(500)), Self.grant("n", nil), Self.outgoing(.waiting)]) == [Self.sec(380), Self.sec(500)])
+    @Test func changesAtEachDeadlineAndTwoMinutesAndOneMinuteBefore() {
+        #expect(OpenApprovalRules.changesAt([Self.grant("g", Self.sec(500)), Self.grant("n", nil), Self.outgoing(.waiting)]) == [Self.sec(380), Self.sec(440), Self.sec(500)])
     }
 
     /// A clock whose sleeps move virtual time forward at once; [extra] is time that passes with no sleep (deep sleep).
@@ -158,6 +158,7 @@ import Testing
         await v.clock.run(OpenApprovalRules.changesAt(list)) { counts.append(Self.of(list, at: $0)) }
         #expect(counts == [
             OpenApprovals(count: 2),
+            OpenApprovals(count: 2, critical: CriticalApproval(deadline: Self.sec(200), urgent: true, label: "Kim")),
             OpenApprovals(count: 2, critical: CriticalApproval(deadline: Self.sec(200), urgent: true, label: "Kim")),
             OpenApprovals(count: 1),
         ])

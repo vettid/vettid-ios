@@ -533,6 +533,17 @@
         }
       }
     },
+    "approval_expires_announce": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ expires in %2$@"
+          }
+        }
+      }
+    },
     "approvals_indicator_description": {
       "extractionState": "manual",
       "localizations": {

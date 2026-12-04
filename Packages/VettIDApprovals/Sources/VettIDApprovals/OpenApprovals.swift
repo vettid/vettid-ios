@@ -69,7 +69,7 @@ public enum OpenApprovalRules {
         let count = AskBatches.group(open).count
         let critical = open.filter { timeCritical($0, now: now) }
         if critical.isEmpty { return OpenApprovals(count: count) }
-        let soonest = critical.filter { $0.exp != nil }.min { ($0.exp ?? .distantFuture) < ($1.exp ?? .distantFuture) }
+        let soonest = soonest(among: critical)
         return OpenApprovals(
             count: count,
             critical: CriticalApproval(
@@ -78,10 +78,23 @@ public enum OpenApprovalRules {
         )
     }
 
-    /// The instants at which ``of(_:now:connectionName:)`` can change by time alone: each deadline, and the start of its last
-    /// 2 minutes.
+    /// The soonest of the time-critical entries [critical] that has a deadline (nil when none has one).
+    static func soonest(among critical: [PendingApproval]) -> PendingApproval? {
+        critical.filter { $0.exp != nil }.min { ($0.exp ?? .distantFuture) < ($1.exp ?? .distantFuture) }
+    }
+
+    /// The soonest open, time-critical entry of [list] at [now] that has a deadline: the one the indicator names and the one
+    /// ``ExpiryAnnouncements`` speaks of.
+    public static func soonestCritical(_ list: [PendingApproval], now: Date) -> PendingApproval? {
+        soonest(among: list.filter { counts($0, now: now) && timeCritical($0, now: now) })
+    }
+
+    /// The instants at which ``of(_:now:connectionName:)`` and ``ExpiryAnnouncements`` can change by time alone: each
+    /// deadline, the start of its last 2 minutes, and its last minute (the second announcement).
     public static func changesAt(_ list: [PendingApproval]) -> [Date] {
-        list.filter(\.needsDecision).compactMap(\.exp).flatMap { [$0.addingTimeInterval(-approvalUrgentSeconds), $0] }
+        list.filter(\.needsDecision).compactMap(\.exp).flatMap {
+            [$0.addingTimeInterval(-approvalUrgentSeconds), $0.addingTimeInterval(-ExpiryAnnouncements.lastMinute), $0]
+        }
     }
 
     /// The name an entry carries: its connection's, a connection request's own, else its device's; nil when it names none.
@@ -110,6 +123,9 @@ public struct DeadlineClock: Sendable {
         self.now = now
         self.sleep = sleep
     }
+
+    /// The time now, by this clock.
+    public func time() -> Date { now() }
 
     public func run(_ points: [Date], emit: @MainActor (Date) -> Void) async {
         await emit(now())
