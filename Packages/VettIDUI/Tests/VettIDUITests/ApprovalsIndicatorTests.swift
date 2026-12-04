@@ -112,4 +112,19 @@ struct ApprovalsIndicatorTests {
         let removed = size(bar.environment(\.vettIDApprovalsIndicator, nil))
         #expect(removed == plain)
     }
+
+    /// A button always, and `.updatesFrequently` only while the face ticks.
+    @Test func theTraitsAreUpdatesFrequentlyOnlyWhileTicking() {
+        #expect(ApprovalsIndicatorButton.traits(ticking: true) == [.isButton, .updatesFrequently])
+        #expect(ApprovalsIndicatorButton.traits(ticking: false) == .isButton)
+    }
+
+    /// A back bar with actions of its own keeps the indicator to the icon; one without lets it be the capsule.
+    @Test func theBackBarKeepsTheIconWhenItHasActions() {
+        #expect(VettIDBackTopBar<Text>.compactIndicator)
+        #expect(VettIDBackTopBar<EmptyView>.compactIndicator == false)
+        let critical = Self.indicator(1, critical: true, urgent: true, in: 60)
+        #expect(!critical.capsule(compact: VettIDBackTopBar<Text>.compactIndicator, typeSize: .large, width: 390))
+        #expect(critical.capsule(compact: VettIDBackTopBar<EmptyView>.compactIndicator, typeSize: .large, width: 390))
+    }
 }
