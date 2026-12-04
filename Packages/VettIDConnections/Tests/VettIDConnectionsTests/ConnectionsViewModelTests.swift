@@ -162,9 +162,10 @@ import VettIDDataTesting
         m.askCancel(invite)
         #expect(m.state.invites == [invite])
         vault.phase = .locked
-        await m.settle()
+        #expect(await until { m.state.invites.isEmpty })
         #expect(m.state.invites.isEmpty && m.state.cancelling == nil)
         vault.phase = .unlocked
+        #expect(await until { m.state.invites == [invite] })
         await m.settle()
         #expect(m.state.invites == [invite] && fake.calls.filter { $0 == "outstandingInvites" }.count == 2)
     }

@@ -67,6 +67,8 @@ struct FakeTransferStore {
     var collectGate: FakeHTTPServer.Gate?
     var opensAtDelete = false
     var collectGateWait: Int?
+    var longPollHeldWait: Int?
+    var longPollsHeld = 0
     var collectAnswersLost = 0
     var visibility = 60
     var registerRefused = false
@@ -364,6 +366,22 @@ extension FakeVaultService {
         get { locked { transfer.collectGateWait } }
         set { locked { transfer.collectGateWait = newValue } }
     }
+
+    /// While set, a collect of this `wait` stays out at the relay, answered when this is cleared (or its client gives up),
+    /// so that a test can stop the collector while a request is certainly out: the fake otherwise answers a long poll
+    /// within 50 ms, and a stop that falls between two requests cuts none.
+    public var holdsLongPollsOfWait: Int? {
+        get { locked { transfer.longPollHeldWait } }
+        set {
+            locked {
+                transfer.longPollHeldWait = newValue
+                cond.broadcast()
+            }
+        }
+    }
+
+    /// How many long polls ``holdsLongPollsOfWait`` holds now.
+    public var longPollsHeld: Int { locked { transfer.longPollsHeld } }
 
     /// The long polls held out (``holdsCollectAnswers``) answer when the mailbox is deleted (a wipe), before its answer.
     public var opensHeldCollectsAtMailboxDelete: Bool {

@@ -361,7 +361,8 @@ class FakeSignalling: CallSignalling {
     func events() -> AsyncThrowingStream<SignalEvent, Error> {
         let source = channel
         return AsyncThrowingStream { c in
-            let t = Task {
+            // On the main actor, where ``TestClock/settle()`` yields, said outright: not left to the build closure's isolation.
+            let t = Task { @MainActor in
                 for await e in source { c.yield(e) }
                 c.finish()
             }

@@ -156,6 +156,12 @@ extension FakeVaultService {
         let id = transfer.collectSeq
         transfer.collecting.insert(id)
         defer { transfer.collecting.remove(id) }
+        // A long poll held out (``holdsLongPollsOfWait``) waits here until the hold is cleared.
+        if let w = transfer.longPollHeldWait, r.query?.contains("wait=\(w)&") == true {
+            transfer.longPollsHeld += 1
+            defer { transfer.longPollsHeld -= 1 }
+            while transfer.longPollHeldWait == w { _ = cond.wait(until: Date().addingTimeInterval(0.05)) }
+        }
         // A `wait=0` collect answers at once, as the relay does: only a long poll waits for what comes.
         let deadline = Date().addingTimeInterval(r.query?.hasPrefix("wait=0&") == true ? 0 : Self.collectHold)
         requeueEndedLeases()
