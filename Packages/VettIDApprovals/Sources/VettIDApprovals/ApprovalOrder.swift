@@ -87,9 +87,8 @@ public enum ApprovalOrder {
 }
 
 /// The instants the Approvals list's clock stops at, a pure function of the open [approvals] (the screen drives a
-/// `TimelineView` with it; the view is given ``key`` as its identity, so that it is built again, with the new schedule,
-/// whenever these inputs change): every second inside each entry's countdown window (from when
-/// it becomes time-critical, its deadline less 2 minutes, or from the start when it is critical from arrival, up to its
+/// `TimelineView` with it, which follows the schedule it is given on each draw): every second inside each entry's
+/// countdown window (from when it becomes time-critical, its deadline less 2 minutes, or from the start when it is critical from arrival, up to its
 /// deadline, the seconds aligned to that deadline), and elsewhere the instants something changes by time alone
 /// (``OpenApprovalRules/changesAt(_:)``). [covered]: nothing.
 public struct ApprovalsListTimes: Sendable {
@@ -108,16 +107,6 @@ public struct ApprovalsListTimes: Sendable {
         }
         points = OpenApprovalRules.changesAt(approvals)
     }
-
-    /// What the instants depend on, and nothing that changes with time: equal keys, equal instants. A `TimelineView` is given
-    /// it as its identity, since SwiftUI does not read a new schedule for a view it keeps.
-    public struct Key: Hashable, Sendable {
-        let windows: [[Date]]
-        let points: [Date]
-        let covered: Bool
-    }
-
-    public var key: Key { Key(windows: windows.map { [$0.from, $0.deadline] }, points: points, covered: covered) }
 
     /// The first instant after [t] (nil: none left).
     public func next(after t: Date) -> Date? {

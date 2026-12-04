@@ -175,25 +175,16 @@ public struct ApprovalsScreen: View {
     /// The rows, time-critical first by soonest deadline (ANDROID-PLAN §4 "The approvals indicator" 5). (chosen; not in the
     /// spec) The order is computed only when the list's content changes (an arrival or a removal) and when the screen appears
     /// (see ``resort()``), held in [order]; as time passes the countdowns tick but no row moves, and an entry that expires
-    /// keeps its place, without its line. One ``TimelineView`` on ``ApprovalsListClock``, none while covered by
-    /// ``vettIDCovered`` (the list is then drawn without a clock, and a clock is begun when it is uncovered).
-    @ViewBuilder private var rows: some View {
+    /// keeps its place, without its line. One ``TimelineView`` always, on ``ApprovalsListClock`` (nothing while covered by
+    /// ``vettIDCovered``). The schedule is built again on each draw of the screen, and the `TimelineView` follows the new
+    /// one (drawn in a window: ``ApprovalsListClockTests``), so an uncovering or an arrival is picked up.
+    private var rows: some View {
         let entries = state.entries
-        let times = ApprovalsListTimes(state.approvals, covered: covered)
-        if covered {
-            list(entries, now: Date())
-        } else {
-            TimelineView(ApprovalsListClock(times: times)) { context in list(entries, now: context.date) }
-                // SwiftUI keeps a TimelineView's schedule as first given: a new schedule needs a new view. The key holds
-                // only the schedule's inputs (the deadlines), never the time, so nothing is reset by a tick.
-                .id(times.key)
+        return TimelineView(ApprovalsListClock(times: ApprovalsListTimes(state.approvals, covered: covered))) { context in
+            let arranged = ApprovalOrder.arranged(entries, order: order, now: Date())
+            let _ = onDraw?(context.date, arranged.map(\.key), covered) // swiftlint:disable:this redundant_discardable_let
+            ForEach(arranged, id: \.key) { e in row(e, now: context.date) }
         }
-    }
-
-    private func list(_ entries: [ApprovalEntry], now: Date) -> some View {
-        let arranged = ApprovalOrder.arranged(entries, order: order, now: Date())
-        onDraw?(now, arranged.map(\.key), covered)
-        return ForEach(arranged, id: \.key) { e in row(e, now: now) }
     }
 
     private func resort() { order = ApprovalOrder.ordered(state.entries, now: Date()).map(\.key) }
@@ -412,9 +403,8 @@ struct ExpiresLine: View {
         }
     }
 }
-/// The Approvals list's clock: the instants of ``ApprovalsListTimes``, which depend on the approvals and on `covered` alone.
-/// The one `TimelineView` follows a countdown's window boundaries by itself, and is built again (``ApprovalsListTimes/key``)
-/// when the inputs change.
+/// The Approvals list's clock: the instants of ``ApprovalsListTimes``, which depend on the approvals and on `covered` alone,
+/// so the one `TimelineView` follows a countdown's window boundaries by itself.
 struct ApprovalsListClock: TimelineSchedule {
     let times: ApprovalsListTimes
 
