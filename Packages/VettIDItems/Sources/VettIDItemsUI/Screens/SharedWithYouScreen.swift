@@ -380,7 +380,6 @@ struct CappedField: View {
             .onChange(of: text) { _, now in if now != typed { typed = now } }
     }
 }
-#endif
 
 /// Which masked fields of a received item the member has shown. Keyed by the field (its id, or its label and kind), not by
 /// position; every one is hidden again when the content changes (a new fetch, another item).
@@ -411,3 +410,4 @@ struct SharedMasking: Equatable {
         current = now
     }
 }
+#endif
