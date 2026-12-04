@@ -572,7 +572,6 @@ struct UnlockMessageNotice: View {
         }
     }
 }
-#endif
 
 /// The PIN block's backoff countdown (a wrong PIN, on the unlock or on the cancel of a recovery); nothing without a wait.
 struct UnlockWaitLine: View {
@@ -590,3 +589,4 @@ struct UnlockWaitLine: View {
         }
     }
 }
+#endif

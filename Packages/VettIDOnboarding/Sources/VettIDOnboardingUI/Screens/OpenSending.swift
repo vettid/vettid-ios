@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import VettIDUI
 
@@ -16,3 +17,4 @@ struct OpenSending: View {
         }
     }
 }
+#endif
