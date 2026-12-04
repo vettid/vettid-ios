@@ -27,7 +27,7 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         taps: taps,
         assistive: { UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning },
         announce: { Announcer.announce($0, .polite) },
-        alerted: { [weak self] in self?.notifier?.takeAlerted($0) ?? false },
+        alerted: { [weak self] in await self?.notifier?.takeAlerted($0) ?? false },
         covered: { [weak self] in self?.appCovered() ?? false }
     )
     /// Whether the app lock covers the app now, read live (the shell's environment value can lag the lock by an update).
@@ -81,7 +81,9 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
             },
             // A `vote.result` is the give-up item only by its vote's state in the list: read afresh, within 3 s.
             refreshVotes: { [weak vault] in await vault?.votes.readQuietly() ?? false },
-            voteListWait: FeedNotifier.defaultVoteListWait
+            voteListWait: FeedNotifier.defaultVoteListWait,
+            // Whether the iPhone lets a notification show a banner now: read when the in-app banner asks.
+            canAlert: { Self.alerts(await center.notificationSettings().alertSetting) }
         )
         self.notifier = notifier
         previews.onSet = { [weak notifier] in notifier?.previewsChanged($0) }
@@ -166,6 +168,9 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
             self?.allowed = Self.allows(status)
         }
     }
+
+    /// Whether a notification may show a banner (Settings → Notifications → VettID → Banners/Alerts).
+    nonisolated static func alerts(_ setting: UNNotificationSetting) -> Bool { setting == .enabled }
 
     nonisolated static func allows(_ status: UNAuthorizationStatus) -> Bool {
         switch status {

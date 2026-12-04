@@ -14,9 +14,15 @@ import VettIDVault
         var log: [String] = []
         var leftoverSweeps = 0
 
-        func post(_ n: LocalNotification) {
+        /// Whether the center takes each add, and the adds held back until a test lets them answer.
+        var takes = true
+        var held = false
+        var answers: [@MainActor (Bool) -> Void] = []
+
+        func post(_ n: LocalNotification, added: @escaping @MainActor (Bool) -> Void) {
             shown[n.id] = n
             log.append("post:\(n.id)")
+            if held { answers.append(added) } else { added(takes) }
         }
 
         func remove(_ ids: [String]) {
@@ -46,6 +52,8 @@ import VettIDVault
         var votesRead = 0
         var votesFresh = true
         var votesSlow: Duration?
+        /// The settings' banners switch, read when the in-app banner asks.
+        var bannersOn = true
         lazy var notifier = FeedNotifier(
             poster: poster, previews: { [unowned self] in previews }, open: { [unowned self] in open },
             active: { [unowned self] in active }, visible: { [unowned self] in visible }, allowed: { [unowned self] in allowed },
@@ -55,7 +63,8 @@ import VettIDVault
             },
             messageText: { [unowned self] _, _ in text },
             refreshVotes: { [unowned self] in await refreshVotes() },
-            voteListWait: .milliseconds(150)
+            voteListWait: .milliseconds(150),
+            canAlert: { [unowned self] in bannersOn }
         )
 
         func refreshVotes() async -> Bool {
@@ -346,39 +355,78 @@ import VettIDVault
         #expect(!String(describing: n).contains("Sam") && !String(reflecting: n).contains("secret"))
     }
 
-    /// The in-app banner speaks only when no alerting notification was presented for the arrival (asked once per arrival).
-    @Test func anAlertingNotificationIsRememberedOncePerArrivalForTheBanner() {
+    /// The in-app banner speaks only when an alerting notification was presented for the arrival (asked once per arrival).
+    @Test func anAlertingNotificationIsRememberedOncePerArrivalForTheBanner() async {
         let ask = "connection.authenticate.requested"
         // A first ask alerts; asked once.
         let w = World()
         w.arrive(item("b1", kind: ask, ref: "a1"))
-        #expect(w.notifier.takeAlerted("b1") && !w.notifier.takeAlerted("b1"))
+        #expect(await w.notifier.takeAlerted("b1"))
+        #expect(await !w.notifier.takeAlerted("b1"))
         // A later ask of the batch updates the notification in place without alerting.
         w.arrive(item("b1", kind: ask, count: 2, ref: "a1"))
-        #expect(w.poster.shown["b1"]?.update == true && !w.notifier.takeAlerted("b1"))
+        #expect(w.poster.shown["b1"]?.update == true)
+        #expect(await !w.notifier.takeAlerted("b1"))
         // A mark not asked for does not outlive the next arrival, which did not alert.
         let stale = World()
         stale.arrive(item("b1", kind: ask, ref: "a1"))
         stale.arrive(item("b1", kind: ask, count: 2, ref: "a1"))
-        #expect(!stale.notifier.takeAlerted("b1"))
+        #expect(await !stale.notifier.takeAlerted("b1"))
         // Notifications not allowed, and the Notifications list in front: nothing is posted, nothing alerted.
         let off = World()
         off.allowed = false
         off.arrive(item("b2", kind: ask, ref: "a2"))
-        #expect(off.poster.shown.isEmpty && !off.notifier.takeAlerted("b2"))
+        #expect(off.poster.shown.isEmpty)
+        #expect(await !off.notifier.takeAlerted("b2"))
         let listed = World()
         listed.visible = .notifications
         listed.arrive(item("b3", kind: ask, ref: "a3"))
-        #expect(listed.poster.shown.isEmpty && !listed.notifier.takeAlerted("b3"))
+        #expect(listed.poster.shown.isEmpty)
+        #expect(await !listed.notifier.takeAlerted("b3"))
         // The item read elsewhere, and a clear, forget the mark.
         let read = World()
         read.arrive(item("b4", kind: ask, ref: "a4"))
         read.notifier.itemsChanged([item("b4", kind: ask, status: "read", ref: "a4")])
-        #expect(!read.notifier.takeAlerted("b4"))
+        #expect(await !read.notifier.takeAlerted("b4"))
         let cleared = World()
         cleared.arrive(item("b5", kind: ask, ref: "a5"))
         cleared.notifier.cleared()
-        #expect(!cleared.notifier.takeAlerted("b5"))
+        #expect(await !cleared.notifier.takeAlerted("b5"))
+    }
+
+    /// "Presented", not "requested": the center must have taken the notification and the iPhone's settings must let it show a
+    /// banner when the banner asks.
+    @Test func aNotificationThatCouldNotAlertIsNotCountedForTheBanner() async {
+        let ask = "connection.authenticate.requested"
+        // The add failed.
+        let failed = World()
+        failed.poster.takes = false
+        failed.arrive(item("p1", kind: ask, ref: "a1"))
+        #expect(await !failed.notifier.takeAlerted("p1"))
+        // Banners off in the settings, read when asked.
+        let off = World()
+        off.arrive(item("p2", kind: ask, ref: "a2"))
+        off.bannersOn = false
+        #expect(await !off.notifier.takeAlerted("p2"))
+        // The same with banners on.
+        let on = World()
+        on.arrive(item("p3", kind: ask, ref: "a3"))
+        #expect(await on.notifier.takeAlerted("p3"))
+        // The add still under way: the ask waits for its answer, and a failure reads as not alerted.
+        let slow = World()
+        slow.poster.held = true
+        slow.arrive(item("p4", kind: ask, ref: "a4"))
+        async let answer = slow.notifier.takeAlerted("p4")
+        for _ in 0..<20 { await Task.yield() }
+        slow.poster.answers.removeFirst()(false)
+        #expect(await answer == false)
+        let slowOk = World()
+        slowOk.poster.held = true
+        slowOk.arrive(item("p5", kind: ask, ref: "a5"))
+        async let ok = slowOk.notifier.takeAlerted("p5")
+        for _ in 0..<20 { await Task.yield() }
+        slowOk.poster.answers.removeFirst()(true)
+        #expect(await ok == true)
     }
 }
 
@@ -408,12 +456,12 @@ import UserNotifications
 @Suite struct SystemNotificationPosterOrderTests {
     @MainActor
     final class FakeCenter: NotificationCenterOps {
-        var landings: [(String, @Sendable () -> Void)] = []
+        var landings: [(String, @Sendable (Bool) -> Void)] = []
         var removedPending: [String] = []
         var removedDelivered: [String] = []
         var shown: [String] = []
 
-        func add(_ request: UNNotificationRequest, landed: @escaping @Sendable () -> Void) {
+        func add(_ request: UNNotificationRequest, landed: @escaping @Sendable (Bool) -> Void) {
             landings.append((request.identifier, landed))
         }
 
@@ -429,7 +477,7 @@ import UserNotifications
         func land() async {
             let (id, landed) = landings.removeFirst()
             shown.append(id)
-            landed()
+            landed(true)
             for _ in 0..<5 { await Task.yield() }
         }
     }

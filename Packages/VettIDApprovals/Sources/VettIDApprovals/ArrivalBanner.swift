@@ -40,7 +40,8 @@ public final class ArrivalBanner {
     @ObservationIgnored private let taps: NotificationOpenInbox
     @ObservationIgnored private let assistive: @MainActor () -> Bool
     @ObservationIgnored private let announce: @MainActor (String) -> Void
-    @ObservationIgnored private let alerted: @MainActor (String) -> Bool
+    @ObservationIgnored private let alerted: @MainActor (String) async -> Bool
+    @ObservationIgnored private var speaking: Task<Void, Never>?
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
 
     /// [taps]: where View goes (the notification's inbox). [assistive]: VoiceOver or Switch Control is running. [announce]:
@@ -51,7 +52,7 @@ public final class ArrivalBanner {
         taps: NotificationOpenInbox,
         assistive: @escaping @MainActor () -> Bool = { false },
         announce: @escaping @MainActor (String) -> Void = { _ in },
-        alerted: @escaping @MainActor (String) -> Bool = { _ in true },
+        alerted: @escaping @MainActor (String) async -> Bool = { _ in false },
         covered: @escaping @MainActor () -> Bool = { false },
         now: @escaping @MainActor () -> Date = { Date() },
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
@@ -89,20 +90,32 @@ public final class ArrivalBanner {
     /// show later. [text]: the line for an arrival. The newest of several shows.
     public func update(entries: [PendingApproval], mayShow: Bool, text: (ApprovalArrival) -> String) {
         let fresh = arrivals.take(entries, now: now())
-        // Asked for every arrival taken, shown or not, so that a mark of an arrival that is used up does not outlive it.
-        let alerting = fresh.map { alerted($0.itemID) }
+        // Asked for every item taken, shown or not, so that a mark of an arrival that is used up does not outlive it; arrivals of
+        // one item (a batch's asks in one update) share the one answer. A missing answer reads as "not alerted": it speaks.
+        var asked: [String: Task<Bool, Never>] = [:]
+        for f in fresh where asked[f.itemID] == nil {
+            let id = f.itemID
+            let ask = alerted
+            asked[id] = Task { await ask(id) }
+        }
         guard mayShow, !covered() else { return dismiss() }
         if let c = current, !entries.contains(where: { $0.key == c.arrival.key }) { dismiss() }
-        if let last = fresh.last { show(Shown(arrival: last, text: text(last)), speak: alerting.last == false) }
+        if let last = fresh.last, let answer = asked[last.itemID] {
+            let s = Shown(arrival: last, text: text(last))
+            show(s)
+            speaking = Task { [weak self] in
+                guard await answer.value == false, !Task.isCancelled, self?.current == s else { return }
+                self?.announce(s.text)
+            }
+        }
     }
 
-    private func show(_ s: Shown, speak: Bool) {
+    private func show(_ s: Shown) {
         guard !covered() else { return dismiss() }
         timer?.cancel()
         arming?.cancel()
         current = s
         armed = false
-        if speak { announce(s.text) }
         let length = assistive() ? Self.assistiveDuration : Self.shortDuration
         let sleep = sleep
         arming = Task { [weak self] in
@@ -133,6 +146,8 @@ public final class ArrivalBanner {
 
     /// The time, or a gate.
     public func dismiss() {
+        speaking?.cancel()
+        speaking = nil
         timer?.cancel()
         timer = nil
         arming?.cancel()

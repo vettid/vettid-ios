@@ -393,43 +393,75 @@ import Testing
         #expect(b.current == nil)
     }
     // The system notification alerts (a banner and a sound) for a first ask; the banner then stays silent. Otherwise it speaks.
-    @Test func aFirstAskWithAnAlertingNotificationIsNotAnnouncedByTheBanner() {
+    /// Lets the banner's own tasks run: the answer of the notifier, then the announcement.
+    func settle() async { for _ in 0..<50 { await Task.yield() } }
+
+    @Test func aFirstAskWithAnAlertingNotificationIsNotAnnouncedByTheBanner() async {
         let b = banner()
         alerting.withLock { _ = $0.insert("item-1") }
         Self.arrive(b)
         b.update(entries: [Self.auth], mayShow: true, text: Self.text)
+        await settle()
         #expect(b.current != nil && spoken.withLock { $0 }.isEmpty)
     }
 
-    @Test func aBannerWithNoAlertingNotificationAnnouncesItsTextOnce() {
-        // Notifications not allowed, the Notifications screen in front: no alerting notification was presented.
+    @Test func aBannerWithNoAlertingNotificationAnnouncesItsTextOnce() async {
+        // Notifications not allowed, banners off, the add failed, the Notifications screen in front: nothing alerted.
         let b = banner()
         Self.arrive(b)
         b.update(entries: [Self.auth], mayShow: true, text: Self.text)
         b.update(entries: [Self.auth], mayShow: true, text: Self.text)
+        await settle()
         #expect(spoken.withLock { $0 } == ["T:auth:a1"])
     }
 
-    @Test func aLaterAskInABatchIsAnnouncedWhenItsNotificationDidNotAlert() {
+    @Test func aLaterAskInABatchIsAnnouncedWhenItsNotificationDidNotAlert() async {
         let b = banner(now: Self.t)
         b.itemsChanged(Self.batch(nil))
         alerting.withLock { _ = $0.insert("batch-1") }
         Self.arrive(b, item: "batch-1")
         b.update(entries: [Self.ask("a1")], mayShow: true, text: Self.text)
+        await settle()
         #expect(spoken.withLock { $0 }.isEmpty, "the first ask alerted")
         b.dismiss()
         // The batch grew with no alerting notification (an update, or the item was read).
         b.itemsChanged(Self.batch(2))
         b.update(entries: [Self.ask("a1"), Self.ask("a2")], mayShow: true, text: Self.text)
+        await settle()
         #expect(spoken.withLock { $0 } == ["T:auth:a2"])
     }
 
-    @Test func anArrivalUsedUpWhereTheGatesSayNoStillTakesItsMark() {
+    @Test func anArrivalUsedUpWhereTheGatesSayNoStillTakesItsMark() async {
         let b = banner()
         alerting.withLock { _ = $0.insert("item-1") }
         Self.arrive(b)
         b.update(entries: [Self.auth], mayShow: false, text: Self.text)
+        await settle()
         #expect(alerting.withLock { $0.isEmpty } && spoken.withLock { $0 }.isEmpty)
+    }
+
+    /// Two asks of one item taken in one update share the one answer: the second does not read "not alerted" after the first
+    /// used the mark up.
+    @Test func twoArrivalsOfOneItemInOneUpdateAskOnce() async {
+        let b = banner(now: Self.t)
+        b.itemsChanged(Self.batch(nil))
+        alerting.withLock { _ = $0.insert("batch-1") }
+        Self.arrive(b, "a1", item: "batch-1")
+        b.itemsChanged(Self.batch(2))
+        b.update(entries: [Self.ask("a1"), Self.ask("a2")], mayShow: true, text: Self.text)
+        await settle()
+        #expect(b.current != nil && spoken.withLock { $0 }.isEmpty)
+        #expect(alerting.withLock { $0.isEmpty })
+    }
+
+    /// Without the notifier's answer wired, the banner speaks rather than going silent.
+    @Test func aBannerWithNoAlertedAnswerWiredSpeaks() async {
+        let said = OSAllocatedUnfairLock(initialState: [String]())
+        let b = ArrivalBanner(taps: taps, announce: { t in said.withLock { $0.append(t) } }, sleep: { try await clock.sleep($0) })
+        Self.arrive(b)
+        b.update(entries: [Self.auth], mayShow: true, text: Self.text)
+        await settle()
+        #expect(said.withLock { $0 } == ["T:auth:a1"])
     }
 }
 // swiftlint:enable line_length

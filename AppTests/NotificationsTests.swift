@@ -56,6 +56,12 @@ struct NotificationsTests {
         #expect(n.taps.approvalKey == nil)
     }
 
+    /// Only banners switched on let a notification alert (a sound alone does not show a banner for VoiceOver).
+    @Test func onlyEnabledBannersCountAsAlerting() {
+        #expect(AppNotifications.alerts(.enabled))
+        #expect(!AppNotifications.alerts(.disabled) && !AppNotifications.alerts(.notSupported))
+    }
+
     /// The reset of what waits and shows, from a wipe, the app lock's cover and the background.
     @Test func theCoverTheBackgroundAndAWipeClearTheArrivalBanner() {
         func auth(_ id: String) -> PendingApproval {

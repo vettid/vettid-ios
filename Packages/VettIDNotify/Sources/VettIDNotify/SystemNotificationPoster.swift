@@ -6,8 +6,8 @@ import VettIDData
 /// What the poster asks of the notification center (`UNUserNotificationCenter`; a fake in tests).
 @MainActor
 public protocol NotificationCenterOps: AnyObject {
-    /// Adds [request]; [landed] is called once the center took it (on its own queue).
-    func add(_ request: UNNotificationRequest, landed: @escaping @Sendable () -> Void)
+    /// Adds [request]; [landed] is called once the center answered (on its own queue), with whether it took it.
+    func add(_ request: UNNotificationRequest, landed: @escaping @Sendable (Bool) -> Void)
     func removePending(_ ids: [String])
     func removeDelivered(_ ids: [String])
     /// The delivered notifications: identifier and `userInfo`.
@@ -15,8 +15,8 @@ public protocol NotificationCenterOps: AnyObject {
 }
 
 extension UNUserNotificationCenter: NotificationCenterOps {
-    public func add(_ request: UNNotificationRequest, landed: @escaping @Sendable () -> Void) {
-        add(request) { @Sendable _ in landed() }
+    public func add(_ request: UNNotificationRequest, landed: @escaping @Sendable (Bool) -> Void) {
+        add(request) { @Sendable error in landed(error == nil) }
     }
 
     public func removePending(_ ids: [String]) { removePendingNotificationRequests(withIdentifiers: ids) }
@@ -80,7 +80,7 @@ public final class SystemNotificationPoster: NotificationPoster {
         level == .passive ? [.list] : [.banner, .list, .sound]
     }
 
-    public func post(_ n: LocalNotification) {
+    public func post(_ n: LocalNotification, added: @escaping @MainActor (Bool) -> Void) {
         let content = UNMutableNotificationContent()
         content.title = n.title
         if let body = n.body { content.body = body }
@@ -106,21 +106,27 @@ public final class SystemNotificationPoster: NotificationPoster {
         removedWhileAdding.remove(id)
         // Asked now, in this main-actor job, so that a removal made after it (a lock, "Nothing") reaches the center after the
         // add; the answer comes on the center's own queue and hops back.
-        center.add(request) { @Sendable in
-            Task { @MainActor [weak self] in self?.added(id, token: token) }
+        center.add(request) { @Sendable ok in
+            Task { @MainActor [weak self] in
+                // Taken by the center and still wanted: a removal or a sweep while it was under way, or a later add of the
+                // same identifier, took it away.
+                added(self?.added(id, token: token, took: ok) ?? false)
+            }
         }
     }
 
     /// An add landed: if it was removed, or a sweep ran, while it was under way, it goes now (the removal at a lock or a
     /// wipe must not be overtaken by an add it did not see). An earlier add of an identifier posted again is ignored.
-    private func added(_ id: String, token: Int) {
-        guard let add = adding[id], add.token == token else { return }
+    private func added(_ id: String, token: Int, took: Bool) -> Bool {
+        guard let add = adding[id], add.token == token else { return false }
         adding[id] = nil
         if removedWhileAdding.remove(id) != nil || add.sweep != sweeps {
             postedAt[id] = nil
             center.removePending([id])
             center.removeDelivered([id])
+            return false
         }
+        return took
     }
 
     public func remove(_ ids: [String]) {

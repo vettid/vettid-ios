@@ -74,6 +74,17 @@ struct NotificationWiringSourceTests {
         ])
     }
 
+    /// The banner's speech depends on three lines: the real announcement, the notifier's answer for an alert, and the live
+    /// banner setting behind it. Without them the banner would be silent or speak twice.
+    @Test(.enabled(if: NotificationWiringSourceTests.onSimulator, "the sources are not on a phone"))
+    func theBannersAnnouncementAndTheNotifiersAnswerAreWired() throws {
+        try pinned("App/Composition/AppNotifications.swift", [
+            "announce: { Announcer.announce($0, .polite) },",
+            "alerted: { [weak self] in await self?.notifier?.takeAlerted($0) ?? false },",
+            "canAlert: { Self.alerts(await center.notificationSettings().alertSetting) }",
+        ])
+    }
+
     /// A notification shown while the app is open is presented as `SystemNotificationPoster` says, whatever the in-app banner
     /// shows: the presentation is that call alone, and no banner state is read in `willPresent`.
     @Test(.enabled(if: NotificationWiringSourceTests.onSimulator, "the sources are not on a phone"))
