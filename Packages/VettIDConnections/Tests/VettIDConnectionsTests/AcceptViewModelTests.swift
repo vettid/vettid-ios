@@ -134,7 +134,7 @@ import VettIDDataTesting
         fake.requests = [Samples.outgoing(state: .pending)]
         #expect(await until { m.state.step == .approved })
         fake.connections = [Samples.active("conn-new")]
-        await m.settle()
+        #expect(await until { m.state.step == .connected })
         #expect(m.state.step == .connected && m.state.connectionName == "Ada Lovelace")
     }
 

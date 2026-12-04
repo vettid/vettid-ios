@@ -26,17 +26,51 @@ extension CallMachineTests {
         return Pair(x: x, caller: machine(x.caller, a), callee: machine(x.callee, b), callerEngines: a, calleeEngines: b)
     }
 
-    /// Call, ring, answer, and what the two media stacks then do with the keys they were given.
+    /// Waits (up to 20 s of wall-clock time) until [condition] holds, letting what is due now run between looks. The machines are
+    /// reached through hops of the cooperative pool that `runCurrent()`'s yields do not count, so a state is waited for, not
+    /// counted in turns.
+    func waitFor(_ condition: () -> Bool) async -> Bool {
+        let end = ContinuousClock.now + .seconds(20)
+        while !condition() {
+            if ContinuousClock.now >= end { return false }
+            await runCurrent()
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return true
+    }
+
+    private func isEnded(_ m: CallMachine) -> Bool {
+        if case .ended = m.state { return true }
+        return false
+    }
+
+    private func isLive(_ m: CallMachine, _ phase: CallPhase? = nil) -> Bool {
+        guard case .live(let l) = m.state else { return false }
+        return phase.map { l.phase == $0 } ?? true
+    }
+
+    /// Call, ring, answer, and what the two media stacks then do with the keys they were given: each step is waited for, up to
+    /// where the call ends (a changed list or choice ends it once answered, or once media flows).
     func talk(_ p: Pair) async throws {
         p.caller.call("peer")
-        await runCurrent()
+        let rings = await waitFor { isLive(p.caller, .ringing) || isEnded(p.caller) }
+        #expect(rings)
         #expect(try live(p.caller).phase == .ringing)
         p.callee.answer()
-        await runCurrent()
-        var bothLive = false
-        if case .live = p.caller.state, case .live = p.callee.state { bothLive = true }
-        if bothLive { p.x.connect(p.callerEngines.last, p.calleeEngines.last) }
-        await runCurrent()
+        // Each machine has either ended or is live with its engine keyed.
+        let keyed = await waitFor {
+            [(p.caller, p.callerEngines), (p.callee, p.calleeEngines)].allSatisfy { m, e in
+                isEnded(m) || (isLive(m) && e.created.last.map { ($0 as? FakeEngine)?.sendKey != nil } == true)
+            }
+        }
+        #expect(keyed, "both machines are keyed or ended")
+        if isLive(p.caller), isLive(p.callee) {
+            p.x.connect(p.callerEngines.last, p.calleeEngines.last)
+        }
+        let settled = await waitFor {
+            [p.caller, p.callee].allSatisfy { isEnded($0) || isLive($0, .active) }
+        }
+        #expect(settled, "both machines are active or ended")
     }
 
     @Test func aSuiteOneDeviceAndASuiteOneAndTwoDeviceTalkOnSuiteOne() async throws {
@@ -67,6 +101,8 @@ extension CallMachineTests {
         let p = pair(both, both)
         p.x.onOffer = { $0.replacingOccurrences(of: "a=vettid-media-suites:1", with: "a=vettid-media-suites:2 1") }
         try await talk(p)
+        // Both read "active" for a moment between the connection and the failed decryption: wait for the end itself.
+        #expect(await waitFor { isEnded(p.caller) && isEnded(p.callee) })
         // The callee answers 1 from the changed list, the caller derives with the list it sent: both set keys for suite 1, but
         // not the same keys: nothing decrypts, both end the call.
         #expect(p.callerEngines.last.suite == .aes128Gcm)
@@ -83,6 +119,7 @@ extension CallMachineTests {
             let q = pair(a, b)
             q.x.onAnswer = { $0.replacingOccurrences(of: "a=vettid-media-suite:1", with: "a=vettid-media-suite:2") }
             try await talk(q)
+            #expect(await waitFor { isEnded(q.caller) && isEnded(q.callee) })
             #expect(try ended(q.caller).reason == .notEncrypted)
             #expect(q.callerEngines.last.suite == nil)
             #expect(try ended(q.callee).reason == .failed, "the callee is told")
