@@ -94,6 +94,13 @@ extension VaultManager {
         moveFlags.book.lastEnd = end.flatMap { e in start.map { EndedTransfer(end: e, start: $0) } }
     }
 
+    /// ``noteEnd(_:of:)``, unless a wipe or a sign-out (``MoveBook/sessionEnds`` moved since [sessionEnds]) or a closed record
+    /// cleared the kept end meanwhile: that end is not kept again.
+    func noteEnd(_ end: TransferEnd?, of start: Int64?, unlessEndedSince sessionEnds: Int) {
+        guard moveFlags.book.sessionEnds == sessionEnds, !record.closed else { return }
+        noteEnd(end, of: start)
+    }
+
     /// The end a background wait tells, started for [launched]: a late one's is the kept end of its own transfer, if no one
     /// told it. Whatever it tells (or finds stale) is not told again.
     func consumeEnd(_ end: TransferEnd?, late: Bool, launched: Int64) -> TransferEnd? {
@@ -103,12 +110,22 @@ extension VaultManager {
     }
 
     /// The background's wait asked for while the screen's ran (``waitForTransferInBackground(quiet:)``), started once the
-    /// last of them ended: only for a transfer still waiting (its start stored, the phone not paired).
-    private func startBackgroundAfterScreen() {
+    /// last of them ended: only for a transfer still waiting or ended with its end kept for the start asked for, and only if no
+    /// wipe or sign-out came meanwhile (a stored start, or the kept end of the start it was asked for; the phone not paired).
+    func startBackgroundAfterScreen() {
         guard moveFlags.book.screenWaits == 0, let quiet = moveFlags.book.backgroundAfterScreen else { return }
+        let launched = moveFlags.book.backgroundAfterScreenStart
+        let asked = moveFlags.book.backgroundAfterScreenEnds
         moveFlags.book.backgroundAfterScreen = nil
+        moveFlags.book.backgroundAfterScreenStart = nil
+        moveFlags.book.backgroundAfterScreenEnds = nil
         guard !halted, !record.closed, session?.device.deviceID == nil else { return }
-        waitForTransferInBackground(quiet: quiet)
+        // A wipe or a sign-out since the request: nothing of that transfer is left, and no session is opened for it.
+        if let asked, asked != moveFlags.book.sessionEnds { return }
+        // No transfer stored and no kept end of the one asked for: nothing to wait for or to tell, so no session is opened
+        // only to be refused (``codeTransferNothingWaiting``).
+        if record.value.transferStartedMs == nil, moveFlags.book.lastEnd?.start != launched { return }
+        waitForTransferInBackground(quiet: quiet, launchedFor: launched)
     }
 
     /// The transfer the screen takes up as it opens, or reads back when it asks again (the phase says one waits, or a start is
