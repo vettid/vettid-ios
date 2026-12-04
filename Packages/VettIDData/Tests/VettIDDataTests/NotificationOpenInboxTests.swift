@@ -131,4 +131,21 @@ struct NotificationOpenInboxTests {
         taps.waitEnded(second)
         #expect(taps.waitOver)
     }
+
+    /// The banner's View offers a request's key with the item; a tap offers none, and consuming forgets it.
+    @Test func anApprovalKeyIsKeptWithTheOfferAndForgottenByTheNextOfferAndByConsume() {
+        let taps = NotificationOpenInbox()
+        taps.offer("f1", approvalKey: "auth:a2")
+        #expect(taps.itemID == "f1" && taps.approvalKey == "auth:a2")
+        // The same item again with another key, or with none (a tap on its notification): the latest offer's.
+        taps.offer("f1", approvalKey: "auth:a3")
+        #expect(taps.approvalKey == "auth:a3")
+        taps.offer("f1")
+        #expect(taps.approvalKey == nil)
+        taps.offer("f2", approvalKey: "auth:a4")
+        taps.rearm()
+        #expect(taps.approvalKey == "auth:a4", "a tap waiting keeps its key when the shell comes back")
+        taps.consume()
+        #expect(taps.itemID == nil && taps.approvalKey == nil)
+    }
 }

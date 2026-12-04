@@ -43,6 +43,10 @@ public final class FeedNotifier {
     private let voteListWait: Duration
     /// The item notifications this process posted that may still show.
     private(set) var posted = Set<String>()
+    /// The items whose latest arrival got an alerting (not passive) notification, until the in-app banner asks
+    /// (``takeAlerted(_:)``): an update of a batch's notification does not alert, and nothing is posted while notifications are
+    /// not allowed or the Notifications list is in front.
+    private(set) var alerted = Set<String>()
     /// The choice the notifications showing were built with (read at start, then each choice told).
     private var shownWith: NotificationPreviews
 
@@ -100,6 +104,8 @@ public final class FeedNotifier {
     /// clock): the list is read again first, at most ``defaultVoteListWait``; if that does not go through, the generic
     /// "Vote results are out".
     public func arrived(_ item: FeedItem) {
+        // This arrival replaces the last one's mark.
+        alerted.remove(item.itemID)
         guard NotificationMapping.category(item) != nil, notifiable(item) else { return }
         guard item.kind == "vote.result", previews() != .nothing else { return deliver(item, votesFresh: true) }
         let refresh = refreshVotes
@@ -109,6 +115,11 @@ public final class FeedNotifier {
             self?.deliver(item, votesFresh: fresh)
         }
     }
+
+    /// Whether the latest arrival of [itemID] got an alerting notification (a banner and a sound while the app is open), and
+    /// forgets it: asked once per arrival by the in-app banner, which speaks for itself only when the system notification did not
+    /// alert (chosen; not in the spec).
+    public func takeAlerted(_ itemID: String) -> Bool { alerted.remove(itemID) != nil }
 
     /// [work]'s answer, or false when it takes longer than [wait]. The first of the two wins and the caller does not wait
     /// for the other: a read queued behind earlier reads (or one that ignores cancellation) cannot hold the cap past [wait].
@@ -151,12 +162,14 @@ public final class FeedNotifier {
         var n = NotificationContent.of(item, category: category, previews: p, names: names, messageText: text)
         n.update = posted.contains(item.itemID)
         posted.insert(item.itemID)
+        if !n.update, category.level != .passive { alerted.insert(item.itemID) } else { alerted.remove(item.itemID) }
         poster.post(n)
     }
 
     /// The feed's items now (``FeedManager/onItems``): those read, archived or deleted here or on another device go.
     public func itemsChanged(_ items: [FeedItem]) {
         let active = Set(items.filter { $0.status == FeedManager.statusActive }.map(\.itemID))
+        alerted.formIntersection(active)
         let gone = posted.subtracting(active)
         guard !gone.isEmpty else { return }
         posted.subtract(gone)
@@ -168,6 +181,7 @@ public final class FeedNotifier {
     public func cleared() {
         let all = posted.sorted()
         posted = []
+        alerted = []
         if !all.isEmpty { poster.remove(all) }
         poster.removeLeftovers()
     }

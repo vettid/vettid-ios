@@ -46,8 +46,18 @@ import Testing
     let taps = NotificationOpenInbox()
     let clock = TestSleep()
 
+    var spoken = OSAllocatedUnfairLock(initialState: [String]())
+    /// The items an alerting system notification was presented for; a take forgets it, as the notifier's does.
+    var alerting = OSAllocatedUnfairLock(initialState: Set<String>())
+
     func banner(assistive: Bool = false, covered: @escaping @MainActor () -> Bool = { false }, now: Date = Date()) -> ArrivalBanner {
-        return ArrivalBanner(taps: taps, assistive: { assistive }, covered: covered, now: { now }, sleep: { try await clock.sleep($0) })
+        let spoken = spoken
+        let alerting = alerting
+        return ArrivalBanner(
+            taps: taps, assistive: { assistive }, announce: { t in spoken.withLock { $0.append(t) } },
+            alerted: { id in alerting.withLock { $0.remove(id) != nil } }, covered: covered, now: { now },
+            sleep: { try await clock.sleep($0) }
+        )
     }
 
     /// The second after a banner appears runs out.
@@ -381,6 +391,45 @@ import Testing
         Self.arrive(b)
         b.update(entries: [Self.auth], mayShow: true, text: Self.text)
         #expect(b.current == nil)
+    }
+    // The system notification alerts (a banner and a sound) for a first ask; the banner then stays silent. Otherwise it speaks.
+    @Test func aFirstAskWithAnAlertingNotificationIsNotAnnouncedByTheBanner() {
+        let b = banner()
+        alerting.withLock { _ = $0.insert("item-1") }
+        Self.arrive(b)
+        b.update(entries: [Self.auth], mayShow: true, text: Self.text)
+        #expect(b.current != nil && spoken.withLock { $0 }.isEmpty)
+    }
+
+    @Test func aBannerWithNoAlertingNotificationAnnouncesItsTextOnce() {
+        // Notifications not allowed, the Notifications screen in front: no alerting notification was presented.
+        let b = banner()
+        Self.arrive(b)
+        b.update(entries: [Self.auth], mayShow: true, text: Self.text)
+        b.update(entries: [Self.auth], mayShow: true, text: Self.text)
+        #expect(spoken.withLock { $0 } == ["T:auth:a1"])
+    }
+
+    @Test func aLaterAskInABatchIsAnnouncedWhenItsNotificationDidNotAlert() {
+        let b = banner(now: Self.t)
+        b.itemsChanged(Self.batch(nil))
+        alerting.withLock { _ = $0.insert("batch-1") }
+        Self.arrive(b, item: "batch-1")
+        b.update(entries: [Self.ask("a1")], mayShow: true, text: Self.text)
+        #expect(spoken.withLock { $0 }.isEmpty, "the first ask alerted")
+        b.dismiss()
+        // The batch grew with no alerting notification (an update, or the item was read).
+        b.itemsChanged(Self.batch(2))
+        b.update(entries: [Self.ask("a1"), Self.ask("a2")], mayShow: true, text: Self.text)
+        #expect(spoken.withLock { $0 } == ["T:auth:a2"])
+    }
+
+    @Test func anArrivalUsedUpWhereTheGatesSayNoStillTakesItsMark() {
+        let b = banner()
+        alerting.withLock { _ = $0.insert("item-1") }
+        Self.arrive(b)
+        b.update(entries: [Self.auth], mayShow: false, text: Self.text)
+        #expect(alerting.withLock { $0.isEmpty } && spoken.withLock { $0 }.isEmpty)
     }
 }
 // swiftlint:enable line_length

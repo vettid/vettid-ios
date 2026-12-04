@@ -41,6 +41,21 @@ struct NotificationsTests {
         #expect(SystemNotificationPoster.presentation(.timeSensitive) == [.banner, .list, .sound])
     }
 
+    /// View on the app's banner reaches the notification inbox with the banner's key, which the shell's tap then opens.
+    @Test func viewOnTheAppsBannerOffersTheRequestsKeyToTheTapInbox() async {
+        let n = AppNotifications()
+        let request = PendingApproval.authentication(AuthenticationRequest(
+            requestID: "a2", connectionID: "c1", context: nil, receivedAt: Date(), exp: nil, purpose: .signin
+        ))
+        n.arrivals.arrived(kind: "connection.authenticate.requested", ref: "a2", itemID: "batch-1")
+        n.arrivals.update(entries: [request], mayShow: true) { $0.key }
+        for _ in 0..<200 where !n.arrivals.armed { try? await Task.sleep(for: .milliseconds(20)) }
+        n.arrivals.view()
+        #expect(n.taps.itemID == "batch-1" && n.taps.approvalKey == "auth:a2")
+        n.reset()
+        #expect(n.taps.approvalKey == nil)
+    }
+
     /// The reset of what waits and shows, from a wipe, the app lock's cover and the background.
     @Test func theCoverTheBackgroundAndAWipeClearTheArrivalBanner() {
         func auth(_ id: String) -> PendingApproval {

@@ -37,6 +37,20 @@ import VettIDVault
         #expect(taps.itemID == nil && !taps.coverWaited, "taken once")
     }
 
+    /// The banner's View: the announced request's key goes with the tap to the opening, once, and a plain tap carries none.
+    @Test func theBannersKeyGoesWithTheTapToTheOpeningOnce() {
+        let taps = mounted()
+        taps.offer("f1", approvalKey: "auth:a2")
+        #expect(apply(.open, taps, coverUp: false) == .init(item: item, settling: false, approvalKey: "auth:a2"))
+        #expect(taps.approvalKey == nil, "taken once")
+        taps.offer("f1")
+        #expect(apply(.open, taps, coverUp: false)?.approvalKey == nil)
+        // Dropped, or a stale tap: no key stays for the next one.
+        taps.offer("f1", approvalKey: "auth:a2")
+        _ = apply(.drop, taps, coverUp: false)
+        #expect(taps.approvalKey == nil)
+    }
+
     /// A return from the background with no app lock: nothing to wait for, the request is live.
     @Test func aTapOnAReturnFromTheBackgroundWithNoLockOpensLive() {
         let taps = mounted()

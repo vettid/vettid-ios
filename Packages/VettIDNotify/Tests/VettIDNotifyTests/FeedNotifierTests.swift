@@ -345,6 +345,41 @@ import VettIDVault
         let n = LocalNotification(id: "x", category: .messages, title: "New message from Sam", body: "secret", publicTitle: "p")
         #expect(!String(describing: n).contains("Sam") && !String(reflecting: n).contains("secret"))
     }
+
+    /// The in-app banner speaks only when no alerting notification was presented for the arrival (asked once per arrival).
+    @Test func anAlertingNotificationIsRememberedOncePerArrivalForTheBanner() {
+        let ask = "connection.authenticate.requested"
+        // A first ask alerts; asked once.
+        let w = World()
+        w.arrive(item("b1", kind: ask, ref: "a1"))
+        #expect(w.notifier.takeAlerted("b1") && !w.notifier.takeAlerted("b1"))
+        // A later ask of the batch updates the notification in place without alerting.
+        w.arrive(item("b1", kind: ask, count: 2, ref: "a1"))
+        #expect(w.poster.shown["b1"]?.update == true && !w.notifier.takeAlerted("b1"))
+        // A mark not asked for does not outlive the next arrival, which did not alert.
+        let stale = World()
+        stale.arrive(item("b1", kind: ask, ref: "a1"))
+        stale.arrive(item("b1", kind: ask, count: 2, ref: "a1"))
+        #expect(!stale.notifier.takeAlerted("b1"))
+        // Notifications not allowed, and the Notifications list in front: nothing is posted, nothing alerted.
+        let off = World()
+        off.allowed = false
+        off.arrive(item("b2", kind: ask, ref: "a2"))
+        #expect(off.poster.shown.isEmpty && !off.notifier.takeAlerted("b2"))
+        let listed = World()
+        listed.visible = .notifications
+        listed.arrive(item("b3", kind: ask, ref: "a3"))
+        #expect(listed.poster.shown.isEmpty && !listed.notifier.takeAlerted("b3"))
+        // The item read elsewhere, and a clear, forget the mark.
+        let read = World()
+        read.arrive(item("b4", kind: ask, ref: "a4"))
+        read.notifier.itemsChanged([item("b4", kind: ask, status: "read", ref: "a4")])
+        #expect(!read.notifier.takeAlerted("b4"))
+        let cleared = World()
+        cleared.arrive(item("b5", kind: ask, ref: "a5"))
+        cleared.notifier.cleared()
+        #expect(!cleared.notifier.takeAlerted("b5"))
+    }
 }
 
 #if os(iOS)

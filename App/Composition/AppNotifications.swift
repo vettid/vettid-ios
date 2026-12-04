@@ -26,6 +26,8 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     private(set) lazy var arrivals = ArrivalBanner(
         taps: taps,
         assistive: { UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning },
+        announce: { Announcer.announce($0, .polite) },
+        alerted: { [weak self] in self?.notifier?.takeAlerted($0) ?? false },
         covered: { [weak self] in self?.appCovered() ?? false }
     )
     /// Whether the app lock covers the app now, read live (the shell's environment value can lag the lock by an update).

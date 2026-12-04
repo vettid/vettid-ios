@@ -4,8 +4,11 @@ import VettIDData
 
 /// The in-app banner for a new time-critical request (IOS-PLAN §4.12 and §14; ANDROID-PLAN §4 "The approvals indicator" 7):
 /// at most one at a time, shown while the shell says it may, put away after its duration and by **View**, which opens the
-/// banner's own request as a notification's tap does (the same inbox, so the same guards). The banner is silent (chosen; not in
-/// the spec): the request's system notification, presented as before with its banner and sound, is what VoiceOver hears, once.
+/// banner's own request as a notification's tap does (the same inbox, so the same guards). The request's system notification is
+/// presented as before, with its banner and sound, and VoiceOver hears it; the banner announces its text politely only when no
+/// alerting notification was presented for the arrival (a later ask of a batch updates the notification without alerting, and
+/// there is none when notifications are not allowed or the Notifications screen is in front), so that it is heard once
+/// (chosen; not in the spec).
 @MainActor
 @Observable
 public final class ArrivalBanner {
@@ -36,19 +39,27 @@ public final class ArrivalBanner {
     @ObservationIgnored private let covered: @MainActor () -> Bool
     @ObservationIgnored private let taps: NotificationOpenInbox
     @ObservationIgnored private let assistive: @MainActor () -> Bool
+    @ObservationIgnored private let announce: @MainActor (String) -> Void
+    @ObservationIgnored private let alerted: @MainActor (String) -> Bool
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
 
-    /// [taps]: where View goes (the notification's inbox). [assistive]: VoiceOver or Switch Control is running. [covered]: the app lock covers the app now, read live (the environment's value can lag the lock
-    /// by an update). [sleep]: how time passes (a test's own).
+    /// [taps]: where View goes (the notification's inbox). [assistive]: VoiceOver or Switch Control is running. [announce]:
+    /// speaks a text politely. [alerted]: whether an alerting system notification was presented for the item's latest arrival,
+    /// asked once per arrival taken (the notifier's `takeAlerted`). [covered]: the app lock covers the app now, read live (the
+    /// environment's value can lag the lock by an update). [sleep]: how time passes (a test's own).
     public init(
         taps: NotificationOpenInbox,
         assistive: @escaping @MainActor () -> Bool = { false },
+        announce: @escaping @MainActor (String) -> Void = { _ in },
+        alerted: @escaping @MainActor (String) -> Bool = { _ in true },
         covered: @escaping @MainActor () -> Bool = { false },
         now: @escaping @MainActor () -> Date = { Date() },
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.taps = taps
         self.assistive = assistive
+        self.announce = announce
+        self.alerted = alerted
         self.covered = covered
         self.now = now
         self.sleep = sleep
@@ -78,17 +89,20 @@ public final class ArrivalBanner {
     /// show later. [text]: the line for an arrival. The newest of several shows.
     public func update(entries: [PendingApproval], mayShow: Bool, text: (ApprovalArrival) -> String) {
         let fresh = arrivals.take(entries, now: now())
+        // Asked for every arrival taken, shown or not, so that a mark of an arrival that is used up does not outlive it.
+        let alerting = fresh.map { alerted($0.itemID) }
         guard mayShow, !covered() else { return dismiss() }
         if let c = current, !entries.contains(where: { $0.key == c.arrival.key }) { dismiss() }
-        if let last = fresh.last { show(Shown(arrival: last, text: text(last))) }
+        if let last = fresh.last { show(Shown(arrival: last, text: text(last)), speak: alerting.last == false) }
     }
 
-    private func show(_ s: Shown) {
+    private func show(_ s: Shown, speak: Bool) {
         guard !covered() else { return dismiss() }
         timer?.cancel()
         arming?.cancel()
         current = s
         armed = false
+        if speak { announce(s.text) }
         let length = assistive() ? Self.assistiveDuration : Self.shortDuration
         let sleep = sleep
         arming = Task { [weak self] in
