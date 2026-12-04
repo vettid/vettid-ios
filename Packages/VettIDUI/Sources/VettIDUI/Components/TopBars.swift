@@ -168,13 +168,16 @@ public struct VettIDBackTopBar<Actions: View>: View {
         self.actions = actions()
     }
 
+    /// A bar with actions of its own keeps the indicator to the icon (with a clock badge), so it never pushes them out.
+    static var compactIndicator: Bool { Actions.self != EmptyView.self }
+
     public var body: some View {
         HStack(spacing: 0) {
             IconButton(.back, label: UIStrings.back, action: onBack).accessibilityIdentifier("top_bar_back")
             Spacer()
             // Before the screen's own actions; with actions, the icon only, so it never pushes them out (IOS-PLAN §4.12).
             if let approvals {
-                ApprovalsIndicatorButton(approvals, compact: Actions.self != EmptyView.self, typeSize: typeSize, width: width)
+                ApprovalsIndicatorButton(approvals, compact: Self.compactIndicator, typeSize: typeSize, width: width)
             }
             actions
         }
