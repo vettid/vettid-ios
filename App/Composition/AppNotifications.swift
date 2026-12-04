@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 import UIKit
 import UserNotifications
+import VettIDApprovals
 import VettIDData
 import VettIDNotify
 import VettIDOnboarding
@@ -20,6 +21,15 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     let visibility = NotifyVisibility()
     /// A tap waiting for the open app's shell.
     let taps = NotificationOpenInbox()
+    /// The banner for a new time-critical request while the app is open (IOS-PLAN §4.12): shown for 10 s, 20 s with VoiceOver or
+    /// Switch Control running; View goes through ``taps``, as a notification's tap does.
+    private(set) lazy var arrivals = ArrivalBanner(
+        taps: taps,
+        assistive: { UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning },
+        announce: { Announcer.announce($0, .polite) },
+        alerted: { [weak self] in await self?.notifier?.takeAlerted($0) ?? false },
+        covered: { [weak self] in self?.appCovered() ?? false }
+    )
     /// Whether the app lock covers the app now, read live (the shell's environment value can lag the lock by an update).
     var appCovered: @MainActor () -> Bool = { false }
     /// Whether the app lock is up now: locked or pending. Unlike ``appCovered`` it is not true merely because the app went to
@@ -71,14 +81,17 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
             },
             // A `vote.result` is the give-up item only by its vote's state in the list: read afresh, within 3 s.
             refreshVotes: { [weak vault] in await vault?.votes.readQuietly() ?? false },
-            voteListWait: FeedNotifier.defaultVoteListWait
+            voteListWait: FeedNotifier.defaultVoteListWait,
+            // Whether the iPhone lets a notification show a banner now: read when the in-app banner asks.
+            canAlert: {
+                let s = await center.notificationSettings()
+                return Self.alerts(s.alertSetting, style: s.alertStyle)
+            }
         )
         self.notifier = notifier
         previews.onSet = { [weak notifier] in notifier?.previewsChanged($0) }
-        vault.feed.onArrival = { [weak notifier] in notifier?.arrived($0) }
+        wireArrivals(vault.feed, notifier)
         vault.feed.onWaitingAsk = { [weak notifier] in notifier?.replayed($0) }
-        vault.feed.onItems = { [weak notifier] in notifier?.itemsChanged($0) }
-        vault.feed.onCleared = { [weak notifier] in notifier?.cleared() }
         notifier.start()
         refreshAllowed()
         shellOpen = { [weak vault] in Self.shellOpen(vault) }
@@ -91,6 +104,25 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /// The feed's arrivals, changes and clears, to the notifier and to the in-app banner (a replayed waiting ask,
+    /// ``FeedManager/onWaitingAsk``, goes to the notifier only).
+    private func wireArrivals(_ feed: FeedManager, _ notifier: FeedNotifier) {
+        feed.onArrival = { [weak notifier, weak self] in
+            self?.arrivals.arrived(kind: $0.kind, ref: $0.ref, itemID: $0.itemID)
+            notifier?.arrived($0)
+        }
+        feed.onItems = { [weak notifier, weak self] items in
+            notifier?.itemsChanged(items)
+            self?.arrivals.itemsChanged(items.map {
+                ArrivalFeedItem(itemID: $0.itemID, kind: $0.kind, connectionID: $0.connectionID, count: $0.count)
+            })
+        }
+        feed.onCleared = { [weak notifier, weak self] in
+            notifier?.cleared()
+            self?.arrivals.feedCleared()
+        }
+    }
+
     /// The app left the foreground: no item notification outlives the open session.
     /// Within a short background task, so that the removals reach the notification center before the app is suspended.
     func enteredBackground() {
@@ -100,6 +132,7 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
             MainActor.assumeIsolated { task.end(app) }
         }
         notifier?.backgrounded()
+        arrivals.reset()
         Task { @MainActor in
             try? await Task.sleep(for: Self.clearTime)
             task.end(app)
@@ -139,6 +172,12 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /// Whether a notification may show a banner: the alert setting is on and the style is not "None" (with Banners off, iOS
+    /// sets the style to none while the alert setting stays on for the Lock Screen or Notification Center).
+    nonisolated static func alerts(_ setting: UNNotificationSetting, style: UNAlertStyle) -> Bool {
+        setting == .enabled && style != .none
+    }
+
     nonisolated static func allows(_ status: UNAuthorizationStatus) -> Bool {
         switch status {
         case .authorized, .provisional, .ephemeral: true
@@ -158,12 +197,16 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// The app lock covers the app: every item notification goes, as when the app leaves the foreground.
-    func covered() { notifier?.cleared() }
+    func covered() {
+        notifier?.cleared()
+        arrivals.reset()
+    }
 
     /// A wipe: "Show in notifications" back to its default, and no tap waiting.
     func reset() {
         previews.reset()
         taps.consume()
+        arrivals.reset()
     }
 
     /// In the foreground: a banner (the notifier posts nothing about the screen in front); Vault activity and an update in
@@ -292,7 +335,7 @@ struct ShellNotificationsHook: ViewModifier {
         )
         if let opening {
             if opening.item != nil { feed.markReadQuietly(id) }
-            model.openNotified(opening.item, settling: opening.settling)
+            model.openNotified(opening.item, settling: opening.settling, approvalKey: opening.approvalKey)
         }
     }
 
@@ -312,6 +355,7 @@ struct ShellNotificationsHook: ViewModifier {
     struct Opening: Equatable {
         let item: FeedItem?
         let settling: Bool
+        var approvalKey: String?
     }
 
     /// What [d] does to the waiting tap. [coverUp]: a cover is up now: the app lock locked or pending, the asked daily check,
@@ -331,8 +375,9 @@ struct ShellNotificationsHook: ViewModifier {
             wait()
         case .open:
             let settling = taps.coverWaited
+            let key = taps.approvalKey
             taps.consume()
-            return Opening(item: item, settling: settling)
+            return Opening(item: item, settling: settling, approvalKey: key)
         }
         return nil
     }

@@ -2,7 +2,8 @@ import Foundation
 import Testing
 import UserNotifications
 @testable import VettID
-import VettIDData
+import VettIDApprovals
+@testable import VettIDData
 import VettIDNotify
 import VettIDOnboarding
 
@@ -25,6 +26,66 @@ struct NotificationsTests {
         n.taps.offer("f1")
         n.reset()
         #expect(n.taps.itemID == nil && n.previews.previews == .names)
+    }
+
+    /// The system notification is presented as before (banner and sound), whatever the in-app banner shows.
+    @Test func aNotificationIsPresentedAsBeforeWhateverTheBannerShows() {
+        let n = AppNotifications()
+        let request = PendingApproval.authentication(AuthenticationRequest(
+            requestID: "a1", connectionID: "c1", context: nil, receivedAt: Date(), exp: nil, purpose: .signin
+        ))
+        n.arrivals.arrived(kind: "connection.authenticate.requested", ref: "a1", itemID: "i1")
+        n.arrivals.update(entries: [request], mayShow: true) { $0.key }
+        #expect(n.arrivals.current != nil)
+        #expect(SystemNotificationPoster.presentation(.active) == [.banner, .list, .sound])
+        #expect(SystemNotificationPoster.presentation(.timeSensitive) == [.banner, .list, .sound])
+    }
+
+    /// View on the app's banner reaches the notification inbox with the banner's key, which the shell's tap then opens.
+    @Test func viewOnTheAppsBannerOffersTheRequestsKeyToTheTapInbox() async {
+        let n = AppNotifications()
+        let request = PendingApproval.authentication(AuthenticationRequest(
+            requestID: "a2", connectionID: "c1", context: nil, receivedAt: Date(), exp: nil, purpose: .signin
+        ))
+        n.arrivals.arrived(kind: "connection.authenticate.requested", ref: "a2", itemID: "batch-1")
+        n.arrivals.update(entries: [request], mayShow: true) { $0.key }
+        for _ in 0..<200 where !n.arrivals.armed { try? await Task.sleep(for: .milliseconds(20)) }
+        n.arrivals.view()
+        #expect(n.taps.itemID == "batch-1" && n.taps.approvalKey == "auth:a2")
+        n.reset()
+        #expect(n.taps.approvalKey == nil)
+    }
+
+    /// Only banners switched on let a notification alert (a sound alone does not show a banner for VoiceOver).
+    @Test func onlyEnabledBannersCountAsAlerting() {
+        #expect(AppNotifications.alerts(.enabled, style: .banner) && AppNotifications.alerts(.enabled, style: .alert))
+        #expect(!AppNotifications.alerts(.disabled, style: .banner) && !AppNotifications.alerts(.notSupported, style: .banner))
+        // Banners off: the style is none while the setting stays on (Lock Screen or Notification Center).
+        #expect(!AppNotifications.alerts(.enabled, style: .none))
+    }
+
+    /// The reset of what waits and shows, from a wipe, the app lock's cover and the background.
+    @Test func theCoverTheBackgroundAndAWipeClearTheArrivalBanner() {
+        func auth(_ id: String) -> PendingApproval {
+            .authentication(AuthenticationRequest(
+                requestID: id, connectionID: "c1", context: nil, receivedAt: Date(), exp: nil, purpose: .signin
+            ))
+        }
+        let clears: [(String, (AppNotifications) -> Void)] = [
+            ("wipe", { $0.reset() }), ("cover", { $0.covered() }), ("background", { $0.enteredBackground() }),
+        ]
+        for (name, clear) in clears {
+            let n = AppNotifications()
+            n.arrivals.arrived(kind: "connection.authenticate.requested", ref: "a1", itemID: "i1")
+            n.arrivals.update(entries: [auth("a1")], mayShow: true) { $0.key }
+            #expect(n.arrivals.current != nil, "\(name): shows")
+            clear(n)
+            #expect(n.arrivals.current == nil, "\(name): what showed is gone")
+            n.arrivals.arrived(kind: "connection.authenticate.requested", ref: "a2", itemID: "i2")
+            clear(n)
+            n.arrivals.update(entries: [auth("a2")], mayShow: true) { $0.key }
+            #expect(n.arrivals.current == nil, "\(name): what waited is gone")
+        }
     }
 
     @Test func passiveNotificationsDoNotBannerInTheForeground() {

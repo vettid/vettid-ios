@@ -28,13 +28,15 @@ import VettIDUI
         model = ShellModel(account: repo, vault: repo, ownerChecks: repo)
     }
 
-    func shell(gated: Bool = false, calls: ShellCalls? = nil, approvals own: FakeApprovals? = nil) -> AppShell {
+    func shell(
+        gated: Bool = false, calls: ShellCalls? = nil, withApprovals: Bool = true, approvals own: FakeApprovals? = nil
+    ) -> AppShell {
         let gate = OwnerCheckGate(gated: gated, warning: false, holdOff: false, notices: [], presenceUnrecorded: false)
         return AppShell(
             account: repo, vault: repo, ownerChecks: repo, credential: repo, profiles: repo, appLock: StillAppLock(),
             model: model, gate: gate, now: Date(), version: AppVersion(name: "2.0.0", build: 1), installedFrom: .apple,
             promptReason: "Unlock VettID", connections: connections, connectionRequests: connections,
-            approvals: own ?? approvals, votes: votes, calls: calls
+            approvals: withApprovals ? (own ?? approvals) : nil, votes: votes, calls: calls
         ) {}
     }
 
@@ -117,6 +119,61 @@ import VettIDUI
         approvals.listed = [Self.grant("g1", conn: "c1", exp: exp)]
         let i = try #require(shell().approvalsIndicator(locked: false))
         #expect(i.critical && i.urgent && i.deadline == exp && i.label == "\u{2068}Sam Lee\u{2069}")
+    }
+
+    /// The banner for a new time-critical request shows only on another screen (ANDROID-PLAN §4 "The approvals indicator" 7, 8):
+    /// not on Approvals, a request or a full-screen flow, not held or due, not at the app lock, not while the app is not active.
+    @Test func theBannerMayShowOnlyOnAnotherScreen() {
+        model.navigate(.messages)
+        #expect(shell().arrivalGates(locked: false, active: true).mayShow)
+        model.path = [.conversation("c1")]
+        #expect(shell().arrivalGates(locked: false, active: true).mayShow)
+        #expect(!shell(gated: true).arrivalGates(locked: false, active: true).mayShow)
+        #expect(!shell().arrivalGates(locked: true, active: true).mayShow)
+        #expect(!shell().arrivalGates(locked: false, active: false).mayShow)
+        model.path = [.approval("auth:a1")]
+        #expect(!shell().arrivalGates(locked: false, active: true).mayShow)
+        model.path = [.transferOut]
+        #expect(!shell().arrivalGates(locked: false, active: true).mayShow)
+        model.navigate(.approvals)
+        #expect(!shell().arrivalGates(locked: false, active: true).mayShow)
+        // A screen pushed over Approvals is another screen.
+        model.path = [.conversation("c1")]
+        #expect(shell().arrivalGates(locked: false, active: true).mayShow)
+    }
+
+    @Test func theBannerIsNotShownOverTheAccountSheetOrAnAskedCheck() {
+        model.navigate(.messages)
+        model.showAccount = true
+        #expect(!shell().arrivalGates(locked: false, active: true).mayShow)
+        model.showAccount = false
+        model.checkCovers = true
+        #expect(!shell().arrivalGates(locked: false, active: true).mayShow)
+    }
+
+    /// The screens the indicator hides on are the screens the banner is not shown on: a photo, pairing, the scanner
+    /// are blocked; the invitation's own screen is another screen.
+    @Test func theFullScreenFlowsAreBlockedAndTheInviteIsNot() {
+        model.navigate(.messages)
+        let blockedRoutes: [ShellRoute] = [
+            .photo(connectionID: "c1", messageID: "m1"), .pair(held: false, desktop: false),
+            .pair(held: true, desktop: true), .connect(.scan),
+        ]
+        for blocked in blockedRoutes {
+            model.path = [blocked]
+            #expect(!shell().arrivalGates(locked: false, active: true).mayShow, "\(blocked)")
+        }
+        model.path = [.connect(.invite)]
+        #expect(shell().arrivalGates(locked: false, active: true).mayShow)
+    }
+
+    @Test func noBannerWithoutApprovalsOrWhileTheCallScreenIsUp() {
+        model.navigate(.messages)
+        #expect(!shell(withApprovals: false).arrivalGates(locked: false, active: true).mayShow)
+        let up = ShellCalls(canCall: { true }, call: { _ in }, screenShown: { true })
+        let down = ShellCalls(canCall: { true }, call: { _ in }, screenShown: { false })
+        #expect(!shell(calls: up).arrivalGates(locked: false, active: true).mayShow)
+        #expect(shell(calls: down).arrivalGates(locked: false, active: true).mayShow)
     }
 
     // MARK: through the drawn shell

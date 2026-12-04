@@ -64,6 +64,27 @@ import VettIDVault
         #expect(m.path == [.approval("grant:g1"), .approval("grant:g2", swapped: true)])
     }
 
+    /// The banner's View carries the announced ask's key; the batch's feed item names its first ask (VAULT-MESSAGING §10.4.1).
+    @Test func aNotificationTapWithTheBannersKeyOpensThatAskNotTheItemsOwn() {
+        func batch(_ kind: String, _ ref: String) -> FeedItem {
+            FeedItem(itemID: "b1", seq: 1, kind: kind, at: "2026-10-19T12:00:00.000Z", status: "active", ref: ref)
+        }
+        // A later ask of a same-kind batch.
+        let m = model
+        m.openNotified(batch("grant.request", "g1"), approvalKey: "grant:g2")
+        #expect(m.path == [.approval("grant:g2")])
+        // A challenge that joined another kind's batch.
+        let n = model
+        n.openNotified(batch("grant.request", "g1"), approvalKey: "auth:a1")
+        #expect(n.path == [.approval("auth:a1")])
+        // The same guards as a tap: settling after a cover, and swapped over a request.
+        let k = model
+        k.openNotified(batch("grant.request", "g1"), settling: true, approvalKey: "grant:g2")
+        #expect(k.path == [.approval("grant:g2", afterCover: true)])
+        k.openNotified(batch("grant.request", "g1"), approvalKey: "grant:g3")
+        #expect(k.path.last == .approval("grant:g3", swapped: true))
+    }
+
     private func swappedRoutes(_ m: ShellModel) -> [ShellRoute] {
         m.path.filter { if case .approval(_, true, _, _) = $0 { true } else { false } }
     }

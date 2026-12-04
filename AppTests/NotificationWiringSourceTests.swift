@@ -52,7 +52,7 @@ struct NotificationWiringSourceTests {
     func theTapsDecisionIsAppliedWithTheCoverAndTheMark() throws {
         try pinned("App/Composition/AppNotifications.swift", [
             "d, taps: taps, item: item, coverUp: !model.inFront(appLocked: notifications.lockUp()),",
-            "model.openNotified(opening.item, settling: opening.settling)",
+            "model.openNotified(opening.item, settling: opening.settling, approvalKey: opening.approvalKey)",
             "Self.coverCameUp(locked, taps: notifications.taps)",
             "Self.coverCameUp(asked != nil, taps: notifications.taps)",
             "Self.moveHoldChanged(finishing, taps: notifications.taps, update: update)",
@@ -60,6 +60,41 @@ struct NotificationWiringSourceTests {
             "finishingMove = { [weak vault] in vault?.finishingMove ?? true }",
             ".modifier(ShellMounted(taps: notifications.taps))",
         ])
+    }
+
+    /// The banner's View carries the announced request's key through the tap's decision to the shell.
+    @Test(.enabled(if: NotificationWiringSourceTests.onSimulator, "the sources are not on a phone"))
+    func theBannersKeyIsHandedFromTheInboxToTheShell() throws {
+        try pinned("App/Composition/AppNotifications.swift", [
+            "let key = taps.approvalKey",
+            "return Opening(item: item, settling: settling, approvalKey: key)",
+        ])
+        try pinned("Packages/VettIDApprovals/Sources/VettIDApprovals/ArrivalBanner.swift", [
+            "taps.offer(c.arrival.itemID, approvalKey: c.arrival.key)",
+        ])
+    }
+
+    /// The banner's speech depends on three lines: the real announcement, the notifier's answer for an alert, and the live
+    /// banner setting behind it. Without them the banner would be silent or speak twice.
+    @Test(.enabled(if: NotificationWiringSourceTests.onSimulator, "the sources are not on a phone"))
+    func theBannersAnnouncementAndTheNotifiersAnswerAreWired() throws {
+        try pinned("App/Composition/AppNotifications.swift", [
+            "announce: { Announcer.announce($0, .polite) },",
+            "alerted: { [weak self] in await self?.notifier?.takeAlerted($0) ?? false },",
+            "return Self.alerts(s.alertSetting, style: s.alertStyle)",
+            "let s = await center.notificationSettings()",
+        ])
+    }
+
+    /// A notification shown while the app is open is presented as `SystemNotificationPoster` says, whatever the in-app banner
+    /// shows: the presentation is that call alone, and no banner state is read in `willPresent`.
+    @Test(.enabled(if: NotificationWiringSourceTests.onSimulator, "the sources are not on a phone"))
+    func willPresentIsThePostersPresentationAlone() throws {
+        let code = try codeLines("App/Composition/AppNotifications.swift")
+        let start = try #require(code.firstIndex { $0.contains("willPresent notification: UNNotification") })
+        let body = Array(code[start...].prefix(5))
+        #expect(body.contains("SystemNotificationPoster.presentation(notification.request.content.interruptionLevel)"))
+        #expect(!body.contains { $0.contains("arrivals") || $0.contains("bannerShow") || $0.contains("[.list]") })
     }
 
     @Test(.enabled(if: NotificationWiringSourceTests.onSimulator, "the sources are not on a phone"))
