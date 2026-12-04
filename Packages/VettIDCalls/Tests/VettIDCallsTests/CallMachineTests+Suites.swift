@@ -50,7 +50,7 @@ extension CallMachineTests {
     }
 
     /// Call, ring, answer, and what the two media stacks then do with the keys they were given: each step is waited for, up to
-    /// where the call ends (a changed list or choice ends it before it rings, or before it is live).
+    /// where the call ends (a changed list or choice ends it once answered, or once media flows).
     func talk(_ p: Pair) async throws {
         p.caller.call("peer")
         let rings = await waitFor { isLive(p.caller, .ringing) || isEnded(p.caller) }
@@ -101,6 +101,8 @@ extension CallMachineTests {
         let p = pair(both, both)
         p.x.onOffer = { $0.replacingOccurrences(of: "a=vettid-media-suites:1", with: "a=vettid-media-suites:2 1") }
         try await talk(p)
+        // Both read "active" for a moment between the connection and the failed decryption: wait for the end itself.
+        #expect(await waitFor { isEnded(p.caller) && isEnded(p.callee) })
         // The callee answers 1 from the changed list, the caller derives with the list it sent: both set keys for suite 1, but
         // not the same keys: nothing decrypts, both end the call.
         #expect(p.callerEngines.last.suite == .aes128Gcm)
@@ -117,6 +119,7 @@ extension CallMachineTests {
             let q = pair(a, b)
             q.x.onAnswer = { $0.replacingOccurrences(of: "a=vettid-media-suite:1", with: "a=vettid-media-suite:2") }
             try await talk(q)
+            #expect(await waitFor { isEnded(q.caller) && isEnded(q.callee) })
             #expect(try ended(q.caller).reason == .notEncrypted)
             #expect(q.callerEngines.last.suite == nil)
             #expect(try ended(q.callee).reason == .failed, "the callee is told")
