@@ -58,7 +58,7 @@ extension VaultManager {
         // wipe runs this first, before the marker and its retries, and a marker that cannot be written never reaches the
         // erase (which is where ``forgetEveryDevice()`` runs), so then this clear is the only one.
         moveFlags.book.sessionEnds += 1
-        moveFlags.book.lastEnd = nil
+        moveFlags.book.forgetWaits()
         moveFlags.book.transferSession = nil
         // A session being opened is stopped and waited for: none outlives the wipe.
         _ = await cancelOpening()
@@ -116,7 +116,7 @@ extension VaultManager {
     /// writes nothing to the store from then on.
     func forgetEveryDevice() async {
         moveFlags.book.sessionEnds += 1
-        moveFlags.book.lastEnd = nil
+        moveFlags.book.forgetWaits()
         moveFlags.book.transferSession = nil
         // One registered while another is being forgotten is forgotten too: until none is left.
         while let d = devicesMade.alive.first {
@@ -169,6 +169,7 @@ extension VaultManager {
         openTransferID = nil
         moveFlags.book.transferWaiter?.cancel()
         moveFlags.book.transferWaiter = nil
+        moveFlags.book.forgetWaits()
         phase = p
         // A vault being deleted ends with the wipe (IOS-PLAN §4.2: the marker goes with the record).
         endDeletion()

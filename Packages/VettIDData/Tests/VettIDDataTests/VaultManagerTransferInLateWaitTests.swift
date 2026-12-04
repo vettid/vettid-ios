@@ -313,6 +313,132 @@ extension VaultManagerTransferInTests {
         #expect(m.moveFlags.book.lastEnd == nil, "\(String(describing: m.moveFlags.book.lastEnd))")
     }
 
+    // MARK: - A wipe and the deferred background wait
+
+    /// What a phone that has just been erased holds: no session, no file.
+    private func expectNothingOpened(_ comment: String) throws {
+        #expect(m.session == nil, "no session: \(comment)")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: phone.directory.path).isEmpty, "no file: \(comment)")
+    }
+
+    /// A background wait deferred behind the screen's, then a wipe that completes before the screen's wait ends: the wait is
+    /// forgotten and never starts, so no session is opened on the erased phone (no keys, no device file, no mailbox).
+    @Test func aWipeWhileTheBackgroundWaitIsDeferredStartsNoSession() async throws {
+        defer { phone.close() }
+        _ = try await scanned()
+        m.moveFlags.book.transferWaiter?.cancel()
+        m.moveFlags.book.transferWaiter = nil
+        m.moveFlags.book.screenWaits += 1
+        m.waitForTransferInBackground()
+        #expect(m.moveFlags.book.backgroundAfterScreen == false)
+        await m.wipeThisPhone()
+        #expect(m.moveFlags.book.backgroundAfterScreen == nil && m.moveFlags.book.backgroundAfterScreenStart == nil, "forgotten")
+        m.moveFlags.book.screenWaits -= 1
+        m.startBackgroundAfterScreen()
+        #expect(m.moveFlags.book.transferWaiter == nil, "no wait started")
+        try? await Task.sleep(for: .milliseconds(200))
+        try expectNothingOpened("after a completed wipe")
+    }
+
+    /// The request that is still held, but whose session count moved (a wipe's own count, with nothing else cleared), does
+    /// not start either.
+    @Test func aDeferredWaitFromBeforeAWipeDoesNotStart() async throws {
+        defer { phone.close() }
+        _ = try await scanned()
+        m.moveFlags.book.transferWaiter?.cancel()
+        m.moveFlags.book.transferWaiter = nil
+        m.moveFlags.book.screenWaits += 1
+        m.waitForTransferInBackground()
+        #expect(m.moveFlags.book.backgroundAfterScreen == false)
+        m.moveFlags.book.sessionEnds += 1 // what a wipe does, nothing else
+        m.moveFlags.book.screenWaits -= 1
+        m.startBackgroundAfterScreen()
+        #expect(m.moveFlags.book.transferWaiter == nil, "no wait started")
+        #expect(m.moveFlags.book.backgroundAfterScreen == nil, "the request is spent")
+    }
+
+    /// A wipe whose marker cannot be written never reaches its erase: the deferred wait is cleared by its first step, and
+    /// does not start once the screen's wait ends, nor after "Try again" has finished the wipe.
+    @Test func aWipeWhoseMarkerCannotBeWrittenClearsTheDeferredWait() async throws {
+        defer { phone.close() }
+        _ = try await scanned()
+        m.moveFlags.book.transferWaiter?.cancel()
+        m.moveFlags.book.transferWaiter = nil
+        m.moveFlags.book.screenWaits += 1
+        m.waitForTransferInBackground()
+        // A directory where the marker goes: it cannot be created.
+        try FileManager.default.createDirectory(at: phone.wipeTargets.marker, withIntermediateDirectories: true)
+        try await m.eraseThisPhone()
+        #expect(m.phase == .unreachable(.eraseFailed, longUnreachable: false))
+        #expect(m.moveFlags.book.backgroundAfterScreen == nil && m.moveFlags.book.backgroundAfterScreenStart == nil, "forgotten")
+        try FileManager.default.removeItem(at: phone.wipeTargets.marker)
+        try await m.refresh() // "Try again": the wipe finishes
+        m.moveFlags.book.screenWaits -= 1
+        m.startBackgroundAfterScreen()
+        #expect(m.moveFlags.book.transferWaiter == nil, "no wait started")
+        try? await Task.sleep(for: .milliseconds(200))
+        try expectNothingOpened("after the wipe that could not mark")
+    }
+
+    // MARK: - The hand-over through the real path
+
+    /// The screen's ``VaultManager/awaitTransferIn()`` handed over (cancelled) while the background's wait is asked for: it is
+    /// deferred, the screen's own cancellation and its defers start it, and the rejection that follows is told once, by it.
+    @Test func aRejectionAfterTheRealHandOverIsToldByTheBackgroundWait() async throws {
+        defer { phone.close() }
+        _ = try await scanned()
+        let screen = Task { try await m.awaitTransferIn() }
+        #expect(await eventually { m.moveFlags.book.screenWaits == 1 })
+        #expect(await deadlineWaiting())
+        m.waitForTransferInBackground() // the screen leaves: deferred behind its wait
+        #expect(m.moveFlags.book.transferWaiter == nil && m.moveFlags.book.backgroundAfterScreen == false)
+        screen.cancel()
+        service.rejectTransferIn()
+        _ = try? await screen.value
+        #expect(m.moveFlags.book.screenWaits == 0)
+        #expect(await eventually { m.transferEnd == .declined }, "\(String(describing: m.transferEnd))")
+        #expect(await eventually { m.moveFlags.book.transferWaiter == nil })
+        #expect(m.moveFlags.book.lastEnd == nil && m.moveFlags.book.backgroundAfterScreenStart == nil)
+    }
+
+    /// The screen's own wait ends with the rejection (it tells it by throwing it): the deferred background wait then starts
+    /// for nothing, and the end is not told again.
+    @Test func aRejectionTheRealScreenWaitToldIsNotToldAgainByTheDeferredWait() async throws {
+        defer { phone.close() }
+        _ = try await scanned()
+        let screen = Task { try await m.awaitTransferIn() }
+        #expect(await eventually { m.moveFlags.book.screenWaits == 1 })
+        #expect(await deadlineWaiting())
+        m.waitForTransferInBackground()
+        #expect(m.moveFlags.book.backgroundAfterScreen == false)
+        service.rejectTransferIn()
+        let failure = await vaultFailure { _ = try await screen.value }
+        #expect(failure?.kind == .rejected, "\(String(describing: failure))")
+        #expect(m.moveFlags.book.screenWaits == 0 && m.moveFlags.book.lastEnd == nil)
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(m.transferEnd == nil, "\(String(describing: m.transferEnd))")
+        #expect(m.moveFlags.book.transferWaiter == nil, "no second wait")
+    }
+
+    /// The screen's wait ended with the transfer gone and nothing kept to tell: the deferred wait opens no session.
+    @Test func aDeferredWaitWithNothingToWaitForOrTellOpensNoSession() async throws {
+        defer { phone.close() }
+        _ = try await scanned()
+        m.moveFlags.book.transferWaiter?.cancel()
+        m.moveFlags.book.transferWaiter = nil
+        m.moveFlags.book.screenWaits += 1
+        m.waitForTransferInBackground()
+        await m.dropTransfer(try #require(m.session?.device))
+        #expect(m.record.value.transferStartedMs == nil && m.moveFlags.book.lastEnd == nil)
+        m.moveFlags.book.screenWaits -= 1
+        m.moveFlags.book.transferSession = nil
+        let requests = service.requestsSeen.count
+        m.startBackgroundAfterScreen()
+        #expect(m.moveFlags.book.transferWaiter == nil, "no wait started")
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(service.requestsSeen.count == requests)
+    }
+
     // MARK: - What the check lets through
 
     /// Over: no start, unpaired, nothing pinned, no settlement.

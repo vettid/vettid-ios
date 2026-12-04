@@ -77,8 +77,17 @@ final class MoveBook {
         lastEnd = nil
         backgroundAfterScreenStart = nil
     }
+    /// A wipe or a sign-out forgets all of it: the kept end and the deferred background wait with its start, so that none
+    /// starts on a phone that was erased (no session, no keys).
+    func forgetWaits() {
+        forgetKeptEnd()
+        backgroundAfterScreen = nil
+        backgroundAfterScreenEnds = nil
+    }
     /// The transfer's start that wait was asked for (its end is told for that start, even once the start is cleared).
     var backgroundAfterScreenStart: Int64?
+    /// ``sessionEnds`` when that wait was deferred: if it moved since (a wipe, a sign-out), the wait does not start.
+    var backgroundAfterScreenEnds: Int?
     /// The ``VaultManager/awaitTransferIn()`` calls under way (the screen's, the background's).
     var waitingIn = 0
     /// The ``VaultManager/transferIn(code:)`` calls under way: a start's resume waits for none to run (its start may be

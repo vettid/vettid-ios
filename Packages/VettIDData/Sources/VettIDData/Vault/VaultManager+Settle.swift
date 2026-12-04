@@ -369,7 +369,10 @@ extension VaultManager {
         guard moveFlags.book.screenWaits > 0, moveFlags.book.settling == nil else { return false }
         moveFlags.book.backgroundAfterScreen = quiet && moveFlags.book.backgroundAfterScreen != false
         // The start it is asked for: kept now, as the transfer may end (and its start be cleared) before the screen's wait does.
-        if moveFlags.book.backgroundAfterScreenStart == nil { moveFlags.book.backgroundAfterScreenStart = launched }
+        if moveFlags.book.backgroundAfterScreenStart == nil {
+            moveFlags.book.backgroundAfterScreenStart = launched
+            moveFlags.book.backgroundAfterScreenEnds = moveFlags.book.sessionEnds
+        }
         return true
     }
 
