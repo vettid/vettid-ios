@@ -13,23 +13,23 @@ import VettIDCrypto
 /// they exist.
 @Suite struct ReleaseLogCheckTests {
     let log = TestReleaseLog()
-    typealias S = TestReleaseLog.Scenario
+    typealias Scenario = TestReleaseLog.Scenario
 
-    private func scenario(_ edit: (inout S) -> Void) -> S {
-        var s = S()
+    private func scenario(_ edit: (inout Scenario) -> Void) -> Scenario {
+        var s = Scenario()
         edit(&s)
         return s
     }
 
     /// Expects the scenario to fail with [reason].
-    private func expectFailure(_ reason: ReleaseLogFailure, _ edit: (inout S) -> Void, fromSerial: UInt64 = 1, root: [UInt8]? = nil, sourceLocation: SourceLocation = #_sourceLocation) throws {
+    private func expectFailure(_ reason: ReleaseLogFailure, _ edit: (inout Scenario) -> Void, fromSerial: UInt64 = 1, root: [UInt8]? = nil, sourceLocation: SourceLocation = #_sourceLocation) throws {
         switch try log.run(scenario(edit), fromSerial: fromSerial, root: root) {
         case .success: Issue.record("expected \(reason), the check passed", sourceLocation: sourceLocation)
         case .failure(let f): #expect(f == reason, sourceLocation: sourceLocation)
         }
     }
 
-    private func expectPass(_ edit: (inout S) -> Void = { _ in }, root: [UInt8]? = nil, sourceLocation: SourceLocation = #_sourceLocation) throws -> LoggedEntry? {
+    private func expectPass(_ edit: (inout Scenario) -> Void = { _ in }, root: [UInt8]? = nil, sourceLocation: SourceLocation = #_sourceLocation) throws -> LoggedEntry? {
         switch try log.run(scenario(edit), root: root) {
         case .success(let e): return e
         case .failure(let f):
@@ -126,7 +126,8 @@ import VettIDCrypto
         try expectFailure(.verifierKey) { $0.verifierPem = TestReleaseLog.pem(Array(log.signer.key.publicKey.derRepresentation), type: "CERTIFICATE") }
     }
     @Test func aBodySignatureThatIsNotTheEnvelopesFails() throws {
-        try expectFailure(.bodySignature) { $0.bodySigs = { _ in [TestReleaseLog.der(Array(try! P256.Signing.PrivateKey().signature(for: [1]).rawRepresentation))] } }
+        let other = TestReleaseLog.der(Array(try P256.Signing.PrivateKey().signature(for: [1]).rawRepresentation))
+        try expectFailure(.bodySignature) { $0.bodySigs = { _ in [other] } }
     }
 
     // MARK: 5. The log
@@ -180,7 +181,7 @@ import VettIDCrypto
     }
 
     @Test func aRootOfAnotherMediaTypeIsRefused() throws {
-        let json = String(decoding: log.rootJson(), as: UTF8.self).replacingOccurrences(of: "version=0.1", with: "version=0.2")
+        let json = (String(bytes: log.rootJson(), encoding: .utf8) ?? "").replacingOccurrences(of: "version=0.1", with: "version=0.2")
         #expect(throws: AttestationError.self) { try ReleaseLogRoot(json: Array(json.utf8)) }
     }
 
@@ -200,3 +201,5 @@ import VettIDCrypto
         }
     }
 }
+
+// swiftlint:enable line_length

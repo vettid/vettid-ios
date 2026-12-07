@@ -125,3 +125,5 @@ import VettIDCrypto
         #expect(ReleaseLogCheck.pae("t", Array("ab".utf8)) == Array("DSSEv1 1 t 2 ab".utf8))
     }
 }
+
+// swiftlint:enable line_length

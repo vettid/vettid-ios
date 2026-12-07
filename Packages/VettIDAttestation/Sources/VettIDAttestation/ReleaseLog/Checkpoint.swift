@@ -2,6 +2,10 @@ import CryptoKit
 import Foundation
 import VettIDCrypto
 
+// The note is a String (valid UTF-8) split only at ASCII bytes (newline, space), so `String(decoding:)` of a slice
+// cannot lose anything here.
+// swiftlint:disable optional_data_string_conversion
+
 /// A Rekor v1 checkpoint: a signed note (VAULT-MESSAGING §11.10.1 "The release log check", step 5). Its text is the
 /// origin, the tree size in decimal and the root hash in base64, each on its own line, optionally followed by more
 /// non-empty lines; then a blank line; then signature lines `— <name> <base64(4-byte key ID || signature)>`.
@@ -82,3 +86,5 @@ struct Checkpoint {
         return UInt64(String(decoding: b, as: UTF8.self))
     }
 }
+
+// swiftlint:enable optional_data_string_conversion

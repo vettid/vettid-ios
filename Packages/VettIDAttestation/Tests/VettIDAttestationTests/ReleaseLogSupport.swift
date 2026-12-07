@@ -5,6 +5,9 @@ import VettIDCrypto
 
 // swiftlint:disable line_length
 
+/// What a test scenario serves as `tlog`.
+enum TestTlog { case bundle, absent, notString, notBase64, raw([UInt8]) }
+
 /// A synthetic Rekor v1 log and publisher for the release log check's tests: a manifest key, a log key and a
 /// TrustedRoot made in the test, and a served document whose `tlog` holds a DSSE envelope, its `dsse` 0.0.1 entry,
 /// an RFC 9162 inclusion proof, a checkpoint and a signed entry timestamp. Every field can be changed, before signing
@@ -23,7 +26,7 @@ struct TestReleaseLog {
         var serial: UInt64 = 5
         var manifestSigHighS = false
         // The bundle.
-        var tlog: Tlog = .bundle
+        var tlog: TestTlog = .bundle
         var mediaType = LogBundle.mediaType
         var payload: String? = ""
         var certificate = false
@@ -64,8 +67,6 @@ struct TestReleaseLog {
         var setIntegratedTime: UInt64?
         var setHighS = false
         var editSet: (([UInt8]) -> [UInt8])?
-
-        enum Tlog { case bundle, absent, notString, notBase64, raw([UInt8]) }
     }
 
     // MARK: The pinned values
@@ -240,3 +241,5 @@ struct TestReleaseLog {
         "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"").replacingOccurrences(of: "\n", with: "\\n") + "\""
     }
 }
+
+// swiftlint:enable line_length

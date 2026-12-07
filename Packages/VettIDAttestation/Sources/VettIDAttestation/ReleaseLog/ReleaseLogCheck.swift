@@ -57,19 +57,31 @@ public struct ReleaseLogCheck: Sendable {
         let e = bundle.entry
 
         // 3. The envelope, with its payload set to the manifest bytes.
-        guard bundle.payloadType == Self.payloadType else { throw .payloadType }
-        guard bundle.signatures.count == 1 else { throw .envelopeSignatureCount }
-        let envSig = bundle.signatures[0]
-        guard let raw = EcdsaDer.raw(envSig) else { throw .envelopeSignatureEncoding }
-        guard EcdsaDer.isLowS(raw) else { throw .envelopeSignatureHighS }
-        guard let sig = try? P256.Signing.ECDSASignature(rawRepresentation: raw),
-              key.publicKey.isValidSignature(sig, for: Self.pae(Self.payloadType, bytes))
-        else { throw .envelopeSignatureInvalid }
+        let envelopeSignature = try Self.checkEnvelope(bundle, manifest: bytes, key: key)
 
         // 4. The entry is this envelope.
-        try Self.checkBody(e, manifest: bytes, key: key, envelopeSignature: envSig)
+        try Self.checkBody(e, manifest: bytes, key: key, envelopeSignature: envelopeSignature)
 
         // 5. The log.
+        return try checkLog(e)
+    }
+
+    /// Step 3: the envelope's one low-s signature verifies over PAE under the manifest key; returns its DER bytes.
+    private static func checkEnvelope(_ bundle: LogBundle, manifest: [UInt8], key: ManifestKey) throws(ReleaseLogFailure) -> [UInt8] {
+        guard bundle.payloadType == payloadType else { throw .payloadType }
+        guard bundle.signatures.count == 1 else { throw .envelopeSignatureCount }
+        let der = bundle.signatures[0]
+        guard let raw = EcdsaDer.raw(der) else { throw .envelopeSignatureEncoding }
+        guard EcdsaDer.isLowS(raw) else { throw .envelopeSignatureHighS }
+        guard let sig = try? P256.Signing.ECDSASignature(rawRepresentation: raw),
+              key.publicKey.isValidSignature(sig, for: pae(payloadType, manifest))
+        else { throw .envelopeSignatureInvalid }
+        return der
+    }
+
+    /// Step 5: the entry is in a log the pinned root accepts, under its key: inclusion, the checkpoint and the SET,
+    /// and the key valid at the integrated time.
+    private func checkLog(_ e: LogBundle.Entry) throws(ReleaseLogFailure) -> LoggedEntry {
         guard let log = pins.root.logs.first(where: { $0.logID == e.logID && $0.baseUrl == "https://" + pins.host }) else {
             throw .logNotAccepted
         }
@@ -158,9 +170,8 @@ public struct ReleaseLogCheck: Sendable {
     /// What the signed entry timestamp covers: the RFC 8785 canonical JSON of exactly the body (standard base64 with
     /// padding), the integrated time, the log ID (lowercase hex) and the global log index, keys in that order.
     static func setMessage(_ e: LogBundle.Entry) -> [UInt8] {
-        Array(
-            "{\"body\":\"\(Base64s.encodeStd(e.body))\",\"integratedTime\":\(e.integratedTime),\"logID\":\"\(Bytes.hex(e.logID))\",\"logIndex\":\(e.logIndex)}"
-                .utf8
-        )
+        let body = "{\"body\":\"\(Base64s.encodeStd(e.body))\","
+        let rest = "\"integratedTime\":\(e.integratedTime),\"logID\":\"\(Bytes.hex(e.logID))\",\"logIndex\":\(e.logIndex)}"
+        return Array((body + rest).utf8)
     }
 }
