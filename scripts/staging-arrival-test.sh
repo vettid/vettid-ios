@@ -20,8 +20,9 @@
 #
 # The sign-in costs one of the site's 30 starts per client address per hour; this script starts one and never retries.
 # The address never reaches the command line or the output: it goes to the site through a file in a private temporary
-# directory, removed however the run ends. The match code is not used. The run takes about six minutes (the request is
-# left to expire).
+# directory, removed however the run ends, and is not handed to the test. The match code is not used. The run takes
+# about six minutes (the request is left to expire). It exits non-zero when the test fails, never got ready, or the
+# site did not answer the start with 202.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -82,7 +83,7 @@ fi
 
 # The test's inputs: the private file and the option, in a temporary copy.
 IN="${WORK}/inputs"
-grep -v -E '^(VETTID_STAGING_ARRIVAL_VIEW|VETTID_STAGING_WAIT)=' "${INPUTS}" >"${IN}" || true
+grep -v -E '^(VETTID_STAGING_EMAIL|VETTID_STAGING_ARRIVAL_VIEW|VETTID_STAGING_WAIT)=' "${INPUTS}" >"${IN}" || true
 if [[ ${VIEW} -eq 1 ]]; then printf '\nVETTID_STAGING_ARRIVAL_VIEW=1\n' >>"${IN}"; fi
 chmod 600 "${IN}"
 
@@ -93,19 +94,22 @@ if [[ ${KEEP} -eq 1 ]]; then args+=(--keep-result); fi
 mkfifo "${WORK}/lines"
 scripts/staging-ui-test.sh "${args[@]}" >"${WORK}/lines" 2>&1 &
 pid=$!
-started=0
+# An interrupt stops the run on the phone too (the runner locks nothing once killed: unlock and lock by hand after).
+trap 'kill "${pid}" 2>/dev/null; wait "${pid}" 2>/dev/null; exit 130' INT TERM HUP
+started=0 start_code=none
 while IFS= read -r line; do
   printf '%s\n' "${line}"
   if [[ ${started} -eq 0 && "${line}" == "ARRIVAL_READY: yes" ]]; then
     started=1
-    code=$(curl -sS --max-time 30 -c "${WORK}/jar" -X POST -H 'Content-Type: application/json' \
-      --data-binary "@${WORK}/body" -o "${WORK}/out" -w '%{http_code}' "https://${HOST}/api/signin/start" || echo 000)
-    echo "ARRIVAL_SIGNIN_START: ${code}"
+    start_code=$(curl -sS --max-time 30 -c "${WORK}/jar" -X POST -H 'Content-Type: application/json' \
+      --data-binary "@${WORK}/body" -o "${WORK}/out" -w '%{http_code}' "https://${HOST}/api/signin/start") || true
+    echo "ARRIVAL_SIGNIN_START: ${start_code:-none}"
   fi
 done <"${WORK}/lines"
 set +e
 wait "${pid}"
 status=$?
 set -e
-if [[ ${started} -eq 0 ]]; then echo "the test never got ready; no sign-in was started" >&2; fi
+if [[ ${started} -eq 0 ]]; then echo "the test never got ready; no sign-in was started" >&2; exit 1; fi
+if [[ "${start_code}" != 202 ]]; then echo "the sign-in start answered ${start_code:-nothing}, not 202" >&2; exit 1; fi
 exit "${status}"
