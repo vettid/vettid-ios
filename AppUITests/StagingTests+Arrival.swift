@@ -23,15 +23,20 @@ extension StagingTests {
         print("ARRIVAL_READY: yes")
 
         let banner = app.descendants(matching: .any).matching(identifier: "arrival_banner").firstMatch
+        var ends: Date?
         if arrivalBanner(app, banner: banner, viewMode: viewMode) {
-            arrivalApprovals(app, banner: banner)
+            ends = arrivalApprovals(app, banner: banner)
         }
 
-        // Left undecided: it expires, and the indicator clears.
+        // Left undecided: it expires, and the indicator clears on Messages, not before the countdown's end (a hidden
+        // indicator, on another screen or under a gate, would read the same).
         let gone = waitUntil(timeout: 330) { indicatorState(app) == "none" }
-        print("ARRIVAL_AFTER_EXPIRY: \(gone ? "cleared" : "still_shown")")
+        let early = ends.map { Date() < $0.addingTimeInterval(-5) } ?? true
+        let onMessages = app.descendants(matching: .any)["messages_screen"].exists
+        let state = !gone ? "still_shown" : early ? "cleared_early" : onMessages ? "cleared" : "cleared_elsewhere"
+        print("ARRIVAL_AFTER_EXPIRY: \(state)")
         snap(app, "after_expiry")
-        if !gone { fail(app, "The indicator was still shown after the request expired.") }
+        if state != "cleared" { fail(app, "After the expiry the indicator is not cleared as it should be: \(state).") }
         lock(app)
     }
 
@@ -79,16 +84,17 @@ extension StagingTests {
         return true
     }
 
-    /// Approvals, opened by tapping the indicator: the rows, the first one and its countdown; then back to Messages.
+    /// Approvals, opened by tapping the indicator: the rows, the first one and its countdown; then back to Messages,
+    /// where the pill must still show. Returns when the request expires, from the countdown (nil without one).
     @MainActor
-    private func arrivalApprovals(_ app: XCUIApplication, banner: XCUIElement) {
+    private func arrivalApprovals(_ app: XCUIApplication, banner: XCUIElement) -> Date? {
         let pill = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'approvals_pill'")).firstMatch
         if pill.exists { tap(pill) }
         let opened = waitForAny(app, ["approvals_screen"], timeout: 10) != nil
         print("ARRIVAL_INDICATOR_TAP: \(opened ? "approvals" : "nothing")")
         if !opened {
             fail(app, "Tapping the indicator did not open Approvals.")
-            guard openFromDrawer(app, item: "drawer_approvals", screen: "approvals_screen", what: "Approvals") else { return }
+            guard openFromDrawer(app, item: "drawer_approvals", screen: "approvals_screen", what: "Approvals") else { return nil }
         }
         Thread.sleep(forTimeInterval: 2)
         snap(app, "approvals")
@@ -103,14 +109,20 @@ extension StagingTests {
         print("ARRIVAL_ROWS: \(rows.count)")
         print("ARRIVAL_ROW_FIRST: \(first.hasPrefix("Sign in to ") ? "sign_in" : rows.isEmpty ? "none" : "other")")
         if !first.hasPrefix("Sign in to ") { fail(app, "The first row is not the sign-in.") }
-        // The countdown: its own line when the tree shows it, else the row's combined label.
+        // The countdown: its own element (`approval_expires`, `approval_expires_urgent` when urgent) when the tree
+        // shows it, else a text reading "Expires in", else the row's combined label.
+        let readAt = Date()
+        let own = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'approval_expires'")).firstMatch
         let line = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Expires in '")).firstMatch
-        let expires = Self.countdown(line.exists ? line.label : first)
+        let expires = Self.countdown(own.exists ? own.label : line.exists ? line.label : first)
         print("ARRIVAL_ROW_EXPIRES: \(expires)")
         if expires == "nomatch" { fail(app, "The sign-in row has no \"Expires in\" countdown.") }
+        if own.exists && own.identifier == "approval_expires_urgent" { fail(app, "The sign-in's countdown is shown as urgent.") }
         print("ARRIVAL_BANNER_ON_APPROVALS: \(banner.exists ? "shown" : "none")")
         if banner.exists { fail(app, "The banner shows on Approvals.") }
         _ = openFromDrawer(app, item: "drawer_messages", screen: "messages_screen", what: "Messages")
+        expectPendingPill(app, "ARRIVAL_INDICATOR_BACK")
+        return Self.seconds(expires).map { readAt.addingTimeInterval(TimeInterval($0)) }
     }
 
     /// Prints the indicator under [key] and fails unless it is the neutral pill with a time (a sign-in is not urgent).
@@ -134,6 +146,12 @@ extension StagingTests {
             return "\(id.replacingOccurrences(of: "approvals_", with: "")):\(Self.countdown(label))"
         }
         return any["top_bar_approvals"].firstMatch.exists ? "bell" : "none"
+    }
+
+    /// The seconds of an m:ss, nil for `nomatch`.
+    static func seconds(_ mss: String) -> Int? {
+        let p = mss.split(separator: ":").compactMap { Int($0) }
+        return p.count == 2 ? p[0] * 60 + p[1] : nil
     }
 
     /// `pill`, `pill_urgent`, `bell` or `none`: the state without its time.

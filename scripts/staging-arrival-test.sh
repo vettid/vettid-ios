@@ -94,8 +94,7 @@ if [[ ${KEEP} -eq 1 ]]; then args+=(--keep-result); fi
 mkfifo "${WORK}/lines"
 scripts/staging-ui-test.sh "${args[@]}" >"${WORK}/lines" 2>&1 &
 pid=$!
-# An interrupt stops the run on the phone too (the runner locks nothing once killed: unlock and lock by hand after).
-trap 'kill "${pid}" 2>/dev/null; wait "${pid}" 2>/dev/null; exit 130' INT TERM HUP
+# An interrupt does not stop the run: it ends when the test does (about six minutes), with its final lock of the vault.
 started=0 start_code=none
 while IFS= read -r line; do
   printf '%s\n' "${line}"

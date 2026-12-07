@@ -416,12 +416,13 @@ xcodebuild test-without-building \
     if (/SIGNIN_INDICATOR: (shown|none)\s*$/) { $_ = "SIGNIN_INDICATOR: $1\n"; next }
     if (/SIGNIN_AFTER_LOCK: (listed|missing)\s*$/) { $_ = "SIGNIN_AFTER_LOCK: $1\n"; next }
     if (/SIGNIN_STATE: ([a-z_]+)\s*$/) { $_ = "SIGNIN_STATE: $1\n"; next }
-    if (/(ARRIVAL_(?:READY|BANNER|BANNER_TEXT|BANNER_VIEW|BANNER_AFTER_VIEW|BANNER_ON_APPROVALS|VIEW|INDICATOR_TAP|ROWS|ROW_FIRST|AFTER_EXPIRY|INDICATOR_BEFORE)): ([a-z_]+|[0-9]{1,2})\s*$/) {
+    if (/(ARRIVAL_(?:READY|BANNER|BANNER_TEXT|BANNER_VIEW|BANNER_AFTER_VIEW|BANNER_ON_APPROVALS|VIEW|INDICATOR_TAP|ROW_FIRST|AFTER_EXPIRY|INDICATOR_BEFORE)): ([a-z_]+)\s*$/) {
       $_ = "$1: $2\n"; next
     }
-    if (/(ARRIVAL_(?:INDICATOR|INDICATOR_WITH_BANNER|ROW_EXPIRES)): ((?:pill|pill_urgent|bell|none)(?::(?:[0-9]{1,2}:[0-9]{2}|nomatch))?|[0-9]{1,2}:[0-9]{2}|nomatch)\s*$/) {
+    if (/(ARRIVAL_(?:INDICATOR|INDICATOR_WITH_BANNER|INDICATOR_BACK|ROW_EXPIRES)): ((?:pill|pill_urgent|bell|none)(?::(?:[0-9]{1,2}:[0-9]{2}|nomatch))?|[0-9]{1,2}:[0-9]{2}|nomatch)\s*$/) {
       $_ = "$1: $2\n"; next
     }
+    if (/ARRIVAL_ROWS: ([0-9]{1,2})\s*$/) { $_ = "ARRIVAL_ROWS: $1\n"; next }
     if (/ARRIVAL_BANNER_SECONDS: ([0-9]{1,3}|stayed)\s*$/) { $_ = "ARRIVAL_BANNER_SECONDS: $1\n"; next }
     if (/ROTATE_STATE: (done|failed|none)\s*$/) { $_ = "ROTATE_STATE: $1\n"; next }
     if (/CALL_STATE: (waiting|answered|microphone|microphone_blocked|calling|ringing|connecting|reconnecting|active|ended|failed|(?:held|dropped) [0-9]+)\s*$/) {
