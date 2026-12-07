@@ -130,6 +130,11 @@
 #                                        request must still be listed (pending.list, §10.4.2); prints
 #                                        "SIGNIN_INDICATOR: shown|none", "SIGNIN_AFTER_LOCK: listed|missing" and
 #                                        "SIGNIN_STATE: approved|not_approved|not_opened|wrong_screen|missing".
+#   testStagingApprovalsArrival          unlocked, waits on Messages for a time-critical request (started by
+#                                        scripts/staging-arrival-test.sh after "ARRIVAL_READY: yes"): the in-app banner,
+#                                        View (VETTID_STAGING_ARRIVAL_VIEW=1), the approvals indicator, the Approvals row's
+#                                        countdown, and the indicator after the request expires (IOS-PLAN §4.12); prints
+#                                        "ARRIVAL_<NAME>: <state>" lines, state words and m:ss only.
 #
 # Inputs per test: testStagingEnroll needs all four of EMAIL, CODE, PIN and PASSWORD; every other test PIN and PASSWORD;
 # testStagingConnectAccept also VETTID_STAGING_LINK; VETTID_STAGING_SAFETY_CODE is optional (testStagingConnectApprove);
@@ -189,7 +194,7 @@ NAMES=(VETTID_STAGING_EMAIL VETTID_STAGING_CODE VETTID_STAGING_PIN VETTID_STAGIN
 # The connect, message and photo tests' inputs: optional, never counted as missing for the others.
 OPTIONAL=(VETTID_STAGING_LINK VETTID_STAGING_TRANSFER_CODE VETTID_STAGING_TRANSFER_TIMEOUT VETTID_STAGING_SAFETY_CODE VETTID_STAGING_PEER_NAME VETTID_STAGING_MESSAGE VETTID_STAGING_EXPECT
   VETTID_STAGING_PHOTO_TIMEOUT VETTID_STAGING_PHOTO_EXISTING VETTID_STAGING_WAIT VETTID_STAGING_MATCH_CODE
-  VETTID_STAGING_SIGNIN_LOCK VETTID_STAGING_CALL_SECONDS VETTID_STAGING_CALL_WAIT VETTID_STAGING_ITEM_NAME)
+  VETTID_STAGING_SIGNIN_LOCK VETTID_STAGING_CALL_SECONDS VETTID_STAGING_CALL_WAIT VETTID_STAGING_ITEM_NAME VETTID_STAGING_ARRIVAL_VIEW)
 ALL=("${NAMES[@]}" "${OPTIONAL[@]}")
 BUNDLE_ID=com.vettid.app.staging
 
@@ -215,14 +220,14 @@ case "${TEST}" in
   testStagingWrongPinInPasswordChange|testStagingConnectAccept|testStagingConnectApprove) ;;
   testStagingMessageSend|testStagingMessageReceive|testStagingPhotoSend|testStagingPhotoReceive) ;;
   testStagingInvite|testStagingApproveRequest|testStagingRotate|testStagingSendAll|testStagingWaitMessage) ;;
-  testStagingTransferIn|testStagingTransferOut|testStagingSignIn) ;;
+  testStagingTransferIn|testStagingTransferOut|testStagingSignIn|testStagingApprovalsArrival) ;;
   testStagingLook|testStagingCheck|testStagingCallPlace|testStagingCallAnswer|testStagingReleaseGate) ;;
   *) echo "--test must be testStagingEnroll, testStagingUnlockLock, testStagingApproveUpdate," \
        "testStagingApproveUpdateAtUnlock, testStagingCheckNow, testStagingWrongPinInPasswordChange," \
        "testStagingConnectAccept, testStagingConnectApprove, testStagingMessageSend, testStagingMessageReceive," \
        "testStagingPhotoSend, testStagingPhotoReceive, testStagingInvite, testStagingApproveRequest," \
        "testStagingRotate, testStagingSendAll, testStagingWaitMessage, testStagingTransferIn, testStagingTransferOut," \
-       "testStagingSignIn, testStagingCallPlace, testStagingCallAnswer,"  \
+       "testStagingSignIn, testStagingApprovalsArrival, testStagingCallPlace, testStagingCallAnswer,"  \
        "testStagingLook or testStagingCheck" >&2
      usage ;;
 esac
@@ -411,6 +416,14 @@ xcodebuild test-without-building \
     if (/SIGNIN_INDICATOR: (shown|none)\s*$/) { $_ = "SIGNIN_INDICATOR: $1\n"; next }
     if (/SIGNIN_AFTER_LOCK: (listed|missing)\s*$/) { $_ = "SIGNIN_AFTER_LOCK: $1\n"; next }
     if (/SIGNIN_STATE: ([a-z_]+)\s*$/) { $_ = "SIGNIN_STATE: $1\n"; next }
+    if (/(ARRIVAL_(?:READY|BANNER|BANNER_TEXT|BANNER_VIEW|BANNER_AFTER_VIEW|BANNER_ON_APPROVALS|VIEW|INDICATOR_TAP|ROW_FIRST|ROW_EXPIRES_FROM|AFTER_EXPIRY|INDICATOR_BEFORE)): ([a-z_]+)\s*$/) {
+      $_ = "$1: $2\n"; next
+    }
+    if (/(ARRIVAL_(?:INDICATOR|INDICATOR_WITH_BANNER|INDICATOR_BACK|ROW_EXPIRES)): ((?:pill|pill_urgent|bell|none)(?::(?:[0-9]{1,2}:[0-9]{2}|nomatch))?|[0-9]{1,2}:[0-9]{2}|nomatch)\s*$/) {
+      $_ = "$1: $2\n"; next
+    }
+    if (/ARRIVAL_ROWS: ([0-9]{1,2})\s*$/) { $_ = "ARRIVAL_ROWS: $1\n"; next }
+    if (/ARRIVAL_BANNER_SECONDS: ([0-9]{1,3}|stayed)\s*$/) { $_ = "ARRIVAL_BANNER_SECONDS: $1\n"; next }
     if (/ROTATE_STATE: (done|failed|none)\s*$/) { $_ = "ROTATE_STATE: $1\n"; next }
     if (/CALL_STATE: (waiting|answered|microphone|microphone_blocked|calling|ringing|connecting|reconnecting|active|ended|failed|(?:held|dropped) [0-9]+)\s*$/) {
       $_ = "CALL_STATE: $1\n"; next
