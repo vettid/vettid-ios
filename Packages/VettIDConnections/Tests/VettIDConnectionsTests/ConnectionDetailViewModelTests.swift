@@ -94,6 +94,7 @@ import VettIDDataTesting
         m.ask(.remove)
         m.confirm()
         await m.settle()
+        #expect(await until { m.state.gone && m.state.connection == nil })
         // Closed, and nothing of it stays on screen.
         #expect(m.state.gone && fake.connections.isEmpty && m.state.connection == nil)
     }
@@ -106,7 +107,7 @@ import VettIDDataTesting
         fake.connections.removeAll { $0.id == "c2" }
         #expect(await until { !m.state.gone && m.state.connection != nil })
         fake.connections = []
-        await m.settle()
+        #expect(await until { m.state.gone && m.state.connection == nil })
         #expect(m.state.gone && m.state.connection == nil)
         // It does not come back with the list.
         fake.connections = [Samples.active("c1")]
@@ -265,7 +266,7 @@ import VettIDDataTesting
         #expect(m.state.sharing.loaded && !m.state.sharing.rules.isEmpty)
         m.askDeleteRule(rule1)
         fake.connections = []
-        await m.settle()
+        #expect(await until { m.state.gone && m.state.deleteRule == nil && m.state.sharing == DetailSharing() })
         #expect(m.state.gone && m.state.deleteRule == nil)
         #expect(m.state.sharing == DetailSharing())
         // A read that lands after that is dropped.

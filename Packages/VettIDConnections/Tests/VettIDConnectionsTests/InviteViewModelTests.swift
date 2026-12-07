@@ -77,7 +77,7 @@ import VettIDDataTesting
         fake.requests = [Samples.incoming("other", invite: "another-invite")]
         #expect(await until { m.state.step == .showing })
         fake.requests = [Samples.incoming()]
-        await m.settle()
+        #expect(await until { m.state.step == .request })
         #expect(m.state.step == .request && m.state.request?.sas == "042817" && !m.state.autoApproved)
         #expect(m.state.request?.name == "Ada Lovelace")
     }
@@ -92,7 +92,7 @@ import VettIDDataTesting
         fake.connections = [Samples.active("old")]
         let m = await showing()
         fake.requests = [Samples.incoming()]
-        await m.settle()
+        #expect(await until { m.state.step == .request })
         m.approve()
         await m.settle()
         #expect(fake.calls.contains("approveConnection"))
@@ -101,14 +101,14 @@ import VettIDDataTesting
         fake.connections = [Samples.active("old", first: "Grace")]
         #expect(await until { m.state.step == .connecting })
         fake.connections = [Samples.active("old"), Samples.active("conn-1")]
-        await m.settle()
+        #expect(await until { m.state.step == .connected })
         #expect(m.state.step == .connected && m.state.connectionID == "conn-1" && m.state.connectionName == "Ada Lovelace")
     }
 
     @Test func aConnectionWithoutNamesYetHasNoName() async {
         let m = await showing()
         fake.requests = [Samples.incoming()]
-        await m.settle()
+        #expect(await until { m.state.step == .request })
         fake.connections = [Samples.active("conn-1", first: nil, last: nil)]
         #expect(await until { m.state.step == .connected && m.state.connectionName == nil })
     }
@@ -116,7 +116,7 @@ import VettIDDataTesting
     @Test func aFailedApprovalSaysWhyAndKeepsTheCode() async {
         let m = await showing()
         fake.requests = [Samples.incoming()]
-        await m.settle()
+        #expect(await until { m.state.step == .request })
         fake.fail["approveConnection"] = VaultFailure(.notFound)
         m.approve()
         await m.settle()
@@ -126,7 +126,7 @@ import VettIDDataTesting
     @Test func declineEndsTheFlow() async {
         let m = await showing()
         fake.requests = [Samples.incoming()]
-        await m.settle()
+        #expect(await until { m.state.step == .request })
         m.decline()
         await m.settle()
         #expect(fake.calls.contains("declineConnection"))
@@ -136,7 +136,7 @@ import VettIDDataTesting
     @Test func blockIsConfirmedFirst() async {
         let m = await showing()
         fake.requests = [Samples.incoming()]
-        await m.settle()
+        #expect(await until { m.state.step == .request })
         m.askBlock(true)
         #expect(m.state.confirmBlock)
         m.askBlock(false)
@@ -151,7 +151,7 @@ import VettIDDataTesting
     @Test func aFailedDecisionSaysWhy() async {
         let m = await showing()
         fake.requests = [Samples.incoming()]
-        await m.settle()
+        #expect(await until { m.state.step == .request })
         fake.fail["declineConnection"] = VaultFailure(.network)
         m.decline()
         await m.settle()
@@ -176,7 +176,7 @@ import VettIDDataTesting
     @Test func theOtherMembersDeclineIsToldOnce() async {
         let m = await showing()
         fake.requests = [Samples.incoming()]
-        await m.settle()
+        #expect(await until { m.state.step == .request })
         m.approve()
         await m.settle()
         fake.requests = []
