@@ -121,6 +121,16 @@ import VettIDCrypto
         #expect(TestReleaseLog.negateS(TestReleaseLog.negateS(raw)) == raw)
     }
 
+    /// A path that ends before the claimed tree size is used up proves nothing, even when it hashes to a real subtree.
+    @Test func aProofTooShortForItsTreeSizeIsRefused() {
+        let leaves = (0..<3).map { Merkle.leafHash([UInt8($0)]) }
+        let pair = Merkle.nodeHash(leaves[0], leaves[1])
+        #expect(Merkle.root(leaf: leaves[0], index: 0, size: 2, path: [leaves[1]]) == pair)
+        #expect(Merkle.root(leaf: leaves[0], index: 0, size: 3, path: [leaves[1]]) == nil)
+        #expect(Merkle.root(leaf: leaves[0], index: 0, size: 3, path: [leaves[1], leaves[2]]) == TestReleaseLog.mth(leaves))
+        #expect(Merkle.root(leaf: leaves[2], index: 3, size: 3, path: []) == nil, "an index outside the tree")
+    }
+
     @Test func paeIsDsseV1() {
         #expect(ReleaseLogCheck.pae("t", Array("ab".utf8)) == Array("DSSEv1 1 t 2 ab".utf8))
     }
