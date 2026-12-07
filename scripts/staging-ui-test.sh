@@ -416,7 +416,7 @@ xcodebuild test-without-building \
     if (/SIGNIN_INDICATOR: (shown|none)\s*$/) { $_ = "SIGNIN_INDICATOR: $1\n"; next }
     if (/SIGNIN_AFTER_LOCK: (listed|missing)\s*$/) { $_ = "SIGNIN_AFTER_LOCK: $1\n"; next }
     if (/SIGNIN_STATE: ([a-z_]+)\s*$/) { $_ = "SIGNIN_STATE: $1\n"; next }
-    if (/(ARRIVAL_(?:READY|BANNER|BANNER_TEXT|BANNER_VIEW|BANNER_AFTER_VIEW|BANNER_ON_APPROVALS|VIEW|INDICATOR_TAP|ROW_FIRST|AFTER_EXPIRY|INDICATOR_BEFORE)): ([a-z_]+)\s*$/) {
+    if (/(ARRIVAL_(?:READY|BANNER|BANNER_TEXT|BANNER_VIEW|BANNER_AFTER_VIEW|BANNER_ON_APPROVALS|VIEW|INDICATOR_TAP|ROW_FIRST|ROW_EXPIRES_FROM|AFTER_EXPIRY|INDICATOR_BEFORE)): ([a-z_]+)\s*$/) {
       $_ = "$1: $2\n"; next
     }
     if (/(ARRIVAL_(?:INDICATOR|INDICATOR_WITH_BANNER|INDICATOR_BACK|ROW_EXPIRES)): ((?:pill|pill_urgent|bell|none)(?::(?:[0-9]{1,2}:[0-9]{2}|nomatch))?|[0-9]{1,2}:[0-9]{2}|nomatch)\s*$/) {

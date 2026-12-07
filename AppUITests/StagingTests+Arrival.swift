@@ -31,9 +31,11 @@ extension StagingTests {
         // Left undecided: it expires, and the indicator clears on Messages, not before the countdown's end (a hidden
         // indicator, on another screen or under a gate, would read the same).
         let gone = waitUntil(timeout: 330) { indicatorState(app) == "none" }
-        let early = ends.map { Date() < $0.addingTimeInterval(-5) } ?? true
-        let onMessages = app.descendants(matching: .any)["messages_screen"].exists
-        let state = !gone ? "still_shown" : early ? "cleared_early" : onMessages ? "cleared" : "cleared_elsewhere"
+        let early = ends.map { Date() < $0.addingTimeInterval(-5) }
+        let any = app.descendants(matching: .any)
+        let onMessages = any["messages_screen"].exists && !any["owner_check"].exists && !any["messages_held"].exists
+        let state = !gone ? "still_shown" : early == nil ? "cleared_untimed" : early == true ? "cleared_early"
+            : onMessages ? "cleared" : "cleared_elsewhere"
         print("ARRIVAL_AFTER_EXPIRY: \(state)")
         snap(app, "after_expiry")
         if state != "cleared" { fail(app, "After the expiry the indicator is not cleared as it should be: \(state).") }
@@ -116,6 +118,7 @@ extension StagingTests {
         let line = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Expires in '")).firstMatch
         let expires = Self.countdown(own.exists ? own.label : line.exists ? line.label : first)
         print("ARRIVAL_ROW_EXPIRES: \(expires)")
+        print("ARRIVAL_ROW_EXPIRES_FROM: \(own.exists ? "own" : line.exists ? "line" : "row")")
         if expires == "nomatch" { fail(app, "The sign-in row has no \"Expires in\" countdown.") }
         if own.exists && own.identifier == "approval_expires_urgent" { fail(app, "The sign-in's countdown is shown as urgent.") }
         print("ARRIVAL_BANNER_ON_APPROVALS: \(banner.exists ? "shown" : "none")")

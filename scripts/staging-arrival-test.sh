@@ -92,9 +92,12 @@ if [[ ${KEEP} -eq 1 ]]; then args+=(--keep-result); fi
 
 # The test's lines go through a pipe, so that the sign-in starts the moment the phone is ready.
 mkfifo "${WORK}/lines"
+# From here an interrupt does not stop this script, so that the run ends when the test does (about six minutes), with its
+# final lock of the vault. xcodebuild may still cancel the test on the interrupt itself: then the vault stays unlocked;
+# lock it by hand.
+trap '' INT HUP
 scripts/staging-ui-test.sh "${args[@]}" >"${WORK}/lines" 2>&1 &
 pid=$!
-# An interrupt does not stop the run: it ends when the test does (about six minutes), with its final lock of the vault.
 started=0 start_code=none
 while IFS= read -r line; do
   printf '%s\n' "${line}"
