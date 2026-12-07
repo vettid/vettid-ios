@@ -53,7 +53,9 @@ public enum ReleaseLogFailure: Error, Sendable, Equatable {
     case signedEntryTimestamp
     case logKeyNotValidAtTime
 
-    /// The member-facing message (VAULT-MESSAGING §11.10.1, "A failure").
+    /// The member-facing message (VAULT-MESSAGING §11.10.1, "A failure"). A checkpoint without a signature line under
+    /// the listed log's key ID, and a listed key outside its validity at the integrated time, are bad log data, not a
+    /// log this build cannot read: "could not be checked" (owner decision a, GC #23542).
     public var message: ReleaseLogMessage {
         switch self {
         case .logNotAccepted, .logKeyUnsupported, .entryApiVersion: .updateApp

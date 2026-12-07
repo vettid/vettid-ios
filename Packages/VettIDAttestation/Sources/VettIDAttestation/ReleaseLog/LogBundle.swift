@@ -4,7 +4,7 @@ import VettIDCrypto
 /// The Sigstore bundle of a manifest's release log entry (`tlog`, VAULT-MESSAGING §11.10.1 step 2), parsed strictly:
 /// bundle v0.3, a DSSE envelope whose payload is empty or absent, exactly one transparency-log entry with its inclusion
 /// proof, checkpoint and signed entry timestamp, and no certificates. The RFC 3161 timestamp is not read. Members this
-/// profile does not name are ignored (chosen; not in the spec), but no member of an object it reads may have a proto
+/// profile does not name are ignored (owner decision a, GC #23542), but no member of an object it reads may have a proto
 /// field name (`x509_certificate_chain`, `tlog_entries`): protobuf JSON parsers accept those as aliases of the camelCase
 /// names, so one could hide a certificate or a second entry list from a reader of the camelCase names only.
 struct LogBundle {
