@@ -42,7 +42,7 @@ import VettIDCrypto
 
     @Test func aValidEntryPassesAndIsKept() throws {
         let e = try #require(try expectPass())
-        #expect(e == LoggedEntry(host: "rekor.sigstage.dev", logIndex: 123_456_789, integratedTime: Date(timeIntervalSince1970: 1_796_000_000)))
+        #expect(e == LoggedEntry(host: "rekor.sigstage.dev", logID: log.logID, logIndex: 123_456_789, integratedTime: Date(timeIntervalSince1970: 1_796_000_000)))
     }
 
     @Test func anAbsentPayloadPasses() throws { _ = try expectPass { $0.payload = nil } }
@@ -79,9 +79,29 @@ import VettIDCrypto
         #expect(ReleaseLogFailure.manifestSigHighS.attestationLine == 1)
     }
 
+    /// Line 1 is judged first: a high-s `sig` on a document below the cutover fails line 1, not line 2.
+    @Test func aHighSSigBelowTheCutoverFailsLine1() throws {
+        try expectFailure(.manifestSigHighS, { $0.serial = 5; $0.manifestSigHighS = true }, fromSerial: 6)
+    }
+
+    @Test func aKeyIDThisBuildDoesNotPinFailsLine1() throws {
+        let served = try ServedManifest.parse(try log.serve(Scenario()))
+        let other = try ManifestSigner().manifestKey
+        #expect(throws: ReleaseLogFailure.manifestKeyUnknown) {
+            try log.check(keys: [other]).check(served, manifest: try ReleaseManifest.parse(served.manifestBytes))
+        }
+    }
+
+    @Test func aManifestThatIsNotTheServedOnesIsRefused() throws {
+        let served = try ServedManifest.parse(try log.serve(Scenario()))
+        let other = try ReleaseManifest.parse(try ServedManifest.parse(try log.serve(scenario { $0.serial = 9 })).manifestBytes)
+        #expect(throws: ReleaseLogFailure.manifestMismatch) { try log.check().check(served, manifest: other) }
+    }
+
     // MARK: 2. The bundle
 
     @Test func aMissingTlogFails() throws { try expectFailure(.tlogMissing) { $0.tlog = .absent } }
+    @Test func aNullTlogFails() throws { try expectFailure(.bundleMalformed) { $0.tlog = .null } }
     @Test func aTlogThatIsNotAStringFails() throws { try expectFailure(.bundleMalformed) { $0.tlog = .notString } }
     @Test func aTlogThatIsNotBase64Fails() throws { try expectFailure(.bundleMalformed) { $0.tlog = .notBase64 } }
     @Test func anOversizedTlogFails() throws { try expectFailure(.tlogTooLarge) { $0.tlog = .raw([UInt8](repeating: 0x20, count: LogBundle.maxBytes + 1)) } }
@@ -90,6 +110,11 @@ import VettIDCrypto
     @Test func anotherBundleVersionFails() throws { try expectFailure(.bundleMalformed) { $0.mediaType = "application/vnd.dev.sigstore.bundle.v0.2+json" } }
     @Test func aServedPayloadFails() throws { try expectFailure(.payloadNotEmpty) { $0.payload = "e30=" } }
     @Test func aCertificateFails() throws { try expectFailure(.bundleHasCertificates) { $0.certificate = true } }
+    @Test func aCertificateChainFails() throws { try expectFailure(.bundleHasCertificates) { $0.extraMaterial = "\"x509CertificateChain\":{\"certificates\":[]}" } }
+    @Test func aCertificateChainUnderItsProtoNameFails() throws { try expectFailure(.bundleMalformed) { $0.extraMaterial = "\"x509_certificate_chain\":{\"certificates\":[]}" } }
+    @Test func aSecondEntryListUnderItsProtoNameFails() throws { try expectFailure(.bundleMalformed) { $0.extraMaterial = "\"tlog_entries\":[{},{}]" } }
+    @Test func aMessageSignatureFails() throws { try expectFailure(.bundleMalformed) { $0.extraTop = "\"messageSignature\":{}" } }
+    @Test func anUnknownCamelCaseMemberIsIgnored() throws { _ = try expectPass { $0.extraTop = "\"futureField\":{\"a\":1}" } }
     @Test func twoEntriesFail() throws { try expectFailure(.entryCount) { $0.entries = 2 } }
     @Test func noEntryFails() throws { try expectFailure(.entryCount) { $0.entries = 0 } }
 
@@ -125,6 +150,13 @@ import VettIDCrypto
         // Not a real certificate: any CERTIFICATE block is refused before it is read.
         try expectFailure(.verifierKey) { $0.verifierPem = TestReleaseLog.pem(Array(log.signer.key.publicKey.derRepresentation), type: "CERTIFICATE") }
     }
+    @Test func aVerifierWithTwoKeyBlocksFails() throws {
+        let pem = TestReleaseLog.pem(Array(log.signer.key.publicKey.derRepresentation))
+        try expectFailure(.verifierKey) { $0.verifierPem = pem + pem }
+    }
+    @Test func aVerifierWithTextAfterTheBlockFails() throws {
+        try expectFailure(.verifierKey) { $0.verifierPem = TestReleaseLog.pem(Array(log.signer.key.publicKey.derRepresentation)) + Array("trailing\n".utf8) }
+    }
     @Test func aBodySignatureThatIsNotTheEnvelopesFails() throws {
         let other = TestReleaseLog.der(Array(try P256.Signing.PrivateKey().signature(for: [1]).rawRepresentation))
         try expectFailure(.bodySignature) { $0.bodySigs = { _ in [other] } }
@@ -150,6 +182,7 @@ import VettIDCrypto
     @Test func aShortInclusionProofFails() throws { try expectFailure(.inclusionProof) { $0.editPath = { Array($0.dropLast()) } } }
     @Test func aLongInclusionProofFails() throws { try expectFailure(.inclusionProof) { $0.editPath = { $0 + [Bytes.sha256([1])] } } }
     @Test func aProofOfAnotherTreeSizeFails() throws { try expectFailure(.checkpointMismatch) { $0.proofTreeSize = 12 } }
+    @Test func aCheckpointOverAnotherRootFails() throws { try expectFailure(.checkpointMismatch) { $0.checkpointRoot = Bytes.sha256([7]) } }
 
     @Test func aMalformedCheckpointFails() throws { try expectFailure(.checkpointMalformed) { $0.checkpointRaw = "rekor.sigstage.dev - 1\n11\n" } }
     @Test func aCheckpointWithAnotherOriginFails() throws { try expectFailure(.checkpointOrigin) { $0.origin = "rekor.sigstore.dev - 2605736670972794746" } }
@@ -159,12 +192,18 @@ import VettIDCrypto
     @Test func aSignatureLineNamedByTheOriginFails() throws { try expectFailure(.checkpointMalformed) { $0.checkpointName = "rekor.sigstage.dev - 2605736670972794746" } }
     @Test func aSignatureLineNamedByAnotherHostFails() throws { try expectFailure(.checkpointKeyID) { $0.checkpointName = "rekor.sigstore.dev" } }
     @Test func aCheckpointSignedByAnUnpinnedKeyFails() throws { try expectFailure(.checkpointSignature) { $0.checkpointSigner = P256.Signing.PrivateKey() } }
+    @Test func aCheckpointSignedByAnUnpinnedKeyUnderItsOwnKeyIDFails() throws {
+        let other = P256.Signing.PrivateKey()
+        try expectFailure(.checkpointKeyID) { $0.checkpointSigner = other; $0.checkpointKeyID = Array(Bytes.sha256(Array(other.publicKey.derRepresentation)).prefix(4)) }
+    }
     @Test func twoMatchingSignatureLinesFail() throws { try expectFailure(.checkpointTwoSignatures) { $0.checkpointSigLines = 2 } }
 
     @Test func aBadSignedEntryTimestampFails() throws { try expectFailure(.signedEntryTimestamp) { $0.editSet = { var s = $0; s[s.count - 1] ^= 1; return s } } }
     @Test func aSetSignedByAnotherKeyFails() throws { try expectFailure(.signedEntryTimestamp) { $0.setSigner = P256.Signing.PrivateKey() } }
     @Test func aSetOverAnotherIndexFails() throws { try expectFailure(.signedEntryTimestamp) { $0.setLogIndex = 123_456_790 } }
     @Test func aSetOverAnotherTimeFails() throws { try expectFailure(.signedEntryTimestamp) { $0.setIntegratedTime = 1_796_000_001 } }
+    @Test func aSetOverAnotherLogIDFails() throws { try expectFailure(.signedEntryTimestamp) { $0.setLogID = Bytes.sha256([3]) } }
+    @Test func aSetOverAnotherBodyFails() throws { try expectFailure(.signedEntryTimestamp) { $0.setBody = Array("{}".utf8) } }
 
     @Test func aLogKeyNotYetValidAtTheIntegratedTimeFails() throws {
         try expectFailure(.logKeyNotValidAtTime, { _ in }, root: log.rootJson(start: "2027-01-01T00:00:00Z"))
@@ -176,8 +215,16 @@ import VettIDCrypto
 
     // MARK: The pinned root
 
-    @Test func aRootWhoseLogIDIsNotItsKeysIsRefused() throws {
-        #expect(throws: AttestationError.self) { try ReleaseLogRoot(json: log.rootJson(spki: Array(P256.Signing.PrivateKey().publicKey.derRepresentation))) }
+    /// A P-256 log whose ID is not its key's is kept without a usable key: naming it asks for an update.
+    @Test func aLogWhoseIDIsNotItsKeysCannotBeUsed() throws {
+        try expectFailure(.logKeyUnsupported, { _ in }, root: log.rootJson(spki: Array(P256.Signing.PrivateKey().publicKey.derRepresentation)))
+    }
+
+    /// Such a log elsewhere in the root does not unpin the channel's.
+    @Test func anInconsistentOtherLogLeavesTheRootUsable() throws {
+        let spki = Base64s.encodeStd(Array(P256.Signing.PrivateKey().publicKey.derRepresentation))
+        let other = "{\"baseUrl\":\"https://log2025-1.rekor.sigstage.dev\",\"publicKey\":{\"rawBytes\":\"\(spki)\",\"keyDetails\":\"PKIX_ECDSA_P256_SHA_256\"},\"logId\":{\"keyId\":\"\(Base64s.encodeStd(Bytes.sha256([5])))\"}}"
+        _ = try expectPass(root: log.rootJson(extraLog: other))
     }
 
     @Test func aRootOfAnotherMediaTypeIsRefused() throws {
@@ -190,7 +237,7 @@ import VettIDCrypto
     @Test func onlyAnUnacceptedLogOrKeyOrApiVersionAsksForAnUpdate() {
         let update: Set<String> = ["logNotAccepted", "logKeyUnsupported", "entryApiVersion"]
         let all: [ReleaseLogFailure] = [
-            .serialBelowCutover, .manifestSigHighS, .manifestKeyUnknown, .tlogMissing, .tlogTooLarge, .bundleMalformed, .payloadNotEmpty,
+            .serialBelowCutover, .manifestSigHighS, .manifestKeyUnknown, .manifestMismatch, .tlogMissing, .tlogTooLarge, .bundleMalformed, .payloadNotEmpty,
             .bundleHasCertificates, .entryCount, .payloadType, .envelopeSignatureCount, .envelopeSignatureEncoding, .envelopeSignatureHighS,
             .envelopeSignatureInvalid, .bodyMalformed, .entryKind, .entryApiVersion, .payloadHash, .bodySignatureCount, .verifierKey,
             .bodySignature, .logNotAccepted, .logKeyUnsupported, .inclusionProof, .checkpointMalformed, .checkpointMismatch, .checkpointOrigin,

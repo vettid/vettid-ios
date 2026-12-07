@@ -17,6 +17,8 @@ public enum ReleaseLogFailure: Error, Sendable, Equatable {
     case serialBelowCutover
     case manifestSigHighS
     case manifestKeyUnknown
+    /// The parsed manifest handed to the check is not the served document's (a caller's mistake).
+    case manifestMismatch
     // 2. The bundle.
     case tlogMissing
     case tlogTooLarge
@@ -63,7 +65,7 @@ public enum ReleaseLogFailure: Error, Sendable, Equatable {
     /// failure line 2 ("Logged publicly").
     public var attestationLine: Int {
         switch self {
-        case .manifestSigHighS, .manifestKeyUnknown: 1
+        case .manifestSigHighS, .manifestKeyUnknown, .manifestMismatch: 1
         default: 2
         }
     }

@@ -28,8 +28,8 @@ public struct ReleaseLogRoot: Sendable {
 
     let logs: [Log]
 
-    /// Parses a TrustedRoot. A P-256 log whose `logId.keyId` is not SHA-256 of its key is refused: the pinned root
-    /// would be inconsistent.
+    /// Parses a TrustedRoot. A P-256 log whose `logId.keyId` is not SHA-256 of its key is kept without a usable key
+    /// (an entry naming it gets `logKeyUnsupported`), so one such log elsewhere in the root cannot unpin the others.
     public init(json: [UInt8]) throws {
         do {
             let o = try StrictJson.parseObject(json)
@@ -50,11 +50,8 @@ public struct ReleaseLogRoot: Sendable {
         let details = try pk.string("keyDetails")
         let logID = try t.obj("logId").base64("keyId", 32)
         var key: P256.Signing.PublicKey?
-        if details == "PKIX_ECDSA_P256_SHA_256" {
-            guard let k = try? P256.Signing.PublicKey(derRepresentation: spki), Bytes.sha256(spki) == logID else {
-                throw AttestationError.format("release log root key")
-            }
-            key = k
+        if details == "PKIX_ECDSA_P256_SHA_256", Bytes.sha256(spki) == logID {
+            key = try? P256.Signing.PublicKey(derRepresentation: spki)
         }
         let validFor = try pk.optObj("validFor")
         return Log(

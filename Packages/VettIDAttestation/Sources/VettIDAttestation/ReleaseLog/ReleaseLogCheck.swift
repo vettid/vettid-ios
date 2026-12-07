@@ -23,6 +23,8 @@ public struct ReleaseLogPins: Sendable {
 /// line (VAULT-MESSAGING §11.10.1 "What is kept").
 public struct LoggedEntry: Sendable, Equatable {
     public let host: String
+    /// The log's ID (`logId.keyId`, SHA-256 of its key's SubjectPublicKeyInfo DER), which with the host names the log.
+    public let logID: [UInt8]
     /// The entry's global log index.
     public let logIndex: UInt64
     public let integratedTime: Date
@@ -43,14 +45,17 @@ public struct ReleaseLogCheck: Sendable {
         self.manifestKeys = manifestKeys
     }
 
-    /// Checks [served], whose manifest [manifest] already verified under its signature, format and serial rule.
+    /// Checks [served], whose manifest [manifest] (parsed from `served`'s own bytes) already verified under its
+    /// signature, format and serial rule.
     public func check(_ served: ServedManifest, manifest: ReleaseManifest) throws(ReleaseLogFailure) -> LoggedEntry {
-        // 1. The serial, and a low-s `sig`.
-        guard manifest.serial >= pins.fromSerial else { throw .serialBelowCutover }
+        // 1. A low-s `sig` under a pinned key (line 1), then the serial (line 2): line 1 is judged first, so a document
+        // with both faults fails line 1.
         guard EcdsaDer.isLowS(served.sig) else { throw .manifestSigHighS }
         guard let key = manifestKeys.first(where: { Bytes.constantTimeEquals(Array($0.keyID.utf8), Array(served.keyID.utf8)) })
         else { throw .manifestKeyUnknown }
         let bytes = served.manifestBytes
+        guard manifest.bytes == bytes else { throw .manifestMismatch }
+        guard manifest.serial >= pins.fromSerial else { throw .serialBelowCutover }
 
         // 2. The bundle.
         let bundle = try LogBundle.parse(try tlogBytes(served.tlog))
@@ -97,7 +102,7 @@ public struct ReleaseLogCheck: Sendable {
         }
         let time = Date(timeIntervalSince1970: TimeInterval(e.integratedTime))
         guard log.isValid(at: time) else { throw .logKeyNotValidAtTime }
-        return LoggedEntry(host: pins.host, logIndex: e.logIndex, integratedTime: time)
+        return LoggedEntry(host: pins.host, logID: e.logID, logIndex: e.logIndex, integratedTime: time)
     }
 
     /// The decoded `tlog`, which must be a base64 string.

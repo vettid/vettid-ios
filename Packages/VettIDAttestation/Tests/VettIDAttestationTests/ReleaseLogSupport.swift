@@ -6,7 +6,7 @@ import VettIDCrypto
 // swiftlint:disable line_length
 
 /// What a test scenario serves as `tlog`.
-enum TestTlog { case bundle, absent, notString, notBase64, raw([UInt8]) }
+enum TestTlog { case bundle, absent, null, notString, notBase64, raw([UInt8]) }
 
 /// A synthetic Rekor v1 log and publisher for the release log check's tests: a manifest key, a log key and a
 /// TrustedRoot made in the test, and a served document whose `tlog` holds a DSSE envelope, its `dsse` 0.0.1 entry,
@@ -32,6 +32,8 @@ struct TestReleaseLog {
         var certificate = false
         var entries = 1
         var timestamp: String?
+        var extraTop: String? // members added to the bundle object, `"name":value`
+        var extraMaterial: String? // members added to verificationMaterial
         // The envelope.
         var payloadType = ReleaseLogCheck.payloadType
         var envelopeSigner: P256.Signing.PrivateKey?
@@ -58,6 +60,7 @@ struct TestReleaseLog {
         var witnessLine = false
         var checkpointHighS = false
         var checkpointRaw: String?
+        var checkpointRoot: [UInt8]? // a validly signed checkpoint over another root of the same size
         // The entry and its SET.
         var logIndex: UInt64 = 123_456_789
         var integratedTime: UInt64 = 1_796_000_000
@@ -65,23 +68,25 @@ struct TestReleaseLog {
         var setSigner: P256.Signing.PrivateKey?
         var setLogIndex: UInt64?
         var setIntegratedTime: UInt64?
+        var setLogID: [UInt8]?
+        var setBody: [UInt8]?
         var setHighS = false
         var editSet: (([UInt8]) -> [UInt8])?
     }
 
     // MARK: The pinned values
 
-    func rootJson(baseUrl: String? = nil, keyDetails: String = "PKIX_ECDSA_P256_SHA_256", spki: [UInt8]? = nil, start: String = "2021-01-01T00:00:00Z", end: String? = nil) -> [UInt8] {
+    func rootJson(baseUrl: String? = nil, keyDetails: String = "PKIX_ECDSA_P256_SHA_256", spki: [UInt8]? = nil, start: String = "2021-01-01T00:00:00Z", end: String? = nil, extraLog: String? = nil) -> [UInt8] {
         let validFor = end.map { "{\"start\":\"\(start)\",\"end\":\"\($0)\"}" } ?? "{\"start\":\"\(start)\"}"
         let key = spki ?? logSpki
         return Array("""
-        {"mediaType":"\(ReleaseLogRoot.mediaType)","tlogs":[{"baseUrl":"\(baseUrl ?? "https://" + host)","hashAlgorithm":"SHA2_256","publicKey":{"rawBytes":"\(Base64s.encodeStd(key))","keyDetails":"\(keyDetails)","validFor":\(validFor)},"logId":{"keyId":"\(Base64s.encodeStd(logID))"}}],"ctlogs":[],"certificateAuthorities":[],"timestampAuthorities":[]}
+        {"mediaType":"\(ReleaseLogRoot.mediaType)","tlogs":[{"baseUrl":"\(baseUrl ?? "https://" + host)","hashAlgorithm":"SHA2_256","publicKey":{"rawBytes":"\(Base64s.encodeStd(key))","keyDetails":"\(keyDetails)","validFor":\(validFor)},"logId":{"keyId":"\(Base64s.encodeStd(logID))"}}\(extraLog.map { "," + $0 } ?? "")],"ctlogs":[],"certificateAuthorities":[],"timestampAuthorities":[]}
         """.utf8)
     }
 
-    func check(fromSerial: UInt64 = 1, root: [UInt8]? = nil) throws -> ReleaseLogCheck {
+    func check(fromSerial: UInt64 = 1, root: [UInt8]? = nil, keys: [ManifestKey]? = nil) throws -> ReleaseLogCheck {
         let pins = ReleaseLogPins(root: try ReleaseLogRoot(json: root ?? rootJson()), host: host, fromSerial: fromSerial)
-        return ReleaseLogCheck(pins: pins, manifestKeys: [try signer.manifestKey])
+        return ReleaseLogCheck(pins: pins, manifestKeys: try keys ?? [try signer.manifestKey])
     }
 
     /// Runs the check on the scenario: the served document must first pass the manifest's own verification.
@@ -100,6 +105,7 @@ struct TestReleaseLog {
         var doc = JsonBuilder().base64("manifest", m).base64("sig", sig).string("key_id", try signer.manifestKey.keyID)
         switch s.tlog {
         case .absent: break
+        case .null: doc = doc.raw("tlog", "null")
         case .notString: doc = doc.uint("tlog", 1)
         case .notBase64: doc = doc.string("tlog", "not base64!")
         case .raw(let b): doc = doc.base64("tlog", b)
@@ -129,12 +135,12 @@ struct TestReleaseLog {
         path = s.editPath?(path) ?? path
         // The checkpoint, of the tree of [s.leaves] leaves.
         let cpRoot = Self.mth(checkpointLeaves)
-        let checkpoint = try s.checkpointRaw ?? self.checkpoint(s, size: UInt64(s.leaves), root: cpRoot)
+        let checkpoint = try s.checkpointRaw ?? self.checkpoint(s, size: UInt64(s.leaves), root: s.checkpointRoot ?? cpRoot)
         // The SET.
         let entry = LogBundle.Entry(
-            logIndex: s.setLogIndex ?? s.logIndex, logID: s.bundleLogID ?? logID, kind: s.kind, version: s.apiVersion,
+            logIndex: s.setLogIndex ?? s.logIndex, logID: s.setLogID ?? s.bundleLogID ?? logID, kind: s.kind, version: s.apiVersion,
             integratedTime: s.setIntegratedTime ?? s.integratedTime, signedEntryTimestamp: [], proofIndex: s.index,
-            treeSize: size, rootHash: root, hashes: path, checkpoint: checkpoint, body: body
+            treeSize: size, rootHash: root, hashes: path, checkpoint: checkpoint, body: s.setBody ?? body
         )
         var setRaw = Array(try (s.setSigner ?? logKey).signature(for: ReleaseLogCheck.setMessage(entry)).rawRepresentation)
         setRaw = s.setHighS ? Self.highS(setRaw) : Self.lowS(setRaw)
@@ -148,10 +154,12 @@ struct TestReleaseLog {
         var vm = "\"publicKey\":{\"hint\":\"\"},\"tlogEntries\":[\(Array(repeating: tlogEntry, count: s.entries).joined(separator: ","))]"
         if s.certificate { vm += ",\"certificate\":{\"rawBytes\":\"MAA=\"}" }
         if let ts = s.timestamp { vm += ",\"timestampVerificationData\":\(ts)" }
+        if let extra = s.extraMaterial { vm += "," + extra }
+        let top = s.extraTop.map { "," + $0 } ?? ""
         let payload = s.payload.map { "\"payload\":\"\($0)\"," } ?? ""
         let sigs = envSigs.map { "{\"sig\":\"\(Base64s.encodeStd($0))\",\"keyid\":\"\"}" }.joined(separator: ",")
         return Array("""
-        {"mediaType":"\(s.mediaType)","verificationMaterial":{\(vm)},"dsseEnvelope":{\(payload)"payloadType":"\(s.payloadType)","signatures":[\(sigs)]}}
+        {"mediaType":"\(s.mediaType)","verificationMaterial":{\(vm)},"dsseEnvelope":{\(payload)"payloadType":"\(s.payloadType)","signatures":[\(sigs)]}\(top)}
         """.utf8)
     }
 

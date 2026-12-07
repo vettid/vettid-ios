@@ -4,7 +4,9 @@ import VettIDCrypto
 /// The Sigstore bundle of a manifest's release log entry (`tlog`, VAULT-MESSAGING §11.10.1 step 2), parsed strictly:
 /// bundle v0.3, a DSSE envelope whose payload is empty or absent, exactly one transparency-log entry with its inclusion
 /// proof, checkpoint and signed entry timestamp, and no certificates. The RFC 3161 timestamp is not read. Members this
-/// profile does not name are ignored, as protobuf JSON allows.
+/// profile does not name are ignored (chosen; not in the spec), but no member of an object it reads may have a proto
+/// field name (`x509_certificate_chain`, `tlog_entries`): protobuf JSON parsers accept those as aliases of the camelCase
+/// names, so one could hide a certificate or a second entry list from a reader of the camelCase names only.
 struct LogBundle {
     static let mediaType = "application/vnd.dev.sigstore.bundle.v0.3+json"
     static let maxBytes = 16_384
@@ -35,8 +37,10 @@ struct LogBundle {
         let o: JsonObject
         do { o = try StrictJson.parseObject(b) } catch { throw .bundleMalformed }
         return try map {
+            try noProtoNames(o)
             guard try o.string("mediaType") == mediaType else { throw ReleaseLogFailure.bundleMalformed }
             let vm = try o.obj("verificationMaterial")
+            try noProtoNames(vm)
             guard !vm.has("certificate"), !vm.has("x509CertificateChain") else {
                 throw ReleaseLogFailure.bundleHasCertificates
             }
@@ -44,10 +48,15 @@ struct LogBundle {
             guard entries.count == 1 else { throw ReleaseLogFailure.entryCount }
             guard !o.has("messageSignature") else { throw ReleaseLogFailure.bundleMalformed }
             let env = try o.obj("dsseEnvelope")
+            try noProtoNames(env)
             if env.has("payload") {
                 guard try env.string("payload").isEmpty else { throw ReleaseLogFailure.payloadNotEmpty }
             }
-            let sigs = try env.array("signatures").map { try $0.asObject().base64("sig") }
+            let sigs = try env.array("signatures").map { v in
+                let sig = try v.asObject()
+                try noProtoNames(sig)
+                return try sig.base64("sig")
+            }
             return LogBundle(payloadType: try env.string("payloadType"), signatures: sigs, entry: try entry(try entries[0].asObject()))
         }
     }
@@ -55,6 +64,9 @@ struct LogBundle {
     private static func entry(_ e: JsonObject) throws -> Entry {
         let kv = try e.obj("kindVersion")
         let proof = try e.obj("inclusionProof")
+        for o in [e, kv, proof, try e.obj("logId"), try e.obj("inclusionPromise"), try proof.obj("checkpoint")] {
+            try noProtoNames(o)
+        }
         return Entry(
             logIndex: try int64(e, "logIndex"),
             logID: try e.obj("logId").base64("keyId", 32),
@@ -85,6 +97,11 @@ struct LogBundle {
         default:
             throw CryptoError.format("json: \(name)")
         }
+    }
+
+    /// Refuses a member with a proto field name: every name in a bundle v0.3 is camelCase, with no underscore.
+    private static func noProtoNames(_ o: JsonObject) throws {
+        guard !o.members.contains(where: { $0.name.contains("_") }) else { throw ReleaseLogFailure.bundleMalformed }
     }
 
     /// Runs [body], turning a format error into `.bundleMalformed` and keeping a ``ReleaseLogFailure`` as it is.
