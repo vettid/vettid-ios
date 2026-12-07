@@ -147,6 +147,8 @@ public struct ServedManifest: Sendable {
     public let manifestBytes: [UInt8]
     public let sig: [UInt8]
     public let keyID: String
+    /// The `tlog` member as served (0.99.0), read only by the release log check; nil when absent.
+    let tlog: JsonValue?
 
     public static func parse(_ raw: [UInt8]) throws -> ServedManifest {
         guard !raw.isEmpty, raw.count <= ReleaseManifest.maxServed else { throw AttestationError.format("served manifest size") }
@@ -156,7 +158,7 @@ public struct ServedManifest: Sendable {
             guard !m.isEmpty, m.count <= ReleaseManifest.maxBytes else { throw AttestationError.format("served manifest") }
             let keyID = try o.string("key_id")
             guard Bytes.isLowerHex(keyID, 16) else { throw AttestationError.format("served manifest key_id") }
-            return ServedManifest(manifestBytes: m, sig: try o.base64("sig", 64), keyID: keyID)
+            return ServedManifest(manifestBytes: m, sig: try o.base64("sig", 64), keyID: keyID, tlog: o["tlog"])
         } catch is CryptoError {
             throw AttestationError.format("served manifest")
         }
@@ -168,10 +170,13 @@ public struct ManifestKey: Sendable {
     /// hex(SHA-256(SPKI DER)[0:8]).
     public let keyID: String
     let publicKey: P256.Signing.PublicKey
+    /// The SubjectPublicKeyInfo DER, which a release log entry's `verifier` must equal byte for byte.
+    let spki: [UInt8]
 
     public init(spki: [UInt8]) throws {
         guard let k = try? P256.Signing.PublicKey(derRepresentation: spki) else { throw AttestationError.format("manifest key") }
         publicKey = k
+        self.spki = spki
         keyID = Bytes.hex(Array(Bytes.sha256(spki).prefix(8)))
     }
 

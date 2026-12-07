@@ -16,7 +16,9 @@ let package = Package(
             name: "VettIDAttestationTests",
             dependencies: ["VettIDAttestation", "VettIDCrypto"],
             exclude: ["Resources/SOURCE.md"],
-            resources: [.copy("Resources/nitro"), .copy("Resources/manifest"), .copy("Resources/vectors")]
+            resources: [
+                .copy("Resources/nitro"), .copy("Resources/manifest"), .copy("Resources/vectors"), .copy("Resources/releaselog"),
+            ]
         ),
     ]
 )

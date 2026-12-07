@@ -17,6 +17,14 @@ All public, TEST-ONLY data. A fixture that no longer verifies is a stop-and-repo
   `vault/staging/pcr-manifest.json` at commits 3b2532372570ce82b947e927e59619e78340306b (serial 1, the copy
   vettid-android checks) and 8f5c03a301614d5608d68221b9334aaeb799a2ea (serial 17, 2026-10-16), signed by the staging
   channel's key A (`key_id` e9b3a403423120ac).
+- `releaselog/rekor-entry-4287527259.json`: one entry of Sigstore's public Rekor v1 log (`rekor.sigstore.dev`), a
+  `dsse` 0.0.1 entry by another publisher (its verifier is a certificate), fetched 2026-12-07 with
+  `GET https://rekor.sigstore.dev/api/v1/log/entries?logIndex=4287527259`, unchanged. Public data. It checks the log
+  half of the release log check against real bytes: the leaf hash, the RFC 9162 inclusion proof, the checkpoint and
+  the signed entry timestamp. It is not one of the release log vectors, which come from vettid.org
+  `testdata/release-log/` (VAULT-MESSAGING §11.10.1).
+- `releaselog/sigstore-trusted-root.json`: Sigstore's public TrustedRoot, `targets/trusted_root.json` of
+  `sigstore/root-signing` on `main`, fetched 2026-12-07, unchanged. Public data.
 - `vectors/release.json`: the VAULT-MESSAGING §16 vector from vettid-vault `testdata/vectors/`, the same file as
   `Packages/VettIDCrypto/Tests/VettIDCryptoTests/Resources/vectors/release.json` (see its SOURCE.md).
 
@@ -28,5 +36,7 @@ All public, TEST-ONLY data. A fixture that no longer verifies is a stop-and-repo
 3ead842d1471a0c49ea4bd860585aaa2b53b6f1235ceb0adaadd89a9ebb83554  nitro/test-pki.json
 ccdb2c9bd255363b9a0d0166f46ada4659e7f2373f8f4fc66ecc864e3a5a6b38  manifest/staging-pcr-manifest-serial1.json
 e010990d9f64ab736cd3884cd0c1ecb28b08a9fa9cea71401d9603e823dd2479  manifest/staging-pcr-manifest-serial17.json
+d289d00b1ebda9183dfcdebd7490fc921cb01234fd1ce52a24a2d451ba03258f  releaselog/rekor-entry-4287527259.json
+6494e21ea73fa7ee769f85f57d5a3e6a08725eae1e38c755fc3517c9e6bc0b66  releaselog/sigstore-trusted-root.json
 8944c466cd00ce5d606f310e954b8d13fdd4d65d598062b3ecc05de6d310ad6f  vectors/release.json
 ```
