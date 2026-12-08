@@ -165,7 +165,8 @@ import VettIDCrypto
     // MARK: 5. The log
 
     @Test func aLogTheRootDoesNotListAsksForAnUpdate() throws {
-        try expectFailure(.logNotAccepted) { $0.bundleLogID = Bytes.sha256([9]) }
+        try expectFailure(.logUnknown) { $0.bundleLogID = Bytes.sha256([9]) }
+        #expect(ReleaseLogFailure.logUnknown.message == .updateApp)
         #expect(ReleaseLogFailure.logNotAccepted.message == .updateApp)
     }
 
@@ -235,12 +236,12 @@ import VettIDCrypto
     // MARK: Messages
 
     @Test func onlyAnUnacceptedLogOrKeyOrApiVersionAsksForAnUpdate() {
-        let update: Set<String> = ["logNotAccepted", "logKeyUnsupported", "entryApiVersion"]
+        let update: Set<String> = ["logUnknown", "logNotAccepted", "logKeyUnsupported", "entryApiVersion"]
         let all: [ReleaseLogFailure] = [
             .serialBelowCutover, .manifestSigHighS, .manifestKeyUnknown, .manifestMismatch, .tlogMissing, .tlogTooLarge, .bundleMalformed, .payloadNotEmpty,
             .bundleHasCertificates, .entryCount, .payloadType, .envelopeSignatureCount, .envelopeSignatureEncoding, .envelopeSignatureHighS,
             .envelopeSignatureInvalid, .bodyMalformed, .entryKind, .entryApiVersion, .payloadHash, .bodySignatureCount, .verifierKey,
-            .bodySignature, .logNotAccepted, .logKeyUnsupported, .inclusionProof, .checkpointMalformed, .checkpointMismatch, .checkpointOrigin,
+            .bodySignature, .logUnknown, .logNotAccepted, .logKeyUnsupported, .inclusionProof, .checkpointMalformed, .checkpointMismatch, .checkpointOrigin,
             .checkpointKeyID, .checkpointTwoSignatures, .checkpointSignature, .signedEntryTimestamp, .logKeyNotValidAtTime,
         ]
         for f in all {

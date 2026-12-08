@@ -41,6 +41,9 @@ public enum ReleaseLogFailure: Error, Sendable, Equatable {
     case verifierKey
     case bodySignature
     // 5. The log.
+    /// A `logId` the pinned root does not list.
+    case logUnknown
+    /// A `logId` the root lists only for another host than the channel's.
     case logNotAccepted
     case logKeyUnsupported
     case inclusionProof
@@ -58,7 +61,7 @@ public enum ReleaseLogFailure: Error, Sendable, Equatable {
     /// log this build cannot read: "could not be checked" (owner decision a, GC #23542).
     public var message: ReleaseLogMessage {
         switch self {
-        case .logNotAccepted, .logKeyUnsupported, .entryApiVersion: .updateApp
+        case .logUnknown, .logNotAccepted, .logKeyUnsupported, .entryApiVersion: .updateApp
         default: .couldNotCheck
         }
     }

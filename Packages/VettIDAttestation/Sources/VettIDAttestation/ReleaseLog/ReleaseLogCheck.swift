@@ -87,9 +87,9 @@ public struct ReleaseLogCheck: Sendable {
     /// Step 5: the entry is in a log the pinned root accepts, under its key: inclusion, the checkpoint and the SET,
     /// and the key valid at the integrated time.
     private func checkLog(_ e: LogBundle.Entry) throws(ReleaseLogFailure) -> LoggedEntry {
-        guard let log = pins.root.logs.first(where: { $0.logID == e.logID && $0.baseUrl == "https://" + pins.host }) else {
-            throw .logNotAccepted
-        }
+        let listed = pins.root.logs.filter { $0.logID == e.logID }
+        guard !listed.isEmpty else { throw .logUnknown }
+        guard let log = listed.first(where: { $0.baseUrl == "https://" + pins.host }) else { throw .logNotAccepted }
         guard let logKey = log.key else { throw .logKeyUnsupported }
         guard let root = Merkle.root(leaf: Merkle.leafHash(e.body), index: e.proofIndex, size: e.treeSize, path: e.hashes),
               root == e.rootHash

@@ -18,6 +18,7 @@ let package = Package(
             exclude: ["Resources/SOURCE.md"],
             resources: [
                 .copy("Resources/nitro"), .copy("Resources/manifest"), .copy("Resources/vectors"), .copy("Resources/releaselog"),
+                .copy("Resources/releaselog-vectors"),
             ]
         ),
     ]
