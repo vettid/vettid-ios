@@ -6,8 +6,9 @@ extension StagingTests {
     /// Unlock; `ARRIVAL_READY`; the banner (its text, View, how long it shows); the indicator; Approvals, opened by
     /// tapping the indicator (the rows and the countdown); with `VETTID_STAGING_ARRIVAL_VIEW=1` View is tapped about a second
     /// after the banner appears, and with `VETTID_STAGING_ARRIVAL_VIEW=late` at about 9.5 s of its 10 s, instead of waiting
-    /// the banner out. No system notification banner may show with it (IOS-PLAN 0.1.94 §4.12, one banner per request).
-    /// Then the request is left to expire (up to 330 s) and the indicator must clear. Fails on
+    /// the banner out. No system notification banner may show with it (IOS-PLAN 0.1.94 §4.12, one banner per request); with
+    /// `VETTID_STAGING_ARRIVAL_EXPECT_SYSTEM_BANNER=1` one must show instead (a run against a build without that rule, so that
+    /// the look is known to see one). Then the request is left to expire (up to 330 s) and the indicator must clear. Fails on
     /// any step that is not as the spec says. The times are read from the accessibility labels (the pill's time, or
     /// the pill's spoken label; the row's "Expires in" line, or the row's combined label); the visual m:ss, the badges
     /// and the layout are checked only in the screenshots, which are kept in the result bundle. Then the vault is locked.
@@ -16,17 +17,25 @@ extension StagingTests {
         let pin = try Self.pin()
         let password = try Self.input("VETTID_STAGING_PASSWORD")
         let viewMode = ArrivalView(ProcessInfo.processInfo.environment["VETTID_STAGING_ARRIVAL_VIEW"])
+        let expectSystemBanner = ProcessInfo.processInfo.environment["VETTID_STAGING_ARRIVAL_EXPECT_SYSTEM_BANNER"] == "1"
 
         let app = launch()
         guard openAtStart(app, pin: pin, password: password) else { return }
         continueAfterFailure = true
         snap(app, "unlocked")
         print("ARRIVAL_INDICATOR_BEFORE: \(Self.kind(indicatorState(app)))")
+        // What one look at SpringBoard costs on this iPhone, measured before the request comes: a look before View's tap is
+        // taken only when it is cheap.
+        let probe = Date()
+        _ = systemBannerShown(app)
+        let lookCost = Date().timeIntervalSince(probe)
+        print("ARRIVAL_SYSTEM_BANNER_COST: \(String(format: "%.1f", lookCost))")
         print("ARRIVAL_READY: yes")
 
         let banner = app.descendants(matching: .any).matching(identifier: "arrival_banner").firstMatch
         var ends: Date?
-        if arrivalBanner(app, banner: banner, viewMode: viewMode) {
+        let looks = SystemBannerLooks(app: app, cost: lookCost, expected: expectSystemBanner)
+        if arrivalBanner(app, banner: banner, viewMode: viewMode, looks: looks) {
             ends = arrivalApprovals(app, banner: banner)
         }
 
@@ -66,19 +75,80 @@ extension StagingTests {
         }
     }
 
-    /// Whether the system shows a notification banner now (SpringBoard's short look of a notification).
+    /// SpringBoard's notification banner: its short look's identifiers, or, as a fallback, a label naming the app ("VettID
+    /// Staging") at the top of the screen.
+    private static let bannerIDs = ["NotificationShortLookView", "BannerNotification"]
+    private static var systemBannerMatch: NSPredicate {
+        NSPredicate(format: "identifier IN %@ OR label CONTAINS %@", bannerIDs, "VettID")
+    }
+
+    /// Whether the system shows a notification banner now: one query of SpringBoard's `other` elements and one snapshot of
+    /// the first match, never a walk of its whole tree.
     @MainActor
-    private func systemBannerShown() -> Bool {
+    func systemBannerShown(_ app: XCUIApplication) -> Bool {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        return springboard.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier IN %@", ["NotificationShortLookView", "BannerNotification"])).firstMatch.exists
+        let first = springboard.otherElements.matching(Self.systemBannerMatch).firstMatch
+        guard let found = try? first.snapshot() else { return false }
+        if Self.bannerIDs.contains(found.identifier) { return true }
+        // A label naming the app: a banner only in the top quarter of the screen, and not a full-screen element.
+        let height = app.frame.height > 0 ? app.frame.height : 800
+        return found.frame.minY < height / 4 && found.frame.height < height / 4
+    }
+
+    /// The looks at SpringBoard for a system notification banner while the in-app banner shows, and what is expected of them.
+    @MainActor
+    final class SystemBannerLooks {
+        /// A look before View's tap only when one costs at most this (measured before the request came).
+        static let cheap: TimeInterval = 0.5
+        let app: XCUIApplication
+        let cost: TimeInterval
+        /// `VETTID_STAGING_ARRIVAL_EXPECT_SYSTEM_BANNER=1`: one must show.
+        let expected: Bool
+        private(set) var marks: [TimeInterval] = []
+        private(set) var seen = false
+
+        init(app: XCUIApplication, cost: TimeInterval, expected: Bool) {
+            self.app = app
+            self.cost = cost
+            self.expected = expected
+        }
+
+        var isCheap: Bool { cost <= Self.cheap }
+
+        /// One look now, its time after [shownAt] noted.
+        func look(_ test: StagingTests, since shownAt: Date) {
+            marks.append(Date().timeIntervalSince(shownAt))
+            if test.systemBannerShown(app) { seen = true }
+        }
+
+        /// Prints the looks taken and what they saw, and fails when none was taken, or when a system banner was seen (or, with
+        /// [expected], when none was).
+        func report(_ test: StagingTests) {
+            let times = marks.map { String(format: "%.1f", $0) }
+            print("ARRIVAL_SYSTEM_BANNER_LOOKS: \(times.count)")
+            print("ARRIVAL_SYSTEM_BANNER_MARKS: \(times.isEmpty ? "none" : times.joined(separator: ","))")
+            print("ARRIVAL_SYSTEM_BANNER: \(seen ? "shown" : "none")")
+            if times.isEmpty { test.fail(app, "SpringBoard was not looked at for a system notification banner.") }
+            if expected, !seen { test.fail(app, "No system notification banner was seen, though one was expected.") }
+            if !expected, seen { test.fail(app, "A system notification banner showed with the in-app banner.") }
+        }
+
+        /// One look at [mark] s after [shownAt], unless that time has passed by more than a second (then it is not taken,
+        /// and the marks printed say so).
+        func look(_ test: StagingTests, at mark: TimeInterval, since shownAt: Date) {
+            let wait = mark - Date().timeIntervalSince(shownAt)
+            guard wait > -1 else { return }
+            if wait > 0 { Thread.sleep(forTimeInterval: wait) }
+            look(test, since: shownAt)
+        }
     }
 
     /// The banner: its text and View, the indicator beside it, then View tapped (`viewMode`) or the banner waited out,
-    /// with SpringBoard looked at for a system notification banner a few times meanwhile. False when no banner came (the
-    /// rest is skipped; the expiry is still waited for).
+    /// with SpringBoard looked at for a system notification banner meanwhile ([looks]): with View, before the tap only once,
+    /// at about 0.5 s (early) or 2 s (late) and only when a look is cheap, and right after the tap; waited out, at about 2, 5
+    /// and 8 s. False when no banner came (the rest is skipped; the expiry is still waited for).
     @MainActor
-    private func arrivalBanner(_ app: XCUIApplication, banner: XCUIElement, viewMode: ArrivalView) -> Bool {
+    private func arrivalBanner(_ app: XCUIApplication, banner: XCUIElement, viewMode: ArrivalView, looks: SystemBannerLooks) -> Bool {
         let appeared = banner.waitForExistence(timeout: 180)
         let shownAt = Date()
         print("ARRIVAL_BANNER: \(appeared ? "shown" : "none")")
@@ -96,12 +166,10 @@ extension StagingTests {
         let signIn = labels.contains { $0.contains("Sign in to ") }
         let viewNode = all.first { $0.elementType == .button && $0.label == "View" }
         let hasView = viewNode != nil
-        var systemBanner = false
         if let tapAt = viewMode.tapAt {
-            systemBanner = systemBannerSeen(since: shownAt, until: tapAt - 2)
+            if looks.isCheap { looks.look(self, at: viewMode == .early ? 0.5 : 2, since: shownAt) }
             tapView(app, frame: viewNode?.frame, at: tapAt, since: shownAt)
-            // After an early tap, still within the time a system banner would show.
-            if viewMode == .early, systemBannerShown() { systemBanner = true }
+            looks.look(self, since: shownAt)
         } else {
             snap(app, "banner")
         }
@@ -113,31 +181,16 @@ extension StagingTests {
             arrivalViewOpened(app, banner: banner)
         } else {
             expectPendingPill(app, "ARRIVAL_INDICATOR_WITH_BANNER")
-            systemBanner = systemBannerSeen(since: shownAt, until: 9)
+            for mark in [2.0, 5.0, 8.0] { looks.look(self, at: mark, since: shownAt) }
             let left = waitUntil(timeout: 60) { !banner.exists }
             let seconds = Int(Date().timeIntervalSince(shownAt).rounded())
             print("ARRIVAL_BANNER_SECONDS: \(left ? String(seconds) : "stayed")")
             if !left || seconds < 8 || seconds > 13 { fail(app, "The banner showed for \(left ? "\(seconds) s" : "over 60 s"), not 10 s.") }
         }
-        print("ARRIVAL_SYSTEM_BANNER: \(systemBanner ? "shown" : "none")")
-        if systemBanner { fail(app, "A system notification banner showed with the in-app banner.") }
+        looks.report(self)
         expectPendingPill(app, "ARRIVAL_INDICATOR")
         snap(app, "indicator")
         return true
-    }
-
-    /// A system banner for the request would show from its arrival, with the in-app banner: looked for at about 2, 5 and 8 s
-    /// after [shownAt], those before [end] (with View, those that leave the tap its time). True when one showed.
-    @MainActor
-    private func systemBannerSeen(since shownAt: Date, until end: TimeInterval) -> Bool {
-        var seen = false
-        for mark in [2.0, 5.0, 8.0] where mark < end {
-            let wait = mark - Date().timeIntervalSince(shownAt)
-            guard wait > -1 else { continue }
-            if wait > 0 { Thread.sleep(forTimeInterval: wait) }
-            if systemBannerShown() { seen = true }
-        }
-        return seen
     }
 
     /// Taps View by its place [frame] (nil when there was none) [tapAt] s after [shownAt], and prints when.

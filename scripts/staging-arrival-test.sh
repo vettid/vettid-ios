@@ -3,11 +3,12 @@
 # on Messages, and starts a member-site sign-in on the staging member service as the test member when the test prints
 # "ARRIVAL_READY: yes", so that the "Sign in to <name>?" request arrives while the app is open and in front. The test
 # reports the banner, View (with --view or --view-late), that no system notification banner shows with it
-# ("ARRIVAL_SYSTEM_BANNER: none|shown"), the indicator, the Approvals row's countdown and the indicator after the request
-# expires undecided. The test member must already be connected to the member service.
+# ("ARRIVAL_SYSTEM_BANNER: none|shown", with the looks taken: "ARRIVAL_SYSTEM_BANNER_LOOKS: <n>", their times
+# "ARRIVAL_SYSTEM_BANNER_MARKS: <s>,<s>…" and one look's cost "ARRIVAL_SYSTEM_BANNER_COST: <s>"), the indicator, the
+# Approvals row's countdown and the indicator after the request expires undecided. The test member must already be connected to the member service.
 #
-#   scripts/staging-arrival-test.sh --device <id> --inputs <file> [--email-from <file>] [--view | --view-late] [--build]
-#                                   [--skip-build] [--keep-result]
+#   scripts/staging-arrival-test.sh --device <id> --inputs <file> [--email-from <file>] [--view | --view-late]
+#                                   [--expect-system-banner] [--build] [--skip-build] [--keep-result]
 #
 #   --device <id>        the iPhone (`xcrun devicectl list devices`)
 #   --inputs <file>      a private file outside the repository (chmod 600) with VETTID_STAGING_PIN and
@@ -15,6 +16,8 @@
 #   --email-from <file>  a private file with the VETTID_STAGING_EMAIL line (only that line is read)
 #   --view               the test taps the banner's View about 1 s after it appears instead of waiting the banner out
 #   --view-late          the same, about 9.5 s after it appears (the banner closes at 10 s); the request must open
+#   --expect-system-banner  the check's positive control: a system notification banner must be seen with the in-app one
+#                        (VETTID_STAGING_ARRIVAL_EXPECT_SYSTEM_BANNER=1), for a run against a build that still shows both
 #   --build              build the Staging app and the tests first (through scripts/staging-ui-test.sh, whose test is
 #                        skipped without inputs)
 #   --skip-build         reuse the last build-for-testing (one of --build and --skip-build is required)
@@ -33,7 +36,7 @@ HOST=${VETTID_MEMBER_HOST:-member.staging.vettid.org}
 
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
-DEVICE="" INPUTS="" EMAIL_FROM="" VIEW=0 BUILD=0 SKIP=0 KEEP=0
+DEVICE="" INPUTS="" EMAIL_FROM="" VIEW=0 EXPECT_SYSTEM=0 BUILD=0 SKIP=0 KEEP=0
 need() { [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || { echo "$1 needs a value (see --help)" >&2; exit 2; }; }
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -42,6 +45,7 @@ while [[ $# -gt 0 ]]; do
     --email-from) need "$1" "${2:-}"; EMAIL_FROM=${2:-}; shift 2 ;;
     --view) VIEW=1; shift ;;
     --view-late) VIEW=late; shift ;;
+    --expect-system-banner) EXPECT_SYSTEM=1; shift ;;
     --build) BUILD=1; shift ;;
     --skip-build) SKIP=1; shift ;;
     --keep-result) KEEP=1; shift ;;
@@ -86,8 +90,10 @@ fi
 
 # The test's inputs: the private file and the option, in a temporary copy.
 IN="${WORK}/inputs"
-grep -v -E '^(VETTID_STAGING_EMAIL|VETTID_STAGING_ARRIVAL_VIEW|VETTID_STAGING_WAIT)=' "${INPUTS}" >"${IN}" || true
+grep -v -E '^(VETTID_STAGING_EMAIL|VETTID_STAGING_ARRIVAL_VIEW|VETTID_STAGING_ARRIVAL_EXPECT_SYSTEM_BANNER|VETTID_STAGING_WAIT)=' \
+  "${INPUTS}" >"${IN}" || true
 if [[ "${VIEW}" != 0 ]]; then printf '\nVETTID_STAGING_ARRIVAL_VIEW=%s\n' "${VIEW}" >>"${IN}"; fi
+if [[ ${EXPECT_SYSTEM} -eq 1 ]]; then printf '\nVETTID_STAGING_ARRIVAL_EXPECT_SYSTEM_BANNER=1\n' >>"${IN}"; fi
 chmod 600 "${IN}"
 
 args=(--device "${DEVICE}" --test testStagingApprovalsArrival --inputs "${IN}" --skip-build)
