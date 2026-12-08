@@ -29,13 +29,24 @@ struct NotificationsTests {
         #expect(n.taps.itemID == nil && n.previews.previews == .names)
     }
 
-    /// The notifications with nothing holding a request back and nothing presented over the shell (unwired, a request is held
-    /// back and a sheet is taken as up, so that no banner shows).
+    /// The notifications with nothing holding a request back, nothing presented over the shell, and every notification taken
+    /// as posted (unwired, a request is held back, a sheet is taken as up, and nothing is posted, so that no banner shows).
     static func live() -> AppNotifications {
         let n = AppNotifications()
         n.requestBlocked = { false }
         n.presentedOver = { false }
+        n.isPosted = { _ in true }
         return n
+    }
+
+    /// A request's notification that is no longer posted as it is answered (its item read or the feed cleared), answered at
+    /// once by a choice already made: none.
+    @Test func aNotificationNoLongerPostedGetsNone() async {
+        let n = Self.live()
+        n.isPosted = { _ in false }
+        n.arrivals.choices.choose("auth:a1", .inApp)
+        let mark = RequestMark(kind: "connection.authenticate.requested", ref: "a1", connectionID: "c1")
+        #expect(await n.present(mark, id: "i1", level: .timeSensitive) == [])
     }
 
     /// Unwired, nothing shows: the vault is taken as locked.
