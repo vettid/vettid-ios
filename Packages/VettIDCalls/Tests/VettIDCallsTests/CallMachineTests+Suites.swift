@@ -149,6 +149,9 @@ extension CallMachineTests {
         let p = pair(one, both)
         p.x.onOffer = { $0.replacingOccurrences(of: "a=vettid-media-suites:1", with: "a=vettid-media-suites:2") }
         p.caller.call("peer")
+        // The negative counts only once the offer was checked: the caller's start went through the exchange, which
+        // delivers an offer the callee can take in the same step, and the callee had its turns after that.
+        #expect(await waitFor { p.x.caller.sent.contains("start") }, "the offer was placed and checked")
         await runCurrent()
         #expect(p.calleeEngines.created.isEmpty, "the callee's engine was never made")
         if case .live = p.callee.state { Issue.record("the callee rang") }
