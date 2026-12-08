@@ -4,7 +4,7 @@ import Testing
 @testable import VettIDApprovals
 @testable import VettIDData
 
-/// One banner per request (IOS-PLAN 0.1.94 §4.12) across the banner and its choices together: the notification's answer and
+/// One banner per request (IOS-PLAN 0.1.95 §4.12) across the banner and its choices together: the notification's answer and
 /// the in-app banner share one ``BannerChoices``, as in the app.
 ///
 /// The two-request case is the spec's stated residual: there is no queue of in-app banners, so while request A's banner shows,
@@ -16,7 +16,8 @@ import Testing
 /// - `BannerChoicesTests.anotherRequestWhileABannerShowsGetsTheUsualOptions()` (the two answers);
 /// - `NotificationsTests.aRequestTheInAppBannerIsForGetsItsSoundAndTheListOnly()` in the app's tests (the presentation
 ///   options `willPresent` gives each).
-/// The device test of the banner (`testStagingApprovalsArrival`) covers a single request on its own.
+/// The device test of the banner (`testStagingApprovalsArrival`) covers a single request with no other notification arriving
+/// during its banner. A batch's later ask has its own tests (`OneBannerLaterAskTests`).
 @MainActor
 @Suite struct OneBannerPerRequestTests {
     let clock = ArrivalBannerTests.TestSleep()
@@ -42,8 +43,27 @@ import Testing
         BannerChoices.Note(kind: signin, ref: ref, connectionID: connection)
     }
 
-    static func answer(_ b: ArrivalBanner, _ n: BannerChoices.Note) async -> BannerChoices.Answer {
-        await b.choices.answer(n, blocked: { false }, active: { true })
+    static func answer(_ b: ArrivalBanner, _ n: BannerChoices.Note, active: @escaping () -> Bool = { true }) async
+        -> BannerChoices.Answer {
+        await b.choices.answer(n, blocked: { false }, active: active)
+    }
+
+    static func entry(_ ref: String) -> PendingApproval { Samples.auth(ref, conn: "c1", purpose: .signin) }
+
+    /// [ref]'s notification waits its 2 s and runs out with no entry: the usual options.
+    func ranOut(_ b: ArrivalBanner, _ ref: String) async {
+        let asked = clock.asked.count
+        let task = Task { await Self.answer(b, Self.note(ref, connection: "c1")) }
+        await clock.waitForAsks(asked + 1)
+        clock.pass(BannerChoices.wait)
+        #expect(await task.value == .usual, "\(ref)")
+    }
+
+    /// [ref]'s entry comes, listed with [open], where the banner can show.
+    func comes(_ b: ArrivalBanner, _ ref: String, open: [String] = []) async {
+        b.arrived(kind: Self.signin, ref: ref, itemID: "item-\(ref)")
+        b.update(entries: (open + [ref]).map(Self.entry), mayShow: true, text: { $0.key })
+        await settle()
     }
 
     func settle() async { for _ in 0..<50 { await Task.yield() } }
@@ -72,6 +92,82 @@ import Testing
         #expect(b.choices.choices["auth:a1"] == .system && b.choices.isOpen("auth:a1"))
         #expect(await Self.answer(b, note) == .usual)
         #expect(clock.asked == [BannerChoices.wait], "no second wait, and no banner's time asked")
+    }
+
+    // MARK: - The choices kept with no entry: 256, the oldest dropped first
+
+    /// After 257 waits that ran out with no entry, the 1st `ref`'s choice was dropped: its entry gets the in-app banner. After
+    /// that banner closes, the 2nd's entry gets none: its choice is kept.
+    @Test func after257WaitsTheFirstsEntryGetsTheBannerAndTheSecondsNone() async {
+        let b = banner()
+        b.update(entries: [], mayShow: true, text: { $0.key })
+        for i in 1...257 { await ranOut(b, "x\(i)") }
+        await comes(b, "x1")
+        #expect(b.current?.arrival.key == "auth:x1", "the 1st's choice was dropped at the cap: an accepted residual")
+        #expect(await Self.answer(b, Self.note("x1", connection: "c1")) == .inApp)
+        let asked = clock.asked.count
+        await clock.waitForAsks(asked)
+        clock.pass(ArrivalBanner.shortDuration)
+        for _ in 0..<2_000 where b.current != nil { await Task.yield() }
+        #expect(b.current == nil)
+        await comes(b, "x2", open: ["x1"])
+        #expect(b.current == nil, "the 2nd's choice is kept")
+        #expect(await Self.answer(b, Self.note("x2", connection: "c1")) == .usual)
+    }
+
+    /// After 256 such waits, one of their entries coming and one more wait, the 1st `ref`'s choice is still kept: a choice
+    /// whose entry came no longer counts toward the 256.
+    @Test func aChoiceWhoseEntryCameIsNotCountedTowardTheCap() async {
+        let b = banner()
+        b.update(entries: [], mayShow: true, text: { $0.key })
+        for i in 1...256 { await ranOut(b, "x\(i)") }
+        await comes(b, "x2")
+        #expect(b.current == nil, "the 2nd's entry: its choice kept")
+        await ranOut(b, "x257")
+        await comes(b, "x1", open: ["x2"])
+        #expect(b.current == nil, "the 1st's entry still gets none")
+        #expect(await Self.answer(b, Self.note("x1", connection: "c1")) == .usual)
+    }
+
+    // MARK: - A wait that ends in []
+
+    /// A wait that ends in `[]` (the scene inactive before phase P) records no choice: the entry, coming 3 s later with the
+    /// scene active, is judged as new and gets the in-app banner.
+    @Test func aWaitThatEndedInNothingRecordsNoChoice() async {
+        final class Flag: @unchecked Sendable { var on = true }
+        let active = Flag()
+        let b = banner()
+        b.update(entries: [], mayShow: true, text: { $0.key })
+        b.arrived(kind: Self.signin, ref: "a1", itemID: "item-a")
+        let task = Task { await Self.answer(b, Self.note("a1", connection: "c1"), active: { active.on }) }
+        await clock.waitForAsks(1)
+        active.on = false
+        b.update(entries: [], mayShow: false, text: { $0.key })
+        clock.pass(BannerChoices.wait)
+        #expect(await task.value == .remove)
+        #expect(b.choices.choices["auth:a1"] == nil, "no choice recorded")
+        active.on = true
+        b.update(entries: [Self.a], mayShow: true, text: { $0.key })
+        #expect(b.current?.arrival.key == "auth:a1")
+        #expect(await Self.answer(b, Self.note("a1", connection: "c1")) == .inApp)
+    }
+
+    // MARK: - A repeat, and the replay
+
+    /// A repeat of the notification with no replay mark, for a `ref` the in-app banner was for: the sound and the list only.
+    /// The same with the replay mark (IOS-PLAN §6.7, 0.1.76): the usual options, and no in-app banner.
+    @Test func aRepeatKeepsTheSoundAndTheListOnlyAndTheMarkedReplayGetsTheUsualOptions() async {
+        let b = banner()
+        b.arrived(kind: Self.signin, ref: "a1", itemID: "item-a")
+        b.update(entries: [Self.a], mayShow: true, text: { $0.key })
+        #expect(b.current?.arrival.key == "auth:a1")
+        b.dismiss()
+        #expect(await Self.answer(b, Self.note("a1", connection: "c1")) == .inApp, "a repeat with no mark")
+        var replay = Self.note("a1", connection: "c1")
+        replay.replay = true
+        #expect(await Self.answer(b, replay) == .usual, "the replay: a system banner")
+        b.update(entries: [Self.a], mayShow: true, text: { $0.key })
+        #expect(b.current == nil, "and no in-app banner")
     }
 
     // MARK: - Two requests: the residual
