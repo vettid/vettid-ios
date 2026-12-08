@@ -8,6 +8,7 @@ extension MailboxCollectorTests {
         let lock = NSLock()
         var t = Date(timeIntervalSince1970: 1_000_000)
         var value: Date { lock.withLock { t } }
+        var uptime: TimeInterval { value.timeIntervalSince1970 }
         func advance(_ s: TimeInterval) { lock.withLock { t = t.addingTimeInterval(s) } }
     }
 
@@ -21,7 +22,7 @@ extension MailboxCollectorTests {
         let got = Recorder<String>()
         await #expect(throws: RelayError.self) {
             let collector = MailboxCollector(
-                source: src, mode: .webSocket, now: { clock.value }, sleep: { clock.advance($0) }, random: { $0.lowerBound }
+                source: src, mode: .webSocket, uptime: { clock.uptime }, sleep: { clock.advance($0) }, random: { $0.lowerBound }
             )
             try await collector.run {
                 got.add($0.msgID)
@@ -85,7 +86,7 @@ extension MailboxCollectorTests {
         let src = FakeSource(polls, stream: sockets[0], later: Array(sockets.dropFirst()))
         let opened = Recorder<Date>()
         let collector = MailboxCollector(
-            source: src, mode: .webSocket, now: { clock.value }, sleep: { clock.advance($0) },
+            source: src, mode: .webSocket, uptime: { clock.uptime }, sleep: { clock.advance($0) },
             random: { fullJitter ? $0.upperBound : $0.lowerBound }
         )
         await #expect(throws: RelayError.self) {
@@ -170,7 +171,7 @@ extension MailboxCollectorTests {
             let src = FakeSource([.messages([Self.msg("01P")])], stream: FakeStream([Self.msg("01S")], end: end))
             await #expect(throws: RelayError.self) {
                 try await MailboxCollector(
-                    source: src, mode: .webSocket, now: { clock.value }, sleep: { slept.add($0); clock.advance($0) },
+                    source: src, mode: .webSocket, uptime: { clock.uptime }, sleep: { slept.add($0); clock.advance($0) },
                     random: { $0.lowerBound }, onRecovered: { recovered.add(1) },
                     onFailed: { e, _ in failed.add((e as? RelayError)?.code ?? "\(e)") }
                 ).run { if $0.msgID == "01S" { clock.advance(60) } }
@@ -193,7 +194,7 @@ extension MailboxCollectorTests {
             let src = FakeSource([.messages([Self.msg("01P")])], stream: first, later: [FakeStream([Self.msg("01S")], end: end)])
             await #expect(throws: RelayError.self) {
                 try await MailboxCollector(
-                    source: src, mode: .webSocket, fallback: 8, now: { clock.value }, sleep: { _ in clock.advance(10) },
+                    source: src, mode: .webSocket, fallback: 8, uptime: { clock.uptime }, sleep: { _ in clock.advance(10) },
                     random: { $0.lowerBound }, onRecovered: { events.add("recovered") }
                 ).run { events.add($0.msgID) }
             }
@@ -233,29 +234,29 @@ extension MailboxCollectorTests {
     /// tick's end of an on-time ping is not. The first end is kept: a failed send after a late end doesn't clear it.
     @Test func thePingStateTellsALateEnd() {
         let lateTick = PingState()
-        #expect(lateTick.sending(late: false))
-        #expect(!lateTick.sending(late: true))
+        #expect(lateTick.tick(late: false))
+        #expect(!lateTick.tick(late: true))
         lateTick.end(late: true)
         #expect(lateTick.endedByUs && lateTick.endedLate)
         lateTick.end()
         #expect(lateTick.endedLate, "a later end changes nothing")
 
         let sentLate = PingState()
-        #expect(sentLate.sending(late: true))
-        #expect(!sentLate.sending(late: false))
+        #expect(sentLate.tick(late: true))
+        #expect(!sentLate.tick(late: false))
         sentLate.end(late: false)
         #expect(sentLate.endedLate, "the unanswered ping was sent at a late tick")
 
         let failedLate = PingState()
-        #expect(failedLate.sending(late: true))
+        #expect(failedLate.tick(late: true))
         failedLate.end()
         #expect(failedLate.endedLate, "the failed ping was sent at a late tick")
 
         let onTime = PingState()
-        #expect(onTime.sending(late: true))
+        #expect(onTime.tick(late: true))
         onTime.answered()
-        #expect(onTime.sending(late: false))
-        #expect(!onTime.sending(late: false))
+        #expect(onTime.tick(late: false))
+        #expect(!onTime.tick(late: false))
         onTime.end(late: false)
         #expect(onTime.endedByUs && !onTime.endedLate, "the late tick's ping was answered")
         #expect(!PingState().endedLate && !PingState().endedByUs)
@@ -285,20 +286,20 @@ extension MailboxCollectorTests {
     @Test func theCloseReadsThePingStatesFirstEnd() {
         let lost = URLError(.networkConnectionLost)
         let lateTick = PingState()
-        #expect(lateTick.sending(late: false))
-        #expect(!lateTick.sending(late: true))
+        #expect(lateTick.tick(late: false))
+        #expect(!lateTick.tick(late: true))
         lateTick.end(late: true)
         lateTick.end()
         #expect(lateTick.ending == .late)
         #expect((RelayStream.closeError(code: RelayStream.goingAway, pingEnd: lateTick.ending, error: lost) as? RelayError)?.code
             == RelayError.pingLate)
         let resumed = PingState()
-        #expect(resumed.sending(late: true))
-        #expect(!resumed.sending(late: false))
+        #expect(resumed.tick(late: true))
+        #expect(!resumed.tick(late: false))
         resumed.end(late: false)
         #expect((RelayStream.closeError(code: 0, pingEnd: resumed.ending, error: lost) as? RelayError)?.code == RelayError.pingLate)
         let onTime = PingState()
-        #expect(onTime.sending(late: false))
+        #expect(onTime.tick(late: false))
         onTime.end()
         #expect((RelayStream.closeError(code: 0, pingEnd: onTime.ending, error: lost) as? RelayError)?.code == "http_ping")
         #expect(RelayStream.closeError(code: RelayStream.normalClosure, pingEnd: PingState().ending, error: lost) == nil)
@@ -328,7 +329,7 @@ extension MailboxCollectorTests {
     /// The edges: a normal close after exactly ``MailboxCollector/heldSession`` starts the pauses over, one just short
     /// of it adds to them; a ping end just short of the fallback period keeps the count, one after exactly it resets it.
     @Test func thePauseCountEdges() async throws {
-        let c = MailboxCollector(source: FakeSource([]), now: { Date(timeIntervalSince1970: 0) }, random: { $0.lowerBound })
+        let c = MailboxCollector(source: FakeSource([]), uptime: { 0 }, random: { $0.lowerBound })
         var refusals = 3
         _ = c.closedNormally(lasted: MailboxCollector.heldSession, refusals: &refusals)
         #expect(refusals == 1, "reset to 0, then this pause counted")

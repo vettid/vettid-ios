@@ -76,25 +76,43 @@ public final class RelayStream: CollectStream, @unchecked Sendable {
     /// live socket whose ping was never sent or answered in time; the only cost is a reconnect, and such an end is told as
     /// late, ``tickIsLate(_:)``, so that it does not add to the collector's pauses in a row.)
     private static func keepalive(_ task: URLSessionWebSocketTask, _ pings: PingState) -> Task<Void, Never> {
-        Task {
-            let clock = ContinuousClock()
-            while !Task.isCancelled {
-                let slept = clock.now
-                try? await Task.sleep(nanoseconds: UInt64(pingInterval * 1e9))
-                if Task.isCancelled { return }
-                let late = tickIsLate(clock.now - slept)
-                guard pings.sending(late: late) else {
-                    pings.end(late: late)
-                    task.cancel(with: .goingAway, reason: nil)
-                    return
-                }
-                task.sendPing { error in
-                    if error != nil {
-                        pings.end()
-                        task.cancel(with: .goingAway, reason: nil)
-                    } else {
-                        pings.answered()
-                    }
+        let clock = ContinuousClock()
+        let start = clock.now
+        return Task {
+            await keepalive(
+                pings, elapsed: { clock.now - start },
+                sleep: { try? await Task.sleep(nanoseconds: UInt64($0 * 1e9)) },
+                ping: { answer in task.sendPing { answer($0) } },
+                end: { task.cancel(with: .goingAway, reason: nil) }
+            )
+        }
+    }
+
+    /// The keepalive's loop on its seams: [elapsed], the time on a clock that only moves forward; [sleep] for one interval;
+    /// [ping], which sends a ping and calls back with its error (nil: answered); [end], which ends the socket. It returns
+    /// when the session is to end (after [end]) or when cancelled.
+    static func keepalive(
+        _ pings: PingState,
+        elapsed: @escaping @Sendable () -> Duration,
+        sleep: @Sendable (TimeInterval) async -> Void,
+        ping: @Sendable (@escaping @Sendable (Error?) -> Void) -> Void,
+        end: @escaping @Sendable () -> Void
+    ) async {
+        while !Task.isCancelled {
+            let slept = elapsed()
+            await sleep(pingInterval)
+            // A session already ended for a failed ping is not ticked again.
+            if Task.isCancelled || pings.endedByUs { return }
+            guard pings.tick(late: tickIsLate(elapsed() - slept)) else {
+                end()
+                return
+            }
+            ping { error in
+                if error != nil {
+                    pings.end()
+                    end()
+                } else {
+                    pings.answered()
                 }
             }
         }
@@ -159,11 +177,15 @@ final class PingState: @unchecked Sendable {
     private var ended = false
     private var late = false
 
-    /// A ping is due at a tick, [late] or not: false when the one before is still unanswered (the session is to end),
-    /// else it is marked sent, and whether its tick was late is kept.
-    func sending(late: Bool = false) -> Bool {
+    /// A keepalive tick, [late] or not, in one locked step: when the ping before it is still unanswered the session is to
+    /// end, and why is recorded at once (``end(late:)``), so that an answer coming in between can't change the cause: false.
+    /// Else a ping is marked sent, and whether its tick was late is kept: true.
+    func tick(late: Bool = false) -> Bool {
         lock.withLock {
-            if outstanding { return false }
+            if outstanding {
+                endLocked(late: late)
+                return false
+            }
             outstanding = true
             sentLate = late
             return true
@@ -176,12 +198,12 @@ final class PingState: @unchecked Sendable {
     /// the ping it ends for was sent at a late tick (after a resume the first tick is late and finds nothing outstanding:
     /// the ping it sends is the one left unanswered). The first end is the one kept: a ping's failure that comes after a
     /// tick ended the session changes nothing.
-    func end(late: Bool = false) {
-        lock.withLock {
-            guard !ended else { return }
-            ended = true
-            self.late = late || (outstanding && sentLate)
-        }
+    func end(late: Bool = false) { lock.withLock { endLocked(late: late) } }
+
+    private func endLocked(late: Bool) {
+        guard !ended else { return }
+        ended = true
+        self.late = late || (outstanding && sentLate)
     }
 
     /// Why this side ended the session for a ping, read as one value (nil: it did not).
@@ -273,7 +295,10 @@ public struct MailboxCollector: Sendable {
     /// How many messages one long-poll round asks for.
     let pollMax: Int
     let fallback: TimeInterval
-    let now: @Sendable () -> Date
+    /// Seconds on a clock that only moves forward, the phone's sleep included: the sessions' lengths and the pauses' ends
+    /// are read on it, so a change of the phone's date or time (backward too) neither keeps an old count of pauses in a
+    /// row nor holds the socket off for longer (chosen; not in the spec).
+    let uptime: @Sendable () -> TimeInterval
     let sleep: @Sendable (TimeInterval) async throws -> Void
     let random: @Sendable (ClosedRange<TimeInterval>) -> TimeInterval
     /// Called with true when a collect request goes out (a long-poll round, or a stream opened) and with false when it
@@ -296,7 +321,7 @@ public struct MailboxCollector: Sendable {
         wait: TimeInterval = RelayClient.defaultWait,
         max: Int = RelayClient.defaultMax,
         fallback: TimeInterval = 300,
-        now: @escaping @Sendable () -> Date = { Date() },
+        uptime: @escaping @Sendable () -> TimeInterval = MailboxCollector.monotonicNow,
         sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64($0 * 1e9)) },
         random: @escaping @Sendable (ClosedRange<TimeInterval>) -> TimeInterval = { TimeInterval.random(in: $0) },
         onRequest: @escaping @Sendable (Bool) -> Void = { _ in },
@@ -309,7 +334,7 @@ public struct MailboxCollector: Sendable {
         self.wait = wait
         self.pollMax = max
         self.fallback = fallback
-        self.now = now
+        self.uptime = uptime
         self.sleep = sleep
         self.random = random
         self.onRequest = onRequest
@@ -318,15 +343,18 @@ public struct MailboxCollector: Sendable {
         self.onSent = onSent
     }
 
+    /// Seconds since an arbitrary start, the phone's sleep included (`CLOCK_MONOTONIC`): the default ``uptime``.
+    @Sendable public static func monotonicNow() -> TimeInterval { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1e9 }
+
     /// Runs until cancelled or a terminal relay error.
     public func run(_ handle: @Sendable (RelayMessage) async throws -> Void) async throws {
         var failures = 0
         var socketRefusals = 0
-        var pollUntil = Date.distantPast
+        var pollUntil = -TimeInterval.infinity
         while true {
             try Task.checkCancellation()
-            let useSocket = mode == .webSocket && now() > pollUntil
-            let started = now()
+            let useSocket = mode == .webSocket && uptime() > pollUntil
+            let started = uptime()
             do {
                 try await round(useSocket: useSocket, handle)
                 if useSocket {
@@ -352,7 +380,7 @@ public struct MailboxCollector: Sendable {
                     // (``socketPause(_:_:)``).
                     // A socket that held for a while before it ended is not another refusal in a row, unless this side ended
                     // it for an unanswered ping (chosen; not in the spec; ``refusalsForPause(_:lasted:keepsCount:)``).
-                    pollUntil = refusalPause(e, refused: refused, lasted: now().timeIntervalSince(started), refusals: &socketRefusals)
+                    pollUntil = refusalPause(e, refused: refused, lasted: uptime() - started, refusals: &socketRefusals)
                     // The long-poll that follows at once is the wait; it backs off itself if it fails too.
                     continue
                 }
@@ -360,7 +388,7 @@ public struct MailboxCollector: Sendable {
             } catch is URLError {
                 // Transport failures only: a handler's own error (storage, decoding) ends the run, as in vettid-android.
                 try Task.checkCancellation()
-                if useSocket { pollUntil = transportFailed(lasted: now().timeIntervalSince(started), refusals: &socketRefusals) }
+                if useSocket { pollUntil = transportFailed(lasted: uptime() - started, refusals: &socketRefusals) }
                 failures += 1
                 try await sleep(retryDelay(failures, 0))
             }
@@ -371,8 +399,8 @@ public struct MailboxCollector: Sendable {
     /// collected by long-poll (``closedNormally(lasted:refusals:)``). A session the relay closes at once is no connection:
     /// the relay isn't back, so [failures] stand. One that held is a round that reached the relay, whatever its close: a 1001
     /// or 1013 close tells a recovery only through this, never on its own (it is told as a failed round first).
-    private func socketClosed(since started: Date, refusals: inout Int, failures: inout Int) -> Date {
-        let lasted = now().timeIntervalSince(started)
+    private func socketClosed(since started: TimeInterval, refusals: inout Int, failures: inout Int) -> TimeInterval {
+        let lasted = uptime() - started
         let until = closedNormally(lasted: lasted, refusals: &refusals)
         if lasted >= Self.minSession { recovered(&failures) }
         return until
@@ -382,19 +410,19 @@ public struct MailboxCollector: Sendable {
     /// it, and after it. A late tick's ping end (the app was suspended, ``RelayStream/tickIsLate(_:)``) is not one: it
     /// counts as a session that held (the pauses in a row start over) and adds nothing to them, so the next refusal pauses
     /// 5 s as after any held session.
-    func refusalPause(_ e: RelayError, refused: Bool, lasted: TimeInterval, refusals: inout Int) -> Date {
+    func refusalPause(_ e: RelayError, refused: Bool, lasted: TimeInterval, refusals: inout Int) -> TimeInterval {
         let late = e.code == RelayError.pingLate
         refusals = Self.refusalsForPause(refusals, lasted: lasted, keepsCount: refused && lasted < fallback && !late)
         defer { if !late { refusals += 1 } }
-        return now().addingTimeInterval(socketPause(e, refusals))
+        return uptime() + (socketPause(e, refusals))
     }
 
     /// Until when a socket that a transport failure ended after [lasted] is collected by long-poll: the fallback period
     /// (``transportPause()``). A session that held before it failed starts the pauses in a row over, as any other does
     /// (``refusalsForPause(_:lasted:keepsCount:)``); the failure itself adds nothing to them.
-    func transportFailed(lasted: TimeInterval, refusals: inout Int) -> Date {
+    func transportFailed(lasted: TimeInterval, refusals: inout Int) -> TimeInterval {
         refusals = Self.refusalsForPause(refusals, lasted: lasted)
-        return now().addingTimeInterval(transportPause())
+        return uptime() + (transportPause())
     }
 
     /// A round that reached the relay: [failures] in a row end, told once.
@@ -410,10 +438,10 @@ public struct MailboxCollector: Sendable {
     /// - after it held (a relay restart, a deploy): a refusal pause, whose jitter keeps the phones of a restarting relay
     ///   from all reopening together. After ``heldSession`` or more it is the first pause (5 s; a refusal next pauses
     ///   10 s); a shorter session adds to the pauses in a row, so a relay that keeps closing backs off.
-    func closedNormally(lasted: TimeInterval, refusals: inout Int) -> Date {
+    func closedNormally(lasted: TimeInterval, refusals: inout Int) -> TimeInterval {
         if lasted >= Self.heldSession { refusals = 0 }
         defer { refusals += 1 }
-        return now().addingTimeInterval(socketPause(Self.normalClose, refusals))
+        return uptime() + (socketPause(Self.normalClose, refusals))
     }
 
     /// The refusals in a row that count towards the pause: none after a session that lasted ``minSession`` or more and

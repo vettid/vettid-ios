@@ -14,7 +14,7 @@ extension VaultDevice {
             source: RelayMailbox(client: own, transport: cfg.transport, fresh: { [weak self] in self?.collectsFresh ?? false }),
             // While a call holds the background the collection is a long poll that asks for many (``collectsLongPoll(_:)``).
             mode: mem.withLock { collectLongPoll } ? .longPoll : cfg.collectMode, wait: cfg.pollWait,
-            max: mem.withLock { collectLongPoll } ? Self.heldCollectMax : RelayClient.defaultMax, now: cfg.now,
+            max: mem.withLock { collectLongPoll } ? Self.heldCollectMax : RelayClient.defaultMax, uptime: cfg.uptime,
             onRequest: { [weak self] out in self?.collectorRequest(out, of: round) },
             onRecovered: { [weak self] in self?.relayCameBack() },
             onFailed: { [weak self] e, handed in self?.collectorFailed(e, handed: handed, of: round) },

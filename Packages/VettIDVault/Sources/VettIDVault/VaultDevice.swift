@@ -489,7 +489,7 @@ public final class VaultDevice: @unchecked Sendable {
 
     /// One long-poll round (tests and background refreshes).
     public func pollOnce() async throws -> Int {
-        try await MailboxCollector(source: RelayMailbox(client: own, transport: cfg.transport), wait: cfg.pollWait, now: cfg.now)
+        try await MailboxCollector(source: RelayMailbox(client: own, transport: cfg.transport), wait: cfg.pollWait, uptime: cfg.uptime)
             .pollOnce { m in try await self.handle(m) }
     }
 
