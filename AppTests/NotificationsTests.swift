@@ -44,6 +44,10 @@ struct NotificationsTests {
         let other = RequestMark(kind: "connection.authenticate.requested", ref: "a2", connectionID: "c1")
         n.arrivals.choices.choose("auth:a2", .system)
         #expect(await n.present(other, id: "i2", level: .timeSensitive) == [.banner, .list, .sound])
+        // The residual (one of the tests `OneBannerPerRequestTests` names): the other request's system banner may cover
+        // View, and the first keeps its banner, its place in the open list and its options.
+        #expect(n.arrivals.current?.arrival.key == "auth:a1" && n.arrivals.choices.isOpen("auth:a1"))
+        #expect(await n.present(mark, id: "i1", level: .timeSensitive) == [.list, .sound])
         n.requestBlocked = { true }
         #expect(await n.present(mark, id: "i1", level: .timeSensitive) == [])
     }
