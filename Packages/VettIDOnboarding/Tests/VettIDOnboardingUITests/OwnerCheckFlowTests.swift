@@ -22,6 +22,7 @@ import VettIDUI
 
     final class Told {
         var out: [(Bool, OwnerCheckMessage?)] = []
+        var waits: [Int64] = []
         var done = 0
         var gone = 0
     }
@@ -39,10 +40,10 @@ import VettIDUI
         }
     }
 
-    private func host(_ vm: OwnerCheckViewModel, _ told: Told) -> UIWindow {
+    private func host(_ vm: OwnerCheckViewModel, _ told: Told, voiceOver: Bool = false) -> UIWindow {
         let flow = OwnerCheckFlow(
             mode: .voluntary, repo: vault, vault: vault, model: vm, onDone: { told.done += 1 },
-            onOut: { told.out.append(($0, $1)) }
+            onOut: { told.out.append(($0, $1)); told.waits.append($2) }, voiceOver: { voiceOver }
         )
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.rootViewController = UIHostingController(rootView: flow.vettIDTheme())
@@ -95,7 +96,7 @@ import VettIDUI
         let shown = Shown()
         let holder = FlowHolder(shown: shown) {
             OwnerCheckFlow(
-                mode: .voluntary, repo: vault, vault: vault, model: vm, onOut: { told.out.append(($0, $1)) },
+                mode: .voluntary, repo: vault, vault: vault, model: vm, onOut: { told.out.append(($0, $1)); told.waits.append($2) },
                 onGone: { told.gone += 1 }
             )
         }
@@ -129,6 +130,44 @@ import VettIDUI
         #expect(told.done == 0, "the tick is held first")
         #expect(await eventually(within: .seconds(3)) { told.done == 1 }, "then the screen closes")
         #expect(told.out.last?.0 == false, "no longer out once closed")
+    }
+
+    /// The vault locks while the tick is held (the 1 s hold, and later in VoiceOver's 3 s): the tick goes, and its hold's end
+    /// closes nothing (the locked screen stays).
+    @Test(arguments: [false, true]) func aLockDuringTheTickClosesNothing(voiceOver: Bool) async {
+        let vm = await model()
+        let told = Told()
+        let window = host(vm, told, voiceOver: voiceOver)
+        defer { window.isHidden = true }
+        #expect(await eventually { vm.onOut != nil })
+        vm.setPin("975310")
+        vm.setPassword("pw")
+        vm.submit()
+        #expect(await eventually { vm.state.passedTick })
+        // Within the hold: early in the 1 s one; with VoiceOver, past 1 s and within the 3 s.
+        try? await Task.sleep(for: voiceOver ? .milliseconds(1_500) : .milliseconds(300))
+        #expect(told.done == 0 && vm.state.passedTick, "still held")
+        vault.lockedByOwnerCheck = true
+        #expect(await eventually { vm.state.locked })
+        #expect(!vm.state.passedTick, "the tick went with the lock")
+        try? await Task.sleep(for: voiceOver ? .milliseconds(2_000) : .milliseconds(1_000))
+        #expect(told.done == 0 && !vm.state.passed, "the hold's end closed nothing")
+    }
+
+    /// A backoff's seconds are told with the answer that brings it (the shell carries them to a gated check).
+    @Test func aBackoffIsToldWithItsSeconds() async {
+        vault.checkResults = [.backoff(retryAfterSeconds: 30)]
+        let vm = OwnerCheckViewModel(repo: vault, vault: vault, tick: { try await Task.sleep(for: .seconds(100)) })
+        let told = Told()
+        let window = host(vm, told)
+        defer { window.isHidden = true }
+        #expect(await eventually { vm.onOut != nil })
+        vm.setPin("975310")
+        vm.setPassword("pw")
+        vm.submit()
+        #expect(await eventually { told.out.count == 2 })
+        #expect(told.out.last?.0 == false && told.waits.last == 30)
+        vm.cancel()
     }
 }
 #endif

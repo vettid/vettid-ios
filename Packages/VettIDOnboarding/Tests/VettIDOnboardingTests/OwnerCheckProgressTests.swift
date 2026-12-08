@@ -73,6 +73,7 @@ import VettIDDataTesting
 
     /// A lock that fails while the dropped check is still out holds back a second check until that one returns.
     @Test func aFailedLockWaitsForTheDroppedCheck() async {
+        vault.checkResults = [.badPin(checksLeft: 8)]
         vault.fail["lock"] = FakeVaultRepository.failure(.network)
         let vm = await vm()
         await sendHeld(vm)
@@ -228,6 +229,134 @@ import VettIDDataTesting
         await vm.settle()
         vm.lockVault()
         #expect(!vm.state.locking && !vault.calls.contains("lock"))
+    }
+
+    /// The vault locks (the tenth failed check, seen by the repository) while the tick shows: the tick goes, so the locked
+    /// screen is not under it, and its end closes nothing.
+    @Test func aLockDuringTheTickTakesItAway() async {
+        let vm = await vm(.voluntary)
+        var told: [Bool] = []
+        vm.onOut = { told.append($0) }
+        await sendHeld(vm)
+        answer.complete(())
+        await vm.settle()
+        #expect(vm.state.passedTick)
+        vault.lockedByOwnerCheck = true
+        for _ in 0..<200 where !vm.state.locked { await Task.yield() }
+        #expect(vm.state.locked && !vm.state.passedTick && !vm.state.out)
+        #expect(told == [true, false], "no longer out: a due check is not held back by it")
+        vm.tickShown()
+        #expect(!vm.state.passed, "the hold's end closes nothing")
+    }
+
+    /// A Lock vault that failed, then the dropped check's answer: a pass. The vault recorded it and is open, so the screen
+    /// closes, without the tick, rather than keep asking for the PIN and the password.
+    @Test func aDroppedPassAfterAFailedLockCloses() async {
+        vault.fail["lock"] = FakeVaultRepository.failure(.network)
+        let vm = await vm()
+        await sendHeld(vm)
+        vm.lockVault()
+        for _ in 0..<200 where vm.state.locking { await Task.yield() }
+        #expect(vm.state.awaitingDropped && !vm.state.passed)
+        answer.complete(())
+        await vm.settle()
+        #expect(vm.state.passed && !vm.state.passedTick, "closed, no tick")
+        #expect(!vm.state.awaitingDropped)
+    }
+
+    /// Any other dropped answer after a failed lock leaves the screen asking, as before.
+    @Test func aDroppedFailureAfterAFailedLockKeepsTheScreen() async {
+        vault.checkResults = [.badPassword(checksLeft: 7)]
+        vault.fail["lock"] = FakeVaultRepository.failure(.network)
+        let vm = await vm()
+        await sendHeld(vm)
+        vm.lockVault()
+        for _ in 0..<200 where vm.state.locking { await Task.yield() }
+        answer.complete(())
+        await vm.settle()
+        #expect(!vm.state.passed && !vm.state.awaitingDropped)
+    }
+
+    /// A pass dropped for a lock that then went through closes nothing: the vault is locked.
+    @Test func aDroppedPassBeforeALockThatWorkedClosesNothing() async {
+        let vm = await vm()
+        await sendHeld(vm)
+        vm.lockVault()
+        answer.complete(())
+        await vm.settle()
+        #expect(!vm.state.passed && !vm.state.passedTick)
+    }
+
+    /// A check sent before the screen started again (the same model shown for another check) is not this one's: its
+    /// answer is dropped.
+    @Test func aCheckFromBeforeARestartIsDropped() async {
+        vault.checkResults = [.badPin(checksLeft: 8)]
+        let vm = await vm(.voluntary)
+        await sendHeld(vm)
+        vm.start(.gated)
+        answer.complete(())
+        await vm.settle()
+        #expect(vm.state.message == nil && !vm.state.passedTick && !vm.state.busy)
+    }
+
+    /// Two checks out at once (one dropped when the screen left, one sent after it came back), and a Lock vault that
+    /// failed: a second check waits until both have returned.
+    @Test func aFailedLockWaitsForEveryCheckOut() async {
+        vault.checkResults = [.badPin(checksLeft: 8), .badPin(checksLeft: 7)]
+        vault.fail["lock"] = FakeVaultRepository.failure(.network)
+        let (first, second) = (TestDeferred<Void>(), TestDeferred<Void>())
+        var sent = 0
+        vault.onCheck = {
+            sent += 1
+            if sent == 1 { try? await first.value() } else { try? await second.value() }
+        }
+        let vm = await vm()
+        vm.setPin("975310")
+        vm.setPassword("pw")
+        vm.submit()
+        for _ in 0..<200 where sent < 1 { await Task.yield() }
+        vm.cancel()
+        vm.setPin("975310")
+        vm.setPassword("pw")
+        vm.submit()
+        for _ in 0..<200 where sent < 2 { await Task.yield() }
+        vm.lockVault()
+        for _ in 0..<200 where vm.state.locking { await Task.yield() }
+        #expect(vm.state.awaitingDropped)
+        first.complete(())
+        for _ in 0..<50 { await Task.yield() }
+        #expect(vm.state.awaitingDropped, "the second check is still out")
+        second.complete(())
+        await vm.settle()
+        #expect(!vm.state.awaitingDropped)
+    }
+
+    /// A backoff's wait is in the change that says the check is back (the shell carries its deadline to a gated check).
+    @Test func theBackoffIsToldWithTheAnswer() async {
+        vault.checkResults = [.backoff(retryAfterSeconds: 30)]
+        let vm = OwnerCheckViewModel(repo: vault, vault: vault, tick: { try await Task.sleep(for: .seconds(100)) })
+        vm.start(.voluntary)
+        await vm.settle()
+        var told: [(Bool, Int64)] = []
+        vm.onOut = { told.append(($0, vm.state.waitSeconds)) }
+        vm.setPin("975310")
+        vm.setPassword("pw")
+        vm.submit()
+        for _ in 0..<200 where told.count < 2 { await Task.yield() }
+        #expect(told.count == 2 && told[1].0 == false && told[1].1 == 30)
+        vm.cancel()
+    }
+
+    /// A gated check opened with the asked check's backoff still running counts down from what is left, not from zero.
+    @Test func aCarriedBackoffCountsDown() async {
+        let vm = OwnerCheckViewModel(repo: vault, vault: vault, tick: { try await Task.sleep(for: .seconds(100)) })
+        vm.start(.gated, wait: 20)
+        await vm.settle()
+        #expect(vm.state.waitSeconds == 20 && !vm.state.entriesAllowed)
+        vm.setPin("975310")
+        vm.setPassword("pw")
+        #expect(!vm.state.submitAllowed, "Check stays off until the vault's moment")
+        vm.cancel()
     }
 
     @Test func theTickIsHeldOneSecondOrThreeWithVoiceOver() {

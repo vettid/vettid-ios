@@ -78,6 +78,9 @@ extension OwnerCheckViewModel {
         s.unlockedWrong = left
         s.unlockedOpen = keep && Self.isBackoff(r)
         s.message = left != nil ? nil : Self.message(after: r, probe)
+        // The backoff's wait is in the change that says the check is back, so that the shell can carry its deadline to a
+        // gated check taking this one's place (``OwnerCheckViewModel/onOut``); its countdown starts right after.
+        if case .backoff(let wait) = r, wait > 0 { s.waitSeconds = wait }
         state = s
         if case .backoff(let wait) = r { startBackoff(wait) }
         if repo.lockedByOwnerCheck {

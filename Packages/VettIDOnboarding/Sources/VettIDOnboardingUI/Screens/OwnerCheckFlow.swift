@@ -14,9 +14,12 @@ public struct OwnerCheckFlow: View {
     private let vault: any VaultRepository
     private let onDone: @MainActor () -> Void
     private let onCancel: @MainActor () -> Void
-    private let onOut: @MainActor (Bool, OwnerCheckMessage?) -> Void
+    private let onOut: @MainActor (Bool, OwnerCheckMessage?, Int64) -> Void
     private let onGone: @MainActor () -> Void
     private let carried: OwnerCheckMessage?
+    private let carriedWait: Int64
+    /// Whether VoiceOver is on, for how long the tick is held (``passedTickHold(voiceOver:)``); tests set it.
+    private let voiceOver: @MainActor () -> Bool
     /// The model to use instead of one made on appear (tests).
     private let given: OwnerCheckViewModel?
     @State private var model: OwnerCheckViewModel?
@@ -29,19 +32,20 @@ public struct OwnerCheckFlow: View {
         onDone: @escaping @MainActor () -> Void = {},
         onCancel: @escaping @MainActor () -> Void = {},
         carried: OwnerCheckMessage? = nil,
-        onOut: @escaping @MainActor (Bool, OwnerCheckMessage?) -> Void = { _, _ in },
+        carriedWait: Int64 = 0,
+        onOut: @escaping @MainActor (Bool, OwnerCheckMessage?, Int64) -> Void = { _, _, _ in },
         onGone: @escaping @MainActor () -> Void = {}
     ) {
         self.init(
-            mode: mode, repo: repo, vault: vault, model: nil, onDone: onDone, onCancel: onCancel, carried: carried, onOut: onOut,
-            onGone: onGone
+            mode: mode, repo: repo, vault: vault, model: nil, onDone: onDone, onCancel: onCancel, carried: carried,
+            carriedWait: carriedWait, onOut: onOut, onGone: onGone
         )
     }
 
-    /// [carried]: the last answer of an asked check this gated one replaced (``OwnerCheckViewModel/start(_:carried:)``).
-    /// [onOut]: whether a check is out or its tick shows, as it changes, with the message when none is out
-    /// (``OwnerCheckViewModel/onOut``). [onGone]: the screen went; nothing more is told of it, a check answered after it
-    /// included.
+    /// [carried], [carriedWait]: the last answer of an asked check this gated one replaced, and the seconds left of its
+    /// backoff (``OwnerCheckViewModel/start(_:carried:wait:)``). [onOut]: whether a check is out or its tick shows, as it
+    /// changes, with the message and the backoff's seconds when none is out (``OwnerCheckViewModel/onOut``). [onGone]: the
+    /// screen went; nothing more is told of it, a check answered after it included.
     init(
         mode: OwnerCheckMode,
         repo: any OwnerCheckRepository,
@@ -50,8 +54,10 @@ public struct OwnerCheckFlow: View {
         onDone: @escaping @MainActor () -> Void = {},
         onCancel: @escaping @MainActor () -> Void = {},
         carried: OwnerCheckMessage? = nil,
-        onOut: @escaping @MainActor (Bool, OwnerCheckMessage?) -> Void = { _, _ in },
-        onGone: @escaping @MainActor () -> Void = {}
+        carriedWait: Int64 = 0,
+        onOut: @escaping @MainActor (Bool, OwnerCheckMessage?, Int64) -> Void = { _, _, _ in },
+        onGone: @escaping @MainActor () -> Void = {},
+        voiceOver: @escaping @MainActor () -> Bool = { UIAccessibility.isVoiceOverRunning }
     ) {
         self.mode = mode
         self.repo = repo
@@ -60,8 +66,10 @@ public struct OwnerCheckFlow: View {
         self.onDone = onDone
         self.onCancel = onCancel
         self.carried = carried
+        self.carriedWait = carriedWait
         self.onOut = onOut
         self.onGone = onGone
+        self.voiceOver = voiceOver
     }
 
     public var body: some View {
@@ -78,11 +86,12 @@ public struct OwnerCheckFlow: View {
                     onDone()
                 }
                 // (IOS-PLAN §4.17) A pass: the success haptic, the tick held 1 s (3 s with VoiceOver), then the screen closes.
+                // A tick taken away meanwhile (the vault locked) ends the hold: the task is keyed on it, and closes nothing.
                 .task(id: model.state.passedTick) {
                     guard model.state.passedTick else { return }
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
-                    try? await Task.sleep(for: passedTickHold(voiceOver: UIAccessibility.isVoiceOverRunning))
-                    guard !Task.isCancelled else { return }
+                    try? await Task.sleep(for: passedTickHold(voiceOver: voiceOver()))
+                    guard !Task.isCancelled, model.state.passedTick else { return }
                     model.tickShown()
                 }
                 // (ANDROID-PLAN 0.1.124) No longer out once the screen went, and nothing told of it after: a check that
@@ -103,18 +112,18 @@ public struct OwnerCheckFlow: View {
             }
             let m = given ?? OwnerCheckViewModel(repo: repo, vault: vault)
             wire(m)
-            m.start(mode, carried: carried)
+            m.start(mode, carried: carried, wait: carriedWait)
             model = m
         }
     }
 
     /// (ANDROID-PLAN 0.1.124) A check coming due waits while this one is out, so that no second check goes alongside it and
-    /// its tick is not cut short; told in the change that sends it, and with its answer's message.
+    /// its tick is not cut short; told in the change that sends it, and with its answer's message and backoff.
     private func wire(_ m: OwnerCheckViewModel) {
         let onOut = onOut
-        m.onOut = { [weak m] out in onOut(out, out ? nil : m?.state.message) }
+        m.onOut = { [weak m] out in onOut(out, out ? nil : m?.state.message, out ? 0 : m?.state.waitSeconds ?? 0) }
         // Where it stands now (a screen shown again with its check out).
-        if m.state.out { onOut(true, nil) }
+        if m.state.out { onOut(true, nil, 0) }
     }
 }
 #endif

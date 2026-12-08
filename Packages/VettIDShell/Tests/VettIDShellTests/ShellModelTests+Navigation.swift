@@ -36,14 +36,14 @@ import VettIDVault
         }
     }
 
-    /// A failure is carried only shortly after its answer, and only the check's own answers: never a backoff (its wait is
-    /// the asked screen's) nor a failure (it may be the member's Lock vault's).
+    /// A failure is carried only shortly after its answer (on the monotonic clock), and only the check's own answers: never
+    /// a backoff's line (its wait is carried instead) nor a failure (it may be the member's Lock vault's).
     @Test func aCarriedFailureIsRecentAndNeverABackoff() {
         let m = model
-        let at = Date(timeIntervalSince1970: 1_000_000)
+        let at = ContinuousClock.now
         m.askedCheck(out: false, message: .badPin(checksLeft: 8), now: at)
-        #expect(m.carriedFailure(now: at.addingTimeInterval(ShellModel.carriedFailureLife)) == .badPin(checksLeft: 8))
-        #expect(m.carriedFailure(now: at.addingTimeInterval(ShellModel.carriedFailureLife + 1)) == nil)
+        #expect(m.carriedFailure(now: at.advanced(by: ShellModel.carriedFailureLife)) == .badPin(checksLeft: 8))
+        #expect(m.carriedFailure(now: at.advanced(by: ShellModel.carriedFailureLife + .seconds(1))) == nil)
         m.askedCheck(out: false, message: .backoff, now: at)
         #expect(m.carriedFailure(now: at) == nil)
         // A failure may be the member's Lock vault's: not carried.
@@ -51,6 +51,35 @@ import VettIDVault
         #expect(m.carriedFailure(now: at) == nil)
         m.askedCheck(out: false, message: .maybeCounted(atLeast: 3), now: at)
         #expect(m.carriedFailure(now: at) == .maybeCounted(atLeast: 3))
+    }
+
+    /// (chosen; not in the spec) The asked check's backoff is carried to the gated check that takes its place, as the same
+    /// deadline on the monotonic clock: the gated one counts down what is left (rounded up), not from zero; told again while
+    /// it runs, the deadline stays; a new check out, the end of the asked check or a reset drop it.
+    @Test func anAskedChecksBackoffIsCarriedToTheSameMoment() {
+        let m = model
+        let at = ContinuousClock.now
+        m.ownerCheck(holdOff: false)
+        m.askedCheck(out: true, message: nil, now: at)
+        m.askedCheck(out: false, message: .backoff, wait: 30, now: at)
+        #expect(m.carriedWait(now: at) == 30)
+        #expect(m.carriedWait(now: at.advanced(by: .milliseconds(10_500))) == 20, "what is left, rounded up")
+        m.askedCheck(out: false, message: .backoff, wait: 25, now: at.advanced(by: .seconds(5)))
+        #expect(m.carriedWait(now: at.advanced(by: .seconds(10))) == 20, "told again: the same moment")
+        #expect(m.carriedWait(now: at.advanced(by: .seconds(30))) == 0, "over")
+        m.shown()
+        m.askedCheckGone()
+        #expect(m.carriedWait(now: at.advanced(by: .seconds(1))) == 29, "kept for the gated check")
+        m.gatedCheckDone()
+        #expect(m.carriedWait(now: at) == 0)
+        let ends: [() -> Void] = [
+            { m.ownerCheck(holdOff: true) }, { m.ownerCheckDone() }, { m.reset() }, { m.askedCheck(out: true, message: nil) },
+        ]
+        for end in ends {
+            m.askedCheck(out: false, message: .backoff, wait: 30)
+            end()
+            #expect(m.carriedWait() == 0)
+        }
     }
 
     /// The asked check's failure stays for the gated check that takes its place (its screen going says nothing), and goes

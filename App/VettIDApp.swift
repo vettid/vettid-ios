@@ -340,7 +340,7 @@ struct AppRoot: View {
                     // The gated check passed or went: an earlier asked check's failure is not carried to a later one.
                     if !$0 { shell.gatedCheckDone() }
                 },
-                askedOut: shell.askedOut, askedFailure: { shell.carriedFailure(now: $0) }
+                askedOut: shell.askedOut, askedFailure: { shell.carriedFailure() }, askedWait: { shell.carriedWait() }
             ) { gate, now in
                 let screen = OpenAppScreen.of(behind: vault.releaseUpdate.behind, checking: vault.releaseUpdate.checking)
                 switch screen {
@@ -426,9 +426,11 @@ struct OwnerCheckGateView<Content: View>: View {
     var onCovered: @MainActor (Bool) -> Void = { _ in }
     /// The check the member asked for is with the vault or shows its tick (``ShellModel/askedOut``): the due check waits.
     var askedOut = false
-    /// What the asked check was last answered, said by the gated check that took its place, at a moment
-    /// (``ShellModel/carriedFailure(now:)``).
-    var askedFailure: @MainActor (Date) -> OwnerCheckMessage? = { _ in nil }
+    /// What the asked check was last answered, said by the gated check that took its place (``ShellModel/carriedFailure(now:)``).
+    var askedFailure: @MainActor () -> OwnerCheckMessage? = { nil }
+    /// The seconds left of the asked check's backoff, counted down by the gated check that took its place
+    /// (``ShellModel/carriedWait(now:)``).
+    var askedWait: @MainActor () -> Int64 = { 0 }
     @ViewBuilder let content: (OwnerCheckGate, Date) -> Content
     /// The check screen was opened and is not done yet: it stays until the member goes on, so that a check that passed
     /// with the presence not recorded shows its notice (VAULT-MESSAGING §11.14.5), as vettid-android's route does until `onDone`.
@@ -470,7 +472,7 @@ struct OwnerCheckGateView<Content: View>: View {
                         checking = false
                         latch.release()
                         checks.consumeCheckAfterCancel()
-                    }, carried: askedFailure(Date()))
+                    }, carried: askedFailure(), carriedWait: askedWait())
                     .onAppear {
                         checking = true
                         onGated()

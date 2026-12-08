@@ -24,11 +24,15 @@ public final class ShellModel {
     /// The last failure the asked check was answered (a wrong PIN, say), kept for the gated check should it take the asked
     /// one's place, which would otherwise never say it (vettid-android keeps one screen for both).
     public private(set) var askedFailure: OwnerCheckMessage?
-    /// When ``askedFailure`` was answered: it is carried only for ``carriedFailureLife`` (``carriedFailure(now:)``).
-    private var askedFailureAt: Date?
+    /// When ``askedFailure`` was answered, on the monotonic clock (a change of the phone's clock moves nothing): it is
+    /// carried only for ``carriedFailureLife`` (``carriedFailure(now:)``).
+    private var askedFailureAt: ContinuousClock.Instant?
     /// How long an asked check's failure is carried to a gated check: the gate takes the asked check's place at once once
     /// its check is back, so an older one is not this answer's.
-    public static let carriedFailureLife: TimeInterval = 60
+    public static let carriedFailureLife: Duration = .seconds(60)
+    /// When the backoff the asked check was answered ends, on the monotonic clock: a gated check taking its place counts
+    /// down to the same moment (``carriedWait(now:)``), rather than offering Check at once.
+    private var askedBackoffUntil: ContinuousClock.Instant?
     /// The daily check covers the shell (``shown()``'s case): the shell is not in front for a notification's tap, and the
     /// root's own presentations close.
     public var checkCovers = false
@@ -353,6 +357,7 @@ public final class ShellModel {
     public func ownerCheck(holdOff: Bool) {
         asked = holdOff ? .holdOff : .voluntary
         askedFailure = nil
+        askedBackoffUntil = nil
         showAccount = false
         drawerOpen = false
     }
@@ -362,17 +367,25 @@ public final class ShellModel {
         asked = nil
         askedOut = false
         askedFailure = nil
+        askedBackoffUntil = nil
     }
 
     /// The asked check's check went out ([out]) or came back, or its message changed while none is out ([message]: what it
-    /// says now, nil once the member typed again) (``OwnerCheckFlow``'s `onOut`).
-    public func askedCheck(out: Bool, message: OwnerCheckMessage?, now: Date = Date()) {
+    /// says now, nil once the member typed again; [wait]: the seconds left of a backoff it was answered) (``OwnerCheckFlow``'s
+    /// `onOut`).
+    public func askedCheck(out: Bool, message: OwnerCheckMessage?, wait: Int64 = 0, now: ContinuousClock.Instant = .now) {
         askedOut = out
-        // Only the check's own answers are carried: a wrong PIN or password, a check that may have counted. Not a backoff
-        // (its wait is the asked screen's, and the gated one would show Check on without it), nor a failure, which may be the
-        // member's Lock vault's rather than the check's.
+        // Only the check's own answers are carried: a wrong PIN or password, a check that may have counted. Not a backoff's
+        // line (its wait is carried instead, below), nor a failure, which may be the member's Lock vault's rather than the
+        // check's.
         askedFailure = out ? nil : message.flatMap(Self.carried)
         askedFailureAt = askedFailure == nil ? nil : now
+        // A backoff's end, set when it is answered: told again while it runs, it keeps that moment.
+        if out || wait <= 0 {
+            askedBackoffUntil = nil
+        } else if askedBackoffUntil == nil {
+            askedBackoffUntil = now.advanced(by: .seconds(wait))
+        }
     }
 
     static func carried(_ m: OwnerCheckMessage) -> OwnerCheckMessage? {
@@ -383,9 +396,17 @@ public final class ShellModel {
     }
 
     /// The asked check's failure for a gated check opening at [now]: only one answered within ``carriedFailureLife``.
-    public func carriedFailure(now: Date) -> OwnerCheckMessage? {
-        guard let at = askedFailureAt, now.timeIntervalSince(at) <= Self.carriedFailureLife else { return nil }
+    public func carriedFailure(now: ContinuousClock.Instant = .now) -> OwnerCheckMessage? {
+        guard let at = askedFailureAt, now - at <= Self.carriedFailureLife else { return nil }
         return askedFailure
+    }
+
+    /// The seconds left at [now] of the asked check's backoff, for a gated check opening then (rounded up: Check is never on
+    /// before the vault's moment); 0 when none runs.
+    public func carriedWait(now: ContinuousClock.Instant = .now) -> Int64 {
+        guard let until = askedBackoffUntil, until > now else { return 0 }
+        let left = (until - now).components
+        return left.seconds + (left.attoseconds > 0 ? 1 : 0)
     }
 
     /// The asked check's screen went: its check no longer holds a due one back. Its failure stays for the gated check that
@@ -396,6 +417,7 @@ public final class ShellModel {
     public func gatedCheckDone() {
         askedFailure = nil
         askedFailureAt = nil
+        askedBackoffUntil = nil
     }
 
     /// The check past the deadline took the shell's place: nothing the shell had open (the drawer, the sheet, an asked
@@ -411,6 +433,7 @@ public final class ShellModel {
     public func reset() {
         shown()
         askedFailure = nil
+        askedBackoffUntil = nil
         checkCovers = false
         path = []
         revealed = [:]

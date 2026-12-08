@@ -267,11 +267,17 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
     @ObservationIgnored var followUpTask: Task<Void, Never>?
     /// The read running or last started: the next waits for it (one read at a time).
     @ObservationIgnored var lastRead: Task<Void, Never>?
-    /// (ANDROID-PLAN 0.1.124) Counts what ends the screen's interest in a check sent: the member's Lock vault and the screen
-    /// leaving (``cancel()``). A check's answer is applied only while the count is the one taken when it was sent.
+    /// (ANDROID-PLAN 0.1.124) Counts what ends the screen's interest in a check sent: the member's Lock vault, the screen
+    /// leaving (``cancel()``) and a new start (``start(_:carried:wait:)``). A check's answer is applied only while the count
+    /// is the one taken when it was sent.
     @ObservationIgnored var checkSeq = 0
-    /// A check was sent and has not returned (its answer used or dropped).
-    @ObservationIgnored var checkOut = false
+    /// How many checks were sent and have not returned (their answers used or dropped): more than one once a check whose
+    /// answer is dropped is still out when the screen sends another (after leaving and coming back, say).
+    @ObservationIgnored var checksOut = 0
+    /// A check whose answer was dropped for the member's Lock vault passed: the vault recorded it.
+    @ObservationIgnored var passDropped = false
+    /// The member's last Lock vault failed (the vault is still open).
+    @ObservationIgnored var lockFailed = false
     /// Counts the trigger reads started (``readNowIfWatching()``).
     @ObservationIgnored var triggers = 0
     /// The reconnects seen (``OwnerCheckRepository/relayReconnects``).
@@ -329,6 +335,9 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
         stopReads()
         state.watch = .none
         state.locked = true
+        // A pass whose tick was showing is not a success any more: the tick goes (the flow's timer, keyed on it, ends with
+        // it), and its end closes nothing (``tickShown()``).
+        state.passedTick = false
         dropKeptPin()
         state.unlockedWrong = nil
         state.message = nil
@@ -375,7 +384,14 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
     /// Opens the screen for [mode], with nothing entered; a check sent right after an unlock says how it went.
     /// [carried]: the last answer of the check the member had asked for, which this gated one replaced while it was out
     /// (said here, since the asked screen that would have said it is gone).
-    public func start(_ mode: OwnerCheckMode, carried: OwnerCheckMessage? = nil) {
+    /// [wait]: the seconds left of a backoff the asked check ran into, on the same deadline (the shell keeps it on the
+    /// monotonic clock): the gated check counts down from there rather than from zero. (chosen; not in the spec: how the
+    /// iPhone's two flows keep Android's one view model's backoff)
+    public func start(_ mode: OwnerCheckMode, carried: OwnerCheckMessage? = nil, wait: Int64 = 0) {
+        // A check sent before this start is not this screen's any more: its answer is dropped.
+        checkSeq += 1
+        passDropped = false
+        lockFailed = false
         ticker?.cancel()
         stopReads()
         let after = repo.unlockCheckOutcome
@@ -400,7 +416,11 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
             if after != nil { state.pinKept = true }
             enterLocked()
         }
-        if case .backoff(let wait)? = after { startBackoff(wait) }
+        if case .backoff(let wait)? = after {
+            startBackoff(wait)
+        } else if !state.locked {
+            startBackoff(wait)
+        }
         if mode == .gated, let after { followUp(after) }
         launch { [repo] in try? await repo.refreshOwnerCheck() }
     }
@@ -409,6 +429,8 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
     public func cancel() {
         // A check still out keeps ``checkOut`` until it returns: a lock that fails meanwhile still waits for it.
         checkSeq += 1
+        passDropped = false
+        lockFailed = false
         ticker?.cancel()
         stopReads()
         let s = state
@@ -454,16 +476,20 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
         if !s.pinKept { state.pin = "" }
         let away = repo.leftFront
         let seq = checkSeq
-        checkOut = true
+        checksOut += 1
         launch { [self] in
             let r = await checkOutcome(pin: s.pin, password: s.password, holdOff: holdOff)
-            checkOut = false
+            checksOut -= 1
             // (ANDROID-PLAN 0.1.124) The member locked the vault (or the screen left) while the check was out: its answer is
             // dropped, and nothing that follows from it runs; a check held back for it may go now.
             // A dropped answer takes everything that follows from it, its backoff's countdown and the probably-locked
             // watch included: the member chose to lock, or left, and a check after it reads the vault's state afresh.
             guard seq == checkSeq else {
-                state.awaitingDropped = false
+                if checksOut == 0 { state.awaitingDropped = false }
+                if r == .passed {
+                    passDropped = true
+                    closeAfterDroppedPass()
+                }
                 return
             }
             let probe = await rereadIfUnanswered(r)
@@ -480,6 +506,7 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
         // The check no longer counts as with the vault: the lock is what the screen waits for now (as vettid-android).
         state.busy = false
         state.locking = true
+        lockFailed = false
         // The kept PIN goes with the lock; a lock that fails leaves the screen asking for both again.
         dropKeptPin()
         // The member's lock ends the reads: a result that came after it must not say the vault locked for another reason.
@@ -499,12 +526,25 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
                 let f = error as? VaultFailure
                 s.message = .failed(f?.kind ?? .other, code: f?.code)
                 // A check still out (its answer dropped) holds back a second one until it returns.
-                s.awaitingDropped = checkOut
+                s.awaitingDropped = checksOut > 0
                 state = s
+                lockFailed = true
+                closeAfterDroppedPass()
                 // Still probably locked: the reads go on.
-                if watching, !state.locked { runReads() }
+                if watching, !state.locked, !state.passed { runReads() }
             }
         }
+    }
+
+    /// A check that passed had its answer dropped for the member's Lock vault, and that lock failed: the vault recorded the
+    /// pass and is open, so the screen closes, without the tick (the member asked to lock, not to be told the check passed),
+    /// rather than ask for the PIN and the password the vault no longer needs. (chosen; not in the spec)
+    private func closeAfterDroppedPass() {
+        guard passDropped, lockFailed, !state.locking, !state.locked else { return }
+        passDropped = false
+        stopReads()
+        state.awaitingDropped = false
+        state.passed = true
     }
 
     func startBackoff(_ seconds: Int64) {
@@ -524,73 +564,4 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
             }
         }
     }
-}
-
-/// What the app's shell shows of the daily owner check (§3.6.5) at one moment: re-read as time passes, so that the deadline
-/// gates on its own. Mirrors vettid-android `OwnerCheckGateState`.
-public struct OwnerCheckGate: Equatable, Sendable {
-    /// Past the deadline: the check comes before any other use of the app (never over an action in progress).
-    public var gated: Bool
-    /// Within the hour before the deadline: the early warning, with "check now".
-    public var warning: Bool
-    /// The hold is off (§3.6.7): the persistent indicator, with its end date if any.
-    public var holdOff: Bool
-    public var deadline: Date?
-    public var holdOffUntil: Date?
-    /// Unread `owner_check.*` feed items (the feed comes with I2.3).
-    public var notices: [OwnerCheckNotice]
-    /// (Release R, §11.14.5) The vault could not record that the member was here: the presence notice.
-    public var presenceUnrecorded: Bool
-    /// (STAGING-TIME-SCALE §5.2) The vault's time scale now, for the presence notice's quiet period and the note.
-    public var timeScale: UInt64 = 1
-
-    public init(
-        gated: Bool,
-        warning: Bool,
-        holdOff: Bool,
-        deadline: Date? = nil,
-        holdOffUntil: Date? = nil,
-        notices: [OwnerCheckNotice] = [],
-        presenceUnrecorded: Bool = false
-    ) {
-        self.gated = gated
-        self.warning = warning
-        self.holdOff = holdOff
-        self.deadline = deadline
-        self.holdOffUntil = holdOffUntil
-        self.notices = notices
-        self.presenceUnrecorded = presenceUnrecorded
-    }
-
-    public static func of(
-        _ v: OwnerCheckView?,
-        now: Date,
-        notices: [OwnerCheckNotice] = [],
-        presenceUnrecorded: Bool = false,
-        timeScale: UInt64 = 1
-    ) -> OwnerCheckGate {
-        var g = OwnerCheckGate(
-            gated: v?.gated(now) == true, warning: v?.warning(now) == true, holdOff: v?.holdOff(now) == true,
-            deadline: v?.deadline, holdOffUntil: v?.holdOffUntil, notices: notices, presenceUnrecorded: presenceUnrecorded
-        )
-        g.timeScale = timeScale
-        return g
-    }
-
-    /// The presence notice's quiet period (§11.14.5) at the vault's time scale on a scaled vault ("3 hours" on staging);
-    /// nil in real time, where the notice says the approved "three days" (the owner's decision of 2026-10-19).
-    public var scaledQuietText: String? { TimeScales.scaledText(TimeScales.recoveryQuiet, by: timeScale) }
-
-    /// How long before the deadline the early warning starts (§3.6.5, S2) on a scaled vault ("150 seconds" on staging);
-    /// nil in real time, where the warning says the approved "within the hour".
-    public var scaledWarningText: String? { TimeScales.scaledText(TimeScales.ownerCheckWarning, by: timeScale) }
-
-    /// "Staging: 1 day = 1 hour" on a staging vault; nil otherwise.
-    public var stagingNote: String? { TimeScales.stagingNote(timeScale) }
-
-    /// The early warning shows: within the hour before the deadline, not past it.
-    public var warningShown: Bool { warning && !gated }
-
-    /// Whether the shell's owner-check banners show anything (vettid-android `bannerShown`).
-    public var bannerShown: Bool { !notices.isEmpty || warningShown || holdOff || presenceUnrecorded }
 }
