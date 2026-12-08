@@ -125,7 +125,7 @@ public final class ArrivalBanner {
         choices.gatesOpen = open
         for k in taken.quiet { choices.choose(k, .system) }
         guard open else {
-            for f in taken.arrivals { choices.choose(f.key, .system) }
+            for f in taken.arrivals { choices.choose(f.key, .system, listOnly: true) }
             return dismiss()
         }
         if let c = current, !entries.contains(where: { $0.key == c.arrival.key }) { dismiss() }
@@ -148,7 +148,11 @@ public final class ArrivalBanner {
             // held or due, or a sheet presented. Only a request still open, with the gates still open, takes the banner, and
             // ``show(_:)`` reads the clock and the gates again.
             guard let self, choices.isOpen(last.key) else { return }
-            if !banners, choices.gatesOpen == true { show(s) } else { choices.choose(last.key, .system) }
+            if !banners, choices.gatesOpen == true {
+                show(s)
+            } else {
+                choices.choose(last.key, .system, listOnly: choices.gatesOpen != true)
+            }
         }
     }
 
@@ -162,7 +166,7 @@ public final class ArrivalBanner {
     /// the clock. Otherwise it gets the system banner.
     private func show(_ s: Shown) {
         guard !covered(), !presented() else {
-            choices.choose(s.arrival.key, .system)
+            choices.choose(s.arrival.key, .system, listOnly: true)
             return dismiss()
         }
         guard !blocked(), s.arrival.entry.exp.map({ $0 > now() }) ?? true else {

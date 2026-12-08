@@ -230,19 +230,19 @@ import Testing
         let c = choices()
         for change in changes { c.laterSeen(change) }
         c.laterTaken(changes[0], banner: nil)
-        #expect(await answerNow(c, Self.note(item: "batch-1", laterAsk: 5_000)) == .alert)
+        #expect(await answerNow(c, Self.note(item: "batch-1", laterAsk: 5_000)) == .usual)
         #expect(clock.asked.isEmpty, "no wait")
     }
 
     /// A change dropped from those waiting by the cap is not taken for an item first seen at its count: its notification does
-    /// not take the first ask's choice (the in-app banner here), and gets the system banner.
+    /// not take the first ask's choice (the in-app banner here), and gets the usual options.
     @Test func aChangeDroppedByTheCapIsNotTakenForAFirstSeenItem() async {
         let c = choices()
         c.listed([Self.auth("a1")], forgets: 0)
         c.choose("auth:a1", .inApp)
         c.laterSeen(LaterChange(itemID: "batch-0", count: 2))
         for i in 1...BannerChoices.laterLimit { c.laterSeen(LaterChange(itemID: "batch-\(i)", count: 2)) }
-        #expect(await answerNow(c, Self.note(item: "batch-0", laterAsk: 2)) == .alert)
+        #expect(await answerNow(c, Self.note(item: "batch-0", laterAsk: 2)) == .usual)
         #expect(await answerNow(c, Self.note(item: "batch-new", laterAsk: 2)) == .inApp, "an item first seen at its count")
     }
 
@@ -259,7 +259,7 @@ import Testing
         let ran = Task { await answer(c, Self.note(item: "batch-2", laterAsk: 2)) }
         await clock.waitForAsks(1)
         clock.pass(BannerChoices.wait)
-        #expect(await ran.value == .alert, "its wait ran out: a claim")
+        #expect(await ran.value == .usual, "its wait ran out: a claim")
         #expect(await answerNow(c, Self.note("a9")) == .remove, "known as answered")
         c.feedCleared()
         #expect(await answerNow(c, Self.note(item: "batch-1", laterAsk: 2)) == .inApp, "judged by its own key, with no wait")
@@ -282,13 +282,13 @@ import Testing
     }
 
     /// A later ask whose banner ask is known as answered while another ask of its batch is open: no in-app banner comes, so
-    /// the system banner with no wait, and no choice recorded for it.
-    @Test func aLaterAskWhoseBannerAskIsKnownAsAnsweredGetsTheSystemBannerWithNoWait() async {
+    /// the usual options with no wait, and no choice recorded for it.
+    @Test func aLaterAskWhoseBannerAskIsKnownAsAnsweredGetsTheUsualOptionsWithNoWait() async {
         let c = choices()
         c.laterTaken(LaterChange(itemID: "batch-1", count: 2), banner: "auth:a2")
         c.listed([Self.auth("a2"), Self.auth("a3")], forgets: 0)
         c.listed([Self.auth("a3")], forgets: 0)
-        #expect(await answerNow(c, Self.note(item: "batch-1", laterAsk: 2)) == .alert)
+        #expect(await answerNow(c, Self.note(item: "batch-1", laterAsk: 2)) == .usual)
         #expect(clock.asked.isEmpty, "no wait")
         #expect(c.choices["auth:a2"] == nil)
     }

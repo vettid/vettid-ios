@@ -24,9 +24,9 @@ public final class BannerChoices {
         case inApp
         /// The usual options (a banner with its sound; the list only for a passive one).
         case usual
-        /// A system banner with its sound, also for an update in place: a batch change's notification when none of the new
-        /// asks taken with it got the in-app banner (chosen; not in the spec: the change does not name its ask, so it is
-        /// never left with no banner at all).
+        /// A system banner with its sound, also for an update in place: a batch change's notification whose new asks include
+        /// a time-critical one that got no in-app banner, with no gate saying list only (IOS-PLAN 0.1.95 §4.12 gives a
+        /// time-critical later ask an alert of its own; chosen; not in the spec: which ask the change brought is not known).
         case alert
         /// Not presented, and removed by its identifier.
         case remove
@@ -76,6 +76,10 @@ public final class BannerChoices {
     static let laterLimit = 256
 
     public private(set) var choices: [String: Choice] = [:]
+    /// The keys whose system choice was made because a gate of the banner said no (the Approvals list or a request screen in
+    /// front, a sheet up, the scene not active): there IOS-PLAN §4.12 "Unchanged" keeps a later ask's update in place list
+    /// only.
+    private var listOnly: Set<String> = []
     /// Whether the in-app banner could show at the shell's last decision, nil when not known (the shell not mounted, or after a
     /// reset): a notification is judged by it before its wait only when it is known, and otherwise waits for the choice made
     /// as its entry is kept (chosen; not in the spec).
@@ -136,8 +140,9 @@ public final class BannerChoices {
 
     /// Makes [choice] for [key] unless one was made, and returns the choice that holds. A notification waiting for it is answered.
     /// A wait for [key] whose deadline has passed, its timer not run yet, ended first: it is decided now, before [choice].
+    /// [listOnly]: a system choice made because a gate of the banner said no.
     @discardableResult
-    public func choose(_ key: String, _ choice: Choice) -> Choice {
+    public func choose(_ key: String, _ choice: Choice, listOnly gated: Bool = false) -> Choice {
         if let made = choices[key] { return made }
         if let list = waiters[key] {
             let t = instant()
@@ -145,6 +150,7 @@ public final class BannerChoices {
             if let made = choices[key] { return made }
         }
         choices[key] = choice
+        if gated, choice == .system { listOnly.insert(key) }
         chosen.append(key)
         trimUnlisted()
         for w in waiters.removeValue(forKey: key) ?? [] { w.end(.chosen) }
@@ -269,6 +275,7 @@ public final class BannerChoices {
         self.forgets = forgets
         chosen.removeAll { choices[$0] == nil }
         trimUnlisted()
+        listOnly = listOnly.filter { choices[$0] != nil }
         trimLaters()
         exps = Dictionary(entries.compactMap { e in e.exp.map { (e.key, $0) } }, uniquingKeysWith: { a, _ in a })
         asks = Dictionary(entries.compactMap { e in
@@ -339,13 +346,16 @@ public final class BannerChoices {
 
     /// A batch's later ask (IOS-PLAN 0.1.95 §4.12). Its notification names its change, not its ask, so it is answered by the
     /// in-app banner its change gets as it is taken with the connection's new asks (``laterTaken(_:banner:)``): with that
-    /// banner, the sound and the list only (the list only for an update in place, as the spec says of a later ask's update);
-    /// without, the system banner, also for an update in place (``Answer/alert``; chosen; not in the spec). Blocked: removed;
-    /// ended: when its banner ask is known as answered or expired and no other ask of the batch is open. The replay is
-    /// unchanged. Where the banner cannot show, the system banner at once. Otherwise a wait of at most ``wait`` for the
-    /// change to be taken and its banner chosen; with neither by then the system banner, kept for its banner ask (or, not
-    /// taken, for the change's count). A wait that ends blocked, ended or no longer posted records nothing, nor does a
-    /// cancelled one.
+    /// banner, the sound and the list only (the list only for an update in place, as the spec says of a later ask's update).
+    /// Without it, a new notification gets the usual options, and an update in place stays list only (VAULT-MESSAGING
+    /// §10.4.1: no notification for each ask of a batch; IOS-PLAN §4.12 "Unchanged") unless the change's new asks include a
+    /// time-critical one and no gate of the banner said list only: then the system banner (``Answer/alert``). Blocked:
+    /// removed; ended: when its banner ask is known as answered or expired and no other ask of the batch is open. The replay
+    /// is unchanged. Where the banner cannot show, at once: a new notification the system banner, kept for its ask; an
+    /// update the list only, recording nothing. Otherwise a wait of at most ``wait`` for the change to be taken and its banner
+    /// chosen; with neither by then the same, kept for its banner ask (or, not taken, for the change's count). A wait that
+    /// ends blocked, ended or no longer posted records nothing, nor does a cancelled one (chosen; not in the spec: an update
+    /// whose ask is not known yet records nothing, so the ask can still get its in-app banner).
     private func answerLater(
         _ note: Note, blocked: @escaping @MainActor () -> Bool, active: @escaping @MainActor () -> Bool,
         posted: @escaping @MainActor () -> Bool
@@ -355,15 +365,25 @@ public final class BannerChoices {
         if note.replay { return .usual }
         if let a = laterKnown(note, item, count) { return a }
         let claim = Self.claimKey(Self.laterID(item, count))
-        if gatesOpen == false { return Self.later(choose(laterKey(item, count) ?? claim, .system), note) }
+        if gatesOpen == false { return ranOut(note, item, count, claim, listOnly: true) }
         return await wait(for: laterKey(item, count) ?? claim) { [weak self] how in
-            guard let self else { return .alert }
+            guard let self else { return .usual }
             if blocked() || laterEnded(note, item, count) || !posted() { return .remove }
             if let a = laterKnown(note, item, count) { return a }
-            if how == .cancelled { return .alert }
+            if how == .cancelled { return .usual }
             if !active() { return .remove }
-            return Self.later(choose(laterKey(item, count) ?? claim, .system), note)
+            return ranOut(note, item, count, claim, listOnly: false)
         }
+    }
+
+    /// A later ask with no in-app banner chosen for it: a new notification gets the system banner, kept for its ask (or the
+    /// change's count); an update in place records nothing unless its time-critical ask is known, which then gets the system
+    /// banner (so it gets no in-app banner beside it).
+    private func ranOut(_ note: Note, _ item: String, _ count: Int, _ claim: String, listOnly: Bool) -> Answer {
+        let k = laterKey(item, count)
+        guard note.update else { return later(choose(k ?? claim, .system, listOnly: listOnly), note, k) }
+        guard let k, !listOnly else { return .usual }
+        return later(choose(k, .system), note, k)
     }
 
     /// The ask whose banner answers for the change of [itemID] at [count], once the change is taken with one.
@@ -376,20 +396,24 @@ public final class BannerChoices {
     /// or is known as answered or expired; or a wait for its count ran out.
     private func laterKnown(_ note: Note, _ itemID: String, _ count: Int) -> Answer? {
         switch laterState(itemID, count) {
-        case .taken(nil), .dropped: return .alert
+        case .taken(nil), .dropped: return .usual
         case .taken(let k?):
-            if let c = choices[k] { return Self.later(c, note) }
-            if known(k) { return .alert }
+            if let c = choices[k] { return later(c, note, k) }
+            if known(k) { return .usual }
         case .pending, nil:
-            if let c = choices[Self.claimKey(Self.laterID(itemID, count))] { return Self.later(c, note) }
+            if let c = choices[Self.claimKey(Self.laterID(itemID, count))] { return later(c, note, nil) }
         }
         return nil
     }
 
-    /// A later ask's answer by its change's banner: the in-app one gives the sound and the list only, or for an update in place
-    /// the list only (``Answer/usual`` on a passive notification); none, the system banner.
-    private static func later(_ c: Choice, _ note: Note) -> Answer {
-        c == .inApp ? (note.update ? .usual : .inApp) : .alert
+    /// A later ask's answer by its change's banner, whose ask is [key] (nil: no time-critical ask known): the in-app one gives
+    /// the sound and the list only, or for an update in place the list only (``Answer/usual`` on a passive notification).
+    /// None: the usual options, except for an update in place whose time-critical ask got no in-app banner with no gate saying
+    /// list only, which gets the system banner.
+    private func later(_ c: Choice, _ note: Note, _ key: String?) -> Answer {
+        if c == .inApp { return note.update ? .usual : .inApp }
+        guard note.update, let key, !listOnly.contains(key) else { return .usual }
+        return .alert
     }
 
     /// A later ask's notification ends with its banner ask when that ask is known as answered or expired, judged by its batch.
