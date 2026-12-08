@@ -28,8 +28,8 @@ public struct SharedWithYouState: Equatable, Sendable, Failing, CustomStringConv
     public var opened: [String: SharedContent] = [:]
     /// The connection's vault refused a fetch, by grant id (`revoked`, `expired`, `exhausted`, `unavailable`, `rate_limited`).
     public var refused: [String: String] = [:]
-    /// A `rate_limited` refusal's end (0.23.0 §10.12 `retry_after`), by grant id: "Try again in …".
-    public var retryAt: [String: Date] = [:]
+    /// A `rate_limited` refusal's end (0.23.0 §10.12 `retry_after`), by grant id, on a monotonic clock: "Try again in …".
+    public var retryAt: [String: WaitDeadline] = [:]
     public var fetching: String?
     public var loading = true
     /// Why the last read of what the connection shares failed: the screen says so with "Try again", and not that the
@@ -72,14 +72,14 @@ public final class SharedWithYouViewModel {
     /// Counts the reads started: only the latest one's answer is applied, so that an older answer never replaces a newer
     /// one.
     @ObservationIgnored private var reads = 0
-    @ObservationIgnored private let now: @Sendable () -> Date
+    @ObservationIgnored private let now: @Sendable () -> ContinuousClock.Instant
     @ObservationIgnored let work = Work()
 
     /// [ask]: opens the "ask for something" form at once (the connection's screen "Ask for something"). [now]: the clock for a
     /// refusal's `retry_after`.
     public init(
         connectionID: String, ask: Bool = false, sharing: any SharingRepository, items: any ItemsRepository,
-        connections: any ConnectionsRepository, now: @escaping @Sendable () -> Date = { Date() }
+        connections: any ConnectionsRepository, now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
         self.sharing = sharing
         self.items = items
@@ -150,7 +150,7 @@ public final class SharedWithYouViewModel {
                     state.retryAt[grantID] = nil
                 case .refused(let why, let retryAfter):
                     state.refused[grantID] = why
-                    state.retryAt[grantID] = retryAfter.map { now().addingTimeInterval(TimeInterval($0)) }
+                    state.retryAt[grantID] = retryAfter.map { WaitDeadline(seconds: $0, now: now()) }
                 }
                 state.fetching = nil
             } catch {

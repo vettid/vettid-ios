@@ -41,7 +41,7 @@ import VettIDDataTesting
         return vm
     }
 
-    func sharedVM(ask: Bool = false, now: @escaping @Sendable () -> Date = { Date() }) async -> SharedWithYouViewModel {
+    func sharedVM(ask: Bool = false, now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) async -> SharedWithYouViewModel {
         let vm = SharedWithYouViewModel(connectionID: "c1", ask: ask, sharing: sharing, items: items, connections: social, now: now)
         await vm.settle()
         return vm
@@ -419,12 +419,15 @@ import VettIDDataTesting
         sharing.received = [GrantView(grantID: "g6", connectionID: "c1", direction: .received, itemRef: "x2", name: "Card", category: "insurance", perHour: 5)]
         sharing.refusals["g6"] = "rate_limited"
         sharing.retryAfter["g6"] = 720
-        let at = now
-        let vm = await sharedVM(now: { at })
+        let wait = FakeWaitClock()
+        let vm = await sharedVM(now: { wait.now() })
         #expect(vm.state.received.first?.perHour == 5)
         vm.fetch("g6")
         await vm.settle()
-        #expect(vm.state.refused["g6"] == "rate_limited" && vm.state.retryAt["g6"] == now.addingTimeInterval(720))
+        #expect(vm.state.refused["g6"] == "rate_limited" && vm.state.retryAt["g6"]?.remaining(now: wait.now()) == 720)
+        // On the monotonic clock: ten minutes later, two are left, whatever the wall clock says.
+        wait.advance(seconds: 600)
+        #expect(vm.state.retryAt["g6"].map { ItemsText.retry(until: $0, now: wait.now()) } == "Try again in 2 minutes.")
         // Rounded up to whole minutes, in hours from 90 minutes.
         #expect(RetryIn.of(720) == .init(scale: .minutes, count: 12))
         #expect(RetryIn.of(1) == .init(scale: .minutes, count: 1) && RetryIn.of(0) == .init(scale: .minutes, count: 1))
@@ -584,9 +587,10 @@ extension SharingViewModelsTests {
 
     @Test func theExpiryAndRetryWords() {
         #expect(ItemsText.expiry(.never) == "Never" && ItemsText.expiry(.threeMonths) == ItemsStrings.ruleExpiryThreeMonths)
-        #expect(ItemsText.retry(until: now.addingTimeInterval(720), now: now) == "Try again in 12 minutes.")
-        #expect(ItemsText.retry(until: now.addingTimeInterval(60), now: now) == "Try again in 1 minute.")
-        #expect(ItemsText.retry(until: now.addingTimeInterval(7_200), now: now) == "Try again in 2 hours.")
+        let t0 = ContinuousClock.now
+        #expect(ItemsText.retry(until: WaitDeadline(seconds: 720, now: t0), now: t0) == "Try again in 12 minutes.")
+        #expect(ItemsText.retry(until: WaitDeadline(seconds: 60, now: t0), now: t0) == "Try again in 1 minute.")
+        #expect(ItemsText.retry(until: WaitDeadline(seconds: 7_200, now: t0), now: t0) == "Try again in 2 hours.")
         #expect(ItemsStrings.grantUsesLeft(1) == "1 fetch left" && ItemsStrings.grantUsesLeft(2) == "2 fetches left")
     }
 }

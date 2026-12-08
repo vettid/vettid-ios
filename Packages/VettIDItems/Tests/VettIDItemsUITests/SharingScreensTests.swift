@@ -320,7 +320,7 @@ import VettIDUI
         loading.loading = true
         var states = [loading, shared(), shared(received: [g5, g6, g7])]
         states.append(shared(received: [g5, g6, g7]) { $0.opened = ["g5": content]; $0.refused = ["g6": "exhausted"] })
-        states.append(shared(received: [g5, g6]) { $0.refused = ["g6": "rate_limited"]; $0.retryAt = ["g6": Date().addingTimeInterval(12 * 60)]; $0.fetching = "g5" })
+        states.append(shared(received: [g5, g6]) { $0.refused = ["g6": "rate_limited"]; $0.retryAt = ["g6": WaitDeadline(seconds: 12 * 60)]; $0.fetching = "g5" })
         states.append(shared(received: [g5]) { $0.error = .network; $0.confirmGiveUp = g5 })
         states.append(shared { $0.requested = [GrantAsk(requestID: "q1", connectionID: "c1", entries: [GrantAskEntry(kind: "category", ref: "insurance", label: "My card"), GrantAskEntry(kind: "item", ref: "x")], state: "pending"), GrantAsk(requestID: "q2", connectionID: "c1", entries: [], state: "denied")]; $0.asked = true })
         states.append(shared { $0.ask = GrantAskForm(category: "insurance", label: "Card", reason: "Booking") })

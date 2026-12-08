@@ -221,6 +221,9 @@ import VettIDDataTesting
         #expect(empty.perHour == nil && empty.perDay == nil)
         ops.fetched = GrantFetched(grantID: "g1", content: nil, usesLeft: nil, error: "rate_limited", retryAfter: 720)
         #expect(try await m.fetchShared("g1") == .refused("rate_limited", retryAfter: 720))
+        // An oversized wait is a day, as an error's `retry_after` is.
+        ops.fetched = GrantFetched(grantID: "g1", content: nil, usesLeft: nil, error: "rate_limited", retryAfter: 31_536_000_000)
+        #expect(try await m.fetchShared("g1") == .refused("rate_limited", retryAfter: 86_400))
         // A `retry_after` that is not a wait is none; an older vault's unknown error has no retry.
         ops.fetched = GrantFetched(grantID: "g1", content: nil, usesLeft: nil, error: "rate_limited", retryAfter: 0)
         #expect(try await m.fetchShared("g1") == .refused("rate_limited", retryAfter: nil))
