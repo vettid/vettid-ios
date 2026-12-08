@@ -171,6 +171,9 @@ import VettIDDataTesting
         inbox.offer(doc)
         m.inboxChanged()
         #expect(m.prompt == .installed(Self.view) && inbox.document != nil, "the result first; the file waits")
+        // Asked to take the file while the result is shown (the root does on any change of the inbox): it still waits.
+        m.receive()
+        #expect(m.prompt == .installed(Self.view) && inbox.document != nil)
         m.dismiss()
         await eventuallyPrompt(m, .confirm(Self.view))
         #expect(inbox.document == nil)
