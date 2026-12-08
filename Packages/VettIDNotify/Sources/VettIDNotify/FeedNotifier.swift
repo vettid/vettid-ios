@@ -132,6 +132,11 @@ public final class FeedNotifier {
         }
     }
 
+    /// Whether this process's notification [id] may still show: posted, and not removed since (its item read, archived or
+    /// deleted, the feed cleared, or the app answered it with no presentation). Read when a request's notification ends its
+    /// wait (IOS-PLAN 0.1.95 §4.12).
+    public func isPosted(_ id: String) -> Bool { posted.contains(id) }
+
     /// Removes the notification [id] (the app answered it with no presentation, IOS-PLAN 0.1.95 §4.12).
     public func remove(_ id: String) {
         posted.remove(id)

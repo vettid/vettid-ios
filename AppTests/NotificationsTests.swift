@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 import UserNotifications
 @testable import VettID
 import VettIDApprovals
@@ -28,11 +29,63 @@ struct NotificationsTests {
         #expect(n.taps.itemID == nil && n.previews.previews == .names)
     }
 
+    /// The notifications with nothing holding a request back and nothing presented over the shell (unwired, a request is held
+    /// back and a sheet is taken as up, so that no banner shows).
+    static func live() -> AppNotifications {
+        let n = AppNotifications()
+        n.requestBlocked = { false }
+        n.presentedOver = { false }
+        return n
+    }
+
+    /// Unwired, nothing shows: the vault is taken as locked.
+    @Test func unwiredNoInAppBannerShows() {
+        let n = AppNotifications()
+        n.presentedOver = { false }
+        n.arrivals.arrived(kind: "connection.authenticate.requested", ref: "a1", itemID: "i1")
+        n.arrivals.update(entries: [Self.signIn("a1")], mayShow: true) { $0.key }
+        #expect(n.arrivals.current == nil)
+    }
+
+    static func signIn(_ id: String) -> PendingApproval {
+        .authentication(AuthenticationRequest(
+            requestID: id, connectionID: "c1", context: nil, receivedAt: Date(), exp: nil, purpose: .signin
+        ))
+    }
+
+    /// A sheet, a full-screen cover or an alert over the shell (any of the app's, not only the account's): the request gets
+    /// no in-app banner and its notification the usual options, its system banner (IOS-PLAN §4.12, "the banner unable to
+    /// show in the front window").
+    @Test func withASheetUpARequestsNotificationGetsItsSystemBanner() async {
+        let n = Self.live()
+        n.presentedOver = { true }
+        n.arrivals.arrived(kind: "connection.authenticate.requested", ref: "a1", itemID: "i1")
+        n.arrivals.update(entries: [Self.signIn("a1")], mayShow: true) { $0.key }
+        #expect(n.arrivals.current == nil)
+        let mark = RequestMark(kind: "connection.authenticate.requested", ref: "a1", connectionID: "c1")
+        #expect(await n.present(mark, id: "i1", level: .timeSensitive) == [.banner, .list, .sound])
+    }
+
+    /// What counts as presented over the shell: a view controller presented from the root of a window at the normal level.
+    /// The app lock's and the privacy shield's windows stand above it and are not the shell's.
+    @Test func aViewControllerPresentedOverTheAppsWindowCounts() {
+        final class Presenting: UIViewController {
+            let over = UIViewController()
+            override var presentedViewController: UIViewController? { over }
+        }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = UIViewController()
+        #expect(!AppNotifications.presented(over: [window]))
+        window.rootViewController = Presenting()
+        #expect(AppNotifications.presented(over: [window]))
+        window.windowLevel = .alert + 0.5
+        #expect(!AppNotifications.presented(over: [window]))
+    }
+
     /// One banner per request (IOS-PLAN 0.1.95 §4.12): the request the in-app banner is for gets its sound and the list only;
     /// another gets its banner; one held back gets nothing.
     @Test func aRequestTheInAppBannerIsForGetsItsSoundAndTheListOnly() async {
-        let n = AppNotifications()
-        n.requestBlocked = { false }
+        let n = Self.live()
         let request = PendingApproval.authentication(AuthenticationRequest(
             requestID: "a1", connectionID: "c1", context: nil, receivedAt: Date(), exp: nil, purpose: .signin
         ))
@@ -56,8 +109,7 @@ struct NotificationsTests {
     /// which got the system banner here). New, it gets the sound and the list only, its in-app banner showing; updated in
     /// place, the list only, with no sound.
     @Test func aBatchsLaterAskIsJudgedByItsOwnAsk() async {
-        let n = AppNotifications()
-        n.requestBlocked = { false }
+        let n = Self.live()
         let kind = "connection.authenticate.requested"
         let t = Date()
         let ask = { (id: String) in
@@ -89,7 +141,7 @@ struct NotificationsTests {
 
     /// View on the app's banner reaches the notification inbox with the banner's key, which the shell's tap then opens.
     @Test func viewOnTheAppsBannerOffersTheRequestsKeyToTheTapInbox() async {
-        let n = AppNotifications()
+        let n = Self.live()
         let request = PendingApproval.authentication(AuthenticationRequest(
             requestID: "a2", connectionID: "c1", context: nil, receivedAt: Date(), exp: nil, purpose: .signin
         ))
@@ -121,7 +173,7 @@ struct NotificationsTests {
             ("wipe", { $0.reset() }), ("cover", { $0.covered() }), ("background", { $0.enteredBackground() }),
         ]
         for (name, clear) in clears {
-            let n = AppNotifications()
+            let n = Self.live()
             n.arrivals.arrived(kind: "connection.authenticate.requested", ref: "a1", itemID: "i1")
             n.arrivals.update(entries: [auth("a1")], mayShow: true) { $0.key }
             #expect(n.arrivals.current != nil, "\(name): shows")

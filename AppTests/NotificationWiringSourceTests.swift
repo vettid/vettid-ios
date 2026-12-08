@@ -96,8 +96,12 @@ struct NotificationWiringSourceTests {
             "return SystemNotificationPoster.presentation(level)",
             "return await present(request, id: notification.request.identifier, level: level)",
             "let answer = await arrivals.choices.answer(",
-            "note, blocked: requestBlocked, active: { UIApplication.shared.applicationState == .active }",
+            "note, blocked: requestBlocked, active: { UIApplication.shared.applicationState == .active },",
+            "posted: { [weak self] in self?.notifier?.isPosted(id) ?? false }",
             "if answer == .remove { notifier?.remove(id) }",
+            "presented: { [weak self] in self?.presentedOver() ?? true },",
+            "var presentedOver: @MainActor () -> Bool = { AppNotifications.presentedOverShell() }",
+            "ArrivalFeedItem(itemID: $0.itemID, kind: $0.kind, connectionID: $0.connectionID, count: $0.count, ref: $0.ref)",
             "blocked: { [weak self] in self?.requestBlocked() ?? true }",
             "!Self.mayPost(covered: self?.appCovered() ?? true, shellOpen: Self.shellOpen(vault))",
         ])

@@ -49,4 +49,25 @@ import VettIDVault
         w.poster.answers[0](true)
         #expect(await answer == false)
     }
+
+    /// Whether a request's notification is still posted, read as its wait ends (IOS-PLAN 0.1.95 §4.12): not once its item was
+    /// read, the feed cleared, or the app removed it.
+    @Test func aNotificationIsPostedUntilItsItemIsReadOrItIsRemoved() {
+        let ask = "connection.authenticate.requested"
+        let w = World()
+        #expect(!w.notifier.isPosted("b1"))
+        let unread = item("b1", kind: ask, ref: "a1")
+        w.arrive(unread)
+        #expect(w.notifier.isPosted("b1"))
+        var read = unread
+        read.status = "read"
+        w.notifier.itemsChanged([read])
+        #expect(!w.notifier.isPosted("b1"), "read")
+        w.arrive(unread)
+        w.notifier.remove("b1")
+        #expect(!w.notifier.isPosted("b1"), "removed")
+        w.arrive(unread)
+        w.notifier.cleared()
+        #expect(!w.notifier.isPosted("b1"), "cleared")
+    }
 }

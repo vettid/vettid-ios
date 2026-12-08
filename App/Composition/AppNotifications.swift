@@ -30,8 +30,12 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         announce: { Announcer.announce($0, .polite) },
         alerted: { [weak self] in await self?.notifier?.takeAlerted($0) ?? false },
         covered: { [weak self] in self?.appCovered() ?? false },
+        presented: { [weak self] in self?.presentedOver() ?? true },
         blocked: { [weak self] in self?.requestBlocked() ?? true }
     )
+    /// Whether a sheet, a full-screen cover or an alert is presented over the shell now, read live: the in-app banner, at the
+    /// top of the shell, would be under it (IOS-PLAN §4.12, "the banner unable to show in the front window").
+    var presentedOver: @MainActor () -> Bool = { AppNotifications.presentedOverShell() }
     /// Whether the app lock covers the app now, read live (the shell's environment value can lag the lock by an update).
     var appCovered: @MainActor () -> Bool = { false }
     /// Whether the app lock is up now: locked or pending. Unlike ``appCovered`` it is not true merely because the app went to
@@ -123,7 +127,7 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         feed.onItems = { [weak notifier, weak self] items in
             notifier?.itemsChanged(items)
             self?.arrivals.itemsChanged(items.map {
-                ArrivalFeedItem(itemID: $0.itemID, kind: $0.kind, connectionID: $0.connectionID, count: $0.count)
+                ArrivalFeedItem(itemID: $0.itemID, kind: $0.kind, connectionID: $0.connectionID, count: $0.count, ref: $0.ref)
             })
         }
         feed.onCleared = { [weak notifier, weak self] in
@@ -150,6 +154,17 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
 
     /// How long the background clear keeps the app awake (chosen; not in the spec).
     static let clearTime: Duration = .seconds(2)
+
+    /// ``presented(over:)`` for the app's windows now.
+    static func presentedOverShell() -> Bool {
+        presented(over: UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows))
+    }
+
+    /// Whether a view controller is presented over the app's own content in [windows]: the windows at the normal level (the
+    /// app lock's and the privacy shield's own windows stand above them, and are read elsewhere).
+    static func presented(over windows: [UIWindow]) -> Bool {
+        windows.contains { $0.windowLevel == .normal && $0.rootViewController?.presentedViewController != nil }
+    }
 
     /// Whether a feed item's notification may post: the shell is open and the app lock does not cover the app (IOS-PLAN
     /// §6.7).
@@ -240,7 +255,8 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
             itemID: id, laterAsk: mark.laterAsk
         )
         let answer = await arrivals.choices.answer(
-            note, blocked: requestBlocked, active: { UIApplication.shared.applicationState == .active }
+            note, blocked: requestBlocked, active: { UIApplication.shared.applicationState == .active },
+            posted: { [weak self] in self?.notifier?.isPosted(id) ?? false }
         )
         if answer == .remove { notifier?.remove(id) }
         return Self.options(answer, level: level)
