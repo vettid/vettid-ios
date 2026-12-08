@@ -20,13 +20,15 @@ public enum CanaryManifestError: Error, Equatable, Sendable {
 public enum CanaryManifests {
     /// Verifies [served] for installation: its signature under a key [verifier] pins, the strict manifest format, a
     /// serial not lower than [seen] (the highest this device has used for its vault, 0 without one) and higher than
-    /// [published] (the published manifest's serial, nil when nothing is published or it could not be read). Throws
-    /// ``AttestationError`` for the signature and format, ``CanaryManifestError`` for the serial rules.
+    /// [published] (the published manifest's serial, nil when nothing is published or it could not be read), then the
+    /// release log check of a build that pins it (VAULT-MESSAGING §11.10.1: before a canary installation). Throws
+    /// ``AttestationError`` for the signature and format, ``CanaryManifestError`` for the serial rules,
+    /// ``ReleaseLogFailure`` for the log. The manifest returned carries its verified log entry.
     public static func check(verifier: ManifestVerifier, served: [UInt8], seen: UInt64, published: UInt64?) throws -> ReleaseManifest {
         let m = try verifier.verify(served)
         guard m.serial >= seen else { throw CanaryManifestError.older }
         if let published, published >= m.serial { throw CanaryManifestError.published }
-        return m
+        return try verifier.logged(m, served: served)
     }
 
     /// Which manifest an enroll, unlock or recovery uses (§11.10.1 "How apps learn the manifest", with the canary of

@@ -71,7 +71,7 @@ public final class DevStack: CustomStringConvertible, Sendable {
     public func trust() async throws -> AltTrust {
         let (_, o) = try await call("GET", control + "/dev/trust", body: nil)
         let keys = try o.array("manifest_keys").map { try ManifestKey(base64: try $0.asString()) }
-        return AltTrust(nitroRoots: [try o.base64("nitro_root")], manifestKeys: keys)
+        return AltTrust(nitroRoots: [try o.base64("nitro_root")], manifestKeys: keys, releaseLog: nil)
     }
 
     /// The portal's half of MEMBER-API 2.0.0 against the member API stand-in: a setup code's secret for [guid]

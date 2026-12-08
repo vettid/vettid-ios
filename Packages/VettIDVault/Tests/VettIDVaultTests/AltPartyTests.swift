@@ -28,7 +28,7 @@ import VettIDRelay
         let m = JsonBuilder().uint("v", 1).uint("serial", 7).string("issued_at", "2026-10-02T12:00:00Z").raw("releases", JsonBuilder.array([entry])).bytes()
         let sig = try key.signature(for: Array(ReleaseManifest.label.utf8) + [0] + m).rawRepresentation
         let mk = try ManifestKey(spki: Array(key.publicKey.derRepresentation))
-        return try ManifestVerifier(pinned: [mk]).verify(JsonBuilder().base64("manifest", m).base64("sig", Array(sig)).string("key_id", mk.keyID).bytes())
+        return try ManifestVerifier(pinned: [mk], releaseLog: nil).verify(JsonBuilder().base64("manifest", m).base64("sig", Array(sig)).string("key_id", mk.keyID).bytes())
     }
 
     @Test func anUnlockIsBuiltAndItsResultApplied() async throws {

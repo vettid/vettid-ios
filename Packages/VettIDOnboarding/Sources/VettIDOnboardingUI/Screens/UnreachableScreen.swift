@@ -183,9 +183,13 @@ public struct ReleaseCheckingScreen: View {
         self.onTryAgain = onTryAgain
     }
 
-    /// A list that did not verify says so; any other failure is the list not loaded.
+    /// A list that did not verify says so, and one the release log check refused says its own message (VAULT-MESSAGING
+    /// §11.10.1); any other failure is the list not loaded.
     static func message(_ f: FailureKind) -> String {
-        (f == .manifest ? FailureKind.manifest : FailureKind.manifestUnavailable).message
+        switch f {
+        case .manifest, .releaseLogFailed, .releaseLogUpdateApp: f.message
+        default: FailureKind.manifestUnavailable.message
+        }
     }
 
     public var body: some View {

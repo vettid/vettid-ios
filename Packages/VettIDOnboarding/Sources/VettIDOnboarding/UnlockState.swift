@@ -19,6 +19,9 @@ public extension UnlockMessage {
         .offline, .clockOff, .relayQuota, .relayRefused,
         // iPhone (IOS-PLAN §6.3): a locked iPhone says nothing about the keys either, nor does Apple unreachable (§6.2).
         .phoneLocked, .appleUnreachable,
+        // The release list not checked against the public log (VAULT-MESSAGING §11.10.1): nothing was sent, and neither
+        // message says anything of the vault or this phone's keys.
+        .releaseLogFailed, .releaseLogUpdateApp,
     ]
 
     /// The message of a failed unlock: on an old phone that keeps its keys after approving a transfer ([keptTransfer])

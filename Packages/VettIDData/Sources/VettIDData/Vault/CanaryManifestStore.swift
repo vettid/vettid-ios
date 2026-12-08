@@ -44,7 +44,7 @@ final class CanaryManifestStore: CanaryManifestSource, @unchecked Sendable {
 }
 
 /// The canary manifest on this phone (``CanaryManifestRepository``): verified under this build's pinned manifest keys
-/// (the published manifest's), refused when older than the serial this phone used or already published, installed in
+/// (the published manifest's) and, in a build that pins it, the release log check (VAULT-MESSAGING §11.10.1), refused when older than the serial this phone used or already published, installed in
 /// ``CanaryManifestStore`` and used by the alternate channel through it. Mirrors vettid-android `CanaryManifestStore`.
 @MainActor
 @Observable
@@ -68,7 +68,7 @@ public final class CanaryManifestManager: CanaryManifestRepository {
         published: @escaping @Sendable () async throws -> [UInt8]
     ) {
         self.store = store
-        verifier = ManifestVerifier(pinned: trust.manifestKeys)
+        verifier = ManifestVerifier(pinned: trust.manifestKeys, releaseLog: trust.releaseLog)
         self.seen = seen
         self.published = published
         store.onChange { [weak self] in
@@ -112,10 +112,11 @@ public final class CanaryManifestManager: CanaryManifestRepository {
         loaded = false
     }
 
-    /// [served] verified again; one that no longer verifies is retired.
+    /// [served] verified again, its release log entry included; one that no longer verifies, or no longer has a valid
+    /// entry, is retired.
     private func verified(_ served: [UInt8]) -> CanaryManifestView? {
         do {
-            return CanaryManifestView(served: served, manifest: try verifier.verify(served))
+            return CanaryManifestView(served: served, manifest: try verifier.logged(try verifier.verify(served), served: served))
         } catch {
             store.retire(served)
             return nil
@@ -152,7 +153,8 @@ public final class CanaryManifestManager: CanaryManifestRepository {
 
     /// The size, then the signature under a pinned key and the strict format (nothing is fetched for a document this
     /// build refuses anyway; chosen; not in the spec), then the serial rules against this phone's serial and the
-    /// published manifest's.
+    /// published manifest's, then the release log check of a build that pins it (§11.10.1: before a canary
+    /// installation).
     private func check(_ served: [UInt8]) async throws -> ReleaseManifest {
         guard served.count <= ReleaseManifest.maxServed else { throw Self.refused(CanaryManifestCodes.tooLarge) }
         do {
@@ -180,19 +182,39 @@ public final class CanaryManifestManager: CanaryManifestRepository {
     /// The published manifest's serial; nil only when nothing is published yet (a 404, before a channel's first
     /// release). Any other failure to read it, or a published manifest that fails verification, refuses the
     /// installation ("It could not be checked. Try again."): the check is what keeps a stale canary out (the owner's
-    /// decision, vettid-ios #67; §11.10.1 would install, and vettid-android is changed to match).
+    /// decision, vettid-ios #67; §11.10.1 would install, and vettid-android is changed to match). A release log refusal
+    /// is handled as in the flows: fetched once more, which must pass (a 404 there refuses too), then refused.
     private func publishedSerial() async throws -> UInt64? {
+        do {
+            return try await fetchPublishedSerial(afterLogRefusal: false)
+        } catch is ReleaseLogFailure {
+            return try await fetchPublishedSerial(afterLogRefusal: true)
+        }
+    }
+
+    /// One fetch of the published manifest's serial; a release log refusal of the first fetch is thrown as it is, to
+    /// be fetched once more.
+    private func fetchPublishedSerial(afterLogRefusal: Bool) async throws -> UInt64? {
         let doc: [UInt8]
         do {
             doc = try await published()
-        } catch let e as MemberApiError where e.status == 404 && e.code == MemberApiError.manifestUnavailable {
+        } catch let e as MemberApiError where !afterLogRefusal && e.status == 404 && e.code == MemberApiError.manifestUnavailable {
             return nil
         } catch {
             throw Self.refused(CanaryManifestCodes.unchecked, cause: error)
         }
+        // A published manifest this build would refuse, its release log check included, refuses the installation: a
+        // canary never masks a failed served manifest (§11.10.1).
+        let m: ReleaseManifest
         do {
-            return try verifier.verify(doc).serial
+            m = try verifier.verify(doc)
         } catch {
+            throw Self.refused(CanaryManifestCodes.unchecked, cause: error)
+        }
+        do {
+            return try verifier.logged(m, served: doc).serial
+        } catch {
+            if !afterLogRefusal { throw error }
             throw Self.refused(CanaryManifestCodes.unchecked, cause: error)
         }
     }
@@ -201,8 +223,16 @@ public final class CanaryManifestManager: CanaryManifestRepository {
         VaultFailure(.manifest, code: code, cause: cause)
     }
 
-    /// The refusal of [e], an ``AttestationError`` (signature, key, format) or a ``CanaryManifestError`` (serial rules).
+    /// The refusal of [e], an ``AttestationError`` (signature, key, format), a ``CanaryManifestError`` (serial rules) or
+    /// a ``ReleaseLogFailure`` (the log, with its own message).
     private static func refusal(_ e: any Error) -> VaultFailure {
+        if let l = e as? ReleaseLogFailure {
+            let update = l.message == .updateApp
+            return VaultFailure(
+                update ? .releaseLogUpdateApp : .releaseLogFailed,
+                code: update ? CanaryManifestCodes.releaseLogUpdateApp : CanaryManifestCodes.releaseLog, cause: l
+            )
+        }
         if let c = e as? CanaryManifestError {
             return refused(c == .older ? CanaryManifestCodes.older : CanaryManifestCodes.published, cause: c)
         }

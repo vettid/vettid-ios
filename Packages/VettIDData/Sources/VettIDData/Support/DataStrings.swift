@@ -477,3 +477,24 @@ extension DataStrings {
         )
     }
 }
+
+/// The release log check's two messages (VAULT-MESSAGING §11.10.1).
+extension DataStrings {
+    /// VAULT-MESSAGING §11.10.1, ANDROID-PLAN 0.1.151 (`release_log_update_app`).
+    static var releaseLogUpdateApp: String {
+        String(
+            localized: "release_log_update_app",
+            defaultValue: "Update the app to continue. This version can't check VettID's latest release list.",
+            bundle: .module
+        )
+    }
+
+    /// VAULT-MESSAGING §11.10.1, ANDROID-PLAN 0.1.151 (`release_log_failed`).
+    static var releaseLogFailed: String {
+        String(
+            localized: "release_log_failed",
+            defaultValue: "VettID's release list could not be checked against the public log. Try again.",
+            bundle: .module
+        )
+    }
+}

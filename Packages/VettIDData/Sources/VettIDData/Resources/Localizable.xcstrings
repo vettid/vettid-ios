@@ -492,6 +492,28 @@
         }
       }
     },
+    "release_log_failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VettID's release list could not be checked against the public log. Try again."
+          }
+        }
+      }
+    },
+    "release_log_update_app": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update the app to continue. This version can't check VettID's latest release list."
+          }
+        }
+      }
+    },
     "data_failure_network": {
       "extractionState": "manual",
       "localizations": {

@@ -30,3 +30,21 @@ public enum ManifestKeys {
         }
     }
 }
+
+/// The release log check's pinned values per channel (VAULT-MESSAGING §11.10.1 "What is pinned"; IOS-PLAN §4.22), beside
+/// the manifest keys: the channel's Sigstore TrustedRoot (a bundled resource, byte for byte a file of vettid.org
+/// `vault/release-log/<channel>/` on `master`), its Rekor v1 host and its cutover serial `C`. Never fetched, never in an
+/// xcconfig, changed only by an app release.
+///
+/// A channel without its values is not checked: its builds ignore `tlog` (§11.10.1 "What is kept"), keep no log entry,
+/// and their attestation screen shows line 2 "Not checked", never "Passed", as a Debug build's does (IOS-PLAN §4.22).
+public enum ReleaseLogPinned {
+    /// Production (`rekor.sigstore.dev`, `C` = 1): not pinned yet. vettid.org `vault/release-log/` holds no production
+    /// TrustedRoot yet, so a production build cannot check the log; it pins nothing rather than skip the check as passed.
+    public static let production: ReleaseLogPins? = nil
+
+    /// Staging (`rekor.sigstage.dev`): not pinned yet. Its cutover serial is not defined yet (VAULT-RELEASES §7.1
+    /// "Cutover, per channel", step 3: staging builds pin it once it is known, and check only after a serial at or above
+    /// it is served).
+    public static let staging: ReleaseLogPins? = nil
+}

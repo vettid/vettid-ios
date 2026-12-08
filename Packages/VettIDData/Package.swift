@@ -50,6 +50,8 @@ let package = Package(
                 .product(name: "VettIDKeys", package: "VettIDKeys"),
                 // TEST ONLY: the software phone key.
                 .product(name: "VettIDKeysTesting", package: "VettIDKeys"),
+                // TEST ONLY: the synthetic release log of the canary installation's tests.
+                .product(name: "VettIDAltChanTesting", package: "VettIDAltChan"),
             ],
             // The Go reference's values of the iPhone's unlock secret (Resources/reference/SOURCE.md), read from the
             // source tree like Localizable.xcstrings: a resource bundle here would shadow VettIDData's `Bundle.module`.
