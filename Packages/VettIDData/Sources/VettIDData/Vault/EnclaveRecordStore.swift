@@ -123,7 +123,8 @@ final class EnclaveRecordStore: @unchecked Sendable {
 
     /// The record again; a stored set of results that does not read as a run (a "Passed" after a check that did not pass,
     /// an unknown name), an unknown release status or refusal, is no record, so the screen never shows a pass that was not
-    /// recorded in order.
+    /// recorded in order. A record stored before the release log check (no line 2) reads with line 2 "Not checked"
+    /// (``EnclaveRecord/run(_:)``).
     static func decode(_ bytes: [UInt8]) -> EnclaveRecord? {
         guard let s = try? JSONDecoder().decode(StoredEnclaveRecord.self, from: Data(bytes)) else { return nil }
         var results: [AttestationCheck: CheckResult] = [:]
@@ -138,24 +139,25 @@ final class EnclaveRecordStore: @unchecked Sendable {
             r.releaseStatus = status
         }
         if let why = s.refusal {
-            // A refusal comes only after every check passed.
-            guard let refusal = EnclaveRefusal(rawValue: why), r.allPassed else { return nil }
+            // A refusal comes only after every check ran and passed (line 2 also when it was not checked).
+            guard let refusal = EnclaveRefusal(rawValue: why), r.completed else { return nil }
             r.refusal = refusal
         }
-        values(s, into: &r, passed: run.passed)
+        values(s, into: &r, passed: run.passed, logPassed: results[.log] == .passed)
         return r
     }
 
     /// Only the values the verifier had read by the end of a run of [passed] passes (as it records them): none of a step
-    /// not reached.
-    private static func values(_ s: StoredEnclaveRecord, into r: inout EnclaveRecord, passed: Int) {
+    /// not reached. The release log entry only when line 2 was stored "Passed" ([logPassed]): a record whose line 2 was
+    /// not checked never shows it passed, whatever entry the file holds.
+    private static func values(_ s: StoredEnclaveRecord, into r: inout EnclaveRecord, passed: Int, logPassed: Bool) {
         if passed >= 1 {
             r.manifestKeyID = s.manifestKeyID
             r.manifestSerial = s.manifestSerial
         }
         // The release log entry (VAULT-MESSAGING §11.10.1 "What is kept"): line 2 passed with it. Without one, line 2 reads
         // "Not checked".
-        if passed >= 2, let host = s.logHost, let id = s.logID, let logID = try? Bytes.unhex(id), logID.count == 32,
+        if passed >= 2, logPassed, let host = s.logHost, let id = s.logID, let logID = try? Bytes.unhex(id), logID.count == 32,
            let index = s.logIndex, let at = s.loggedAtMs {
             r.loggedEntry = LoggedEntry(host: host, logID: logID, logIndex: index, integratedTime: date(at))
         }

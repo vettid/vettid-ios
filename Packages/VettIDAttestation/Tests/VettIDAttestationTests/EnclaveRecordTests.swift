@@ -53,7 +53,7 @@ import VettIDCrypto
         let v = ev.verify(descriptor: desc, attestation: try attest(nsm, desc), manifest: m7, enroll: true, now: t0.addingTimeInterval(60))
         #expect(try v.enclave().release.number == 4)
         let r = v.record
-        #expect(r.allPassed)
+        #expect(r.completed && !r.allPassed && r.result(.log) == .notRun)
         #expect(r.failed == nil)
         #expect(r.refusal == nil)
         #expect(r.at == t0.addingTimeInterval(60))
@@ -131,7 +131,7 @@ import VettIDCrypto
         let att3 = try attest(n3, desc3)
         let enroll = ev.verify(descriptor: desc3, attestation: att3, manifest: m7, enroll: true, now: t0)
         #expect(throws: AttestationError.release("not active")) { try enroll.enclave() }
-        #expect(enroll.record.allPassed)
+        #expect(enroll.record.completed)
         #expect(enroll.record.refusal == .notActive)
         #expect(enroll.record.releaseNumber == 3)
         #expect(enroll.record.releaseStatus == .deprecated)

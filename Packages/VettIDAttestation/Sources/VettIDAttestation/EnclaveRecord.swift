@@ -98,9 +98,13 @@ public struct EnclaveRecord: Equatable, Sendable {
     /// The check that failed, or nil.
     public var failed: AttestationCheck? { AttestationCheck.allCases.first { result($0) == .failed } }
 
-    /// Every check passed; line 2 also when this build does not check the log (it reads "Not checked", and nothing
-    /// failed).
-    public var allPassed: Bool { AttestationCheck.allCases.allSatisfy { results[$0] == .passed } }
+    /// Every line reads "Passed": line 2 only with its entry, so a verification by a build that does not check the log is
+    /// never "every check passed" (its line 2 reads "Not checked").
+    public var allPassed: Bool { AttestationCheck.allCases.allSatisfy { result($0) == .passed } }
+
+    /// Every check ran and none failed: line 2 also when this build does not check the log (it reads "Not checked"). A
+    /// refusal comes only after such a run (``refusal``).
+    public var completed: Bool { AttestationCheck.allCases.allSatisfy { results[$0] == .passed } }
 
     /// How many checks passed, in order (the run so far; line 2 counted also when this build does not check the log).
     public var passedCount: Int { AttestationCheck.allCases.prefix { results[$0] == .passed }.count }
@@ -124,10 +128,13 @@ public struct EnclaveRecord: Equatable, Sendable {
     /// [results] read back (a stored record): only a run, the passes in order followed by at most one failure and nothing
     /// after it; anything else is nil, so the screen never shows a pass that was not recorded in order.
     /// Line 2 stored "Not checked" while a later line ran is the record of a build that does not check the log: read as
-    /// part of the run, and still "Not checked" on screen unless the record holds the entry.
+    /// part of the run, and still "Not checked" on screen unless the record holds the entry. A record stored before the
+    /// release log check has no line 2 at all: read the same way, so it shows line 2 "Not checked" (ANDROID-PLAN 0.1.151
+    /// "The release log check", Tests) and is not dropped.
     public static func run(_ stored: [AttestationCheck: CheckResult]) -> (passed: Int, failed: Bool)? {
-        guard Set(stored.keys) == Set(AttestationCheck.allCases) else { return nil }
         var results = stored
+        if results[.log] == nil { results[.log] = .notRun }
+        guard Set(results.keys) == Set(AttestationCheck.allCases) else { return nil }
         if results[.log] == .notRun, let next = results[.chain], next != .notRun { results[.log] = .passed }
         let passed = AttestationCheck.allCases.prefix { results[$0] == .passed }.count
         let failed = passed < AttestationCheck.allCases.count && results[AttestationCheck.allCases[passed]] == .failed

@@ -81,6 +81,41 @@ import VettIDKeys
         s.refusal = nil
         let dropped = try #require(EnclaveRecordStore.decode(Array(try JSONEncoder().encode(s))))
         #expect(dropped.loggedEntry == nil && dropped.result(.log) == .failed)
+        // Nor beside a line 2 stored "Not checked" while the later lines ran: it stays "Not checked", with no entry.
+        var unchecked = try JSONDecoder().decode(StoredEnclaveRecord.self, from: Data(backBytes))
+        unchecked.results[AttestationCheck.log.rawValue] = CheckResult.notRun.rawValue
+        let notChecked = try #require(EnclaveRecordStore.decode(Array(try JSONEncoder().encode(unchecked))))
+        #expect(notChecked.loggedEntry == nil && notChecked.result(.log) == .notRun && !notChecked.allPassed)
+        #expect(notChecked.completed && notChecked.refusal == .notActive && notChecked.result(.match) == .passed)
+    }
+
+    /// A record stored before the release log check, with no line 2 at all, is shown with line 2 "Not checked" and every
+    /// other line and value as stored, not dropped (ANDROID-PLAN 0.1.151 "The release log check", Tests).
+    @Test func aRecordFromBeforeTheLogCheckShowsLineTwoNotChecked() throws {
+        func old(_ results: [AttestationCheck: CheckResult], refusal: String?) throws -> [UInt8] {
+            var s = try JSONDecoder().decode(StoredEnclaveRecord.self, from: Data(try #require(EnclaveRecordStore.encode(sample()))))
+            s.results = Dictionary(uniqueKeysWithValues: results.filter { $0.key != .log }.map { ($0.key.rawValue, $0.value.rawValue) })
+            s.refusal = refusal
+            s.logHost = nil
+            #expect(s.results[AttestationCheck.log.rawValue] == nil)
+            return Array(try JSONEncoder().encode(s))
+        }
+        let all = Dictionary(uniqueKeysWithValues: AttestationCheck.allCases.map { ($0, CheckResult.passed) })
+        let r = try #require(EnclaveRecordStore.decode(try old(all, refusal: "notActive")))
+        #expect(r.result(.log) == .notRun && r.loggedEntry == nil && !r.allPassed && r.completed)
+        #expect(AttestationCheck.allCases.filter { $0 != .log }.allSatisfy { r.result($0) == .passed })
+        #expect(r.refusal == .notActive && r.releaseNumber == 3 && r.pcr0 == sample().pcr0 && r.manifestSerial == 7)
+        // One that failed at the chain: line 1 passed, line 2 not checked, the chain failed, the rest not checked.
+        var chainFailed = Dictionary(uniqueKeysWithValues: AttestationCheck.allCases.map { ($0, CheckResult.notRun) })
+        chainFailed[.manifest] = .passed
+        chainFailed[.chain] = .failed
+        let f = try #require(EnclaveRecordStore.decode(try old(chainFailed, refusal: nil)))
+        #expect(f.result(.manifest) == .passed && f.result(.log) == .notRun && f.failed == .chain && f.pcr0 == nil)
+        // A refused list: line 1 failed.
+        var listFailed = Dictionary(uniqueKeysWithValues: AttestationCheck.allCases.map { ($0, CheckResult.notRun) })
+        listFailed[.manifest] = .failed
+        let l = try #require(EnclaveRecordStore.decode(try old(listFailed, refusal: nil)))
+        #expect(l.failed == .manifest && l.result(.log) == .notRun)
     }
 
     /// A stored record that does not read as a run, or names what this build does not know, is no record.
@@ -162,7 +197,7 @@ import VettIDKeys
         #expect(m.enclaveRecord == nil)
         _ = try await m.redeemSetupCode(.secret(service.secret))
         try await m.enroll(pin: pin) { _ in }
-        #expect(await eventually { m.enclaveRecord?.allPassed == true })
+        #expect(await eventually { m.enclaveRecord?.completed == true })
         #expect(m.enclaveRecord?.releaseNumber == 3)
         #expect(fileExists)
         let kept = m.enclaveRecord
@@ -170,7 +205,7 @@ import VettIDKeys
         try await m.refresh()
         // Read back from the file, whose times are in milliseconds.
         #expect(await eventually { m.enclaveRecord?.releaseNumber == 3 })
-        #expect(m.enclaveRecord?.allPassed == true)
+        #expect(m.enclaveRecord?.completed == true)
         #expect(abs((m.enclaveRecord?.at ?? .distantPast).timeIntervalSince(kept?.at ?? .distantFuture)) < 0.001)
         try await m.createCredential(password: "correct horse battery", backup: true, pin: pin) { _ in }
         try await m.finishSetup()

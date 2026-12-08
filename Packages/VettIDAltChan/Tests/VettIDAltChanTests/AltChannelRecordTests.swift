@@ -50,11 +50,11 @@ final class RecordSink: EnclaveRecords, @unchecked Sendable {
         let (_, p, f) = try AltChannelFlowTests().setUp(records: sink)
         _ = try await f.enroll(party: p, vaultID: vaultID, userGuid: "guid-1", pin: "246802", attester: SoftAttester())
         #expect(sink.all.count == 1)
-        #expect(sink.last?.allPassed == true && sink.last?.refusal == nil && sink.last?.releaseNumber == 3)
+        #expect(sink.last?.completed == true && sink.last?.refusal == nil && sink.last?.releaseNumber == 3)
         p.vaultID = vaultID
         _ = try await f.unlock(party: p, userGuid: "guid-1", pin: "246802", attester: SoftAttester())
         #expect(sink.all.count == 2)
-        #expect(sink.last?.allPassed == true)
+        #expect(sink.last?.completed == true)
     }
 
     /// The phone's own step before the build fails: the route is not classified yet, so nothing is recorded.
@@ -117,7 +117,7 @@ final class RecordSink: EnclaveRecords, @unchecked Sendable {
         let f = AltChannelFlow(api: client, trust: AltTrust(nitroRoots: [], manifestKeys: [try api.manifestKey]), verifyEnclave: { _, _, m, _, _ in other.verification(m) }, records: sink)
         await #expect(throws: AltChannelFailure.self) { _ = try await f.enroll(party: p, vaultID: vaultID, userGuid: "guid-1", pin: "246802", attester: SoftAttester()) }
         #expect(sink.all.count == 1)
-        #expect(sink.last?.allPassed == true && sink.last?.refusal == .otherInstance)
+        #expect(sink.last?.completed == true && sink.last?.refusal == .otherInstance)
     }
 
     @Test func aTimeScaleThisBuildRefusesIsARefusalAfterEveryCheckPassed() async throws {
@@ -125,7 +125,7 @@ final class RecordSink: EnclaveRecords, @unchecked Sendable {
         let (_, p, f) = try AltChannelFlowTests().setUp([try FakeEnclave("inst-a", timeScale: 24)], records: sink)
         await #expect(throws: TimeScaleRefused(scale: 24)) { _ = try await f.preflight(p.state) }
         #expect(sink.all.count == 1)
-        #expect(sink.last?.allPassed == true && sink.last?.refusal == .timeScale)
+        #expect(sink.last?.completed == true && sink.last?.refusal == .timeScale)
     }
 
     @Test func anOlderReleaseIsARefusalAfterEveryCheckPassed() async throws {
@@ -136,7 +136,7 @@ final class RecordSink: EnclaveRecords, @unchecked Sendable {
         p.state.releaseNumber = 4
         await #expect(throws: AltRefused.rollbackRelease) { _ = try await f.unlock(party: p, userGuid: "guid-1", pin: "246802", attester: SoftAttester()) }
         #expect(sink.all.count == 1)
-        #expect(sink.last?.allPassed == true && sink.last?.refusal == .olderRelease)
+        #expect(sink.last?.completed == true && sink.last?.refusal == .olderRelease)
         #expect(try await f.preflight(p.state).rollback)
         #expect(sink.all.count == 2)
         #expect(sink.last?.refusal == .olderRelease)

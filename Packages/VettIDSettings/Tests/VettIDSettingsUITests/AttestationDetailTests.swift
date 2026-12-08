@@ -114,10 +114,13 @@ import VettIDUI
         #expect(AttestationCheck.allCases.filter { $0 != .log }.allSatisfy { unchecked.result($0) == .passed })
         let plain = AttestationDetail.copyAll(unchecked, environment: "PRODUCTION", tagPrefix: "release/prod/", root: root)
         #expect(plain.contains("Logged publicly: Not checked\n") && !plain.contains("Log index") && !plain.contains("Logged publicly: Passed"))
-        // A refusal after every other check passed still shows its notice.
+        // A refusal after every other check passed still shows its notice, but never "Every check passed" while line 2
+        // reads "Not checked": its reason alone, as a sentence (chosen; not in the spec).
         var refused = unchecked
         refused.refusal = .notActive
-        #expect(AttestationDetail.notice(refused) == .refused(.notActive))
+        #expect(AttestationDetail.notice(refused) == .refusedNotAllChecked(.notActive))
+        #expect(AttestationDetail.noticeBody(refused) == "It isn't offered to new phones.")
+        #expect(AttestationDetail.noticeBody(refused)?.contains("Every check passed") == false)
         // The log failed: the manifest is refused before any enclave is checked.
         var failed = EnclaveRecord(at: at, passed: 1, failed: true)
         failed.manifestKeyID = "1edbb48b6669decd"
@@ -172,7 +175,14 @@ import VettIDUI
             var partial = record(passed: 9, failed: true)
             partial.refusal = why
             #expect(AttestationDetail.notice(partial) == .failed)
+            // Line 2 not checked by this build: never "Every check passed, but…".
+            var unlogged = record(logged: false)
+            unlogged.refusal = why
+            #expect(AttestationDetail.notice(unlogged) == .refusedNotAllChecked(why))
+            #expect(AttestationDetail.noticeBody(unlogged) == AttestationDetail.sentence(AttestationDetail.refusalText(why)))
+            #expect(AttestationDetail.noticeBody(unlogged) != AttestationStrings.refusedBody(AttestationDetail.refusalText(why)))
         }
+        #expect(AttestationDetail.sentence("it's older than a release this phone has already used.") == "It's older than a release this phone has already used.")
     }
 
     /// IOS-PLAN §4.17 "Test": "Copy all" holds no This iPhone section, no App Attest state or key id, no attestation object

@@ -146,10 +146,31 @@ import VettIDCrypto
     /// without the entry does not read as passed.
     @Test func aRecordWithoutAnEntryNeverShowsLineTwoPassed() throws {
         let r = EnclaveRecord(at: t0, passed: AttestationCheck.allCases.count, failed: false)
-        #expect(r.result(.log) == .notRun && r.allPassed)
+        #expect(r.result(.log) == .notRun && r.completed && !r.allPassed)
         var logged = r
         logged.loggedEntry = LoggedEntry(host: log.host, logID: log.logID, logIndex: 7, integratedTime: t0)
-        #expect(logged.result(.log) == .passed && logged.verified(.log))
+        #expect(logged.result(.log) == .passed && logged.verified(.log) && logged.allPassed)
+    }
+
+    /// The results of a record stored before the release log check have no line 2: they read as a run with line 2 "Not
+    /// checked" (ANDROID-PLAN 0.1.151 "The release log check", Tests); any other line missing is no run.
+    @Test func resultsWithoutLineTwoReadAsARunWithLineTwoNotChecked() throws {
+        let before = AttestationCheck.allCases.filter { $0 != .log }
+        let all = Dictionary(uniqueKeysWithValues: before.map { ($0, CheckResult.passed) })
+        let run = try #require(EnclaveRecord.run(all))
+        #expect(run.passed == AttestationCheck.allCases.count && !run.failed)
+        let r = EnclaveRecord(at: t0, passed: run.passed, failed: run.failed)
+        #expect(r.result(.log) == .notRun && r.completed && !r.allPassed)
+        var listFailed = Dictionary(uniqueKeysWithValues: before.map { ($0, CheckResult.notRun) })
+        listFailed[.manifest] = .failed
+        #expect(EnclaveRecord.run(listFailed).map { [$0.passed] + [$0.failed ? 1 : 0] } == [0, 1])
+        var chainFailed = listFailed
+        chainFailed[.manifest] = .passed
+        chainFailed[.chain] = .failed
+        #expect(EnclaveRecord.run(chainFailed).map { [$0.passed] + [$0.failed ? 1 : 0] } == [2, 1])
+        var missing = all
+        missing[.recent] = nil
+        #expect(EnclaveRecord.run(missing) == nil)
     }
 }
 

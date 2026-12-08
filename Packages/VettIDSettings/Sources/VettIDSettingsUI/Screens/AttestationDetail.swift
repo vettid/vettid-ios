@@ -40,16 +40,19 @@ enum AttestationDetail {
 
     static func rebuildURL(_ tag: String) -> String { "\(repository)/blob/\(tag)/docs/RELEASING.md" }
 
-    /// The failure notice: the check that failed, or a refusal after every check passed.
+    /// The failure notice: the check that failed, or a refusal after every check passed, or (``refusedNotAllChecked``)
+    /// after every check that ran passed while line 2 was not checked by this build.
     enum Notice: Equatable {
         case failed
         case refused(EnclaveRefusal)
+        case refusedNotAllChecked(EnclaveRefusal)
     }
 
     static func notice(_ r: EnclaveRecord) -> Notice? {
         if r.failed != nil { return .failed }
-        if let why = r.refusal, r.allPassed { return .refused(why) }
-        return nil
+        guard let why = r.refusal, r.completed else { return nil }
+        // "Every check passed, but…" only when every line reads "Passed": never while line 2 reads "Not checked".
+        return r.allPassed ? .refused(why) : .refusedNotAllChecked(why)
     }
 
     // MARK: - On screen (the member's language)
@@ -103,7 +106,15 @@ enum AttestationDetail {
         case nil: nil
         case .failed?: AttestationStrings.failedBody
         case .refused(let why)?: AttestationStrings.refusedBody(refusalText(why))
+        case .refusedNotAllChecked(let why)?: sentence(refusalText(why))
         }
+    }
+
+    /// A refusal while line 2 reads "Not checked" (a build that does not check the release log) says its reason alone, as
+    /// a sentence, under "Verification failed", without "Every check passed, but…" (chosen; not in the spec).
+    static func sentence(_ reason: String) -> String {
+        guard let first = reason.first else { return reason }
+        return String(first).localizedUppercase + reason.dropFirst()
     }
 
     /// "Release N · Status", with ", ends <date>" when the entry has an end.
