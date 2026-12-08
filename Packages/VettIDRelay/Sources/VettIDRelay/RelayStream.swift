@@ -76,6 +76,7 @@ public final class RelayStream: CollectStream, @unchecked Sendable {
     /// live socket whose ping was never sent or answered in time; the only cost is a reconnect, and such an end is told as
     /// late, ``tickIsLate(_:)``, so that it does not add to the collector's pauses in a row.)
     private static func keepalive(_ task: URLSessionWebSocketTask, _ pings: PingState) -> Task<Void, Never> {
+        // `ContinuousClock`, not `SuspendingClock`: it counts the time the phone was asleep, which is what tells a late tick.
         let clock = ContinuousClock()
         let start = clock.now
         return Task {
@@ -101,19 +102,26 @@ public final class RelayStream: CollectStream, @unchecked Sendable {
         while !Task.isCancelled {
             let slept = elapsed()
             await sleep(pingInterval)
-            // A session already ended for a failed ping is not ticked again.
-            if Task.isCancelled || pings.endedByUs { return }
-            guard pings.tick(late: tickIsLate(elapsed() - slept)) else {
+            if Task.isCancelled { return }
+            switch pings.tick(late: tickIsLate(elapsed() - slept)) {
+            case .send: break
+            case .end:
                 end()
                 return
+            case .alreadyEnded:
+                // Ended for a failed ping since the last tick: the socket was ended then.
+                return
             }
+            let sentAt = elapsed()
             ping { error in
-                if error != nil {
-                    pings.end()
-                    end()
-                } else {
+                guard error != nil else {
                     pings.answered()
+                    return
                 }
+                // A failure told more than a late tick's slack after its send can only have come after a suspension (the
+                // next tick would have ended the session first otherwise): it is a late end. The socket is ended once, by
+                // whichever end comes first.
+                if pings.end(late: tickIsLate(elapsed() - sentAt)) { end() }
             }
         }
     }
@@ -178,32 +186,37 @@ final class PingState: @unchecked Sendable {
     private var late = false
 
     /// A keepalive tick, [late] or not, in one locked step: when the ping before it is still unanswered the session is to
-    /// end, and why is recorded at once (``end(late:)``), so that an answer coming in between can't change the cause: false.
-    /// Else a ping is marked sent, and whether its tick was late is kept: true.
-    func tick(late: Bool = false) -> Bool {
+    /// end, and why is recorded at once (``end(late:)``), so that an answer coming in between can't change the cause.
+    /// Else a ping is marked sent, and whether its tick was late is kept.
+    func tick(late: Bool = false) -> Tick {
         lock.withLock {
+            if ended { return .alreadyEnded }
             if outstanding {
-                endLocked(late: late)
-                return false
+                _ = endLocked(late: late)
+                return .end
             }
             outstanding = true
             sentLate = late
-            return true
+            return .send
         }
     }
+
+    /// What a tick is to do: send a ping, end the session (this tick ended it), or nothing (it was already ended).
+    enum Tick: Equatable, Sendable { case send, end, alreadyEnded }
 
     func answered() { lock.withLock { outstanding = false } }
 
     /// The session is being ended by this side for a ping. It is late when [late] (the tick that ends it came late) or when
     /// the ping it ends for was sent at a late tick (after a resume the first tick is late and finds nothing outstanding:
     /// the ping it sends is the one left unanswered). The first end is the one kept: a ping's failure that comes after a
-    /// tick ended the session changes nothing.
-    func end(late: Bool = false) { lock.withLock { endLocked(late: late) } }
+    /// tick ended the session changes nothing. True when this call is the one that ended it (its caller ends the socket).
+    @discardableResult func end(late: Bool = false) -> Bool { lock.withLock { endLocked(late: late) } }
 
-    private func endLocked(late: Bool) {
-        guard !ended else { return }
+    private func endLocked(late: Bool) -> Bool {
+        guard !ended else { return false }
         ended = true
         self.late = late || (outstanding && sentLate)
+        return true
     }
 
     /// Why this side ended the session for a ping, read as one value (nil: it did not).
@@ -414,7 +427,7 @@ public struct MailboxCollector: Sendable {
         let late = e.code == RelayError.pingLate
         refusals = Self.refusalsForPause(refusals, lasted: lasted, keepsCount: refused && lasted < fallback && !late)
         defer { if !late { refusals += 1 } }
-        return uptime() + (socketPause(e, refusals))
+        return uptime() + socketPause(e, refusals)
     }
 
     /// Until when a socket that a transport failure ended after [lasted] is collected by long-poll: the fallback period
@@ -422,7 +435,7 @@ public struct MailboxCollector: Sendable {
     /// (``refusalsForPause(_:lasted:keepsCount:)``); the failure itself adds nothing to them.
     func transportFailed(lasted: TimeInterval, refusals: inout Int) -> TimeInterval {
         refusals = Self.refusalsForPause(refusals, lasted: lasted)
-        return uptime() + (transportPause())
+        return uptime() + transportPause()
     }
 
     /// A round that reached the relay: [failures] in a row end, told once.
@@ -441,7 +454,7 @@ public struct MailboxCollector: Sendable {
     func closedNormally(lasted: TimeInterval, refusals: inout Int) -> TimeInterval {
         if lasted >= Self.heldSession { refusals = 0 }
         defer { refusals += 1 }
-        return uptime() + (socketPause(Self.normalClose, refusals))
+        return uptime() + socketPause(Self.normalClose, refusals)
     }
 
     /// The refusals in a row that count towards the pause: none after a session that lasted ``minSession`` or more and
