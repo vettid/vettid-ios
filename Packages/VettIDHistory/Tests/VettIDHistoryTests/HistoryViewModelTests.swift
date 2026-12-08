@@ -236,6 +236,50 @@ import VettIDVault
         #expect(!m.state.chainBroken)
     }
 
+    /// A log that now reads empty, or ends above where the break was, proves nothing: the banner stays.
+    @Test func aShorterLogKeepsTheBanner() async {
+        var entries = FakeAuditLog.chain(10, newest: Self.t0)
+        entries[4].kind = "vault.locked"
+        let log = FakeAuditLog(entries)
+        let m = await model(log, connectionID: nil)
+        #expect(m.state.chainBroken)
+        // Truncated: only the newest five, which chain, and end above the break.
+        log.entries = Array(FakeAuditLog.chain(10, newest: Self.t0).suffix(5))
+        m.retry()
+        await m.settle()
+        #expect(m.state.end && m.state.entries.map(\.seq) == [10, 9, 8, 7, 6] && m.state.chainBroken)
+        // Empty.
+        log.entries = []
+        m.retry()
+        await m.settle()
+        #expect(m.state.end && m.state.entries.isEmpty && m.state.chainBroken)
+    }
+
+    /// Two breaks: one in the newest page, one deeper. The newest page read again does not clear the banner; only a read
+    /// down past the deeper break does.
+    @Test func theDeeperOfTwoBreaksKeepsTheBanner() async {
+        var entries = FakeAuditLog.chain(120, newest: Self.t0)
+        entries[100].kind = "vault.locked"
+        entries[4].kind = "vault.locked"
+        let log = FakeAuditLog(entries)
+        let m = await model(log, connectionID: nil)
+        #expect(m.state.chainBroken && m.state.entries.count == 50)
+        m.loadMore()
+        await m.settle()
+        m.loadMore()
+        await m.settle()
+        #expect(m.state.end && m.state.chainBroken)
+        log.entries = FakeAuditLog.chain(120, newest: Self.t0)
+        m.retry()
+        await m.settle()
+        #expect(m.state.entries.count == 50 && m.state.chainBroken)
+        m.loadMore()
+        await m.settle()
+        m.loadMore()
+        await m.settle()
+        #expect(m.state.end && !m.state.chainBroken)
+    }
+
     /// A "Try again" whose read fails leaves the banner up beside the failure.
     @Test func aFailedTryAgainKeepsTheBanner() async {
         var entries = FakeAuditLog.chain(10, newest: Self.t0)

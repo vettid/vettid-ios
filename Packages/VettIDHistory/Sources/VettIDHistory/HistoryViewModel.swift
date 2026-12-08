@@ -87,8 +87,9 @@ public final class HistoryViewModel {
     /// Bumped by every refresh and reload: only the latest refresh, when it ends, says no refresh runs any more (two quick
     /// refreshes chain; the first one's end must not let a page load run beside the second on the same pager).
     @ObservationIgnored private var refreshGeneration = 0
-    /// The oldest `seq` read when the chain was first found broken: the break lies at or above it. The banner clears only
-    /// after an unfiltered read that checks out down to it (or to the log's end). (chosen; not in the spec)
+    /// The lowest oldest `seq` read whenever the chain was found broken: every break lies at or above it. The banner clears
+    /// only after an unfiltered read that checks out down to it; a log that now ends above it does not clear it. (chosen;
+    /// not in the spec)
     @ObservationIgnored private var breakFloor: Int64?
     private var local: HistoryState
 
@@ -322,12 +323,16 @@ public final class HistoryViewModel {
     private func noteChain(_ snap: HistoryPager.Snapshot) {
         let oldest: Int64? = snap.entries.last?.seq
         if snap.chainBroken {
-            if !local.chainBroken || breakFloor == nil { breakFloor = oldest ?? Int64.min }
+            // The lowest floor of every break found, so a later, deeper break is not cleared by a read above it.
+            let here: Int64 = oldest ?? Int64.min
+            breakFloor = min(breakFloor ?? here, here)
             local.chainBroken = true
             return
         }
         guard local.chainBroken, snap.filter.isEmpty, let floor = breakFloor else { return }
-        let reached: Bool = snap.end || (oldest.map { $0 <= floor } ?? false)
+        // Only a read that reaches the floor proves the records there: a list that now ends above it (empty, or shorter
+        // than before) proves nothing, and the banner stays.
+        let reached: Bool = oldest.map { $0 <= floor } ?? false
         if reached {
             local.chainBroken = false
             breakFloor = nil
