@@ -81,9 +81,14 @@ public struct OwnerCheckScreen: View {
     }
 
     /// The keypad shows and the check can be answered: "Next" takes the PIN on to the password.
-    private var asksNext: Bool {
-        state.watch == .none && !state.locked && !state.busy
-            && steps.asksNext(asksPin: !state.pinKept, digits: pin.count, minPin: OwnerCheckScreenState.minPin)
+    private var asksNext: Bool { Self.asksNext(state, steps: steps, digits: pin.count) }
+
+    /// "Next" in place of the check's button: the keypad's step, with no check, lock or reads under way (while Lock vault
+    /// is sent the keypad is gone, and the button keeps the check's own label with the lock's spinner, as before the
+    /// steps).
+    static func asksNext(_ state: OwnerCheckScreenState, steps: PinThenPassword, digits: Int) -> Bool {
+        state.watch == .none && !state.locked && !state.busy && !state.locking
+            && steps.asksNext(asksPin: !state.pinKept, digits: digits, minPin: OwnerCheckScreenState.minPin)
     }
 
     private var passwordStep: Bool {

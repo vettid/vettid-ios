@@ -109,23 +109,60 @@ public struct PinDots: View {
     private let length: Int
     @Environment(\.vettIDColors) private var colors
 
+    /// A dot's size where the row fits.
+    static let dot: CGFloat = 14
+
     public init(count: Int, length: Int = 6) {
         self.count = count
         self.length = length
     }
 
     public var body: some View {
-        HStack(spacing: Spacing.m) {
+        FittedDotsRow(dot: Self.dot, spacing: Spacing.m) {
             ForEach(0..<max(length, count), id: \.self) { i in
                 Circle()
                     .fill(i < count ? colors.onSurface.color : Color.clear)
                     .overlay(Circle().stroke(colors.outline))
-                    .frame(width: 14, height: 14)
             }
         }
         .accessibilityElement()
         .accessibilityLabel(UIStrings.keypadEntered)
         .accessibilityValue("\(count)")
         .accessibilityIdentifier("pin_dots")
+    }
+}
+
+/// Equal dots in one row, at their own size and spacing where they fit the width offered. A longer PIN shrinks the gaps
+/// first, down to a quarter of a dot, then the dots and gaps together, so that the row never runs past the screen's
+/// edges: the longest PIN (``PinBuffer/maxDigits``) needs about 820 points at full size, more than any iPhone's width.
+/// (chosen; not in the spec: how a long PIN's dots fit)
+struct FittedDotsRow: Layout {
+    let dot: CGFloat
+    let spacing: CGFloat
+
+    /// The dot and the gap for [n] dots in [width] (nil or infinite: as much as they need).
+    func metrics(_ n: Int, width: CGFloat?) -> (dot: CGFloat, gap: CGFloat) {
+        let count = CGFloat(n)
+        guard let width, width.isFinite, width < count * dot + max(count - 1, 0) * spacing else { return (dot, spacing) }
+        guard n > 1 else { return (max(width, 0), spacing) }
+        let gap = (width - count * dot) / (count - 1)
+        if gap >= dot / 4 { return (dot, gap) }
+        let shrunk = max(width, 0) / (count + (count - 1) / 4)
+        return (shrunk, shrunk / 4)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let n = subviews.count
+        let m = metrics(n, width: proposal.width)
+        return CGSize(width: CGFloat(n) * m.dot + CGFloat(max(n - 1, 0)) * m.gap, height: m.dot)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let m = metrics(subviews.count, width: bounds.width)
+        let size = ProposedViewSize(width: m.dot, height: m.dot)
+        for (i, view) in subviews.enumerated() {
+            let x = bounds.minX + CGFloat(i) * (m.dot + m.gap)
+            view.place(at: CGPoint(x: x, y: bounds.midY - m.dot / 2), proposal: size)
+        }
     }
 }
