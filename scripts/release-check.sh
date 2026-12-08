@@ -37,7 +37,11 @@
 # equal). That gate fails a Release archive with --ship and in
 # scripts/testflight-archive.sh Release; without --ship the state is only
 # printed, so that the check of every commit still passes while production
-# pins nothing. Staging archives are not gated.
+# pins nothing. Staging archives are not gated. The VettID target's "Release log
+# gate" build phase fails every Release archive (Xcode's Product > Archive,
+# `xcodebuild archive`) that says "unpinned"; this check's own unsigned archives
+# pass it with VETTID_RELEASE_CHECK_ARCHIVE=YES, honored only with code signing
+# off (project.yml).
 #
 #   scripts/release-check.sh              build both, check both
 #   scripts/release-check.sh --self-test  also plant a TEST string and a
@@ -123,6 +127,7 @@ archive() {
     -archivePath "${OUT}/${config}.xcarchive" \
     -derivedDataPath "${OUT}/DerivedData" \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= \
+    VETTID_RELEASE_CHECK_ARCHIVE=YES \
     -quiet
 }
 
@@ -633,6 +638,8 @@ elif ! check_release_log_pinned "$(app_of Release)"; then
   [[ "${state}" == unpinned ]] || exit 1
   echo "note: this Release archive is checked but not shippable (--ship refuses it) until production pins the release log"
 fi
+# Set by the self-test's own runs of this script (below): nothing after the gate runs again.
+[[ -z "${RELEASE_CHECK_SHIP_PROBE:-}" ]] || { echo "release check passed"; exit 0; }
 # The components of the media stack's binary are the ones the licence list names (a WebRTC upgrade that adds one fails here).
 webrtc_xcframework=$(find "${OUT}/DerivedData/SourcePackages/artifacts" -type d -name WebRTC.xcframework -print -quit)
 [[ -n "${webrtc_xcframework}" ]] || { echo "no WebRTC.xcframework under ${OUT}/DerivedData" >&2; exit 1; }
@@ -1180,6 +1187,65 @@ PY
     fi
   done
   echo "self-test: the release log gate refuses an unpinned Release app (or one that does not say) and passes a pinned one"
+  # --ship really runs the gate: this script, run whole with --ship on this run's archives (an xcodebuild shim hands them
+  # over instead of archiving again; every other xcodebuild call goes to the real one), fails at the gate with the
+  # Release archive as built while it says "unpinned", and passes with the same archive saying "pinned". Without --ship
+  # the unpinned archive passes.
+  probe="${OUT}/planted/ship-probe"
+  rm -rf "${probe}"
+  mkdir -p "${probe}/bin" "${probe}/archives"
+  cp -R "${OUT}/Release.xcarchive" "${OUT}/Staging.xcarchive" "${probe}/archives/"
+  real_xcodebuild=$(command -v xcodebuild)
+  cat >"${probe}/bin/xcodebuild" <<SHIM
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "\${1:-}" == archive ]]; then
+  config= path=
+  while [[ \$# -gt 0 ]]; do
+    case "\$1" in -configuration) config=\$2; shift ;; -archivePath) path=\$2; shift ;; esac
+    shift
+  done
+  rm -rf "\${path}"
+  cp -R "${probe}/archives/\${config}.xcarchive" "\${path}"
+  exit 0
+fi
+exec "${real_xcodebuild}" "\$@"
+SHIM
+  chmod +x "${probe}/bin/xcodebuild"
+  probe_state=$(/usr/libexec/PlistBuddy -c 'Print :VettIDReleaseLogProduction' "${probe}/archives/Release.xcarchive/Products/Applications/VettID.app/Info.plist")
+  if [[ "${probe_state}" == unpinned ]]; then
+    if errors=$(PATH="${probe}/bin:${PATH}" RELEASE_CHECK_SHIP_PROBE=1 scripts/release-check.sh --ship 2>&1 >/dev/null); then
+      echo "self-test FAILED: --ship accepted a Release archive whose production pins no release log values" >&2
+      exit 1
+    fi
+    grep -qF 'NOT SHIPPABLE' <<<"${errors}" || { echo "self-test FAILED: --ship refused for another reason: ${errors}" >&2; exit 1; }
+    PATH="${probe}/bin:${PATH}" RELEASE_CHECK_SHIP_PROBE=1 scripts/release-check.sh >/dev/null ||
+      { echo "self-test FAILED: without --ship, the unpinned Release archive was refused" >&2; exit 1; }
+  fi
+  /usr/libexec/PlistBuddy -c 'Set :VettIDReleaseLogProduction pinned' "${probe}/archives/Release.xcarchive/Products/Applications/VettID.app/Info.plist"
+  PATH="${probe}/bin:${PATH}" RELEASE_CHECK_SHIP_PROBE=1 scripts/release-check.sh --ship >/dev/null ||
+    { echo "self-test FAILED: --ship refused a Release archive that says pinned" >&2; exit 1; }
+  # The runs above left their copies as this run's archives: the Release one says what it was built with again.
+  /usr/libexec/PlistBuddy -c "Set :VettIDReleaseLogProduction ${probe_state}" "$(app_of Release)/Info.plist"
+  rm -rf "${probe}"
+  echo "self-test: --ship runs the release log gate (refuses the unpinned Release archive, passes a pinned one)"
+  # The VettID target's build phase: while the app says "unpinned", archiving Release without this check's setting fails
+  # at the gate (the compiled code is reused from this run's DerivedData).
+  if [[ "$(/usr/libexec/PlistBuddy -c 'Print :VettIDReleaseLogProduction' "$(app_of Release)/Info.plist")" == unpinned ]]; then
+    gate_archive="${OUT}/planted/gate.xcarchive"
+    rm -rf "${gate_archive}"
+    if errors=$(xcodebuild archive -project VettID.xcodeproj -scheme VettID -configuration Release \
+      -destination 'generic/platform=iOS' -archivePath "${gate_archive}" -derivedDataPath "${OUT}/DerivedData" \
+      CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= -quiet 2>&1); then
+      rm -rf "${gate_archive}"
+      echo "self-test FAILED: an unpinned Release archived without the release log gate failing it" >&2
+      exit 1
+    fi
+    rm -rf "${gate_archive}"
+    grep -qF 'no Release archive while production pins no release log values' <<<"${errors}" ||
+      { echo "self-test FAILED: the Release archive failed for another reason: ${errors}" >&2; exit 1; }
+    echo "self-test: the VettID target's release log gate fails an unpinned Release archive"
+  fi
   unstore Release AppIcon "with the non-production icon name" \
     "plutil -replace CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName -string AppIcon-NonProduction Info.plist"
   unstore Staging AppIcon-NonProduction "with the production icon name" \

@@ -660,6 +660,7 @@
 				5D670A7B00553F7FA7DBE1E3 /* Sources */,
 				36B21837AD60804BD9DE2F80 /* Resources */,
 				2504717C69203D664307712F /* Frameworks */,
+				F4D581251C9CE4F6A41AE059 /* Release log gate */,
 			);
 			buildRules = (
 			);
@@ -828,6 +829,29 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		F4D581251C9CE4F6A41AE059 /* Release log gate */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)",
+			);
+			name = "Release log gate";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "if [ \"${ACTION}\" = install ] && [ \"${CONFIGURATION}\" = Release ]; then\n  state=$(/usr/libexec/PlistBuddy -c 'Print :VettIDReleaseLogProduction' \"${TARGET_BUILD_DIR}/${INFOPLIST_PATH}\" 2>/dev/null || true)\n  if [ \"${state}\" != pinned ]; then\n    if [ \"${VETTID_RELEASE_CHECK_ARCHIVE:-}\" = YES ] && [ \"${CODE_SIGNING_ALLOWED}\" = NO ]; then\n      echo \"warning: an unsigned Release archive for scripts/release-check.sh only: VettIDReleaseLogProduction '${state}', not shippable\"\n      exit 0\n    fi\n    echo \"error: no Release archive while production pins no release log values (VettIDReleaseLogProduction '${state}', expected pinned; IOS-PLAN §4.22, VAULT-RELEASES §7.1 step 2)\"\n    exit 1\n  fi\nfi\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		5D670A7B00553F7FA7DBE1E3 /* Sources */ = {

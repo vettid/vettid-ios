@@ -12,8 +12,24 @@ cd "$(dirname "$0")/.."
 config=${1:-Staging}
 case "${config}" in Staging | Release) ;; *) echo "usage: $0 [Staging|Release]" >&2; exit 2 ;; esac
 
+# No Release archive while production pins no release log values (IOS-PLAN §4.22, VAULT-RELEASES §7.1 step 2): the
+# marker the app is built with is read first, so that an unpinned Release fails before anything is built (the VettID
+# target's "Release log gate" build phase refuses it too, and the built app is checked again below).
+if [[ "${config}" == Release ]]; then
+  marker=$(/usr/libexec/PlistBuddy -c 'Print :VettIDReleaseLogProduction' App/Info.plist 2>/dev/null || true)
+  if [[ "${marker}" != pinned ]]; then
+    echo "App/Info.plist: VettIDReleaseLogProduction '${marker}', expected pinned: no Release archive while production" \
+      "pins no release log values (IOS-PLAN §4.22, VAULT-RELEASES §7.1 step 2)" >&2
+    exit 1
+  fi
+fi
+
 build=$(date -u +%Y%m%d%H%M)
 out="${HOME}/Library/Developer/Xcode/Archives/${build:0:4}-${build:4:2}-${build:6:2}/VettID-${config}-${build}.xcarchive"
+
+# Any failure from here on removes the archive, so that no unchecked or refused archive is left for the Organizer.
+done=0
+trap '[[ ${done} -eq 1 ]] || rm -rf "${out}"' EXIT
 
 xcodebuild archive \
   -project VettID.xcodeproj -scheme VettID -configuration "${config}" \
@@ -30,7 +46,8 @@ version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "${app}/Info.plist
 [[ "${version}" == "${build}" ]] || { echo "build number ${version}, expected ${build}" >&2; exit 1; }
 # No Release archive ships while production pins no release log values (IOS-PLAN §4.22, VAULT-RELEASES §7.1 step 2).
 if [[ "${config}" == Release ]]; then
-  scripts/release-check.sh --release-log-gate "${app}" || { rm -rf "${out}"; exit 1; }
+  scripts/release-check.sh --release-log-gate "${app}"
 fi
+done=1
 echo "archived ${config} build ${build} (icon ${icon}): ${out}"
 echo "next: Xcode > Window > Organizer > Archives: Validate App, then Distribute App"

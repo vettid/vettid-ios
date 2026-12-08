@@ -164,6 +164,28 @@ targets:
         CURRENT_PROJECT_VERSION: 1
         # The entitlements above, in every configuration.
         CODE_SIGN_ENTITLEMENTS: Config/VettID-production.entitlements
+    # No Release archive while production pins no release log values (IOS-PLAN §4.22, VAULT-RELEASES §7.1 step 2):
+    # Xcode's Product > Archive and `xcodebuild archive` (ACTION install) of Release fail here when the built Info.plist's
+    # VettIDReleaseLogProduction is not "pinned". Builds and tests (ACTION build) and the other configurations are not
+    # gated. scripts/release-check.sh archives Release to check it (unsigned, VETTID_RELEASE_CHECK_ARCHIVE=YES); that
+    # setting is honored only when code signing is off, so a signed archive never passes unpinned.
+    postBuildScripts:
+      - name: Release log gate
+        basedOnDependencyAnalysis: false
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
+        script: |
+          if [ "${ACTION}" = install ] && [ "${CONFIGURATION}" = Release ]; then
+            state=$(/usr/libexec/PlistBuddy -c 'Print :VettIDReleaseLogProduction' "${TARGET_BUILD_DIR}/${INFOPLIST_PATH}" 2>/dev/null || true)
+            if [ "${state}" != pinned ]; then
+              if [ "${VETTID_RELEASE_CHECK_ARCHIVE:-}" = YES ] && [ "${CODE_SIGNING_ALLOWED}" = NO ]; then
+                echo "warning: an unsigned Release archive for scripts/release-check.sh only: VettIDReleaseLogProduction '${state}', not shippable"
+                exit 0
+              fi
+              echo "error: no Release archive while production pins no release log values (VettIDReleaseLogProduction '${state}', expected pinned; IOS-PLAN §4.22, VAULT-RELEASES §7.1 step 2)"
+              exit 1
+            fi
+          fi
     dependencies:
       - package: VettIDCrypto
       - package: VettIDAttestation
