@@ -45,6 +45,15 @@ import Testing
 
     func settle() async { for _ in 0..<50 { await Task.yield() } }
 
+    /// The answer of a notification expected with no wait. Should it wait, its 2 s run out, so that it fails rather than hangs.
+    func answerNow(_ b: ArrivalBanner, _ n: Note) async -> BannerChoices.Answer {
+        let asked = clock.asked.count
+        let task = Task { await answer(b, n) }
+        for _ in 0..<500 where clock.asked.count == asked { await Task.yield() }
+        clock.pass(BannerChoices.wait)
+        return await task.value
+    }
+
     /// The batch's first ask a1: with [inApp] its in-app banner shows (and stays); else it came where no banner could show (the
     /// Approvals list) and got the system banner, and the member then left for another screen.
     func firstAsk(_ b: ArrivalBanner, inApp: Bool) {
@@ -112,7 +121,7 @@ import Testing
         laterAsk(b)
         await settle()
         #expect(b.current == nil && b.choices.choices["auth:a2"] == .system)
-        #expect(await answer(b, Self.later()) == .usual)
+        #expect(await answerNow(b, Self.later()) == .usual)
         #expect(clock.asked == [BannerChoices.wait])
     }
 
@@ -129,7 +138,7 @@ import Testing
         laterAsk(b)
         await settle()
         #expect(b.current?.arrival.key == "auth:a2")
-        #expect(await answer(b, Self.later()) == .inApp, "no system banner beside the in-app one")
+        #expect(await answerNow(b, Self.later()) == .inApp, "no system banner beside the in-app one")
         #expect(clock.asked == [ArrivalBanner.shortDuration], "no wait: its ask was kept")
     }
 
@@ -152,7 +161,7 @@ import Testing
             await settle()
             #expect(b.current?.arrival.key == shown, "\(showing)")
             #expect(b.choices.choices["auth:a2"] == .system, "\(showing)")
-            #expect(await answer(b, Self.later()) == .usual, "\(showing): its system banner")
+            #expect(await answerNow(b, Self.later()) == .usual, "\(showing): its system banner")
         }
     }
 
@@ -178,7 +187,7 @@ import Testing
             laterAsk(b, also: also)
             await settle()
             #expect(b.current?.arrival.key == "auth:a2", "\(showing): replaced")
-            #expect(await answer(b, Self.later(update: true)) == .usual, "\(showing): the update's own options, the list only")
+            #expect(await answerNow(b, Self.later(update: true)) == .usual, "\(showing): the update's own options, the list only")
             #expect(!clock.asked.contains(BannerChoices.wait), "\(showing)")
             await arm(b, arms: arms + 1)
             b.view()
