@@ -407,7 +407,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This invitation is no longer available: it was used, cancelled or has expired. Ask for a new one."
+            "value": "This invitation is no longer available: it was used, canceled or has expired. Ask for a new one."
           }
         }
       }
@@ -432,6 +432,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "This phone may already have set up your vault. You can start over after %@."
+          }
+        }
+      }
+    },
+    "data_failure_ios_transfer_waiting": {
+      "comment": "iPhone only: no Android text; owner-approved.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A move from your old phone to this phone is still under way. Wait until it ends, then try again."
           }
         }
       }
@@ -480,6 +492,28 @@
         }
       }
     },
+    "release_log_failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VettID's release list could not be checked against the public log. Try again."
+          }
+        }
+      }
+    },
+    "release_log_update_app": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update the app to continue. This version can't check VettID's latest release list."
+          }
+        }
+      }
+    },
     "data_failure_network": {
       "extractionState": "manual",
       "localizations": {
@@ -487,6 +521,61 @@
           "stringUnit": {
             "state": "translated",
             "value": "VettID could not reach the service. Check your connection and try again."
+          }
+        }
+      }
+    },
+    "data_failure_offline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There is no connection to the internet. Connect, then try again."
+          }
+        }
+      }
+    },
+    "data_failure_relay_quota": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VettID's message relay is full for now. This wasn't sent. Try again later."
+          }
+        }
+      }
+    },
+    "data_failure_payload_too_large": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This is too large to send. Make it smaller and try again."
+          }
+        }
+      }
+    },
+    "data_failure_relay_refused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VettID's message relay refused this. Try again; if it keeps happening, contact VettID."
+          }
+        }
+      }
+    },
+    "data_failure_clock_off": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This phone's date and time look wrong, so VettID's relay or your vault will not accept its messages. Turn on automatic date and time in the phone's settings, then try again."
           }
         }
       }
@@ -645,6 +734,17 @@
         }
       }
     },
+    "data_failure_request_changed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This request changed while you were reading it. Read it again before you answer."
+          }
+        }
+      }
+    },
     "data_failure_response_too_large": {
       "extractionState": "manual",
       "localizations": {
@@ -751,6 +851,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "This vault's software is not for this app. Contact VettID."
+          }
+        }
+      }
+    },
+    "data_failure_move_not_finished": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The move to this phone isn't finished. Use Finish the move on this phone, then try again."
           }
         }
       }
@@ -1547,6 +1658,17 @@
         }
       }
     },
+    "data_feed_connection_active_again": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your connection with %@ works again."
+          }
+        }
+      }
+    },
     "data_feed_connection_stale": {
       "extractionState": "manual",
       "localizations": {
@@ -1878,6 +2000,28 @@
         }
       }
     },
+    "data_feed_device_update_needed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ needs an update to keep working with your vault. Update the app."
+          }
+        }
+      }
+    },
+    "data_feed_device_update_needed_any": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "One of your devices needs an update to keep working with your vault. Update the app on it."
+          }
+        }
+      }
+    },
     "data_feed_device_transferred": {
       "extractionState": "manual",
       "localizations": {
@@ -2049,7 +2193,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "A daily check failed: wrong PIN"
+            "value": "A PIN check failed: wrong PIN"
           }
         }
       }
@@ -2445,7 +2589,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your connections still know your old keys. VettID will offer the update again."
+            "value": "Your vault couldn't finish updating its keys. It will try again the next time you unlock it."
           }
         }
       }
@@ -2688,6 +2832,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Vote results are out"
+          }
+        }
+      }
+    },
+    "data_feed_vote_result_gave_up": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vote results not checked yet"
+          }
+        }
+      }
+    },
+    "data_feed_vote_result_gave_up_detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VettID couldn't check the published results of this vote yet. It will check them again by itself when it can. You don't need to do anything."
           }
         }
       }

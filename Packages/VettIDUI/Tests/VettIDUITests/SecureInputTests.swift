@@ -13,8 +13,7 @@ import UIKit
         for visible in [false, true] {
             let f = UITextField()
             SecretInput.configure(f, visible: visible)
-            #expect(f.textContentType == UITextContentType(rawValue: ""))
-            #expect(f.textContentType != .password && f.textContentType != .newPassword && f.textContentType != .username)
+            #expect(f.textContentType == .oneTimeCode)
             #expect(f.autocorrectionType == .no && f.spellCheckingType == .no)
             #expect(f.smartQuotesType == .no && f.smartDashesType == .no && f.smartInsertDeleteType == .no)
             #expect(f.inlinePredictionType == .no && f.autocapitalizationType == .none)
@@ -71,6 +70,7 @@ import UIKit
         window.layoutIfNeeded()
         func editor(_ v: UIView) -> UITextView? { (v as? UITextView) ?? v.subviews.lazy.compactMap(editor).first }
         let v = try #require(editor(window))
+        #expect(v.textContentType == .oneTimeCode)
         box.text = "line one\nline two"
         for _ in 0..<50 where v.text != box.text { try await Task.sleep(for: .milliseconds(20)) }
         #expect(v.text == "line one\nline two" && v.selectedRange.location == (v.text as NSString).length)
@@ -190,11 +190,44 @@ import UIKit
         window.layoutIfNeeded()
         let fields = textFields(in: window)
         try #require(fields.count == 3)
-        for f in fields { #expect(f.adjustsFontForContentSizeCategory) }
+        for f in fields { #expect(f.adjustsFontForContentSizeCategory && f.textContentType == .oneTimeCode) }
         for f in fields[0...1] { #expect(f.font?.familyName.hasPrefix("Inter") == true, "the password and the visible field") }
         #expect(fields[2].font?.fontDescriptor.symbolicTraits.contains(.traitMonoSpace) == true, "the code")
         window.isHidden = true
     }
+
+    /// Inside the secure container, which measures its content with no height limit, a secret field stays one line high and
+    /// the container no wider than the screen: a field that filled the open height pushed the item form past both edges.
+    @Test func aSecretFieldInTheSecureContainerKeepsToItsLineAndTheScreen() throws {
+        try #require(SecureLayer.isAvailable)
+        for size in [DynamicTypeSize.large, .accessibility5] {
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+            window.rootViewController = UIHostingController(rootView: ScrollView {
+                SecureContainer {
+                    VStack(alignment: .leading) {
+                        SecretField("Password", text: .constant(""))
+                        Text("Wider than the screen").frame(width: 600)
+                    }
+                }
+                .padding(.horizontal, 24)
+            }.environment(\.dynamicTypeSize, size))
+            window.isHidden = false
+            window.layoutIfNeeded()
+            let field = try #require(textFields(in: window).first)
+            let frame = field.convert(field.bounds, to: window)
+            let line = max(field.intrinsicContentSize.height, Spacing.touchTarget)
+            #expect(abs(frame.height - line) < 1, "\(size): \(frame.height), one line or the touch target: \(line)")
+            let hosts = views(in: window).filter { String(describing: type(of: $0)).contains("SecureHost") }
+            #expect(!hosts.isEmpty)
+            for v in hosts {
+                let f = v.convert(v.bounds, to: window)
+                #expect(f.minX >= 0 && f.maxX <= 390, "\(size): \(f)")
+            }
+            window.isHidden = true
+        }
+    }
+
+    private func views(in view: UIView) -> [UIView] { [view] + view.subviews.flatMap { views(in: $0) } }
 
     private func textFields(in view: UIView) -> [UITextField] {
         (view as? UITextField).map { [$0] } ?? view.subviews.flatMap { textFields(in: $0) }

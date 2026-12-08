@@ -29,11 +29,22 @@ public final class OnboardingViewModel: OnboardingActions {
     @ObservationIgnored private var failedScan: String?
     /// ``finish()`` is running: a second tap does not ask again.
     @ObservationIgnored private var finishing = false
+    /// The enrollment running, the timer that says its wait is long, and whether the member stopped waiting.
+    @ObservationIgnored private var runTask: Task<Void, Never>?
+    @ObservationIgnored private var slowTimer: Task<Void, Never>?
+    /// Counts the attempts: a task of an earlier one (cancelled, or slow to notice it) changes nothing.
+    @ObservationIgnored private var runGeneration = 0
+    /// How long the enrollment waits before the screen says the vault may be starting.
+    @ObservationIgnored private let slowAfter: @Sendable () async throws -> Void
 
     static let maxEmail = 254
     static let maxCodeInput = 16
 
-    public init(account: any AccountRepository, vault: any VaultRepository, inbox: SetupLinkInbox) {
+    public init(
+        account: any AccountRepository, vault: any VaultRepository, inbox: SetupLinkInbox,
+        slowAfter: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(10)) }
+    ) {
+        self.slowAfter = slowAfter
         self.account = account
         self.vault = vault
         self.inbox = inbox
@@ -44,6 +55,7 @@ public final class OnboardingViewModel: OnboardingActions {
         followers.add(follow(self, read: { $0.inbox.link }, apply: { vm, raw in if let raw { vm.receiveLink(raw) } }))
         followers.add(follow(self, read: { $0.vault.finishMovePending }, apply: { $0.state.finishMovePending = $1 }))
         followers.add(follow(self, read: { $0.account.vaultDeletedNotice }, apply: { $0.state.deletedNotice = $1 }))
+        followers.add(follow(self, read: { $0.vault.transferEnd }, apply: { $0.state.transferEnd = $1 }))
     }
 
     deinit { followers.cancelAll() }
@@ -76,6 +88,10 @@ public final class OnboardingViewModel: OnboardingActions {
                 }
             case .vaultElsewhere:
                 if s.step != .progress && !moving { go(.vaultElsewhere) }
+            // A transfer to this phone that is not finished (after a restart, with or without a redeemed code): its screen
+            // again, which takes it up (``TransferInViewModel``), never the new vault's steps.
+            case .transferWaiting:
+                if s.step != .transferIn { go(.transferIn) }
             case .recovering:
                 if s.step != .recover {
                     state.step = .recover
@@ -152,13 +168,16 @@ public final class OnboardingViewModel: OnboardingActions {
     // MARK: - Tasks
 
     /// Starts [body] as one of this model's tasks.
-    func launch(_ body: @escaping @MainActor () async -> Void) {
+    @discardableResult
+    func launch(_ body: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
         let id = nextWork
         nextWork += 1
-        work[id] = Task { [weak self] in
+        let task = Task { [weak self] in
             await body()
             self?.work[id] = nil
         }
+        work[id] = task
+        return task
     }
 
     /// The operations a `429`'s wait holds back (VAULT-MESSAGING §10.1).
@@ -224,28 +243,6 @@ public final class OnboardingViewModel: OnboardingActions {
         state.clearError()
     }
 
-    /// Welcome: "I lost my phone": the recovery (§11.11), with the portal's recovery QR.
-    public func startRecovery() { go(.recover) }
-
-    /// Welcome: "Move from my old phone": the direct transfer (§6.7.1).
-    public func startTransfer() { go(.transferIn) }
-
-    /// Vault elsewhere: recover it on this phone.
-    public func recover() { go(.recover) }
-
-    /// Vault elsewhere: move it here from the old phone.
-    public func transfer() { go(.transferIn) }
-
-    /// Leaves the recovery or the transfer: back where it was started from.
-    public func leaveMove() {
-        if case .setup = account.phase { go(.vaultElsewhere) } else { go(.welcome) }
-        // A refresh that hangs must not hold the next screen busy; its failure is still shown.
-        attempt(marksBusy: false) { [account] in try await account.refresh() }
-    }
-
-    /// After a recovery deleted the vault: a new vault needs a new setup code.
-    public func newVaultAfterMove() { start() }
-
     // MARK: - The setup code (§11.12.1)
 
     public func typeCode() {
@@ -276,7 +273,8 @@ public final class OnboardingViewModel: OnboardingActions {
     /// The portal's same-device Universal Link: redeemed only while nothing is set up on this phone.
     private func receiveLink(_ raw: String) {
         inbox.consume()
-        guard account.phase == .signedOut, !state.busy else { return }
+        // A setup link is ignored on the transfer screen (§11.14.10 rule 5: no enrollment while a transfer is pinned).
+        guard account.phase == .signedOut, !state.busy, state.step != .transferIn else { return }
         guard let secret = SetupCodes.parseLink(raw, api: account.apiOrigin) else {
             state.step = .setupScan
             state.scanRefusal = .notACode
@@ -443,7 +441,7 @@ public final class OnboardingViewModel: OnboardingActions {
     }
 
     /// Runs (or resumes) enrollment and the credential steps.
-    public func run() {
+    public func run() { // swiftlint:disable:this cyclomatic_complexity
         guard !state.busy else { return }
         let s = state
         let credentialOnly = s.credentialOnly || enrolled
@@ -452,16 +450,29 @@ public final class OnboardingViewModel: OnboardingActions {
         state.clearError()
         state.errorCode = nil
         state.progress = steps(credentialOnly: credentialOnly).map { ProgressEntry($0, .pending) }
-        launch { [self] in
+        state.slowWait = false
+        runGeneration += 1
+        let generation = runGeneration
+        slowTimer?.cancel()
+        let timer = Task { [weak self, slowAfter] in
+            guard (try? await slowAfter()) != nil else { return }
+            if let self, generation == runGeneration, state.busy { state.slowWait = true }
+        }
+        slowTimer = timer
+        runTask = launch { [self] in
+            defer { timer.cancel() }
             do {
                 if !enrolled {
-                    try await vault.enroll(pin: s.pin) { self.mark($0) }
+                    try await vault.enroll(pin: s.pin) { if generation == self.runGeneration { self.mark($0) } }
                     enrolled = true
                 }
+                // Stopped waiting meanwhile: the typed secrets are gone and are not sent.
+                guard generation == runGeneration else { return }
                 // Release R (§11.14.9): the PIN goes with credential.create (sent only to a vault with a phone secret).
                 try await vault.createCredential(password: s.password, backup: s.backup, pin: s.pin.isEmpty ? nil : s.pin) {
-                    self.mark($0)
+                    if generation == self.runGeneration { self.mark($0) }
                 }
+                guard generation == runGeneration else { return }
                 state.busy = false
                 state.pin = ""
                 state.pinConfirm = ""
@@ -470,17 +481,37 @@ public final class OnboardingViewModel: OnboardingActions {
                 for i in state.progress.indices { state.progress[i].state = .done }
                 if case .setup = account.phase { go(.done) }
             } catch let e as VaultFailure {
+                guard generation == runGeneration else { return }
                 failed(e)
             } catch {
+                guard generation == runGeneration else { return }
                 state.busy = false
             }
         }
     }
 
+    /// "Cancel" on the long wait: stops waiting for the vault. Whatever was typed goes; an enrollment that was posted is
+    /// resumed by the next try, and the next start reads the phase (VAULT-MESSAGING §11.3).
+    public func cancelRun() {
+        guard state.busy, state.step == .progress else { return }
+        runGeneration += 1
+        runTask?.cancel()
+        slowTimer?.cancel()
+        state.busy = false
+        state.slowWait = false
+        state.pin = ""
+        state.pinConfirm = ""
+        state.password = ""
+        state.passwordConfirm = ""
+        editAfterFailure()
+    }
+
     private func failed(_ e: VaultFailure) {
         state.busy = false
+        state.slowWait = false
         state.error = e.kind
         state.errorCode = e.code
+        state.errorRetryAt = nil
         for i in state.progress.indices where state.progress[i].state == .active { state.progress[i].state = .failed }
         if e.kind == .vaultExists {
             state.step = .vaultElsewhere
@@ -515,6 +546,12 @@ public final class OnboardingViewModel: OnboardingActions {
     public func dismissDeletedNotice() {
         state.deletedNotice = false
         account.dismissVaultDeletedNotice()
+    }
+
+    /// Seen once the member leaves the welcome screen.
+    public func dismissTransferEnd() {
+        state.transferEnd = nil
+        vault.acknowledgeTransferEnd()
     }
 
     /// The welcome screen afresh, nothing of before kept but the notice of a deleted vault.

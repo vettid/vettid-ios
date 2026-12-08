@@ -99,6 +99,24 @@ import VettIDVault
         #expect(page.entries.map(\.kind).prefix(1) == ["grant.denied"] && page.searchSent == false)
     }
 
+    /// While the vault is behind its release (owner decision 2026-11-17) an ask's feed event, which only changes a list, is not
+    /// taken; once the vault is no longer behind, the lists are read and it is there.
+    @Test func anAskWhileBehindIsReadOnceTheVaultIsNoLongerBehind() async throws {
+        defer { phone.close() }
+        let id = try await connected()
+        #expect(await eventually { !m.releaseUpdate.checking })
+        let before = feed.items.count
+        service.listsRelease4 = true
+        await m.releaseUpdate.refreshOffer()
+        #expect(m.releaseUpdate.behind)
+        _ = try service.peerAsksForItems(id, [AskedItem(ref: "01JITEM000000000000000000A", label: "Passport")])
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(feed.items.count == before, "not taken while behind")
+        service.listsRelease4 = false
+        await m.releaseUpdate.refreshOffer()
+        #expect(await eventually { feed.items.count == before + 1 }, "read once no longer behind")
+    }
+
     /// Locked, the feed and every approval are dropped from memory (nothing of them is written to the phone); the unlock
     /// reads the vault's lists again, and from a vault without `pending.list` (before VAULT-MESSAGING 0.70.0) what only an
     /// event brought (a member authentication) does not come back. While a lock is pending nothing is taken in or sent.
@@ -109,8 +127,12 @@ import VettIDVault
         let auth = try service.peerAsksAuthentication(id)
         let grant = try service.peerAsksForItems(id, [AskedItem(ref: "01JITEM000000000000000000A", label: "Passport")])
         #expect(await eventually { approvals.approvals.count == 2 && feed.items.count == 2 })
+        let kept = m.session?.device.inboxCount ?? 0
+        #expect(kept > 0, "the events are kept for the ones that wait for them")
         try await m.lock()
         #expect(feed.items.isEmpty && feed.badge == FeedBadge() && approvals.listed.isEmpty && approvals.approvals.isEmpty)
+        // (What the lock itself brings in, the vault's answers, arrives after it and is kept again.)
+        #expect((m.session?.device.inboxCount ?? 0) < kept, "the events read while open are not kept once the vault is locked")
         for name in VaultFiles.retired {
             #expect(!FileManager.default.fileExists(atPath: phone.directory.appendingPathComponent(name).path))
         }
@@ -327,9 +349,12 @@ import VettIDVault
         #expect(m.history.cached(seq) != nil)
         let feedItems = feed.items.count
 
+        // The authentication states, and a key-change warning, stay across a hold (VAULT-MESSAGING §10.4).
+        m.connections.authentication[id] = AuthenticationState(connectionID: id, keyChanged: true)
         m.onEvent(Self.held())
         #expect(m.ownerChecks.ownerCheck?.state != .ok)
         #expect(m.connections.connections.isEmpty && m.connections.requests.isEmpty && m.connections.local.requestNames.isEmpty)
+        #expect(m.connections.authentication[id]?.keyChanged == true)
         #expect(m.messages.messages(id).isEmpty && approvals.approvals.isEmpty && feed.items.isEmpty && m.history.cached(seq) == nil)
 
         try service.otherDevicePassesCheck()

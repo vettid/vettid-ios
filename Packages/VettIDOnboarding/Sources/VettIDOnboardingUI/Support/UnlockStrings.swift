@@ -76,11 +76,6 @@ extension OnboardingStrings {
             bundle: .module
         )
     }
-    /// "Release N is deprecated / retired" for the two statuses the vault has; any other word is not shown as it came, and the
-    /// title is the general "Update your vault" (chosen; not in the spec).
-    static func releaseStatusTitle(_ release: Int, _ status: String) -> String {
-        ["deprecated", "retired"].contains(status) ? unlockStatusTitle(release, status) : releaseUpdateTitle
-    }
     static func unlockStatusTitle(_ release: Int, _ status: String) -> String {
         String(localized: "unlock_status_title", defaultValue: "Release \(release) is \(status)", bundle: .module)
     }
@@ -151,27 +146,17 @@ extension OnboardingStrings {
             bundle: .module
         )
     }
-    static var unlockNoUserGuid: String {
-        String(
-            localized: "unlock_no_user_guid",
-            defaultValue: """
-                This phone cannot unlock your vault yet: it was moved here while your vault ran an older release. It can \
-                unlock once your vault is updated.
-                """,
-            bundle: .module
-        )
-    }
     static var unlockUnreadable: String {
         String(
             localized: "unlock_unreadable",
             defaultValue: """
-                Your vault did not recognise this phone. It may have been replaced by a recovery or a transfer.
+                Your vault did not recognize this phone. It may have been replaced by a recovery or a transfer.
                 """,
             bundle: .module
         )
     }
     static var unlockNotRecognisedTitle: String {
-        String(localized: "unlock_not_recognised_title", defaultValue: "Your vault did not recognise this phone", bundle: .module)
+        String(localized: "unlock_not_recognised_title", defaultValue: "Your vault did not recognize this phone", bundle: .module)
     }
     static var unlockNotRecognisedBody: String {
         String(

@@ -40,7 +40,7 @@ import VettIDKeysTesting
     @Test func theRedeemIsRetriedAfterANetworkFailure() async throws {
         defer { phone.close() }
         service.redeemAnswer = .offline
-        #expect(await vaultFailure { try await redeemed() }?.kind == .network)
+        #expect(await vaultFailure { try await redeemed() }?.kind == .offline)
         service.redeemAnswer = .ok
         try await redeemed()
         #expect(service.redeems == 1 && m.phase == .setup(.newVault))
@@ -68,7 +68,7 @@ import VettIDKeysTesting
         defer { phone.close() }
         try await redeemed()
         service.enclaveOffline = true
-        #expect(await vaultFailure { try await m.enroll(pin: "402817") { _ in } }?.kind == .network)
+        #expect(await vaultFailure { try await m.enroll(pin: "402817") { _ in } }?.kind == .offline)
         #expect(phone.phoneKeys.count == 0 && service.enrolls.isEmpty)
         try await m.forgetSetupCode()
         #expect(m.phase == .signedOut)
@@ -183,6 +183,31 @@ import VettIDKeysTesting
         try await phone.restart()
         try await m.refresh()
         #expect(m.phase == .setup(.finishing) && !service.confirmed)
+    }
+
+    /// The open answer's steps run only for an answer that is published: a lock heard during the start's status read
+    /// turns it Locked, and the provisional vault is not confirmed by it. The unlock then confirms it.
+    @Test func aLockDuringTheStartsReadSendsNoConfirmation() async throws {
+        defer { phone.close() }
+        try await redeemed()
+        try await m.enroll(pin: "402817") { _ in }
+        service.failNext("vault.enroll.confirm")
+        _ = await vaultFailure { try await m.createCredential(password: "correct horse battery", backup: true, pin: "402817") { _ in } }
+        try await phone.restart()
+        service.holdStatusReads()
+        let reading = Task { try await m.refresh() }
+        #expect(await eventually { service.heldStatusReads == 1 })
+        let heard = m.locksHeard
+        service.sendEvent("vault.locking", #"{"reason":"test"}"#)
+        #expect(await eventually { m.locksHeard != heard })
+        service.releaseStatusReads()
+        try await reading.value
+        #expect(m.phase == .locked && !service.confirmed)
+        #expect(try await m.unlock(pin: "402817") == .success)
+        #expect(m.phase == .setup(.finishing))
+        #expect(await eventually { service.confirmed && m.confirming == nil })
+        try await m.finishSetup()
+        #expect(m.phase == .unlocked)
     }
 
     /// IOS-PLAN ID8: an instance without `recovery_r` gets nothing; no phone key is made for it.

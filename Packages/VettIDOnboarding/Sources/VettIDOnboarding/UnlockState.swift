@@ -19,8 +19,12 @@ public extension UnlockMessage {
     /// they keep the keys-gone offer as it was.
     static let transientFailures: Set<FailureKind> = [
         .network, .servicePaused, .vaultUnavailable, .noResponse, .rateLimited, .busy, .retry, .clock, .manifestUnavailable,
+        .offline, .clockOff, .relayQuota, .relayRefused,
         // iPhone (IOS-PLAN §6.3): a locked iPhone says nothing about the keys either, nor does Apple unreachable (§6.2).
         .phoneLocked, .appleUnreachable,
+        // The release list not checked against the public log (VAULT-MESSAGING §11.10.1): nothing was sent, and neither
+        // message says anything of the vault or this phone's keys.
+        .releaseLogFailed, .releaseLogUpdateApp,
     ]
 
     /// The message of a failed unlock: on an old phone that keeps its keys after approving a transfer ([keptTransfer])
@@ -45,6 +49,8 @@ public struct UnlockState: Equatable, Sendable, CustomStringConvertible, CustomD
     public var email: String?
     public var preflight: PreflightInfo?
     public var preflightError: FailureKind?
+    /// The release check waits for the routed release to start (`503 release_starting`, §11.10.5): the screen says so.
+    public var checkStarting = false
     /// The member read the "vault software was updated" notice (§11.10.6).
     public var updateAcknowledged = false
     /// The member approves the offered release with this unlock (§11.10.3).
@@ -55,12 +61,19 @@ public struct UnlockState: Equatable, Sendable, CustomStringConvertible, CustomD
     public var notes: ReleaseNotes?
     public var pin = ""
     public var busy = false
+    /// The unlock has waited long for the vault (it may be starting): the screen says so and offers to stop waiting.
+    public var slowUnlock = false
     public var message: UnlockMessage?
     /// Seconds until the enclave's backoff allows another try (§11.8).
     public var waitSeconds: Int64 = 0
     /// Seconds until the paused vault service asked to be tried again (MEMBER-API 1.2.0). Nothing retries by itself.
     public var serviceWaitSeconds: Int64 = 0
     public var recoveryPending = false
+    /// The PIN sent with "Cancel the recovery and unlock" was wrong (the vault applies the cancel only after a correct PIN,
+    /// so the recovery is still pending): the keypad asks for another, with its backoff, and the cancel sends it.
+    public var cancelPinWrong = false
+    /// A PIN typed on the keypad was handed to the cancel (its kept one was gone): the keypad stays up while it is sent.
+    public var cancelPinTyped = false
     /// (STAGING-TIME-SCALE §5.2) The vault's time scale: the screen's waits are shown divided by it.
     public var timeScale: UInt64 = 1
     public var stateRollback = false
@@ -71,8 +84,14 @@ public struct UnlockState: Equatable, Sendable, CustomStringConvertible, CustomD
     public var notRecognised = false
     /// This phone no longer holds the vault's keys (`device_secret`): recover-or-erase is offered.
     public var keysGone = false
+    /// (§6.7.1) This phone has no usable `user_guid`: it can never unlock. The recover-or-erase notice from the start
+    /// (with ``keysGone``), and no PIN is asked, since none would be used.
+    public var noUserGuid = false
     /// (iPhone, IOS-PLAN §6.3 item 5) With ``keysGone``: a replaced phone-secret record exists, and the member may try it.
     public var earlierSecret = false
+    /// "Try this phone's earlier keys" is offered: not while a recovery is pending, where only its cancel is sent (the
+    /// earlier keys' plain unlock would only be answered `recovery_pending` again).
+    public var earlierSecretOffered: Bool { earlierSecret && !recoveryPending }
     /// The open app was sent here because the relay kept refusing this phone's messages to the vault.
     public var refused = false
     /// The lock the member asked for (``LockNotice``).
@@ -90,7 +109,7 @@ public struct UnlockState: Equatable, Sendable, CustomStringConvertible, CustomD
     /// (Release R) The vault has a phone secret: cancelling a recovery from here sends the owner check at once.
     public var phoneSecret = false
     /// (Release R, §11.14.10) Why the last "Finish the move" did not open the vault.
-    public var moveFailure: FailureKind?
+    public var moveFailure: MoveFailure?
     /// (VAULT-MESSAGING §11.14.9 "A lost answer" step 5) Which PIN is asked for: while a PIN change is unresolved, the
     /// previous PIN, then the new one after the vault showed that it holds the change.
     public var pinStep: UnlockPinStep = .pin
@@ -108,8 +127,24 @@ public struct UnlockState: Equatable, Sendable, CustomStringConvertible, CustomD
         self.phoneSecret = phoneSecret
     }
 
-    /// "Cancel the recovery and unlock" may be pressed: with a phone secret, once the password is entered.
-    public var cancelAllowed: Bool { recoveryPending && !busy && (!phoneSecret || !password.isEmpty) }
+    /// The cancel needs a PIN typed on the keypad: its last PIN was wrong (``cancelPinWrong``), or the PIN kept from the
+    /// `recovery_pending` answer is gone (a trip to the background, "Cancel" on a slow answer, a failure that cleared it).
+    public var cancelPinNeeded: Bool { recoveryPending && (cancelPinWrong || cancelPinTyped || pin.isEmpty) }
+
+    /// The cancel needs the password: a phone secret's owner check goes with it, and a vault past its owner-check deadline
+    /// asks for it with any PIN (``submitAllowed``).
+    public var cancelPasswordNeeded: Bool { phoneSecret || checkDue }
+
+    /// "Cancel the recovery and unlock" may be pressed: what ``submitAllowed`` asks of the PIN it sends (the kept one, or
+    /// `pinTyped` digits typed on the keypad when ``cancelPinNeeded``), so the button is never enabled for a cancel that
+    /// would be refused.
+    public func cancelAllowed(pinTyped: Int) -> Bool {
+        guard recoveryPending, pinAllowed, !erasing, !cancelPasswordNeeded || !password.isEmpty else { return false }
+        return (cancelPinNeeded ? pinTyped : pin.count) >= Self.minPinLength
+    }
+
+    /// ``cancelAllowed(pinTyped:)`` with the PIN handed over.
+    public var cancelAllowed: Bool { cancelAllowed(pinTyped: pin.count) }
 
     /// The vault cannot be opened from here and erasing this phone would not help: an ended release, or a rollback of
     /// the release or of the vault's state. "Recover your vault" and support only.
@@ -120,27 +155,47 @@ public struct UnlockState: Equatable, Sendable, CustomStringConvertible, CustomD
     public var recheckOffered: Bool { recoverOnly && !stateRollback }
 
     /// "Erase VettID from this phone" is offered: never on a ``recoverOnly`` screen, which wins.
-    public var eraseOffered: Bool { !recoverOnly && (notRecognised || keysGone) }
+    public var eraseOffered: Bool { eraseReady && !recoverOnly && (notRecognised || keysGone) }
+
+    /// The recover-or-erase notice of a phone without the vault's keys is on the screen (the screen's own choice).
+    public var stuckNoticeShown: Bool { eraseReady && !recoverOnly && !notRecognised && keysGone }
+
+    /// (§6.7.1) An erase may be offered: on a phone with no usable `user_guid`, only after a release check that answered. A
+    /// failed one could not rule out an ended release or a rollback, where erasing would not help. Mirrors vettid-android
+    /// `eraseReady` (#412).
+    var eraseReady: Bool { !noUserGuid || !loading && preflight != nil && preflightError == nil }
+
+    /// (§6.7.1) The recover-or-erase words alone, with no actions: this phone has no usable `user_guid`, but the notice with
+    /// its actions is not shown (the release check failed: "Try again"). Not beside an ended release or a rollback, nor
+    /// beside the move card of the same failure. Mirrors vettid-android `stuckWordsOnly` (#412).
+    public var stuckWordsOnly: Bool { noUserGuid && !loading && !eraseOffered && !recoverOnly && !moveNoUserGuid }
+
+    /// The last "Finish the move" was refused for want of a usable `user_guid` (``MoveFailure/noUserGuid``).
+    public var moveNoUserGuid: Bool { moveFailure?.noUserGuid == true }
 
     /// Whether "Try again" (after a failed release check) may be pressed now.
     public var retryAllowed: Bool { serviceWaitSeconds == 0 && !loading }
 
     /// (IOS-PLAN §4.3 point 3) "Return to release N" is offered: the marker of an unconfirmed move has `failed`.
-    public var returnOffered: Bool { moveUnconfirmed?.failed == true && !recoveryPending }
+    public var returnOffered: Bool { moveUnconfirmed?.failed == true && !recoveryPending && !noUserGuid }
 
     /// Whether the PIN may be entered and sent now: never while the last check of the vault's software failed (except for
     /// the way back, which does not go to the routed release).
     public var pinAllowed: Bool {
         if returnAsksPin { return waitSeconds == 0 && serviceWaitSeconds == 0 && !busy }
-        guard let p = preflight, preflightError == nil else { return false }
+        guard !noUserGuid, let p = preflight, preflightError == nil else { return false }
         return !p.rollback && (!p.softwareUpdated || updateAcknowledged) && waitSeconds == 0 && serviceWaitSeconds == 0 && !busy
     }
 
     /// Whether the unlock may be sent: a PIN, and with a check due, the password too.
     public var submitAllowed: Bool { pinAllowed && pin.count >= Self.minPinLength && (!checkDue || !password.isEmpty) }
 
-    /// The PIN field is shown: the vault's software verified, nothing blocking, no recovery pending.
-    public var showsPin: Bool { returnAsksPin || (!recoverOnly && !recoveryPending && preflight != nil && preflightError == nil) }
+    /// The PIN field is shown: the vault's software verified, nothing blocking, no recovery pending (unless its cancel
+    /// needs a PIN typed: ``cancelPinNeeded``, and no erase is running).
+    public var showsPin: Bool {
+        returnAsksPin || (!noUserGuid && !recoverOnly && (!recoveryPending || cancelPinNeeded && !erasing) && preflight != nil
+            && preflightError == nil)
+    }
 
     /// A recovery's delay at the vault's time scale ("24 hours"; on staging "1 hour").
     public var recoveryText: String { TimeScales.text(TimeScales.recoveryDelay, by: timeScale) }

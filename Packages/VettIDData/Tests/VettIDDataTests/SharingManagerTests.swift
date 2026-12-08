@@ -10,12 +10,15 @@ import VettIDDataTesting
 
 /// TEST ONLY. The vault calls of ``SharingManager``: every call recorded, answers set by the test, every member behind a
 /// lock. Mirrors the `Ops` of vettid-android's `SharingManagerTest`.
-final class FakeSharingOps: SharingOps, @unchecked Sendable {
+@MainActor
+final class FakeSharingOps: SharingOps {
     @TestLocked var calls: [String] = []
     @TestLocked var tagPages: [TagPage] = []
     @TestLocked var rulePages: [String] = []
     /// Codes `tag.set` answers with, one per call, before it succeeds.
     @TestLocked var setErrors: [String] = []
+    /// When set, `share.rule.set` is refused with it.
+    @TestLocked var ruleError: VaultOpError?
     @TestLocked var deleteError: String?
 
     static func error(_ type: String, _ code: String) -> VaultOpError { VaultOpError(type: type, code: code, detail: "", body: nil) }
@@ -61,6 +64,7 @@ final class FakeSharingOps: SharingOps, @unchecked Sendable {
 
     func ruleSet(_ body: JsonObject) async throws -> JsonObject {
         ruleSets.append(body)
+        if let e = ruleError { throw e }
         return try StrictJson.parseObject(ruleAnswer)
     }
 

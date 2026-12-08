@@ -1310,6 +1310,50 @@
         }
       }
     },
+    "transfer_in_background_declined_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The move was declined on your old phone. Nothing changed: your vault is still on your old phone."
+          }
+        }
+      }
+    },
+    "transfer_in_background_declined_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The move was declined"
+          }
+        }
+      }
+    },
+    "transfer_in_background_timeout_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your old phone didn't approve the move in time, so nothing changed: your vault is still on your old phone. To try again, show a new code on your old phone."
+          }
+        }
+      }
+    },
+    "transfer_in_background_timeout_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The move to this phone didn't finish"
+          }
+        }
+      }
+    },
     "unlock_bad_pin": {
       "extractionState": "manual",
       "localizations": {
@@ -1553,17 +1597,6 @@
         }
       }
     },
-    "unlock_no_user_guid": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This phone cannot unlock your vault yet: it was moved here while your vault ran an older release. It can unlock once your vault is updated."
-          }
-        }
-      }
-    },
     "unlock_not_recognised_body": {
       "extractionState": "manual",
       "localizations": {
@@ -1581,7 +1614,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your vault did not recognise this phone"
+            "value": "Your vault did not recognize this phone"
           }
         }
       }
@@ -2076,7 +2109,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your vault did not recognise this phone. It may have been replaced by a recovery or a transfer."
+            "value": "Your vault did not recognize this phone. It may have been replaced by a recovery or a transfer."
           }
         }
       }
@@ -2165,6 +2198,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "Unlock"
+          }
+        }
+      }
+    },
+    "ios_transfer_in_cancel_not_reached": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't cancel the move. Check your connection and try again."
+          }
+        }
+      }
+    },
+    "ios_transfer_in_cancel_refused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The move can't be stopped now; it ends in a few minutes."
+          }
+        }
+      }
+    },
+    "ios_transfer_in_relay_busy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VettID's message relay is busy. This phone will finish pairing as soon as the relay takes its message."
           }
         }
       }
@@ -3593,6 +3659,61 @@
         }
       }
     },
+    "transfer_in_checking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking whether your old phone approved in time…"
+          }
+        }
+      }
+    },
+    "transfer_in_checking_leave": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can leave the app. The check finishes in the background or the next time you open VettID."
+          }
+        }
+      }
+    },
+    "transfer_in_checking_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking with your vault"
+          }
+        }
+      }
+    },
+    "transfer_in_stopped_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This phone stopped before it could check whether your old phone approved. If you approved the move there, recover your vault on this phone. If not, show a new code on your old phone."
+          }
+        }
+      }
+    },
+    "transfer_in_stopped_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The move stopped on this phone"
+          }
+        }
+      }
+    },
     "transfer_in_title": {
       "extractionState": "manual",
       "localizations": {
@@ -3934,17 +4055,6 @@
         }
       }
     },
-    "onboarding_moved_transferred_no_guid_body": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your vault now works with the credential on this phone. Your old phone erases VettID as soon as it hears from your vault. Your vault runs an older release, so this phone cannot unlock it after it locks until your vault is updated."
-          }
-        }
-      }
-    },
     "onboarding_moved_go": {
       "extractionState": "manual",
       "localizations": {
@@ -4028,7 +4138,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This recovery is not available: its code may not be ready yet (%@ after the request), or the recovery was cancelled, used or has expired. Check the account site."
+            "value": "This recovery is not available: its code may not be ready yet (%@ after the request), or the recovery was canceled, used or has expired. Check the account site."
           }
         }
       }
@@ -4050,7 +4160,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "That code is not right. After 5 wrong codes the recovery is cancelled. Wrong codes from this phone: %lld of 5."
+            "value": "That code is not right. After 5 wrong codes the recovery is canceled. Wrong codes from this phone: %lld of 5."
           }
         }
       }
@@ -4061,7 +4171,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "That was the fifth wrong code, so the recovery was cancelled. Start a new recovery on the account site."
+            "value": "That was the fifth wrong code, so the recovery was canceled. Start a new recovery on the account site."
           }
         }
       }
@@ -4094,7 +4204,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This recovery is no longer active: it was cancelled, already used, or voided after wrong codes. Start a new recovery on the account site."
+            "value": "This recovery is no longer active: it was canceled, already used, or voided after wrong codes. Start a new recovery on the account site."
           }
         }
       }
@@ -4479,7 +4589,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This recovery has ended: it was cancelled, it expired or it was completed. Nothing was used. To go on, start a new recovery on the account site."
+            "value": "This recovery has ended: it was canceled, it expired or it was completed. Nothing was used. To go on, start a new recovery on the account site."
           }
         }
       }
@@ -4853,7 +4963,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This phone forgets the recovery it registered and goes back to the start. There you can recover again, use a setup code or move VettID from your old phone.\n\nThe recovery itself is not cancelled by this: it stays open until you cancel it on the account site or it expires, and its code cannot be used a second time. To recover with this phone later, cancel it there and start a new recovery. Your vault is not changed."
+            "value": "This phone forgets the recovery it registered and goes back to the start. There you can recover again, use a setup code or move VettID from your old phone.\n\nThe recovery itself is not canceled by this: it stays open until you cancel it on the account site or it expires, and its code cannot be used a second time. To recover with this phone later, cancel it there and start a new recovery. Your vault is not changed."
           }
         }
       }
@@ -5251,6 +5361,50 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "transfer_in_cancel_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel the move?"
+          }
+        }
+      }
+    },
+    "transfer_in_cancel_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If you already approved the move on your old phone, don't cancel: your vault is moving to this phone, and canceling here loses it. Cancel only if you did not approve it."
+          }
+        }
+      }
+    },
+    "transfer_in_keep_waiting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep waiting"
+          }
+        }
+      }
+    },
+    "transfer_in_cancel_confirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel the move"
           }
         }
       }

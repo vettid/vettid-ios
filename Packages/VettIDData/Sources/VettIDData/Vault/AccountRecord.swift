@@ -2,6 +2,14 @@ import Foundation
 import VettIDKeys
 import VettIDVault
 
+/// The bytes of a file as one read of it found them, or what stopped the read: read off the main actor at the start, taken
+/// in on the main actor by the one that owns the file.
+struct FileRead: Sendable {
+    let bytes: Result<[UInt8]?, any Error>
+
+    init(_ read: @Sendable () throws -> [UInt8]?) { bytes = Result { try read() } }
+}
+
 /// What this phone knows of its member without signing in (VAULT-MESSAGING §11.12.1): the `user_guid` and `vault_id`
 /// from the setup code's redeem, the masked email to show, and where setting the vault up stands. Kept in the encrypted
 /// file store; members this build does not know are ignored when read. The account snapshot and the name request,
@@ -44,6 +52,15 @@ struct LocalAccount: Codable, Equatable, Sendable {
     /// a drop deletes, and no other (recovery makes records of the same kind). It is this phone's secret once the transfer is
     /// paired (chosen; not in the spec).
     var transferEpochID: String?
+    /// (VAULT-MESSAGING 0.88.4 §11.14.10 rule 5, "A second scan of the same code") The code the transfer to this phone
+    /// started from: its payload's relay `r` and claim id `c`, stored with ``transferStartedMs`` before the claim is
+    /// fetched. A scan of the same code while the transfer is open changes nothing (``VaultManager/transferIn(code:)``).
+    /// Removed with ``transferStartedMs``.
+    var transferCode: TransferCodeID?
+    /// (§11.14.10 rule 5; owner decision) The ``transferStartedMs`` written for a pinned transfer whose own start was lost
+    /// (``VaultManager/adoptPinWithoutStart(_:)``): while it is the stored start, that start counts as past the vault's
+    /// minute 10, so no abandon is offered. A start written by a scan, or none, is never equal to it.
+    var transferStartAdoptedMs: Int64?
     /// This phone registered for a recovery (VAULT-MESSAGING §11.11.3): the vault bound its App Attest key at the register
     /// (IOS-PLAN §6.2), and the recovery that follows is this phone's way to the vault until the member leaves onboarding.
     var recoveryRegistered = false
@@ -115,6 +132,8 @@ struct LocalAccount: Codable, Equatable, Sendable {
         case transferGen = "transfer_gen"
         case transferStartedMs = "transfer_started_ms"
         case transferEpochID = "transfer_epoch_id"
+        case transferCode = "transfer_code"
+        case transferStartAdoptedMs = "transfer_start_adopted_ms"
         case recoveryRegistered = "recovery_registered"
         case setupComplete = "setup_complete"
         case capabilities
@@ -158,6 +177,8 @@ struct LocalAccount: Codable, Equatable, Sendable {
         transferGen = try c.decodeIfPresent(Int.self, forKey: .transferGen) ?? 0
         transferStartedMs = try c.decodeIfPresent(Int64.self, forKey: .transferStartedMs)
         transferEpochID = try c.decodeIfPresent(String.self, forKey: .transferEpochID)
+        transferCode = try c.decodeIfPresent(TransferCodeID.self, forKey: .transferCode)
+        transferStartAdoptedMs = try c.decodeIfPresent(Int64.self, forKey: .transferStartAdoptedMs)
         recoveryRegistered = try c.decodeIfPresent(Bool.self, forKey: .recoveryRegistered) ?? false
         setupComplete = try c.decodeIfPresent(Bool.self, forKey: .setupComplete) ?? false
         capabilities = try c.decodeIfPresent([String].self, forKey: .capabilities) ?? []
@@ -231,9 +252,9 @@ final class AccountRecord {
 
     /// Reads the record when it has not been read yet. Throws ``KeysError/unavailable(_:)`` while the iPhone is locked,
     /// and a loss (``KeysError/corrupt(_:)``) for a record that does not decrypt or parse; it is read again next time.
-    func load() throws {
+    func load(read: FileRead? = nil) throws {
         guard !loaded else { return }
-        if let b = try store.load() {
+        if let b = try (read ?? FileRead { try store.load() }).bytes.get() {
             do {
                 value = try JSONDecoder().decode(LocalAccount.self, from: Data(b))
             } catch {
@@ -249,6 +270,17 @@ final class AccountRecord {
         loaded = true
         onChange?(value)
     }
+
+    #if DEBUG
+    /// TEST ONLY. Awaited by ``VaultManager/preparedOffMain()`` after its reads, before it looks whether the record moved.
+    var afterOffMainRead: (@Sendable () async -> Void)?
+    #endif
+
+    /// Whether the record has not been read yet.
+    var needsLoad: Bool { !loaded }
+
+    /// The record's file, to be read off the main actor (``VaultManager/readLocalFiles()``) and given to ``load(read:)``.
+    var file: EncryptedFileStore { store }
 
     /// Whether a wipe runs or did not finish: the guard of ``WipeRun``.
     var closed: Bool { wiping || eraseFailed }

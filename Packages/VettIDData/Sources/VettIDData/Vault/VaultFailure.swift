@@ -4,6 +4,17 @@ import VettIDVault
 /// Why an action failed, for the UI (``FailureText``). Mirrors vettid-android `FailureKind`.
 public enum FailureKind: Hashable, Sendable, CaseIterable {
     case network
+    /// (chosen; not in the spec) The phone has no connection at all (`notConnectedToInternet`, or the network monitor says
+    /// so): "no connection" rather than the generic network text.
+    case offline
+    /// (chosen; not in the spec) The relay's own refusals, by their codes (RELAY-PROTOCOL §7.1): `quota_exceeded`,
+    /// `payload_too_large`, and any other client error the relay meant.
+    case relayQuota
+    case payloadTooLarge
+    case relayRefused
+    /// (chosen; not in the spec) The phone's date and time are off by what the relay or the vault shows (a relay
+    /// `timestamp_stale`, VAULT-MESSAGING §8.4 answers dropped for their time), as ``clock`` is for the member API.
+    case clockOff
     case unauthorized
     /// A setup code the member API refused (`404 invalid_code`: wrong, expired, used, or another email's).
     case setupCodeInvalid
@@ -39,6 +50,13 @@ public enum FailureKind: Hashable, Sendable, CaseIterable {
     case manifest
     /// The release manifest could not be loaded (the server answered, but not with the document).
     case manifestUnavailable
+    /// (VAULT-MESSAGING §11.10.1 "The release log check") The manifest's release log entry names a log or key the pinned
+    /// root does not accept, or a `dsse` entry of an `apiVersion` this build does not accept: this build cannot check
+    /// the release list and a newer one can. Nothing was sent.
+    case releaseLogUpdateApp
+    /// (§11.10.1) Every other failure of the release log check: the release list could not be checked against the public
+    /// log. Nothing was sent; the member tries again.
+    case releaseLogFailed
     /// The vault runs a release that is not in the manifest this app trusts (VAULT-MESSAGING §11.10.1: "absent from the
     /// manifest is unknown: apps refuse to send it a PIN"). Every try loads the manifest again.
     case releaseUnknown
@@ -84,6 +102,9 @@ public enum FailureKind: Hashable, Sendable, CaseIterable {
     case deviceSecret
     /// The move to this phone did not finish (`transfer_incomplete`): the old phone approves it again.
     case transferIncomplete
+    /// (VAULT-MESSAGING 0.83.11 §11.14.10) `transfer_incomplete` to one of ``VaultFailures/moveGatedTypes``: the move to this
+    /// phone is not finished ("Finish the move" is still to do). Not ``transferIncomplete``, which is the unlock's.
+    case moveNotFinished
     /// The service is busy (`busy`, the heavy-derivation permit): nothing was used or changed; try again in a minute.
     case busy
     /// The service was too slow (`retry`): nothing was used or changed; try again.
@@ -131,6 +152,9 @@ public enum FailureKind: Hashable, Sendable, CaseIterable {
     /// (VAULT-MESSAGING 0.43.0 §11.10.9) The vault's instance (or a transfer bundle) carries a time scale this build does
     /// not accept (a production build and any value other than 1): treated as malformed, nothing was sent.
     case timeScale
+    /// (chosen; not in the spec) An approval this phone refused to send, with nothing sent: the request, or what the screen
+    /// showed of it, changed between the moment it was shown and the tap (VAULT-MESSAGING §6.8). The member reads it again.
+    case requestChanged
 
     // Vault error codes the app did not map (IOS-PLAN §4.4; ANDROID-PLAN 0.1.57, 0.1.58).
 
@@ -150,16 +174,18 @@ public enum FailureKind: Hashable, Sendable, CaseIterable {
     /// Every kind, ``vaultCode(_:)`` once (with ``VaultFailures/unknownCode``).
     public static var allCases: [FailureKind] {
         [
-            .network, .unauthorized, .setupCodeInvalid, .termsRequired, .rateLimited, .vaultUnavailable, .servicePaused,
+            .network, .offline, .relayQuota, .payloadTooLarge, .relayRefused, .clockOff, .unauthorized, .setupCodeInvalid,
+            .termsRequired, .rateLimited, .vaultUnavailable, .servicePaused,
             .releaseEnded, .badPin, .badPassword, .backoff, .credentialFrozen, .rotationRequired, .notSupported, .noResponse,
             .vaultExists, .attestation, .rollback, .capabilityRollback, .releaseTooOld, .enrollmentStarted, .manifest,
-            .manifestUnavailable, .releaseUnknown, .enclave, .notFound, .connectionUnavailable, .inviteInvalid, .inviteExpired,
+            .manifestUnavailable, .releaseLogUpdateApp, .releaseLogFailed, .releaseUnknown, .enclave, .notFound,
+            .connectionUnavailable, .inviteInvalid, .inviteExpired,
             .inviteNotConnection, .inviteUnavailable, .blocked, .credentialLocked, .conflict, .limit, .inUse,
             .ownerCheckRequired, .rejected, .signerRefused, .clock, .noVault, .localState, .eraseFailed, .deviceSecret,
-            .transferIncomplete, .busy, .retry, .counterUnavailable, .storedMismatch, .weakPassword, .hardwareKeys,
+            .transferIncomplete, .moveNotFinished, .busy, .retry, .counterUnavailable, .storedMismatch, .weakPassword, .hardwareKeys,
             .appleUnreachable, .phoneLocked, .unconfirmedChanges, .responseTooLarge, .changeUnresolved, .changeChecking,
-            .changeCheckingPassword, .credentialUnsettled, .pinUncertain, .renewUnconfirmed, .timeScale, .credentialRequired,
-            .notHolder, .vaultCode(VaultFailures.unknownCode), .other,
+            .changeCheckingPassword, .credentialUnsettled, .pinUncertain, .renewUnconfirmed, .timeScale, .requestChanged,
+            .credentialRequired, .notHolder, .vaultCode(VaultFailures.unknownCode), .other,
         ]
     }
 }

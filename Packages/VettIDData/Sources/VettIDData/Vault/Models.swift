@@ -1,4 +1,5 @@
 import Foundation
+import VettIDAttestation
 import VettIDCrypto
 
 // The models of the repositories (Repositories.swift): what the screens see of the account, the vault, the credential
@@ -33,6 +34,10 @@ public enum SetupStage: Equatable, Sendable, CaseIterable {
     case newVault
     /// The account has a vault this device does not hold (one app per vault, VAULT-MESSAGING §3.5.9).
     case vaultElsewhere
+    /// A transfer to this phone not finished (§6.7.1, §11.14.10 rule 5): waiting for the old phone, settling, stopped here
+    /// untold, or pinned with no start stored (one is written, and it is waited for). The transfer screen opens again
+    /// (``TransferInBackground/transferInWaiting()``), whether or not a setup code was redeemed.
+    case transferWaiting
     /// Enrolled and paired, but the Protean Credential is not created yet (§3.5.7).
     case needsCredential
     /// Everything done; the member has not left the final onboarding screen yet.
@@ -232,6 +237,12 @@ public enum UnlockAttempt: Equatable, Sendable {
     /// a direct transfer from a vault release whose `device.paired` did not carry one (§6.7.1).
     public static let codeNoUserGuid = "no_user_guid"
 
+    /// The unlock's own guard refused for want of a usable `user_guid` (``codeNoUserGuid``): both the kind and the code,
+    /// nothing else. This phone can never unlock then. Mirrors vettid-android `isNoUserGuid`.
+    public static func isNoUserGuid(_ kind: FailureKind?, _ code: String?) -> Bool {
+        kind == .notSupported && code == codeNoUserGuid
+    }
+
     case success
     case badPin(retryAfterSeconds: Int64)
     case backoff(retryAfterSeconds: Int64)
@@ -351,6 +362,37 @@ public struct CredentialStatus: Equatable, Sendable {
         self.unlockTtlSeconds = unlockTtlSeconds
         self.criticalItems = criticalItems
     }
+}
+
+/// `credential.version` as Vault status needs it (VAULT-MESSAGING 0.83.8 §10.8): whether the vault holds a credential,
+/// and the fingerprint of its `key` as shown (`e939 754d 09aa a93a`; nil when the answer named no key, or one that is not
+/// 32 bytes). The key itself does not leave VettIDData. Not a secret, but never printed. Mirrors vettid-android
+/// `CredentialKeyAnswer`.
+public struct CredentialKeyAnswer: Equatable, Sendable, CustomStringConvertible {
+    public let exists: Bool
+    public let fingerprint: String?
+
+    public init(exists: Bool, fingerprint: String?) {
+        self.exists = exists
+        self.fingerprint = fingerprint
+    }
+
+    public var description: String { "CredentialKeyAnswer" }
+}
+
+/// The credential key of the latest create, rotate or reset answer the vault gave this phone, as Vault
+/// status shows it: [fingerprint], or nil when the credential changed and its key is not known (the screen asks again).
+/// [seq] counts the changes, so the same key named twice is two changes. Never printed.
+public struct CredentialKeyChange: Equatable, Sendable, CustomStringConvertible {
+    public let seq: Int
+    public let fingerprint: String?
+
+    public init(seq: Int, fingerprint: String?) {
+        self.seq = seq
+        self.fingerprint = fingerprint
+    }
+
+    public var description: String { "CredentialKeyChange(\(seq))" }
 }
 
 /// Vault status for Settings: the member API's advisory status plus the vault's own. Mirrors vettid-android
@@ -496,6 +538,16 @@ public struct AttestationInfo: Equatable, Sendable {
     public var lastReleaseFingerprint: String?
     /// (iPhone) What the app knows of its App Attest key; nil on Android.
     public var appAttest: AppAttestInfo?
+    /// (ANDROID-PLAN 0.1.124) This app's version and build, "1.2.3 (45)"; empty when not known.
+    public var appVersion = ""
+    /// (IOS-PLAN §4.17) The iOS version, "26.1"; empty when not known.
+    public var osVersion = ""
+    /// (ANDROID-PLAN 0.1.124, VAULT-RELEASES §5.2) The signed tag's prefix of this build's channel, `release/prod/` or
+    /// `release/staging/`; nil where no tag names the vault's releases (the dev stack).
+    public var releaseTagPrefix: String?
+    /// (ANDROID-PLAN 0.1.124) SHA-256 of the Nitro root this build checks the chain against, lower-case hex: built in,
+    /// never from the network (the AWS root in production and staging).
+    public var rootFingerprint = NitroRoot.sha256Hex
 
     public init(
         environment: String,

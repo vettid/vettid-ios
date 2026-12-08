@@ -48,6 +48,25 @@ enum UIStrings {
     static func notificationsUnread(_ count: Int) -> String {
         String(localized: "core_ui_notifications_unread", defaultValue: "Notifications, \(count) unread", bundle: .module)
     }
+    /// The approvals indicator (ID19; the Android texts the owner approved, GC #17779).
+    static func approvalsIndicator(_ count: Int) -> String {
+        String(localized: "approvals_indicator_description", defaultValue: "Approvals, \(count) waiting", bundle: .module)
+    }
+    static func approvalsIndicatorUrgent(_ count: Int, label: String, time: String) -> String {
+        String(
+            localized: "approvals_indicator_description_urgent",
+            defaultValue: "Approvals, \(count) waiting. \(label) expires in \(time)",
+            bundle: .module
+        )
+    }
+    /// The polite announcement that the soonest time-critical request is running out (IOS-PLAN §14 `approval_expires_announce`;
+    /// placeholder text).
+    static func approvalsExpiresAnnounce(label: String, time: String) -> String {
+        String(localized: "approval_expires_announce", defaultValue: "\(label) expires in \(time)", bundle: .module)
+    }
+    static func approvalsIndicatorTime(_ minutes: Int64, _ seconds: Int64) -> String {
+        String(format: "%lld:%02lld", minutes, seconds)
+    }
     static func notificationsUnreadUrgent(_ count: Int) -> String {
         String(
             localized: "core_ui_notifications_unread_urgent",
@@ -62,10 +81,10 @@ enum UIStrings {
         String(localized: "core_ui_filter_off", defaultValue: "\(label) filter off", bundle: .module)
     }
     static func favoriteAdd(_ name: String) -> String {
-        String(localized: "core_ui_favorite_add", defaultValue: "Add \(name) to favourites", bundle: .module)
+        String(localized: "core_ui_favorite_add", defaultValue: "Add \(name) to favorites", bundle: .module)
     }
     static func favoriteRemove(_ name: String) -> String {
-        String(localized: "core_ui_favorite_remove", defaultValue: "Remove \(name) from favourites", bundle: .module)
+        String(localized: "core_ui_favorite_remove", defaultValue: "Remove \(name) from favorites", bundle: .module)
     }
     static func strength(_ label: String) -> String {
         String(localized: "core_ui_cd_strength", defaultValue: "Password strength: \(label)", bundle: .module)

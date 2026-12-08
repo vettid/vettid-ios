@@ -222,7 +222,12 @@ public final class TestVaultPhone {
         get { gate.failure }
         set { gate.failure = newValue }
     }
-    public private(set) var manager: VaultManager
+    public private(set) var manager: VaultManager {
+        didSet { notified.follow(manager.feed) }
+    }
+    /// The feed's notifications, taken as the app's notifier takes them (``FeedManager/onArrival``,
+    /// ``FeedManager/onWaitingAsk``).
+    public let notified = TestNotified()
     /// Moves this phone's clock (seconds ahead of the real one).
     public var clockAhead: TimeInterval {
         get { clock.ahead }
@@ -233,15 +238,13 @@ public final class TestVaultPhone {
         get { uptime.ahead }
         set { uptime.ahead = newValue }
     }
-    /// Stops this phone's clock and its monotonic clock at now, as ``FakeVaultService/freezeVaultClock()`` stops the
-    /// vault's: a test of a window of seconds then depends on the clocks it moves, not on how long the machine takes.
-    public func freezeClocks() {
-        clock.freeze()
-        uptime.freeze()
-    }
+    /// Fails the device state's writes while on (a full disk).
+    public let deviceSaveFails = SaveSwitch()
+    /// Fails the phone secrets' records writes while on, and only those.
+    public let phoneSecretsWriteFails = SaveSwitch()
     private let gate = PrepareSwitch()
-    private let clock = TestPhoneClock()
-    private let uptime = TestPhoneClock()
+    let clock = TestPhoneClock()
+    let uptime = TestPhoneClock()
     /// The pauses between the checks of a change whose answer was lost: each waits until the test releases it.
     public let changePauses = TestPauses()
     /// A change's wait for the credential operations before it (§11.14.9 step 1): ends when the test releases it while
@@ -260,8 +263,18 @@ public final class TestVaultPhone {
     public let keptEndPauses = TestPauses()
     /// The new phone's wait for the deadline of its transfer (11 minutes, §11.14.10 rule 5), released by the test.
     public let deadlinePauses = TestPauses()
-    /// The bound of the one collect before the drop (30 s): never released unless a test wants a timed-out collect.
+    /// The bound of each collect before the drop (`wait` + 70 s): never released unless a test wants a timed-out collect.
     public let collectPauses = TestPauses()
+    /// The window of collects before the drop (90 s; lengths to the nearest second): over at once unless a test holds it.
+    public let windowPauses = { let p = TestPauses(); p.holding = false; return p }()
+    /// The ticks of a window's heartbeat (1 s): 10 ms, unless a test holds them (``TestPauses/holding``).
+    public let heartbeatPauses = { let p = TestPauses(); p.holding = false; return p }()
+    /// The pauses of a window kept alive in the background (15 s): 10 ms, unless a test holds them.
+    public let backgroundPauses = { let p = TestPauses(); p.holding = false; return p }()
+    /// The pause before a failed background wait for a transfer to this phone is started again: 10 ms, unless a test holds it.
+    public let waitRetryPauses = { let p = TestPauses(); p.holding = false; p.shortMs = 10; return p }()
+    var waitsForOldCollects = true
+    public internal(set) var process = 0
     /// Whether a change's wait lasts until the test releases it (``changeWaits``).
     public var holdsChangeWaits: Bool {
         get { changeWaits.holding }
@@ -313,14 +326,17 @@ public final class TestVaultPhone {
         let waits = Waits(
             requestTimeout: requestTimeout, pauses: changePauses, changeWaits: changeWaits, deletion: deletionPauses,
             transfer: transferPauses, keep: keepPauses, keptEnd: keptEndPauses, deadline: deadlinePauses,
-            collect: collectPauses, lockStatusWait: lockStatusWait
+            collect: collectPauses, window: windowPauses, heartbeat: heartbeatPauses, background: backgroundPauses,
+            waitRetry: waitRetryPauses, lockStatusWait: lockStatusWait, saveFailure: deviceSaveFails,
+            phoneWriteFailure: phoneSecretsWriteFails
         )
         var config = try Self.configured(
             service, appKeys, seedWrap, wrapped, phoneKeys, fileKeys, protectedData, directory, gate, clock,
             wipes ? wipeTargets : nil, attester, startOver, waits, uptime
         )
-        Self.votes(&config, votesSite, votesPauses)
+        Self.votes(&config, votesSite, votesPauses); process = Self.mark(&config, service)
         manager = VaultManager(config: config)
+        notified.follow(manager.feed)
     }
 
     /// The public votes site the test serves (nil: none), and the hourly wait of the work with it, released by the test.
@@ -334,15 +350,19 @@ public final class TestVaultPhone {
     /// The app killed and started again: a new manager over the same keys and files. The old manager is halted first
     /// (``VaultManager/halt()``): a process death ends what it had on the way, so nothing of it may send or write once the
     /// new one runs.
-    public func restart() async throws {
-        await manager.halt()
+    public func restart() async throws { try await restart(meanwhile: {}) }
+
+    /// ``restart()``, with [meanwhile] run while no process runs (the vault sends what the phone collects at its start).
+    public func restart(meanwhile: () throws -> Void) async throws {
+        try await haltProcess()
+        try meanwhile()
         attester.newProcess()
         var config = try Self.configured(
             service, appKeys, seedWrap, wrapped, phoneKeys, fileKeys, protectedData, directory, gate, clock,
             wipes ? wipeTargets : nil, attester, attestStartOver, waits, uptime
         )
         config.pairingWait = pairingWait
-        Self.votes(&config, votesSite, votesPauses)
+        Self.votes(&config, votesSite, votesPauses); process = Self.mark(&config, service)
         manager = VaultManager(config: config)
     }
 
@@ -350,24 +370,21 @@ public final class TestVaultPhone {
         Waits(
             requestTimeout: requestTimeout, pauses: changePauses, changeWaits: changeWaits, deletion: deletionPauses,
             transfer: transferPauses, keep: keepPauses, keptEnd: keptEndPauses, deadline: deadlinePauses,
-            collect: collectPauses, lockStatusWait: lockStatusWait
+            collect: collectPauses, window: windowPauses, heartbeat: heartbeatPauses, background: backgroundPauses,
+            waitRetry: waitRetryPauses, lockStatusWait: lockStatusWait, saveFailure: deviceSaveFails,
+            phoneWriteFailure: phoneSecretsWriteFails
         )
     }
 
     /// A test phone's waits: how long a request waits for its answer, and the pauses the test releases.
     private struct Waits {
         let requestTimeout: TimeInterval
-        let pauses: TestPauses
-        let changeWaits: TestPauses
-        let deletion: TestPauses
-        let transfer: TestPauses
-        let keep: TestPauses
-        let keptEnd: TestPauses
-        let deadline: TestPauses
-        let collect: TestPauses
+        let pauses, changeWaits, deletion, transfer, keep, keptEnd, deadline, collect, window, heartbeat, background: TestPauses
+        let waitRetry: TestPauses
         let lockStatusWait: TimeInterval
+        let saveFailure: SaveSwitch
+        let phoneWriteFailure: SaveSwitch
     }
-
     // swiftlint:disable:next function_parameter_count
     private static func configured(
         _ service: FakeVaultService, _ appKeys: SoftwareAppKeyStore, _ seedWrap: SoftwareSeedWrapKeySource,
@@ -384,6 +401,14 @@ public final class TestVaultPhone {
         let short = waits.requestTimeout, roomy = max(waits.requestTimeout, roomyRequestTimeout)
         // Weak: the device outlives the test (its collection and requests end later), and must not keep the fake running.
         c.requestTimeoutOf = { [weak service] in service?.unanswered($0) ?? true ? short : roomy }
+        // The relay lock's answer: roomy while the vault runs and answers it (the answer ends the wait at once, so a loaded
+        // machine cannot send the lock to the member API instead), short when the test makes it go unanswered or holds what
+        // the vault sends (the answer cannot arrive).
+        let unansweredLock = c.lockTiming.relayAnswer
+        c.lockTiming.relayAnswerOf = { [weak service] in
+            guard let service, service.relayLockAnswer == .lock, service.isOpen, !service.holdMessages else { return unansweredLock }
+            return roomy
+        }
         // The owner check's wait for the status read after a failed check (5 s) is roomy while the vault answers: the read
         // ends the wait at once, so a loaded machine cannot turn a slow answer into the app's estimate (§3.6.5). It stays
         // 5 s when the vault is closed or the test makes the status go missing.
@@ -391,23 +416,33 @@ public final class TestVaultPhone {
             let silent = service?.unanswered("vault.status") ?? true
             try await Task.sleep(for: silent ? d : d * Self.roomyStatusWaitFactor)
         }
-        let pauses = waits.pauses
-        c.changeCheckSleep = { try await pauses.sleep($0) }
+        c.changeCheckSleep = { [pauses = waits.pauses] in try await pauses.sleep($0) }
         let changeWaits = waits.changeWaits
         changeWaits.holding = false
         c.changeWaitSleep = { try await changeWaits.sleep($0) }
         c.releaseUpdateSleep = { _ in try await Task.sleep(for: .milliseconds(5)) }
+        c.relaySleep = c.releaseUpdateSleep // the one re-read of a refused relay (VAULT-MESSAGING 0.84.0 §3.4)
         let deletion = waits.deletion
         c.deletionSleep = { d in try await deletion.sleep(Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18) }
         let transfer = waits.transfer, keep = waits.keep
         c.transferSleep = { d in try await transfer.sleep(Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18) }
         c.keepSleep = { d in try await keep.sleep(Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18) }
         // The waits that bound a check or a collect are pauses the test releases, never clocks that a loaded machine can win.
-        let keptEnd = waits.keptEnd, deadline = waits.deadline, collect = waits.collect
+        let keptEnd = waits.keptEnd, deadline = waits.deadline, collect = waits.collect, window = waits.window
         c.keptEndSleep = { d in try await keptEnd.sleep(Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18) }
         c.transferDeadlineSleep = { d in try await deadline.sleep(Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18) }
         c.transferCollectSleep = { d in try await collect.sleep(Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18) }
+        c.transferWindowSleep = { d in if window.holding { try await window.sleep((d / .seconds(1)).rounded()) } }
+        c.transferRetrySleep = { _ in try await Task.sleep(for: .milliseconds(10)) }
+        let waitRetry = waits.waitRetry
+        c.transferWaitRetrySleep = { d in try await waitRetry.sleep(Double(d.components.seconds)) }
+        c.transferHeartbeatSleep = Self.heartbeatSleep(waits.heartbeat)
+        c.transferBackgroundSleep = Self.heldSleep(waits.background)
         c.uptime = { uptime.monotonic }
+        let failure = waits.saveFailure
+        c.deviceSaveFails = { failure.on }
+        let phoneFailure = waits.phoneWriteFailure
+        c.phoneSecretsWriteFails = { phoneFailure.on }
         return c
     }
 
@@ -453,110 +488,6 @@ public final class TestVaultPhone {
     }
 }
 
-/// TEST ONLY. What a test phone's wipe erases: its data directory and its software keys. [failingErase] makes the next
-/// erases leave a file behind (a wipe that does not finish).
-public final class TestWipeTargets: WipeTargets, @unchecked Sendable {
-    public let directory: URL
-    private let appKeys: SoftwareAppKeyStore
-    private let seedWrap: SoftwareSeedWrapKeySource
-    private let wrapped: InMemoryWrappedKeyStore
-    private let phoneKeys: SoftwarePhoneSecretSource
-    private let fileKeys: InMemoryFileKeyHolder
-    private let lock = NSLock()
-    private var stuck = false
-    private var notificationsCancelled = 0
-
-    init(
-        directory: URL, appKeys: SoftwareAppKeyStore, seedWrap: SoftwareSeedWrapKeySource, wrapped: InMemoryWrappedKeyStore,
-        phoneKeys: SoftwarePhoneSecretSource, fileKeys: InMemoryFileKeyHolder
-    ) {
-        self.directory = directory
-        self.appKeys = appKeys
-        self.seedWrap = seedWrap
-        self.wrapped = wrapped
-        self.phoneKeys = phoneKeys
-        self.fileKeys = fileKeys
-    }
-
-    /// A key that cannot be deleted for now (the next erases fail until it is set back).
-    public var keyStuck: Bool {
-        get { lock.withLock { stuck } }
-        set { lock.withLock { stuck = newValue } }
-    }
-
-    public var cancelledNotifications: Int { lock.withLock { notificationsCancelled } }
-
-    public var marker: URL { directory.appendingPathComponent(LocalWipe.marker) }
-    public var dirs: [URL] { [directory] }
-    public var kept: [URL] { [] }
-    public var erasers: [any KeyEraser] { [StuckEraser(targets: self), appKeys, seedWrap, wrapped, phoneKeys, fileKeys] }
-
-    public func keysLeft() throws -> Bool {
-        keyStuck || appKeys.current != nil || seedWrap.exists || !wrapped.all.isEmpty || phoneKeys.count > 0 || fileKeys.holdsKey
-    }
-
-    public func cancelNotifications() { lock.withLock { notificationsCancelled += 1 } }
-
-    private struct StuckEraser: KeyEraser {
-        let targets: TestWipeTargets
-
-        func deleteAll() throws {
-            if targets.keyStuck { throw KeysError.unavailable("test key") }
-        }
-    }
-}
-
-/// TEST ONLY. Pauses a test releases: each ``sleep(_:)`` records its length and waits for ``release()`` (or its task's
-/// cancellation).
-public final class TestPauses: @unchecked Sendable {
-    private let lock = NSLock()
-    private var asked: [TimeInterval] = []
-    private var waiting: [UUID: CheckedContinuation<Void, Never>] = [:]
-
-    private var hold = true
-
-    /// The lengths asked for, in order.
-    public var lengths: [TimeInterval] { lock.withLock { asked } }
-
-    /// False: a pause lasts five seconds instead of waiting for ``release()`` (its length is recorded all the same).
-    var holding: Bool {
-        get { lock.withLock { hold } }
-        set { lock.withLock { hold = newValue } }
-    }
-
-    func sleep(_ s: TimeInterval) async throws {
-        if !holding {
-            lock.withLock { asked.append(s) }
-            try await Task.sleep(nanoseconds: 5_000_000_000)
-            return
-        }
-        let id = UUID()
-        await withTaskCancellationHandler {
-            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-                let cancelled: Bool = lock.withLock {
-                    asked.append(s)
-                    if Task.isCancelled { return true }
-                    waiting[id] = c
-                    return false
-                }
-                if cancelled { c.resume() }
-            }
-        } onCancel: {
-            lock.withLock { waiting.removeValue(forKey: id) }?.resume()
-        }
-        try Task.checkCancellation()
-    }
-
-    /// Ends the pauses waiting now.
-    public func release() {
-        let ws: [CheckedContinuation<Void, Never>] = lock.withLock {
-            defer { waiting.removeAll() }
-            return Array(waiting.values)
-        }
-        for w in ws { w.resume() }
-    }
-}
-
 /// A test phone's clock: the real one, moved ahead.
 final class TestPhoneClock: @unchecked Sendable {
     private let lock = NSLock()
@@ -595,6 +526,18 @@ final class PrepareSwitch: @unchecked Sendable {
 
     func check() throws {
         if let failure { throw failure }
+    }
+}
+/// TEST ONLY. The feed's notifications of a test phone, as `kind:ref`: the live arrivals and the waiting asks replayed
+/// after a passed owner check (ANDROID-PLAN 0.1.132 Notifications 7).
+@MainActor
+public final class TestNotified {
+    public var arrivals: [String] = []
+    public var replays: [String] = []
+
+    func follow(_ feed: FeedManager) {
+        feed.onArrival = { [weak self] in self?.arrivals.append("\($0.kind):\($0.ref ?? "")") }
+        feed.onWaitingAsk = { [weak self] in self?.replays.append("\($0.kind):\($0.ref ?? "")") }
     }
 }
 #endif

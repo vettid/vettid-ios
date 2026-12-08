@@ -78,6 +78,33 @@ import VettIDKeys
         try await locking.value
     }
 
+    /// The relay's lock reaches the vault and locks it, but the answer and `vault.locking` are held: the relay wait runs out
+    /// and the lock goes to the member API, which says `not_running` (the vault is closed). The held answer then arrives late.
+    /// Pins that the call returns with nothing pending, the phone is locked, exactly one relay lock and one member lock were
+    /// sent (none after the late answer), and the vault stays closed.
+    @Test func aRelayAnswerThatArrivesAfterTheMemberLockSendsNothingMore() async throws {
+        defer { phone.close() }
+        service.announcesUnlockID = true
+        try await openVault()
+        let (relays, members) = (service.relayLocks, service.memberLocks)
+        let timing = m.config.lockTiming
+        #expect(try #require(timing.relayAnswerOf?()) > timing.relayAnswer, "roomy while the vault runs and answers")
+        service.holdMessages = true
+        #expect(timing.relayAnswerOf?() == timing.relayAnswer, "short while what the vault sends is held")
+        try await m.lock()
+        #expect(!m.lockPending)
+        #expect(m.phase == .locked && !service.isOpen)
+        #expect(service.relayLocks == relays + 1 && service.memberLocks == members + 1)
+        // The member lock was bound to the same opening as the relay's, so its `not_running` confirmed it.
+        let named = try #require(service.memberLockNamed.last ?? nil, "the member lock named an opening")
+        #expect(service.relayLockNamed.last == named)
+        service.holdMessages = false
+        #expect(await eventually { service.mailboxCounts.queued == 0 }, "the held answer and vault.locking arrive")
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(service.relayLocks == relays + 1 && service.memberLocks == members + 1, "no second lock after the late answer")
+        #expect(m.phase == .locked && !m.lockPending && !service.isOpen)
+    }
+
     /// Background, then foreground before the background work ended: the collection runs on.
     @Test func aReturnToTheForegroundKeepsTheCollection() async throws {
         defer { phone.close() }

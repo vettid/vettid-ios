@@ -18,7 +18,7 @@ final class ManagerLockPorts: LockPorts {
     func relayLock(unlockID: String?) async -> RelayLock {
         guard let s = await manager?.lockSession() else { return .noAnswer }
         do {
-            try await s.api.lock(unlockID: unlockID, timeout: timing.relayAnswer, validFor: timing.relayValid)
+            try await s.api.lock(unlockID: unlockID, timeout: timing.relayAnswerOf?() ?? timing.relayAnswer, validFor: timing.relayValid)
             return .locked
         } catch let e as VaultOpError where e.code == VaultApi.codeStaleLock {
             return .stale
@@ -162,6 +162,7 @@ extension VaultManager {
     private func beginLock(unlockID: String?) -> Int {
         // A phase being computed now (a refresh, the end of an unlock) is not published after this.
         lockGeneration += 1
+        clearHeldEvents()
         // The record's writes still on their way for an operation that began before the lock are dropped.
         record.bumpGeneration()
         unlockWindow = nil

@@ -9,6 +9,7 @@ included:
 excluded:
   - build
   - Packages/*/.build
+  - Packages/*/build
 disabled_rules:
   - trailing_comma
   # SwiftUI's own style passes several closures with trailing syntax (`Button {} label: {}`).
@@ -34,5 +35,5 @@ custom_rules:
     regex: '\.holdsInput\('
     match_kinds:
       - identifier
-    excluded: '/(HistoryExportScreen|ItemEditScreen|ApprovalDetailScreen|RuleEditScreen|ChangeNameScreens|DeleteVaultScreen|TransferOutScreen|VoteScreen|CredentialScreen|RotateScreen|AlarmScreen|NewPhoneSecretScreen|ConversationScreen|ChangePasswordScreen|NewCredentialScreen|ChangePinScreen|InputInProgress|OwnerCheckCoverTests)\.swift$'
+    excluded: '/(HistoryExportScreen|ItemEditScreen|ApprovalDetailScreen|RuleEditScreen|ChangeNameScreens|DeleteVaultScreen|TransferOutScreen|VoteScreen|CredentialScreen|RotateScreen|AlarmScreen|NewPhoneSecretScreen|ConversationScreen|ChangePasswordScreen|NewCredentialScreen|ChangePinScreen|ItemWaysScreen|InputInProgress|OwnerCheckCoverTests)\.swift$'
     severity: error

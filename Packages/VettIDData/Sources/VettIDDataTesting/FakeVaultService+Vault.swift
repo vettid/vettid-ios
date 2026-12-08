@@ -36,30 +36,73 @@ extension FakeVaultService {
         queue(try Envelope.sealSealed(deviceKem, senderKid: Kid.anonymous, padded: try Inner.encode(inner, .sealed)).0)
     }
 
-    func token(_ addr: RelayAddr) throws -> String {
-        try DepositTokens.mintStanding(relayKey, sender: RelayAuth.encodeKey(addr.pk), audience: addr.url, now: Date())
+    func token(_ addr: RelayAddr, ttl: TimeInterval = DepositTokens.standingTTL) throws -> String {
+        try DepositTokens.mintStanding(relayKey, sender: RelayAuth.encodeKey(addr.pk), audience: addr.url, now: Date(), ttl: ttl)
     }
 
     // MARK: - The device's relay
 
     func answerRelay(_ r: FakeHTTPServer.Request) -> FakeHTTPServer.Answer {
         if r.path == "/v1/register" {
+            if locked({ transfer.registerRefused }) { return .json(503, #"{"code":"unavailable","message":""}"#) }
             if let gate = locked({ registerGateValue }) { return .held(gate, registerAnswer) }
             return registerAnswer
         }
+        if r.path == "/v1/mailbox", r.method == "DELETE", let gate = locked({ transfer.collectGate }), locked({ transfer.opensAtDelete }) {
+            // The mailbox goes (a wipe): the long poll held out answers now, and is handled before the delete's answer.
+            gate.open()
+            Thread.sleep(forTimeInterval: 0.3)
+            return .empty(204)
+        }
         if r.path == "/v1/mailbox", r.method == "GET" {
-            if locked({ transfer.collectRefused }) { return .json(403, #"{"code":"mailbox_unknown","message":""}"#) }
-            let fails: Bool = locked {
-                guard transfer.collectFailures > 0 else { return false }
-                transfer.collectFailures -= 1
-                return true
-            }
-            if fails { return .json(503, #"{"code":"unavailable","message":""}"#) }
-            return collect()
+            // A collect of a process that ended takes nothing and uses up no scripted failure meant for the next process.
+            if endedProcess(r) { return .json(200, #"{"messages":[]}"#) }
+            return collectFault() ?? collect(r)
         }
         if r.path.hasPrefix("/v1/blob/") { return deviceBlob(r) }
-        if r.path.hasPrefix("/v1/mailbox/"), r.method == "DELETE" { return .empty(204) }
+        if r.path.hasPrefix("/v1/mailbox/"), r.method == "DELETE" {
+            locked { acked(String(r.path.dropFirst("/v1/mailbox/".count))) }
+            return .empty(204)
+        }
         return .json(404, #"{"code":"not_found","message":""}"#)
+    }
+
+    /// Holds each answer of `POST /api/vault/enroll/redeem` (as it is when asked) until ``releaseRedeems()``.
+    public func holdRedeems() { locked { redeemGateValue = FakeHTTPServer.Gate() } }
+
+    /// The redeem answers held now.
+    public var heldRedeems: Int { locked { redeemGateValue?.waiting ?? 0 } }
+
+    /// Lets the held redeem answers through, and every later one at once.
+    public func releaseRedeems() {
+        let gate: FakeHTTPServer.Gate? = locked {
+            defer { redeemGateValue = nil }
+            return redeemGateValue
+        }
+        gate?.open()
+    }
+
+    /// The next [count] descriptor fetches answer `503 release_starting` (the routed release starts, §11.10.5).
+    public func enclaveStarting(_ count: Int) {
+        locked { enclaveRefusals += Array(repeating: (503, #"{"error":"release_starting","retry_after":1}"#), count: count) }
+    }
+
+    /// A refused descriptor fetch's answer.
+    static func answer(_ refusal: (status: Int, body: String)) -> FakeHTTPServer.Answer { .json(refusal.status, refusal.body) }
+
+    /// Holds each answer of `GET /api/vault/enclave` (as it is when asked) until ``releaseEnclaveReads()``.
+    public func holdEnclaveReads() { locked { enclaveGateValue = FakeHTTPServer.Gate() } }
+
+    /// The `GET /api/vault/enclave` answers held now.
+    public var heldEnclaveReads: Int { locked { enclaveGateValue?.waiting ?? 0 } }
+
+    /// Lets the held answers of `GET /api/vault/enclave` through, and every later one at once.
+    public func releaseEnclaveReads() {
+        let gate: FakeHTTPServer.Gate? = locked {
+            defer { enclaveGateValue = nil }
+            return enclaveGateValue
+        }
+        gate?.open()
     }
 
     /// Holds the device relay's `register` (a new device being made while a session opens) until ``releaseRegisters()``.
@@ -76,19 +119,67 @@ extension FakeVaultService {
     }
 
     private var registerAnswer: FakeHTTPServer.Answer {
-        .json(201, #"{"mailbox_id":"x","limits":{"max_payload_bytes":262144,"message_ttl_seconds":1,"visibility_timeout_seconds":60,"max_token_lifetime_seconds":1,"open_token_max_lifetime_seconds":\#(Self.relayInviteLimit),"max_claim_bytes":65536,"claim_ttl_seconds":\#(Self.relayInviteLimit)}}"#)
+        .json(201, #"{"mailbox_id":"x","limits":{"max_payload_bytes":262144,"message_ttl_seconds":1,"visibility_timeout_seconds":\#(locked { transfer.visibility }),"max_token_lifetime_seconds":1,"open_token_max_lifetime_seconds":\#(Self.relayInviteLimit),"max_claim_bytes":65536,"claim_ttl_seconds":\#(Self.relayInviteLimit)}}"#)
+    }
+
+    /// The answer a test asked for in place of the next collect's: the mailbox gone, a failure (503), a refusal (429).
+    private func collectFault() -> FakeHTTPServer.Answer? {
+        if locked({ transfer.collectRefused }) { return .json(403, #"{"code":"mailbox_unknown","message":""}"#) }
+        return locked {
+            if transfer.collectFailures > 0 {
+                transfer.collectFailures -= 1
+                return .json(503, #"{"code":"unavailable","message":""}"#)
+            }
+            if transfer.collectForbids > 0 {
+                transfer.collectForbids -= 1
+                return .json(403, #"{"code":"forbidden","message":""}"#)
+            }
+            if transfer.collectRefusals > 0 {
+                transfer.collectRefusals -= 1
+                return .json(429, #"{"code":"rate_limited","message":""}"#, headers: ["Retry-After": "7"])
+            }
+            return nil
+        }
+    }
+
+    private func processOf(_ r: FakeHTTPServer.Request) -> Int? { r.header(Self.processHeader).flatMap(Int.init) }
+
+    private func endedProcess(_ r: FakeHTTPServer.Request) -> Bool {
+        locked { transfer.fencedProcesses.contains(processOf(r) ?? 0) }
     }
 
     /// One collect: the queued messages, waiting briefly while there are none.
-    private func collect() -> FakeHTTPServer.Answer {
+    private func collect(_ r: FakeHTTPServer.Request) -> FakeHTTPServer.Answer {
         cond.lock()
         defer { cond.unlock() }
-        let deadline = Date().addingTimeInterval(Self.collectHold)
+        transfer.collectSeq += 1
+        let id = transfer.collectSeq
+        transfer.collecting.insert(id)
+        defer { transfer.collecting.remove(id) }
+        // A long poll held out (``holdsLongPollsOfWait``) is answered, empty, when the hold is cleared: on a queue of its own, as
+        // every held answer is, not on the thread that serves the fake's other requests.
+        if let w = transfer.longPollHeldWait, let gate = transfer.longPollGate, r.query?.contains("wait=\(w)&") == true {
+            return .held(gate, .json(200, #"{"messages":[]}"#))
+        }
+        // A `wait=0` collect answers at once, as the relay does: only a long poll waits for what comes.
+        let deadline = Date().addingTimeInterval(r.query?.hasPrefix("wait=0&") == true ? 0 : Self.collectHold)
+        requeueEndedLeases()
         while queued.isEmpty || holdMessagesValue, cond.wait(until: deadline) {}
-        if holdMessagesValue { return .json(200, #"{"messages":[]}"#) }
-        let msgs = queued.map { JsonBuilder().string("msg_id", $0.msgID).string("sender", $0.sender).base64("payload", $0.payload).build() }
-        queued.removeAll()
-        return .json(200, #"{"messages":\#(JsonBuilder.array(msgs))}"#)
+        // While answers are held for one `wait` (``holdsCollectAnswersOfWait``), only the collects of that wait take messages.
+        let only = transfer.collectGate != nil ? transfer.collectGateWait : transfer.onlyWait
+        let other = only.map { r.query?.contains("wait=\($0)&") != true } ?? false
+        // A process that ended while the collect was held takes nothing either.
+        if holdMessagesValue || other || transfer.fencedProcesses.contains(processOf(r) ?? 0) { return .json(200, #"{"messages":[]}"#) }
+        let msgs = takeQueued().map { JsonBuilder().string("msg_id", $0.msgID).string("sender", $0.sender).base64("payload", $0.payload).build() }
+        var answer = FakeHTTPServer.Answer.json(200, #"{"messages":\#(JsonBuilder.array(msgs))}"#)
+        if !msgs.isEmpty, transfer.collectAnswersLost > 0 {
+            transfer.collectAnswersLost -= 1
+            answer = .failure(.networkConnectionLost)
+        }
+        if !msgs.isEmpty, let gate = transfer.collectGate, transfer.collectGateWait.map({ r.query?.contains("wait=\($0)&") == true }) ?? true {
+            return .held(gate, answer)
+        }
+        return answer
     }
 
     // MARK: - The vault's relay: the vault itself
@@ -101,20 +192,40 @@ extension FakeVaultService {
         // §12.5 step 2: a deleted vault's mailbox is gone, and every deposit is refused.
         if locked({ vaultDeletedValue }) { return .json(404, #"{"code":"mailbox_unknown","message":""}"#) }
         guard let payload = try? StrictJson.parseObject(r.body).base64("payload") else { return .json(400, #"{"code":"bad_request","message":""}"#) }
+        let losesAnswer: Bool = locked { transfer.losesFinAnswers && (responder != nil || transfer.finSeen) }
         locked {
             do {
                 try deposited(payload)
             } catch {
                 // A message the vault cannot use is dropped, as the vault does.
             }
+            if losesAnswer { transfer.finSeen = true }
         }
+        if losesAnswer { return .failure(.networkConnectionLost) }
         return .json(201, #"{"msg_id":"\#(Ulid.new())"}"#)
+    }
+
+    /// A transfer's `hs.init`, taken: the first (a transfer's target has no device until the new phone's `hs.init` arrives,
+    /// FakeVaultService+Transfer.swift), or a second code's scanned over an earlier code's handshake (dropped by the phone, or
+    /// left open), whose `hs.init` replaces the earlier handshake as a vault that took another invitation's would. False when
+    /// [raw] is neither. Callers hold ``cond``.
+    private func acceptedTransferInit(_ raw: [UInt8]) throws -> Bool {
+        guard transfer.inviteID != nil else { return false }
+        if device == nil {
+            try acceptTransferInit(raw)
+            return true
+        }
+        guard transfer.rearmed else { return false }
+        let kem = kem
+        guard (try? PendingInit.open(raw, lookup: { k in k == kem.publicKey.kid ? kem : nil }, now: Date())) != nil else { return false }
+        (device, responder, transfer.rearmed, transfer.paired) = (nil, nil, false, false)
+        try acceptTransferInit(raw)
+        return true
     }
 
     /// A deposit to the vault: the device's hs.init, its hs.fin, or a request in the session. Callers hold ``cond``.
     private func deposited(_ raw: [UInt8]) throws {
-        // A transfer's target has no device until the new phone's hs.init arrives (FakeVaultService+Transfer.swift).
-        if device == nil, transfer.inviteID != nil { return try acceptTransferInit(raw) }
+        if try acceptedTransferInit(raw) { return }
         guard let device else { return }
         // The recovered phone's `hs.init` again while the first is begun: the vault takes no other on the same invitation until an
         // unlock drops the begun one (VAULT-MESSAGING 0.67.0 §11.14.6 "Pairing"). Seen, never answered.
@@ -167,7 +278,28 @@ extension FakeVaultService {
             ?? Inner(id: Ulid.new(), type: type, ts: ts, re: re, status: re == nil ? nil : Inner.statusOK, body: Array(body.utf8))
         if let re { responses[re] = inner }
         if re != nil, answerLost(type) { return }
-        queue(try epoch.seal(inner))
+        answer(type, try epoch.seal(inner), isAnswer: re != nil)
+    }
+
+    /// [sealed] queued, or held when it answers a request of a type ``holdAnswers(to:)`` names. Callers hold ``cond``.
+    private func answer(_ type: String, _ sealed: [UInt8], isAnswer: Bool) {
+        if isAnswer, heldAnswerTypes.contains(type) { heldAnswersValue.append(sealed) } else { queue(sealed) }
+    }
+
+    /// From now on the answers to requests of [type] (an error too) wait until ``releaseHeldAnswers()``: a slow answer, which
+    /// the phone waits for (unlike ``holdMessages``, it is not one that may go unanswered).
+    public func holdAnswers(to type: String) { locked { _ = heldAnswerTypes.insert(type) } }
+
+    /// The answers held by ``holdAnswers(to:)`` now.
+    public var heldAnswers: Int { locked { heldAnswersValue.count } }
+
+    /// The held answers go out, in order, and every later one at once.
+    public func releaseHeldAnswers() {
+        locked {
+            heldAnswerTypes = []
+            for a in heldAnswersValue { queue(a) }
+            heldAnswersValue = []
+        }
     }
 
     /// [m] refused with [error] (its code and message) and [body]. Callers hold ``cond``.
@@ -175,7 +307,7 @@ extension FakeVaultService {
         guard let epoch = keyring.current() else { return }
         let inner = Inner(id: Ulid.new(), type: m.type, ts: stampNow, re: m.id, status: Inner.statusError, error: error, body: Array(body.utf8))
         responses[m.id] = inner
-        queue(try epoch.seal(inner))
+        answer(m.type, try epoch.seal(inner), isAnswer: true)
     }
 
     /// The requests of enrollment (§3.5.7, §10.6, §10.8), and those of Settings (``settingsRequest(_:_:)``). Callers hold
@@ -227,6 +359,12 @@ extension FakeVaultService {
         }
     }
 
+    /// The vault locks itself just as the next request of [type] arrives: its `vault.locking` goes out before that
+    /// request's answer (the request is then handled as any). Unlike ``lockOn``, the vault stays open: the request is
+    /// answered, not kept in the mailbox. Only a request that reaches ``refusal(_:)`` (not one kept in the mailbox, sent
+    /// again or expired, nor one ``refuseNext(_:code:message:body:)`` answers) fires it.
+    public func lockBefore(_ type: String) { locked { _ = lockBeforeTypes.insert(type) } }
+
     /// The vault opened: what waited in its mailbox is handled now, in order; a request whose `exp` has passed is dropped
     /// (§5.3). Callers hold ``cond``.
     func handleWhileLockedRequests() {
@@ -242,6 +380,7 @@ extension FakeVaultService {
     /// or, until the credential exists, everything but what creates it (§3.5.7, `credential_required`). Callers hold
     /// ``cond``.
     private func refusal(_ type: String) -> String? {
+        if lockBeforeTypes.remove(type) != nil { try? reply("vault.locking", #"{"reason":"test"}"#) }
         if failNextTypes.remove(type) != nil { return "retry" }
         if let r = refusedTypesValue[type], r.times > 0 {
             refusedTypesValue[type] = r.times > 1 ? (r.code, r.times - 1) : nil

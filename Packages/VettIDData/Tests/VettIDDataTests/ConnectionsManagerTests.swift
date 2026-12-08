@@ -9,7 +9,8 @@ import VettIDDataTesting
 // swiftlint:disable line_length
 
 /// TEST ONLY. The vault calls of ``ConnectionsManager``, answered from fixtures; every call recorded.
-final class FakeConnectionOps: ConnectionOps, @unchecked Sendable {
+@MainActor
+final class FakeConnectionOps: ConnectionOps {
     var calls: [String] = []
     var errors: [String: VaultOpError] = [:]
     /// Calls that always fail (`retry`).
@@ -25,6 +26,12 @@ final class FakeConnectionOps: ConnectionOps, @unchecked Sendable {
     var invites = #"{"invites":[]}"#
     var requests = #"{"incoming":[],"outgoing":[]}"#
     var connections: [String] = []
+    /// `connection.authenticate.list`: its answer, how often it was asked, an error it throws, and a gate it waits for. Kept
+    /// apart from ``calls`` (every read of the connections now also reads it).
+    var authStates = #"{"states":[]}"#
+    var authCalls = 0
+    var authError: Error?
+    var authGate: TestDeferred<Void>?
 
     private func call(_ name: String) throws {
         calls.append(name)
@@ -80,6 +87,12 @@ final class FakeConnectionOps: ConnectionOps, @unchecked Sendable {
 
     func connectionAsksMute(_ connectionID: String, muted: Bool) async throws { try call("mute:\(connectionID):\(muted)") }
     func connectionAsksResume(_ connectionID: String) async throws { try call("resume:\(connectionID)") }
+    func authenticateList() async throws -> JsonObject {
+        authCalls += 1
+        if let authError { throw authError }
+        if let g = authGate { try await g.value() }
+        return try StrictJson.parseObject(authStates)
+    }
 }
 
 /// The connections manager over its vault calls: invitations, accepting every form of link, the outgoing request that
@@ -284,7 +297,10 @@ final class FakeConnectionOps: ConnectionOps, @unchecked Sendable {
         m.forgetRequests()
         #expect(m.connections.map(\.id) == ["c1"] && m.requests.isEmpty && m.peerDeclines.isEmpty && m.local == .init())
         m.onEvent(event("connection.request.pending", #"{"pending_id":"p3","sas":"042817"}"#))
+        var told = 0
+        m.onForgetAll = { told += 1 }
         m.forgetOpenVault()
+        #expect(told == 1, "what the app derived from the connections (the decoded photos) is told to go")
         #expect(m.connections.isEmpty && m.requests.isEmpty && m.peerDeclines.isEmpty && m.local == .init())
         // A late `failed` for a decline already told does not tell it again.
         m.onEvent(event("connection.event", #"{"connection_id":"c2","event":"failed","reason":"declined"}"#))
@@ -346,6 +362,60 @@ final class FakeConnectionOps: ConnectionOps, @unchecked Sendable {
         m.onEvent(event("connection.event", #"{"connection_id":"c1","event":"removed"}"#))
         #expect(m.connections.map(\.id) == ["c2"])
         #expect(await eventually { ops.calls.filter { $0 == "list" }.count == 2 })
+    }
+
+    static func staleConnection(_ id: String) -> String {
+        connection(id).replacingOccurrences(of: #""state":"active""#, with: #""state":"stale""#)
+    }
+
+    /// VAULT-MESSAGING 0.88.7 §3.4.1 "Stale is not final": the peer's rekey or reconnect makes a stale connection active
+    /// again, shown at once (the list read that follows is made to fail here, so only the event's own change shows).
+    @Test(arguments: ["reconnected", "rekeyed"])
+    func aStaleConnectionIsActiveAgainAtTheRekeyOrReconnect(_ kind: String) async throws {
+        ops.connections = [Self.staleConnection("c1"), Self.connection("c2")]
+        let m = manager()
+        try await m.refresh()
+        #expect(m.connections.first { $0.id == "c1" }?.state == .stale)
+        ops.failing = ["list"]
+        m.onEvent(event("connection.event", #"{"connection_id":"c1","event":"\#(kind)"}"#))
+        #expect(m.connections.map(\.state) == [.active, .active])
+    }
+
+    @Test func anUnrelatedEventLeavesStaleAsItIs() async throws {
+        ops.connections = [Self.staleConnection("c1"), Self.connection("c2"), Self.connection("c3").replacingOccurrences(of: #""state":"active""#, with: #""state":"blocked""#)]
+        let m = manager()
+        try await m.refresh()
+        ops.failing = ["list"]
+        for e in ["profile", "added", "stale", "failed"] {
+            m.onEvent(event("connection.event", #"{"connection_id":"c1","event":"\#(e)"}"#))
+        }
+        // A connection that is not stale (here blocked) stays as it is at a rekey.
+        m.onEvent(event("connection.event", #"{"connection_id":"c3","event":"rekeyed"}"#))
+        #expect(m.connections.first { $0.id == "c3" }?.state == .blocked)
+        // A rekey of another connection changes nothing of this one.
+        m.onEvent(event("connection.event", #"{"connection_id":"c2","event":"rekeyed"}"#))
+        #expect(m.connections.first { $0.id == "c1" }?.state == .stale)
+    }
+
+    @Test(arguments: ["reconnected", "rekeyed"])
+    func aPendingOrOtherConnectionIsLeftAloneAtARekeyOrReconnect(_ kind: String) async throws {
+        let pending = Self.connection("c1").replacingOccurrences(of: #""state":"active""#, with: #""state":"pending""#)
+        let other = Self.connection("c2").replacingOccurrences(of: #""state":"active""#, with: #""state":"something_new""#)
+        ops.connections = [pending, other]
+        let m = manager()
+        try await m.refresh()
+        ops.failing = ["list"]
+        for id in ["c1", "c2"] { m.onEvent(event("connection.event", #"{"connection_id":"\#(id)","event":"\#(kind)"}"#)) }
+        #expect(m.connections.map(\.state) == [.pending, .other])
+    }
+
+    @Test func aListReReadClearsAStaleFlagHeldOnlyLocally() async throws {
+        ops.connections = [Self.connection("c1")]
+        let m = manager()
+        try await m.refresh()
+        m.connections[0].state = .stale
+        try await m.refresh()
+        #expect(m.connections[0].state == .active)
     }
 
     /// An accept answered after the vault locked publishes no request (chosen; not in the spec).

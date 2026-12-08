@@ -11,7 +11,10 @@ import Testing
         #expect(Set(all.map(\.message)).count == all.count)
         #expect(Set(all.map(\.messageKey)).count == all.count)
         // IOS-PLAN §4.4: the texts of the codes the app did not map keep vettid-android's names.
-        let vaultCodes: Set = ["vault_credential_required_body", "vault_not_holder", "error_vault_code"]
+        // VAULT-MESSAGING §11.10.1: the release log check's two messages keep ANDROID-PLAN 0.1.151's names.
+        let vaultCodes: Set = [
+            "vault_credential_required_body", "vault_not_holder", "error_vault_code", "release_log_update_app", "release_log_failed",
+        ]
         #expect(all.allSatisfy { $0.messageKey.hasPrefix("data_failure_") || vaultCodes.contains($0.messageKey) })
         #expect(FailureKind.badPin.message == "That PIN is not correct.")
         #expect(FailureKind.badPin.messageKey == "data_failure_bad_pin")
@@ -62,7 +65,7 @@ import Testing
             .appendingPathComponent("Sources/VettIDData/Resources/Localizable.xcstrings")
         let doc = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         let keys = try #require((doc["strings"] as? [String: Any])?.keys)
-        #expect(keys.count == 241)
+        #expect(keys.count == 256)
         let missing = "\u{0}missing"
         for key in keys {
             let text = Bundle.module.localizedString(forKey: key, value: missing, table: nil)

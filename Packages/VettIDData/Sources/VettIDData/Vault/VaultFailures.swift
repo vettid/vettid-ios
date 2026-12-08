@@ -30,6 +30,7 @@ enum VaultFailures {
         case let r as AltRefused: refused(r)
         case let t as TimeScaleRefused: VaultFailure(.timeScale, code: "time_scale", cause: t)
         case let a as AttestationError: VaultFailure(enclaveFailure(a), code: "enclave", cause: a)
+        case let l as ReleaseLogFailure: releaseLog(l)
         case let r as AltResultFailure: VaultFailure(.other, code: "unreadable_result", cause: r)
         case let c as AltChannelFailure: VaultFailure(.noResponse, cause: c)
         case let s as VaultStateError: VaultFailure(noResponse(s) ? .noResponse : .other, cause: s)
@@ -40,8 +41,17 @@ enum VaultFailures {
         case let n as NotATransferCode:
             VaultFailure(n.expired ? .inviteExpired : .inviteInvalid, code: VaultManager.codeNotTransfer, cause: n)
         case let p as PairingRejected: VaultFailure(.rejected, code: "rejected", cause: p)
-        case let r as RelayError: VaultFailure(.network, cause: r)
-        case let u as URLError: VaultFailure(.network, cause: u)
+        // The pairing's fin did not reach the vault: the code is spent, the member scans a new one.
+        case let p as PairingNotCompleted: VaultFailure(.inviteUnavailable, code: "pairing_not_completed", cause: p)
+        // The link's open token (a pairing or transfer code) is spent, revoked or expired (VAULT-MESSAGING §8.6).
+        case let o as OpenTokenRefused:
+            VaultFailure(o.relay.code == RelayError.tokenExpired ? .inviteExpired : .inviteUnavailable, code: o.relay.code, cause: o)
+        case let r as RelayError: relay(r)
+        // An outbox entry held for a relay quota (VAULT-MESSAGING §8.6): kept, and sent once the quota allows.
+        case let q as QuotaWait: VaultFailure(.relayQuota, code: RelayError.quotaExceeded, cause: q)
+        // An outbox entry held by the lock gate (nothing but the lock while one is pending), or by a stop: kept, and sent later.
+        case let h as OutboxHeld: VaultFailure(.other, code: VaultManager.codeLockPending, cause: h)
+        case let u as URLError: VaultFailure(u.code == .notConnectedToInternet ? .offline : .network, cause: u)
         case let k as KeysError: keys(k)
         case let a as AppAttestError: appAttest(a)
         case let m as MemberApiMalformed: VaultFailure(.other, code: "malformed", cause: m)
@@ -50,6 +60,40 @@ enum VaultFailures {
         }
     }
     // swiftlint:enable cyclomatic_complexity
+
+    /// The code of a failure that the phone's clock explains (a relay `timestamp_stale`, answers dropped for their time).
+    static let codeClockSkew = "clock_skew"
+
+    /// A relay's refusal (RELAY-PROTOCOL §7.1) by what it says: a stale signature that three fresh ones did not cure is the
+    /// phone's clock (§4.1), `rate_limited` is the rate limit's text, and the quota and the size have their own. A server
+    /// fault (5xx) and a code the app does not know are the network's.
+    static func relay(_ r: RelayError) -> VaultFailure {
+        switch r.code {
+        case RelayError.timestampStale: return VaultFailure(.clockOff, code: codeClockSkew, cause: r)
+        case RelayError.rateLimited:
+            return VaultFailure(.rateLimited, code: r.code, retryAfterSeconds: Int64(r.retryAfterSeconds), cause: r)
+        case RelayError.quotaExceeded: return VaultFailure(.relayQuota, code: r.code, cause: r)
+        case RelayError.payloadTooLarge: return VaultFailure(.payloadTooLarge, code: r.code, cause: r)
+        // A response over the size read (not the relay's 413): a network or server failure.
+        case RelayError.responseTooLarge: return VaultFailure(.network, code: r.code, cause: r)
+        // §8.6: a standing token that expired is refreshed, or the connection made again, by the app itself; to the member it is
+        // a passing failure (chosen; not in the spec). An open token's is the link's (``OpenTokenRefused``). `token_invalid` is not cured by trying again: a refusal.
+        case RelayError.tokenExpired: return VaultFailure(.network, code: r.code, cause: r)
+        default:
+            // 4xx the relay meant (a revoked or expired token, an unknown mailbox, a bad signature): not a passing state of
+            // the network, and trying again unchanged will not help.
+            guard r.status >= 400, r.status < 500, !r.code.hasPrefix("http_") else { return VaultFailure(.network, cause: r) }
+            return VaultFailure(.relayRefused, code: r.code, cause: r)
+        }
+    }
+
+    /// The code of a manifest refused by the release log check (VAULT-MESSAGING §11.10.1).
+    static let codeReleaseLog = "release_log"
+
+    /// A manifest refused by the release log check (§11.10.1): one of its two messages; nothing was sent.
+    static func releaseLog(_ l: ReleaseLogFailure) -> VaultFailure {
+        VaultFailure(l.message == .updateApp ? .releaseLogUpdateApp : .releaseLogFailed, code: codeReleaseLog, cause: l)
+    }
 
     /// A refusal of the app's own rules before anything was sent (§11.10.6, §13.2).
     private static func refused(_ r: AltRefused) -> VaultFailure {
@@ -125,6 +169,7 @@ enum VaultFailures {
         // §3.5.9, §10.1 (0.51.2, 0.52.0): with or without `{"reason": "no_holder"}`.
         case codeCredentialRequired: .credentialRequired
         case codeForbidden: holderOnly(type) ? .notHolder : .vaultCode(codeForbidden)
+        case codeTransferIncomplete where moveGatedTypes.contains(type): .moveNotFinished
         default: mappedOpFailure(code) ?? .vaultCode(shownCode(code))
         }
     }
@@ -155,7 +200,7 @@ enum VaultFailures {
         case "stored_mismatch": .storedMismatch
         case "weak_password": .weakPassword
         case "device_secret": .deviceSecret
-        case "transfer_incomplete": .transferIncomplete
+        case codeTransferIncomplete: .transferIncomplete
         case "response_too_large": .responseTooLarge
         default: nil
         }
@@ -172,6 +217,15 @@ enum VaultFailures {
         "vault.owner-check", "pin.change", "vault.secret.renew", "account.name.set", "vault.delete", "credential.get",
         "credential.ack", "credential.reset", "credential.unlock", "credential.rotate", "credential.password.change",
     ]
+
+    /// (VAULT-MESSAGING 0.83.11 §11.14.10) The requests the vault answers `transfer_incomplete` before the new phone's first
+    /// unlock from storage: ``FailureKind/moveNotFinished``. Every other type keeps ``FailureKind/transferIncomplete``. Mirrors
+    /// vettid-android `VaultCodes.MOVE_GATED`.
+    static let moveGatedTypes: Set<String> = [
+        "connection.authenticate.approve", "leash.grant.issue", "device.pair.approve", "share.rule.set",
+    ]
+
+    static let codeTransferIncomplete = "transfer_incomplete"
 
     static func holderOnly(_ type: String) -> Bool { holderOnlyTypes.contains(type) || type.hasPrefix("device.transfer.") }
 
@@ -218,6 +272,12 @@ enum ReleasePath {
     static func requireR(_ capabilities: [String]) throws {
         guard capabilities.contains(Capabilities.recoveryR) else { throw VaultFailure(.releaseTooOld, code: codeReleaseTooOld) }
     }
+
+    /// (0.83.3) Whether the vault lists `vote_rows`: only then are `other_rows` and `rows_unavailable` sent (§10.19.6 step 3).
+    static func voteRows(_ capabilities: [String]) -> Bool { capabilities.contains(Capabilities.voteRows) }
+
+    /// Whether the vault lists `item_ways` (§11.10.9; ANDROID-PLAN decision 17): only then is anything of AA7 shown.
+    static func itemWays(_ capabilities: [String]) -> Bool { capabilities.contains(Capabilities.itemWays) }
 
     /// Whether recovery is offered: always for a release before R, else only with `recovery_offered`.
     static func recoveryOffered(_ capabilities: [String]) -> Bool {

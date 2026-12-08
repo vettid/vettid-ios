@@ -31,7 +31,7 @@ import VettIDCrypto
     func build(_ attester: TestIOSAttester) throws -> Sent {
         let e = try FakeEnclave("inst-a")
         let api = FakeAltAPI([e])
-        let m = try ManifestVerifier(pinned: [try api.manifestKey]).verify(try api.served())
+        let m = try ManifestVerifier(pinned: [try api.manifestKey], releaseLog: nil).verify(try api.served())
         let built = try AltRequests.buildUnlock(
             userGuid: "guid-1", vaultID: Self.vaultID, pin: "246802", enclave: try e.verified(m), manifest: m, attester: attester,
             ik: Ed25519PrivateKey.generate(), token: "v4.public.t", state: AltState(),

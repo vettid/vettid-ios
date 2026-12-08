@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import VettIDAltChan
+import VettIDAttestation
 import VettIDCrypto
 import VettIDKeys
 import VettIDVault
@@ -35,9 +36,7 @@ public final class VaultManager: AccountRepository, VaultRepository, CredentialR
         didSet {
             let phase = storedPhase
             phaseChanges += 1
-            // The account is read again whenever the vault opens (an unlock, the end of onboarding, a start while open).
-            if phase == .unlocked, oldValue != .unlocked { onOpened() }
-            if phase != .unlocked, oldValue == .unlocked { forgetOpenLists() } // not kept once it is locked
+            openOrClose(phase, was: oldValue)
             if phase != oldValue, OwnProfileStep.onPhase(phase) == .forget { forgetOwnProfile() } // IOS-PLAN §4.7
             // IOS-PLAN §4.4 (1): the root screen ends with the lock (``lock()``), "Try again", and when nothing is set up
             // any more (a sign-out, a wipe, a deletion); not in between, so that a refusal during an unlock that includes
@@ -55,6 +54,9 @@ public final class VaultManager: AccountRepository, VaultRepository, CredentialR
     public internal(set) var credentialRequired = false
     /// What "Try again" sends again (``credentialRequiredTryAgain()``): the ``Resend`` of the request that raised it.
     @ObservationIgnored var credentialRequiredResend: Resend?
+    /// When the device last dropped an authenticated message for its time (expired, or from the future): a wrong clock on
+    /// this phone is the likely cause of a request that then gets no answer (``noted(_:since:resend:)``).
+    @ObservationIgnored var timeDropAt: Date?
     public let apiOrigin: String
     /// DevStack hints come with the dev stack's helpers (I1.3).
     public var devHint: String? { nil }
@@ -71,7 +73,12 @@ public final class VaultManager: AccountRepository, VaultRepository, CredentialR
     public internal(set) var timeScale: UInt64 = 1
 
     // CredentialRepository.
-    public internal(set) var alarm: CredentialAlarm?
+    public internal(set) var alarm: CredentialAlarm? {
+        // Any change (an event, a resolution, a read) is newer than a read still on its way (``refreshAlarm(_:)``).
+        didSet { alarmGeneration += 1 }
+    }
+    @ObservationIgnored var alarmGeneration = 0
+    public internal(set) var credentialKeyChange: CredentialKeyChange? // VaultManager+Events.followCredentialKeys
     /// Until when the unlock window is open (§3.5.3), as this app opened it.
     public internal(set) var unlockWindow: Date?
     /// (IOS-PLAN §4.2) The vault being deleted, and the one-time notice on "no vault" after it.
@@ -91,18 +98,41 @@ public final class VaultManager: AccountRepository, VaultRepository, CredentialR
     @ObservationIgnored let timeScaleCell = TimeScaleCell()
     @ObservationIgnored var session: VaultSession?
     @ObservationIgnored private var opening: Task<VaultSession, any Error>?
+    /// The provisional vault's confirmation on its way (``confirmProvisional(_:backup:onStep:)``), which every caller in
+    /// the same session shares, until a lock.
+    @ObservationIgnored var confirming: Confirming?
+    /// How many callers joined a confirmation on its way rather than sending their own (for the tests).
+    @ObservationIgnored var confirmationsJoined = 0
     /// Bumped whenever the session is dropped: a session opened before is not kept.
     @ObservationIgnored var sessionGeneration = 0
     /// Bumped by every change of ``phase``: a refresh that started before one does not overwrite it.
     @ObservationIgnored private var phaseChanges = 0
+    /// The phase went from ``AppPhase/unlocked`` to ``AppPhase/unreachable(_:longUnreachable:)`` only: the opening goes on
+    /// (the feed and its mark kept) if the vault is open again next.
+    @ObservationIgnored var openingPaused = false
 
     // The member's lock (VAULT-LOCK as vettid-android implements it) and what follows the vault's events.
     @ObservationIgnored let lockPorts: ManagerLockPorts
     @ObservationIgnored let lockGuard: LockGuard
     @ObservationIgnored let locking: LockSequence
     @ObservationIgnored let lockNotices = LockNotices()
-    /// Bumped by every lock the member asks for: an unlock or a refresh that began before it publishes no open phase.
+    /// Bumped by this phone's lock (``beginLock``), by a lock that ends a paused opening (``endPausedOpening()``) and by the
+    /// deletion's close (``closeForDeleting``). Work that began before a bump publishes nothing open after it: a status read
+    /// (``refresh()``: only a Locked answer is published), an unlock's last steps, a recovery's or an enrollment's end, and a
+    /// failure's `credential_required` handling (``VaultManager+Failures``).
     @ObservationIgnored var lockGeneration = 0
+    #if DEBUG
+    /// The opening's time the last unlock passed to its confirmation (``confirmAfterUnlock(_:openedAt:)``); tests read it.
+    @ObservationIgnored var lastConfirmOpenedAt: Date?
+    #endif
+    /// The locks this phone heard of (``LocksHeard``): the newest `vault.locking`'s `ts` on the vault's clock (also one
+    /// dropped as another opening's: it is still a lock), and each probe that found the vault locked. A status read, or an
+    /// unlock's last steps, that began before one does not open the vault after it (``refresh()``, ``didOpen``). A
+    /// `vault.locking` is judged by its time, so a mailbox's old locks, or one delivered again, collected during a read do
+    /// not count; a probe's always does, and so does one naming the current opening (release L). (Accepted gap) One naming
+    /// the new opening heard between its result and ``didOpen``'s capture is in that baseline, so it is judged by time.
+    @ObservationIgnored var locksHeard = LocksHeard()
+
     /// Bumped by each event that has the phase read again (`device.unlinked`, not a replacement): an unlock it reached
     /// on its way reads the phase again rather than publish its own (chosen; not in the spec).
     @ObservationIgnored var rereads = 0
@@ -128,9 +158,16 @@ public final class VaultManager: AccountRepository, VaultRepository, CredentialR
     @ObservationIgnored public let historyExport: HistoryExportManager
     /// The member's votes (VAULT-MESSAGING 0.81.3 §10.19, IOS-PLAN §4.16; ``VaultManager+Votes``), in memory only.
     @ObservationIgnored public private(set) lazy var votes: VotesManager = Self.votesManager(self)
-    /// The canary manifest installed out of band (VAULT-RELEASES §10.1 step 9, VAULT-MESSAGING §11.10.1): used by the
-    /// alternate channel instead of the published manifest only while it is newer.
+    @ObservationIgnored public private(set) lazy var devices: DevicesManager = Self.devicesManager(self) // §10.3, memory only
+    @ObservationIgnored public private(set) lazy var pairing: PairingManager = Self.pairingManager(self) // §6.7, §10.3, with devices
+    /// How an agent may use its items (VAULT-MESSAGING §10.11, ANDROID-PLAN 0.1.137 AA7; ``VaultManager+ItemWays``), in memory only.
+    @ObservationIgnored public private(set) lazy var itemWays: ItemWaysManager = Self.itemWaysManager(self)
+    /// The canary manifest installed out of band (VAULT-RELEASES §10.1 step 9, VAULT-MESSAGING §11.10.1): used by the alternate channel instead of the published manifest only while it is newer.
     @ObservationIgnored public let canary: CanaryManifestManager
+    /// (IOS-PLAN §6.9, ANDROID-PLAN 0.1.124) The record of this phone's last verification of the enclave its vault runs on,
+    /// for Settings → Attestation; nil when there is none yet.
+    public private(set) var enclaveRecord: EnclaveRecord?
+    @ObservationIgnored let enclaveRecords: EnclaveRecordStore
     /// The proactive release update (RELEASE-UPDATES §2): the offer and the one-step update.
     @ObservationIgnored public let releaseUpdate: ReleaseUpdateManager
     /// The `pin.change` the member started and whose answer has not confirmed it: a retry reuses its next-epoch record
@@ -174,6 +211,11 @@ public final class VaultManager: AccountRepository, VaultRepository, CredentialR
     /// The reads of every list (``refreshListsQuietly()``) begun, and the last one, which the end of a hold waits for.
     @ObservationIgnored var listsReads = 0
     @ObservationIgnored var listsRead: Task<Void, Never>?
+    /// A passed check (not the unlock's) ended the held or due state, and the first read of `pending.list` begun after it
+    /// (its stamp at least ``asksFrom``) has not answered yet: then the asks still waiting are notified (``openAsksRead(_:)``). Dropped by
+    /// a hold or a lock; in memory only.
+    @ObservationIgnored var asksToNotify = false
+    @ObservationIgnored var asksFrom = Int.max
     @ObservationIgnored var retiredRemoved = false // the files of VaultFiles.retired are gone (removeRetiredFiles)
     @ObservationIgnored let moveFlags = MoveFlags() // the move to another phone, and the rotate offer (VaultManager+MoveState)
     /// The tasks that follow the open session's events and refusals.
@@ -181,7 +223,46 @@ public final class VaultManager: AccountRepository, VaultRepository, CredentialR
     /// Bumped by every return to the foreground: a background task that began before one does not stop the collection.
     @ObservationIgnored var foregrounds = 0
     /// The app left the foreground and its background work stopped the collection.
-    @ObservationIgnored var backgrounded = false
+    @ObservationIgnored var backgrounded = false // false at launch: matters once the app launches in the background (phase P)
+    /// In the background, or in one a call holds (``heldBackground``): nothing is read that nobody asked for, and a session that is
+    /// opened collects only for the call.
+    var inBackground: Bool { backgrounded || heldBackground != nil }
+    /// Whether something that lives past the foreground (a live call, ``holdCollection(_:)``) needs the collection to go on.
+    @ObservationIgnored var collectionHeld: (@MainActor () -> Bool)?
+    /// The ``foregrounds`` count of a leaving of the foreground that was finished but for the collection's stop, which a hold kept
+    /// running (``onBackground(budget:began:)``); nil when none waits.
+    @ObservationIgnored var heldBackground: Int? {
+        didSet {
+            heldFlag.set(heldBackground != nil)
+            // The cap of held events counts afresh at the next hold.
+            if heldBackground == nil { session?.device.holdEnded() }
+        }
+    }
+    /// ``heldBackground``'s state for the device's thread: the events it holds back (``VaultDevice/holdEvents(_:)``).
+    @ObservationIgnored let heldFlag = HeldFlag()
+    /// Events that were not handled while a call held the collection in the background (``heldBackground``): the lists are read
+    /// again when the app is back in the foreground (``onForeground()``).
+    @ObservationIgnored var eventsMissedWhileHeld = false
+    /// ``onBackground(budget:began:)`` is doing its work (a hold decided at its start waits for it to end).
+    @ObservationIgnored var backgroundWorks = 0
+    /// The ``foregrounds`` count of the latest leaving of the foreground, and of the one whose time ran out (``backgroundExpired()``).
+    @ObservationIgnored var leaving: (began: Int, expired: Bool)?
+    /// The leaving of the foreground in hand has been counted in ``moveFlags`` (a held background counts when it begins).
+    @ObservationIgnored var backgroundCounted = false
+    /// The vault's time at the foreground's read of the lists, and until when (the phone's clock) the events older than it are
+    /// dropped when they come back: the read covers them (``supersededByReread(_:)``).
+    @ObservationIgnored var listMarks: [ReReadList: (vault: Date, until: Date)] = [:]
+    /// The `ts` of the newest alarm event applied (or the earliest a read made one stale): an older one, redelivered late, is dropped.
+    @ObservationIgnored var alarmEventAt: Date?
+    /// The events a held background did not handle, in arrival order, in memory only (IOS-PLAN §6.9): replayed through
+    /// ``onEvent(_:)`` when the app is back in the foreground, and cleared with anything that ends the open vault.
+    @ObservationIgnored var heldEvents: [VaultMessage] = []
+    /// More arrived than ``VaultManager/maxHeldEvents``: the oldest were dropped, so the foreground reads the state again instead.
+    @ObservationIgnored var heldEventsOverflowed = false
+    /// The relay connection came back while held: the owner check's read waits for the foreground.
+    @ObservationIgnored var reconnectedWhileHeld = false
+    /// ``finishBackground()`` is stopping the collection: the held events are kept for the foreground.
+    @ObservationIgnored var finishingBackground = false
 
     public init(config: VaultManagerConfig) {
         self.config = config
@@ -204,11 +285,11 @@ public final class VaultManager: AccountRepository, VaultRepository, CredentialR
             apiBase: config.apiOrigin, manifestURL: config.manifestURL, transport: config.transport,
             auth: .appKey(StoredAppKeySigner(store: config.keys.appKeys), vaultID: { ids.current })
         )
-        phoneSecrets = PhoneSecrets(
-            keys: config.keys.phone, store: config.file(VaultFiles.phoneSecrets), now: config.now, timeScale: { scale.value }
+        phoneSecrets = PhoneSecrets(keys: config.keys.phone, store: config.file(VaultFiles.phoneSecrets), now: config.now,
+            timeScale: { scale.value }, writeFails: config.phoneSecretsWriteFails
         )
-        canary = Self.canaryManifests(config, member, ref)
-        releaseUpdate = ReleaseUpdateManager(ops: VaultReleaseUpdateOps(ref: ref))
+        (canary, enclaveRecords) = (Self.canaryManifests(config, member, ref), Self.enclaveRecordStore(config, ref))
+        releaseUpdate = Self.releaseUpdateManager(ref)
         let timing = config.lockTiming
         let rec = record
         let lockFile = LockRecordFile(
@@ -250,7 +331,7 @@ public final class VaultManager: AccountRepository, VaultRepository, CredentialR
                 let since = rec.generation
                 return VaultOwnerCheckOps(
                     api: try m.openApi(try await m.openSession()), gate: Self.pinGate(ref),
-                    onStatus: { st in await ref.manager?.learnTimeScale(status: st, since: since) }
+                    around: { read in try await Self.hearing(ref, read, since: since) }
                 )
             },
             load: { try checkFile.load() },
@@ -271,6 +352,14 @@ public final class VaultManager: AccountRepository, VaultRepository, CredentialR
         )
     }
 
+    /// The last enclave verification's record in its encrypted file; the manager's ``enclaveRecord`` follows it, read when
+    /// the change is taken in, so that a change told before a wipe never brings back a record the wipe erased.
+    private static func enclaveRecordStore(_ config: VaultManagerConfig, _ ref: ManagerRef) -> EnclaveRecordStore {
+        let records = EnclaveRecordStore(file: config.file(VaultFiles.enclaveRecord))
+        records.onChange { [weak records] in Task { @MainActor in ref.manager?.enclaveRecord = records?.record } }
+        return records
+    }
+
     /// The canary manifest in its encrypted file, checked against the serial this phone used and the published manifest.
     private static func canaryManifests(_ config: VaultManagerConfig, _ api: MemberApiClient, _ ref: ManagerRef) -> CanaryManifestManager {
         CanaryManifestManager(
@@ -289,14 +378,18 @@ public final class VaultManager: AccountRepository, VaultRepository, CredentialR
     // MARK: - Local state
 
     /// The first-run cleanup, then the account record (IOS-PLAN §6.1: nothing is read before the cleanup ran).
-    func prepared() throws {
+    func prepared(reads: LocalFileReads = LocalFileReads()) throws {
         try config.prepare()
         resumePendingWipe()
         removeRetiredFiles()
         try record.refuseWhileClosed()
-        try record.load()
+        try record.load(read: reads.record)
         ownerChecks.loadIfNeeded()
-        canary.loadIfNeeded()
+        canary.loadIfNeeded(read: reads.canary)
+        if enclaveRecords.needsLoad {
+            let store = enclaveRecords
+            Task.detached { store.load() }
+        }
         memberVault.set(recorded: record.value.vaultID)
         if account == nil { publishAccount() }
         if !moveFlags.book.lockResumed {
@@ -339,7 +432,7 @@ public final class VaultManager: AccountRepository, VaultRepository, CredentialR
     /// The session, opened once: the device keys (made when missing), the device restored from its state or created
     /// (registering its mailbox at the relay), and its collector started.
     func openSession() async throws -> VaultSession {
-        if let session, session.identity == record.value.activeIdentity { return session }
+        if let session = session ?? takeBackTransferSession(), session.identity == record.value.activeIdentity { return session }
         if session != nil { try await dropSession(forget: false) } // a session of another identity than the record's is stale
         if let opening { return try await join(opening) }
         guard !halted else { throw VaultFailure(.other, code: "halted") }
@@ -347,7 +440,7 @@ public final class VaultManager: AccountRepository, VaultRepository, CredentialR
         try refuseWhileDeleting()
         let c = config
         let member = member
-        let source = canary.store
+        let stores = SessionStores(canary: canary.store, records: enclaveRecords.sink())
         let generation = sessionGeneration
         // §11.14.9 "A lost answer": checked again under the credential lock, where a change that began after an
         // operation's own check is seen.
@@ -356,7 +449,7 @@ public final class VaultManager: AccountRepository, VaultRepository, CredentialR
         }
         let identity = record.value.activeIdentity // (more than one identity: which App Attest keys)
         let two = identity != .first || record.value.couldNotTell != nil
-        let task = Task { try await Self.makeSession(c, member, source, gate: gate, identity: (identity, two)) }
+        let task = Task { try await Self.makeSession(c, member, stores, gate: gate, identity: (identity, two)) }
         opening = task
         defer { opening = nil }
         let s = try await task.value
@@ -368,9 +461,17 @@ public final class VaultManager: AccountRepository, VaultRepository, CredentialR
         memberVault.set(device: s.device)
         // A phone registered for a recovery holds the key the vault bound at the register (IOS-PLAN §6.2).
         config.attestStartOver?.set(recovering: s.device.recovering)
+        // Every flush of the outbox, whoever starts it (the device's start, a quota backoff's end, a fresh token for held
+        // entries, the manager), and every reply the device queues while handling a vault message, asks the lock gate before
+        // each entry: nothing but the lock, and a pending `call.end`, while a lock is pending (ANDROID-PLAN "While pending").
+        // Only then: in "opened again" (``LockKeeper/openedAgain``, the lock already ended) the phone's replies go as before,
+        // and so does the flush's `credential.ack` (only the version). None carries member data, and holding them until an
+        // unlock here would let the tokens run towards expiry and hold the vault's rekeys on the `hs.confirm`.
+        s.device.setFlushGate { @MainActor [weak self] in self.map { !$0.lockGuard.pending } ?? false }
         // In the background nothing starts the collection again (a lock's retry opens the session): the return to the
         // foreground does (IOS-PLAN §6.6).
-        if !backgrounded { s.device.start() }
+        startUnlessBackground(s.device)
+        beginOpeningAgain(s.device)
         observe(s)
         // A start or a reconnection: a change whose answer was lost is decided first (§11.14.9 step 2).
         kickChangeCheck()
@@ -378,7 +479,7 @@ public final class VaultManager: AccountRepository, VaultRepository, CredentialR
     }
 
     private nonisolated static func makeSession(
-        _ c: VaultManagerConfig, _ member: MemberApiClient, _ canary: CanaryManifestStore,
+        _ c: VaultManagerConfig, _ member: MemberApiClient, _ stores: SessionStores,
         gate: @escaping @Sendable (Bool) async throws -> Void,
         identity: (set: IdentitySet, twoIdentities: Bool)
     ) async throws -> VaultSession {
@@ -397,7 +498,7 @@ public final class VaultManager: AccountRepository, VaultRepository, CredentialR
         )
         let cfg = DeviceConfig(
             name: c.deviceName, relayURL: c.relayURL, transport: c.transport,
-            store: FileDeviceStateStore(file: c.file(VaultFiles.device(of: identity))),
+            store: FileDeviceStateStore(file: c.file(VaultFiles.device(of: identity)), failing: c.deviceSaveFails),
             enrolledAttestation: c.enrolledAttestation, now: c.now, collectMode: c.collectMode, pollWait: c.pollWait,
             requestTimeout: c.requestTimeout, requestTimeoutOf: c.requestTimeoutOf, uptime: c.uptime
         )
@@ -407,7 +508,9 @@ public final class VaultManager: AccountRepository, VaultRepository, CredentialR
         try Task.checkCancellation()
         // IOS-PLAN ID8: every vault this app holds is of release R, whose passwords are normalized to NFC (§11.14.7).
         let api = VaultApi(device: device, normalizePasswords: { true }, credentialGate: gate, changeWaitSleep: c.changeWaitSleep)
-        let alt = AltChannelFlow(api: member, trust: c.trust, now: c.now, canary: canary, verifyEnclave: c.enclaveCheck)
+        let alt = AltChannelFlow(
+            api: member, trust: c.trust, now: c.now, canary: stores.canary, verifyEnclave: c.enclaveCheck, records: stores.records
+        )
         return VaultSession(identity: identity, device: device, api: api, alt: alt)
     }
 
@@ -430,8 +533,7 @@ public final class VaultManager: AccountRepository, VaultRepository, CredentialR
         return VaultFailure(.enrollmentStarted, code: Self.codeEnrollmentStarted, retryAfterSeconds: Int64(left.rounded(.up)))
     }
 
-    /// Cancels a session being opened and waits until it stopped (a wipe: nothing it writes outlives the erase). True
-    /// when one was.
+    /// Cancels a session being opened and waits until it stopped (a wipe: nothing it writes outlives the erase); true if so.
     func cancelOpening() async -> Bool {
         guard let task = opening else { return false }
         sessionGeneration += 1
@@ -493,6 +595,9 @@ public final class VaultManager: AccountRepository, VaultRepository, CredentialR
     /// Stops the mailbox collection (the app leaving the foreground, IOS-PLAN §6.6; the end of a test). The next
     /// operation that needs the vault starts it again.
     public func stopCollecting() {
+        // Anything that stops the collection but a held background's own end (a lock, a sign-out, a dropped session) ends the open
+        // vault: no event of it is replayed after.
+        if !finishingBackground { clearHeldEvents() }
         ownerChecks.forgetUnlockPin()
         session?.device.stop()
         session = nil
@@ -503,47 +608,32 @@ public final class VaultManager: AccountRepository, VaultRepository, CredentialR
 
     // MARK: - The phase
 
-    public func refresh() async throws {
-        let gen = record.generation
-        let changes = phaseChanges
-        let locks = lockGeneration
-        let p: AppPhase
-        do {
-            p = try await guarded { try await evaluate() }
-        } catch let f as VaultFailure {
-            // What the phone stores for the vault could not be read: said as that, with the way out, rather than as
-            // "cannot connect".
-            let kind = f.code == VaultFailures.codeKeystore ? FailureKind.localState : f.kind
-            // Nothing has reached the vault service for a long time: erase-or-recover beside "Try again".
-            let last = [record.value.lastContactMs, record.value.lastOpenedMs].compactMap { $0 }.max()
-            let long = StuckScreens.longUnreachable(kind, lastContactMs: last, nowMs: nowMs, timeScale: record.value.timeScale)
-            p = .unreachable(kind, longUnreachable: long)
-        }
-        // A reset, a lock, or a newer phase set by an operation meanwhile, wins. (An unlock that a `device.unlinked`
-        // reached on its way reads the phase again rather than set its own: ``rereads``.)
-        if gen == record.generation, changes == phaseChanges, locks == lockGeneration { phase = p }
-    }
-
     /// The phone's clock, in Unix ms.
     var nowMs: Int64 { Int64((config.now().timeIntervalSince1970 * 1000).rounded(.down)) }
 
-    private func evaluate() async throws -> AppPhase {
+    /// The phase, and the session it was read with (none before one is opened).
+    private func evaluate() async throws -> (AppPhase, VaultSession?) {
         if record.eraseFailed {
             // "Try again" after a wipe that did not finish: it runs again, and its phase says how it ended.
             await holder?.wipeNow()
-            return phase
+            return (phase, nil)
         }
-        try prepared()
+        try await preparedOffMain()
         // IOS-PLAN §4.2: a vault being deleted, before anything else is read or opened.
-        if let d = record.value.deleting { return resumeDeleting(d) }
+        if let d = record.value.deleting { return (resumeDeleting(d), nil) }
         usesPhoneSecret = phoneSecrets.inUse
         // §11.14.9 step 5: a PIN change left unresolved by an earlier run makes the unlock ask for the previous PIN.
         refreshPinStep()
         recoveryOffered = ReleasePath.recoveryOffered(record.value.capabilities)
         let local = record.value
         // Nothing redeemed on this phone: the welcome screen.
-        if local.userGuid.isEmpty && !local.transferIn { return .signedOut }
+        if local.userGuid.isEmpty && !local.transferIn { return (.signedOut, nil) }
         let s = try await openSession()
+        return (try await sessionPhase(s, local), s)
+    }
+
+    /// The phase read with the open session [s].
+    private func sessionPhase(_ s: VaultSession, _ local: LocalAccount) async throws -> AppPhase {
         let d = s.device
         config.attestStartOver?.set(recovering: d.recovering)
         // vault.enrolled pinned the vault: the epoch-1 secret it holds is this phone's (a crash or a lost answer
@@ -554,9 +644,22 @@ public final class VaultManager: AccountRepository, VaultRepository, CredentialR
             if d.recovering { return .setup(.recovering) }
             // Enrolled, the first handshake (or the credential) not finished.
             if d.vaultID != nil { return .setup(.needsCredential) }
+            // (§6.7.1, §11.14.10 rule 5) A transfer to this phone that is not finished: the device pinned to a vault whose
+            // id it does not know yet (a transfer's pin), with or without a redeemed code. It waits for the old phone, is
+            // being settled, or stopped on this phone untold (``VaultDevice/droppedWithoutUserGuid``, still pinned): the
+            // transfer screen again, never the new vault's steps that would only be refused. Something waits for it
+            // (``watchWaitingTransfer(_:)``), which may also drop one that can never complete.
+            if transferWaitsHere(d) {
+                await watchWaitingTransfer(d)
+                if transferWaitsHere(d) { return .setup(.transferWaiting) }
+            }
             // A redeemed code: enroll. The enrollment itself answers vault_exists for a vault this phone does not hold.
             return current.userGuid.isEmpty ? .signedOut : .setup(.newVault)
         }
+        // (§6.7.1) A paired transfer whose take-over never ran (its device without a valid `user_guid`: a damaged record; a
+        // good one was completed or failed above): never completed, never "create a credential", never an unlock with
+        // another `user_guid`. Locked, and the unlock screen says this phone cannot open the vault (``userGuidUsable``).
+        if current.transferStartedMs != nil, !current.movedIn { return .locked }
         return try await pairedPhase(s, current)
     }
 
@@ -587,11 +690,83 @@ public final class VaultManager: AccountRepository, VaultRepository, CredentialR
         if d.recovering { return .setup(.recovering) }
         guard status.state == Self.stateUnlocked else { return .locked }
         if d.credentialVersion == nil { return .setup(.needsCredential) }
-        ownerChecks.onOpened()
-        // A restart after the credential and before the confirmation: the vault is still provisional (§11.3) and may be
-        // replaced; the backup choice and vault.enroll.confirm are sent before anything else.
-        // Only the phone whose enrollment made the vault confirms it.
-        if !local.enrollConfirmed, local.enrolledHere { try await confirmEnrollment(s, backup: local.backupChoice) { _ in } }
+        // The open answer's own steps run once it is to be published (``refresh()``, ``openedSteps(_:)``).
         return local.setupComplete ? .unlocked : .setup(.finishing)
     }
 }
+
+// The phase read.
+extension VaultManager {
+    public func refresh() async throws {
+        let gen = record.generation
+        let changes = phaseChanges
+        let locks = lockGeneration
+        let began = readStart()
+        var p: AppPhase
+        var session: VaultSession?
+        do {
+            // The session `evaluate` read with: whether the device is paired, and the open answer's steps, are its.
+            (p, session) = try await guarded { try await evaluate() }
+        } catch let f as VaultFailure {
+            p = unreachable(f)
+        }
+        let paired = session?.device.deviceID != nil
+        // A reset, a lock, or a newer phase set by an operation meanwhile, wins. (An unlock that a `device.unlinked`
+        // reached on its way reads the phase again rather than set its own: ``rereads``.)
+        // (A lock meanwhile overtakes only an open answer: Locked is right after any lock, and a lock during a paused opening
+        // leaves the phase Unreachable until a read says so.)
+        // A lock heard of after the read began (an event or a probe, whatever the phase) overtakes an open answer, which then
+        // reads Locked (the lock is the newest word): Unlocked, and the setup steps of an open vault, as `vault.locking` itself
+        // turns them. Any other answer is published as it is (never a phone left on Starting).
+        func published(_ p: AppPhase) -> AppPhase? {
+            let answer = lockedSince(began) && opensVault(p, paired: paired) ? AppPhase.locked : p
+            return gen == record.generation && changes == phaseChanges && (locks == lockGeneration || answer == .locked)
+                ? answer : nil
+        }
+        guard let answer = published(p) else { return }
+        // The open answer's own steps, only for an answer that is published: they await, so the answer is judged again
+        // after them, under the same guards (a confirmation that failed publishes its failure, as before).
+        if let session, paired, answer == .unlocked || answer == .setup(.finishing) {
+            do {
+                try await guarded { try await openedSteps(session) }
+            } catch let f as VaultFailure {
+                p = unreachable(f)
+            }
+            // The session dropped meanwhile (a background): this read's answer is of that session, and is not published.
+            // A phone still on Starting reads again in the live one (the return's own read may have ended before this), not
+            // while in the background (the return reads again: nothing would be collected meanwhile); any other phase was
+            // set by what came since, which reads again itself where it needs to.
+            guard self.session?.device === session.device else {
+                if phase == .starting, !backgrounded { try await refresh() }
+                return
+            }
+            // A lock heard since the read began, during the steps too, is the newest word over the vault this answer opened,
+            // whatever the steps returned: Locked, not "can't connect". (Judged as the read's answer is: a mailbox's old
+            // `vault.locking` has expired, 60 s after it was sent, and is dropped before it is heard.)
+            if lockedSince(began) { p = .locked }
+            guard let after = published(p) else { return }
+            phase = after
+        } else {
+            phase = answer
+        }
+    }
+
+    /// The steps of a status read that says the paired vault is open: the owner check notes the opening, and after a
+    /// restart between the credential and the confirmation (the vault still provisional, §11.3, and replaceable) the backup
+    /// choice and vault.enroll.confirm are sent before anything else, by the phone whose enrollment made the vault only.
+    private func openedSteps(_ s: VaultSession) async throws {
+        ownerChecks.onOpened()
+        let local = record.value
+        if !local.enrollConfirmed, local.enrolledHere { try await confirmProvisional(s, backup: local.backupChoice) }
+    }
+
+    /// A read that failed: what the phone stores for the vault could not be read is said as that, with the way out,
+    /// rather than as "cannot connect"; nothing having reached the vault service for a long time puts erase-or-recover
+    /// beside "Try again".
+    private func unreachable(_ f: VaultFailure) -> AppPhase {
+        let kind = f.code == VaultFailures.codeKeystore ? FailureKind.localState : f.kind
+        let last = [record.value.lastContactMs, record.value.lastOpenedMs].compactMap { $0 }.max()
+        let long = StuckScreens.longUnreachable(kind, lastContactMs: last, nowMs: nowMs, timeScale: record.value.timeScale)
+        return .unreachable(kind, longUnreachable: long)
+    }
+} // swiftlint:disable:this file_length

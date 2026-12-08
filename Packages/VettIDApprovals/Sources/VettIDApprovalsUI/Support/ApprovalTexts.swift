@@ -19,7 +19,8 @@ enum ApprovalTexts {
         case .grant: ApprovalsStrings.typeGrant
         case .critical: ApprovalsStrings.typeCritical
         case .share: ApprovalsStrings.typeShare
-        case .device(let d): d.type == "device.session.pending" ? ApprovalsStrings.typeSession : ApprovalsStrings.typeDevice
+        case .device(let d) where DeviceAsks.isSession(d): ApprovalsStrings.sessionTitle(deviceSentenceStart(a))
+        case .device: ApprovalsStrings.typeDevice
         }
     }
 
@@ -103,6 +104,175 @@ enum ApprovalTexts {
         }
     }
 
+    /// The title of [a]; an agent's held request, with what it shows, is ``heldTitle(_:_:)``.
+    static func title(_ a: PendingApproval, name: String? = nil, held: HeldShow?) -> String {
+        if case .device = a, let held { return heldTitle(a, held) }
+        return title(a, name: name)
+    }
+
+    /// The decision screen's body; an agent's held request, with what it shows, is ``heldBody(_:)``.
+    static func body(_ a: PendingApproval, name: String?, held: HeldShow?) -> String? {
+        if case .device = a, let held { return heldBody(held) }
+        return body(a, name: name)
+    }
+
+    /// An agent's held request's title (the row's and the screen's), AA5: what it asks, with the item from the member's list.
+    static func heldTitle(_ a: PendingApproval, _ show: HeldShow) -> String {
+        let who = deviceSentenceStart(a)
+        switch show {
+        case .use(let item, _, _, _): return ApprovalsStrings.heldUseTitle(who, AccountNames.isolate(item))
+        case .get(let item, _): return ApprovalsStrings.heldGetTitle(who, AccountNames.isolate(item))
+        case .catalog: return ApprovalsStrings.heldCatalogTitle(who)
+        case .run(_, let item, _): return ApprovalsStrings.runTitle(who, AccountNames.isolate(item))
+        case .proxy(let p, let item, _):
+            let host = ShownString.inline(p.host, empty: ApprovalsStrings.stringEmpty)
+            return ApprovalsStrings.proxyTitle(who, AccountNames.isolate(item), host, WayRows.length(p.seconds))
+        case .noItem(let use, let loading):
+            let item = loading ? ApprovalsStrings.loading : ApprovalsStrings.heldNoItem
+            return use ? ApprovalsStrings.heldUseTitle(who, item) : ApprovalsStrings.heldGetTitle(who, item)
+        case .desktopConnection(let remove, let target, _):
+            let named = desktopTarget(target)
+            return remove ? ApprovalsStrings.desktopRemoveTitle(who, named) : ApprovalsStrings.desktopBlockTitle(who, named)
+        // What it is about cannot be named (the item list could not be read): said without an item.
+        case .desktop, .other, .itemsUnread: return ApprovalsStrings.heldOtherTitle(who)
+        }
+    }
+
+    /// An agent's held request's body on its screen; none for a reveal, whose lines follow (``HeldFacts``).
+    static func heldBody(_ show: HeldShow) -> String? {
+        switch show {
+        case .use(_, let field, _, _): ApprovalsStrings.heldUseBody(AccountNames.isolate(field))
+        // Shown on AA8's own screen.
+        case .get, .run, .proxy: nil
+        case .catalog: ApprovalsStrings.heldCatalogBody
+        case .noItem(_, let loading): loading ? ApprovalsStrings.loading : ApprovalsStrings.heldNoItemBody
+        case .itemsUnread: ApprovalsStrings.heldItemsUnreadBody
+        case .desktopConnection(true, let target, _): ApprovalsStrings.desktopRemoveBody(desktopTarget(target))
+        case .desktopConnection(false, let target, _): ApprovalsStrings.desktopBlockBody(desktopTarget(target))
+        case .desktop: ApprovalsStrings.heldDesktopBody
+        case .other: ApprovalsStrings.heldOtherBody
+        }
+    }
+
+    /// The label above a desktop's note (ANDROID-PLAN 0.1.146): "Note from <name>:", the desktop's name isolated (else "A
+    /// desktop").
+    static func desktopNoteLabel(_ d: DeviceRequest) -> String { ApprovalsStrings.desktopNoteFrom(deviceSentenceStart(.device(d))) }
+
+    /// The connection a desktop's block or removal names, isolated, with (ANDROID-PLAN 0.1.146) "(connected <date>)" after it
+    /// when a namesake is listed: the day in [zone], in the medium date format with its year (`.abbreviated`, "Nov 26, 2026").
+    static func desktopTarget(_ t: DesktopTargets.Shown, zone: TimeZone = .current) -> String {
+        let name = AccountNames.isolate(t.name)
+        guard let on = t.connectedOn else { return name }
+        return ApprovalsStrings.desktopNamesake(name, on.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: zone)))
+    }
+
+    /// The kind of device: Agent, Desktop, else Device.
+    static func kindWord(_ d: DeviceRequest) -> String {
+        switch AccountNames.cleaned(d.role)?.lowercased() {
+        case "agent": ApprovalsStrings.kindAgent
+        case "desktop": ApprovalsStrings.kindDesktop
+        default: ApprovalsStrings.kindDevice
+        }
+    }
+
+    /// "Waiting for 8 more minutes" (to [exp], whole minutes); nil without an `exp`.
+    static func waitingText(_ exp: Date?, now: Date) -> String? {
+        guard let exp else { return nil }
+        let minutes = max(0, Int(exp.timeIntervalSince(now) / 60))
+        return minutes <= 0 ? ApprovalsStrings.waitingLess : ApprovalsStrings.waitingMinutes(minutes)
+    }
+
+    /// A held request's row line: "Agent · Waiting for 4 more minutes".
+    static func heldSupporting(_ d: DeviceRequest, now: Date) -> String {
+        [kindWord(d), waitingText(d.exp, now: now)].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// An access-session request's length as the choices say it ("15 minutes", "1 hour", "90 minutes"): a whole number of
+    /// hours in hours, else in minutes, at least one (``DeviceAsks/label(_:)``).
+    static func sessionLength(_ seconds: Int) -> String {
+        switch DeviceAsks.label(seconds) {
+        case .hours(let h): ApprovalsStrings.durationHours(h)
+        case .minutes(let m): ApprovalsStrings.durationMinutes(m)
+        }
+    }
+
+    /// A session request's row line: "Agent · for 1 hour · Waiting for 8 more minutes".
+    static func sessionSupporting(_ d: DeviceRequest, now: Date) -> String {
+        let kind = kindWord(d)
+        // The length the choice preselects, so the row and the screen agree; a request under a minute reads "1 minute". One over
+        // the longest choice says no length, as the screen preselects a standard one instead.
+        let first = d.seconds.flatMap { DeviceAsks.rowLength($0) }.map { ApprovalsStrings.sessionFor(kind, sessionLength($0)) } ?? kind
+        return [first, waitingText(d.exp, now: now)].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// When the access allowed ends: the time of day on the same day as [now] in [calendar], else the date and time.
+    static func untilText(_ until: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        if calendar.isDate(until, inSameDayAs: now) {
+            return until.formatted(Date.FormatStyle(date: .omitted, time: .shortened, timeZone: calendar.timeZone))
+        }
+        return until.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, timeZone: calendar.timeZone))
+    }
+
+    /// Why a run with a `cwd` is Deny only for now (``CwdCheck``): its rule is being read, could not be read, or does not allow it
+    /// (the item's settings carry folders, which this version does not show: the line for what it cannot show).
+    static func cwdLine(_ check: CwdCheck) -> String? {
+        switch check {
+        case .checking: ApprovalsStrings.runCwdChecking
+        case .failed: ApprovalsStrings.runCwdUnchecked
+        case .notAllowed: ApprovalsStrings.heldOtherBody
+        }
+    }
+
+    /// How a decision on a held request ended, as the screen says it (AA5 "Answers to `approval.decide`", AA8 "Refused or expired").
+    static func outcome(_ o: DeviceOutcome, who: String, now: Date = Date(), calendar: Calendar = .current) -> String {
+        switch o {
+        case .allowed(let until?): return ApprovalsStrings.sessionAllowed(untilText(until, now: now, calendar: calendar))
+        case .allowed(nil): return ApprovalsStrings.sessionAllowedPlain
+        case .denied: return ApprovalsStrings.heldDenied
+        case .noLongerWaiting: return ApprovalsStrings.noLongerWaiting
+        // Not "Approved": the new approval is a new decision, to be opened anew (AA8 "Referred again").
+        case .referred: return ApprovalsStrings.wayReferred
+        case .approved(let result, let way, _, _):
+            if let way { return wayResult(result, run: way == .run, who: who) }
+            return approved(result, who: who)
+        }
+    }
+
+    private static func approved(_ result: String?, who: String) -> String {
+        switch result {
+        // The vault did not say whether it was done: not "Approved".
+        case nil: ApprovalsStrings.heldNoResult
+        case "ok": ApprovalsStrings.heldApproved
+        // `{result: "not_found"}` is an answer like the others ("Approved, but your vault answered: not_found."); only the error
+        // `not_found` is "no longer waiting" (AA5 "Answers to `approval.decide`"). A run's and a proxy's have their own (AA8).
+        case "forbidden": ApprovalsStrings.heldForbidden(who)
+        case "session_required", "denied": ApprovalsStrings.heldSessionEnded(who)
+        case "way_not_allowed": ApprovalsStrings.heldWayNotAllowed
+        case let code?: otherResult(code)
+        }
+    }
+
+    /// AA8 "Refused or expired": a run's or a proxy's answer; the codes AA5 has keep its texts.
+    private static func wayResult(_ result: String?, run: Bool, who: String) -> String {
+        switch result {
+        case nil: ApprovalsStrings.heldNoResult
+        case "ok": ApprovalsStrings.wayApproved
+        case "not_found": run ? ApprovalsStrings.runNotFound : ApprovalsStrings.proxyNotFound
+        case "forbidden": ApprovalsStrings.wayForbidden(who)
+        case "program_not_allowed": ApprovalsStrings.runProgramNotAllowed
+        case "env_not_allowed": ApprovalsStrings.runEnvNotAllowed
+        case "cwd_not_allowed": ApprovalsStrings.runCwdNotAllowed
+        case "session_required", "denied": ApprovalsStrings.heldSessionEnded(who)
+        case "way_not_allowed": ApprovalsStrings.heldWayNotAllowed
+        case let code?: otherResult(code)
+        }
+    }
+
+    /// "Approved, but your vault answered: <code>.", the code cleaned and cut.
+    private static func otherResult(_ code: String) -> String {
+        ApprovalsStrings.heldOtherResult(AccountNames.isolateOrNull(AccountNames.cleanedCapped(code, max: 64)) ?? "?")
+    }
+
     /// A challenge's note on its screen: the connection's own words in full (lines kept, isolated, §10.4); without them,
     /// a `signin` or `approval` challenge says no details were given, and one without a purpose shows nothing.
     static func contextNote(_ x: AuthenticationRequest) -> String? {
@@ -130,7 +300,8 @@ enum ApprovalTexts {
         case .share(let s):
             let fallback = s.subjectAgentID != nil ? ApprovalsStrings.anAgentInline : ApprovalsStrings.aConnectionInline
             return ApprovalsStrings.shareBody(AccountNames.isolateOrNull(name) ?? fallback)
-        case .device: return ApprovalsStrings.deviceBody
+        // An access-session request has no body: its title says who asks, and the choices follow (vettid-android).
+        case .device(let d): return DeviceAsks.isSession(d) ? nil : ApprovalsStrings.deviceBody
         }
     }
 
@@ -143,7 +314,7 @@ enum ApprovalTexts {
         case .grant: ApprovalsStrings.grantApprove
         case .critical: ApprovalsStrings.criticalApprove
         case .share: ApprovalsStrings.shareApprove
-        case .device: nil
+        case .device(let d): DeviceAsks.isHeld(d) ? ApprovalsStrings.approve : ApprovalsStrings.sessionAllow
         }
     }
 

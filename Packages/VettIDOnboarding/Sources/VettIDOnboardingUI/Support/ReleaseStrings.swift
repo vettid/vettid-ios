@@ -47,6 +47,11 @@ extension OnboardingStrings {
     static var releaseUpdateTitle: String {
         String(localized: "release_update_title", defaultValue: "Update your vault", bundle: .module)
     }
+    /// "Release N is deprecated / retired" for the two statuses the vault has; any other word is not shown as it came, and the
+    /// title is the general "Update your vault" (chosen; not in the spec).
+    static func releaseStatusTitle(_ release: Int, _ status: String) -> String {
+        ["deprecated", "retired"].contains(status) ? unlockStatusTitle(release, status) : releaseUpdateTitle
+    }
     static func releaseUpdateBody(_ release: Int) -> String {
         String(
             localized: "release_update_body",

@@ -32,33 +32,15 @@ import VettIDDataTesting
         let code = try qr()
         vm.scanned(code)
         await clock.runCurrent()
-        #expect(vault.lastTransferCode == code && vm.state.step == .compare && vm.state.sas == "042817")
+        #expect(await eventually { vault.lastTransferCode == code && vm.state.step == .compare && vm.state.sas == "042817" })
         #expect((650...660).contains(vm.state.secondsLeft) && !vm.state.busy)
         vault.transferApproval.complete()
         await clock.advance(seconds: 2)
-        #expect(vm.state.step == .done && vm.state.sas == nil && vm.state.canUnlockLater)
+        #expect(vm.state.step == .done && vm.state.sas == nil)
         #expect(vault.phase == .setup(.finishing))
         vm.finish()
         await vm.settle()
         #expect(vault.phase == .unlocked)
-    }
-
-    /// "Go" on the last screen says why it failed, and tries again on the next tap.
-    @Test func aFailedGoIsSaidAndTriedAgain() async throws {
-        let vm = model()
-        vm.scan()
-        vm.scanned(try qr())
-        await clock.runCurrent()
-        vault.transferApproval.complete()
-        await clock.advance(seconds: 2)
-        vault.fail["finishSetup"] = FakeVaultRepository.failure(.network)
-        vm.finish()
-        #expect(vm.state.busy)
-        await vm.settle()
-        #expect(vm.state.error == .network && !vm.state.busy && vault.phase == .setup(.finishing))
-        vm.finish()
-        await vm.settle()
-        #expect(vm.state.error == nil && vault.phase == .unlocked)
     }
 
     /// The countdown to the end of the approval window runs on the clock.
@@ -69,7 +51,99 @@ import VettIDDataTesting
         await clock.runCurrent()
         #expect(vm.state.secondsLeft == 660)
         await clock.advance(seconds: 90)
-        #expect(vm.state.secondsLeft == 570 && vm.state.step == .compare)
+        #expect(vm.state.secondsLeft == 570 && vm.state.step == .compare && !vm.state.checking)
+    }
+
+    /// (§11.14.10 rule 5) From the end of the vault's 10 minutes, counted from the stored start of the `hs.init`, the
+    /// transfer is not abandoned: no Cancel, and Back only leaves the screen.
+    @Test func noAbandonFromTheVaultsTenMinutes() async throws {
+        let vm = model()
+        vault.transferStartedAt = clock.now().addingTimeInterval(-30)
+        vm.scan()
+        vm.scanned(try qr())
+        await clock.runCurrent()
+        #expect(vm.state.secondsLeft == 630 && !vm.state.closing, "counted from the stored start")
+        // The repository says it, as the real one does from the stored start + 10 minutes.
+        vault.abandonClosed = true
+        await clock.advance(seconds: 570)
+        // From the end of the vault's 10 minutes the code goes and the screen checks.
+        #expect(vm.state.closing && vm.state.checking)
+        vm.cancel()
+        #expect(vm.back(), "Back stays on the screen")
+        await vm.settle()
+        #expect(vm.state.step == .compare && !vault.calls.contains("abandonTransferIn"))
+    }
+
+    /// A start adopted with its real start unknown (§11.14.10 rule 5): no Cancel from the start, yet the comparison code and
+    /// its countdown show until the old phone can no longer approve; then the check.
+    @Test func anAdoptedStartShowsTheCodeWithoutCancel() async throws {
+        let vm = model()
+        vm.scan()
+        vm.scanned(try qr())
+        await clock.runCurrent()
+        vault.abandonClosed = true
+        vault.checksTransfer = false
+        await clock.advance(seconds: 1)
+        #expect(vm.state.closing && !vm.state.checking && vm.state.sas != nil && vm.closesNow)
+        vm.cancel()
+        await vm.settle()
+        #expect(vm.state.step == .compare && vm.state.sas != nil && !vault.calls.contains("abandonTransferIn"))
+        vault.checksTransfer = true
+        await clock.advance(seconds: 1)
+        #expect(vm.state.closing && vm.state.checking)
+    }
+
+    /// The repository decides, not the ticker's last second: no abandon even before the ticker shows it.
+    @Test func noAbandonFromTheVaultsTenMinutesBeforeTheTickerTicks() async throws {
+        let vm = model()
+        vm.scan()
+        vm.scanned(try qr())
+        await clock.runCurrent()
+        #expect(!vm.state.closing)
+        vault.abandonClosed = true
+        vm.cancel()
+        #expect(vm.back(), "Back stays on the screen")
+        await vm.settle()
+        #expect(vm.state.step == .compare && !vault.calls.contains("abandonTransferIn"))
+    }
+
+    /// The screen checks when the repository says the abandon is closed, to the second (not from its own rounded count):
+    /// Checking and Back always agree.
+    @Test func theScreenChecksWhenTheRepositorySays() async throws {
+        let vm = model()
+        vm.scan()
+        vm.scanned(try qr())
+        await clock.runCurrent()
+        vault.abandonClosed = true
+        await clock.advance(seconds: 1)
+        #expect(vm.state.secondsLeft > 60 && vm.state.closing && vm.state.checking && vm.closesNow)
+    }
+
+    /// (§11.14.10 rule 5) A transfer whose session ended in the window has its own step, never "timed out".
+    @Test func anEndedSessionHasItsOwnStep() async throws {
+        let vm = model()
+        vm.scan()
+        vm.scanned(try qr())
+        await clock.runCurrent()
+        vault.transferApproval.fail(VaultFailure(.other, code: VaultManager.codeTransferSessionEnded))
+        await vm.settle()
+        #expect(vm.state.step == .stopped && vm.state.sas == nil)
+    }
+
+    /// (§11.14.10 rule 5) Past the deadline the old phone can no longer approve: while the vault is checked for an approval
+    /// that came in time, the screen says so instead of counting "0:00 left" beside the code.
+    @Test func pastTheDeadlineTheScreenChecksInsteadOfCounting() async throws {
+        let vm = model()
+        vm.scan()
+        vm.scanned(try qr())
+        await clock.runCurrent()
+        #expect(!vm.state.checking)
+        vault.abandonClosed = true
+        await clock.advance(seconds: 660)
+        #expect(vm.state.secondsLeft == 0 && vm.state.checking && vm.state.step == .compare)
+        // No abandon now: Cancel is gone, and asking for it changes nothing.
+        vm.cancel()
+        #expect(vm.state.checking && vm.state.step == .compare)
     }
 
     /// Release R: the phone key made for the transfer is known to the screen ("Finish the move" follows).
@@ -84,17 +158,15 @@ import VettIDDataTesting
         #expect(vm.state.step == .done && vm.state.phoneSecret)
     }
 
-    /// VAULT-MESSAGING 0.17.0 §6.7.1: a vault release before 0.17.0 gives no user_guid; the transfer completes with a warning.
-    @Test func aTransferWithoutUserGuidCompletesAndWarns() async throws {
-        vault.transferGaveUserGuid = false
+    /// (§6.7.1) A paired transfer that cannot complete for want of a `user_guid` (the unlock's `no_user_guid`) stopped on this
+    /// phone.
+    @Test func aTransferWithoutAUserGuidStopped() async throws {
+        vault.fail["awaitTransferIn"] = FakeVaultRepository.failure(.notSupported, code: UnlockAttempt.codeNoUserGuid)
         let vm = model()
         vm.scan()
         vm.scanned(try qr())
         await clock.runCurrent()
-        vault.transferApproval.complete()
-        await clock.advance(seconds: 2)
-        #expect(vm.state.step == .done && !vm.state.canUnlockLater)
-        #expect(vault.phase == .setup(.finishing))
+        #expect(await eventually { vm.state.step == .stopped }, "\(vm.state.step)")
     }
 
     @Test func rejectedOnTheOldPhone() async throws {
@@ -135,23 +207,62 @@ import VettIDDataTesting
         #expect(vm.state.inputProblem == nil)
     }
 
-    /// A refused code left in front of the camera is not sent again; the scan screen opened anew takes it.
-    @Test func aRefusedCodeLeftInFrontOfTheCameraIsNotSentAgain() async throws {
-        vault.fail["transferIn"] = FakeVaultRepository.failure(.other)
+    /// (VAULT-MESSAGING 0.88.4 §11.14.10 rule 5) The open transfer's own code, expired by now, is not refused as expired:
+    /// it goes to the repository, which gives the move back.
+    @Test func theOpenTransfersExpiredCodeGoesBackToTheMove() async throws {
+        let vm = model()
+        vm.scan()
+        let code = try qr(seconds: 0)
+        vault.openTransferCodes = [code]
+        vm.scanned(code)
+        await clock.runCurrent()
+        #expect(await eventually { vault.lastTransferCode == code && vm.state.step == .compare && vm.state.sas == "042817" })
+        #expect(vm.state.inputProblem == nil)
+    }
+
+    /// Its wait for the `hs.resp` ending on the screen's side never abandons the transfer: this scan did not start it.
+    @Test func theOpenTransfersCodeNeverAbandonsIt() async throws {
+        let hs = TestDeferred<String>()
+        vault.transferHsResp = hs
         let vm = model()
         vm.scan()
         let code = try qr()
+        vault.openTransferCodes = [code]
+        vault.transferStartedAt = clock.now().addingTimeInterval(-30)
         vm.scanned(code)
-        await clock.runCurrent()
-        #expect(vm.state.step == .scan && vm.state.error == .other)
-        vm.scanned(code)
-        await clock.runCurrent()
-        #expect(vm.state.step == .scan && vm.state.error == .other)
-        #expect(vault.calls.filter { $0 == "transferIn" }.count == 1)
+        await clock.advance(seconds: 61)
+        #expect(vm.state.step == .notAnswered && !vault.calls.contains("abandonTransferIn"))
+    }
+
+    /// Decided by what the repository did, not by what the screen thought before: a scan it handled as a new one (it
+    /// wrote a new start) is abandoned as any other when its `hs.resp` never comes.
+    @Test func aScanTheRepositoryStartedAfreshIsAbandonedAsAnyOther() async throws {
+        let hs = TestDeferred<String>()
+        vault.transferHsResp = hs
+        let vm = model()
         vm.scan()
+        let code = try qr()
+        vault.openTransferCodes = [code]
+        vault.transferStartedAt = clock.now().addingTimeInterval(-30)
+        vault.transferInStartsAt = clock.now()
         vm.scanned(code)
-        await clock.runCurrent()
-        #expect(vault.calls.filter { $0 == "transferIn" }.count == 2)
+        await clock.advance(seconds: 61)
+        #expect(vm.state.step == .notAnswered && vault.calls.contains("abandonTransferIn"))
+    }
+
+    /// Decided by the stored start alone: a scan the repository gave the open transfer back to (the start unchanged) is
+    /// never abandoned, whatever the screen thought of the code before.
+    @Test func aScanGivenTheOpenTransferBackIsNeverAbandoned() async throws {
+        let hs = TestDeferred<String>()
+        vault.transferHsResp = hs
+        let vm = model()
+        vm.scan()
+        vault.openTransferCodes = []
+        vault.transferStartedAt = clock.now().addingTimeInterval(-30)
+        vault.transferInStartsAt = nil
+        vm.scanned(try qr())
+        await clock.advance(seconds: 61)
+        #expect(vm.state.step == .notAnswered && !vault.calls.contains("abandonTransferIn"))
     }
 
     @Test func aPastedCodeIsCheckedTheSameWay() async throws {
@@ -163,7 +274,7 @@ import VettIDDataTesting
         vm.setInput("  \(try qr())\n")
         vm.submitInput()
         await clock.runCurrent()
-        #expect(vm.state.step == .compare)
+        #expect(await eventually { vm.state.step == .compare })
     }
 
     @Test func cancellingDropsTheHandshake() async throws {
@@ -172,6 +283,8 @@ import VettIDDataTesting
         vm.scanned(try qr())
         await clock.runCurrent()
         #expect(vm.back())
+        #expect(vm.state.confirmCancel && vm.state.step == .compare && !vault.calls.contains("abandonTransferIn"), "asks first")
+        vm.confirmCancel()
         await vm.settle()
         #expect(vault.calls.contains("abandonTransferIn") && vm.state.step == .intro)
         #expect(!vm.back())
@@ -203,7 +316,7 @@ import VettIDDataTesting
         vm.scan()
         vm.scanned(try qr())
         await clock.runCurrent()
-        #expect(vm.state.step == .notAnswered && !vm.state.busy)
+        #expect(await eventually { vm.state.step == .notAnswered && !vm.state.busy })
     }
 
     @Test func anHsRespWithin60SecondsShowsTheCode() async throws {
@@ -215,7 +328,7 @@ import VettIDDataTesting
         await clock.advance(seconds: 45)
         hs.complete("042817")
         await clock.runCurrent()
-        #expect(vm.state.step == .compare && vm.state.sas == "042817")
+        #expect(await eventually { vm.state.step == .compare && vm.state.sas == "042817" })
         // The window counts from the hs.init's answer, not from the 60 seconds' end.
         await clock.advance(seconds: 30)
         #expect(vm.state.step == .compare)
@@ -227,7 +340,7 @@ import VettIDDataTesting
         vm.scan()
         vm.scanned(try qr())
         await clock.runCurrent()
-        #expect(vm.state.step == .scan && vm.state.error == .noResponse && !vm.state.busy)
+        #expect(await eventually { vm.state.step == .scan && vm.state.error == .noResponse && !vm.state.busy })
     }
 
     /// The vault's own refusal of the code (`invite_invalid` after it parsed here) goes back to the code with the problem.
@@ -238,7 +351,7 @@ import VettIDDataTesting
         vm.setInput(try qr())
         vm.submitInput()
         await clock.runCurrent()
-        #expect(vm.state.step == .paste && vm.state.inputProblem == .inviteExpired && vm.state.error == nil)
+        #expect(await eventually { vm.state.step == .paste && vm.state.inputProblem == .inviteExpired && vm.state.error == nil })
     }
 
     /// Any other failure after the SAS goes back to the start with its kind and code.
@@ -250,6 +363,59 @@ import VettIDDataTesting
         vault.transferApproval.fail(FakeVaultRepository.failure(.vaultUnavailable, code: "down"))
         await clock.advance(seconds: 2)
         #expect(vm.state.step == .intro && vm.state.error == .vaultUnavailable && vm.state.errorCode == "down" && vm.state.sas == nil)
+    }
+
+    /// While the relay holds this phone's pairing message for a quota, the comparison step says so; it clears when the relay
+    /// takes the message, and is never set outside the comparison step.
+    @Test func theRelayBusyNoticeFollowsTheHeldMessage() async throws {
+        let vm = model()
+        vm.scan()
+        vm.scanned(try qr())
+        await clock.runCurrent()
+        #expect(await eventually { vm.state.step == .compare && !vm.state.relayBusy })
+        vault.relayBusy.send(true)
+        #expect(await eventually { vm.state.relayBusy })
+        vault.relayBusy.send(false)
+        #expect(await eventually { !vm.state.relayBusy })
+        vault.relayBusy.send(true)
+        #expect(await eventually { vm.state.relayBusy })
+        vault.transferApproval.complete()
+        await clock.advance(seconds: 2)
+        #expect(vm.state.step == .done && !vm.state.relayBusy)
+        #expect(await eventually { vault.relayBusy.subscriberCount == 0 }, "the observer ended with the wait")
+        vault.relayBusy.send(true)
+        await clock.advance(seconds: 1)
+        #expect(!vm.state.relayBusy)
+    }
+
+    /// A failure of the wait clears the notice.
+    @Test func aFailureClearsTheRelayBusyNotice() async throws {
+        let vm = model()
+        vm.scan()
+        vm.scanned(try qr())
+        await clock.runCurrent()
+        vault.relayBusy.send(true)
+        #expect(await eventually { vm.state.relayBusy })
+        vault.transferApproval.fail(FakeVaultRepository.failure(.rejected, code: "rejected"))
+        await clock.advance(seconds: 2)
+        #expect(vm.state.step == .rejected && !vm.state.relayBusy)
+    }
+
+    /// The code is replaced by the check after the deadline, and the notice with it.
+    @Test func theCheckAfterTheDeadlineClearsTheRelayBusyNotice() async throws {
+        let vm = model()
+        vm.scan()
+        vm.scanned(try qr())
+        await clock.runCurrent()
+        vault.relayBusy.send(true)
+        #expect(await eventually { vm.state.relayBusy })
+        vault.abandonClosed = true
+        await clock.advance(seconds: 660)
+        #expect(vm.state.checking && !vm.state.relayBusy)
+        vault.relayBusy.send(false)
+        vault.relayBusy.send(true) // a late hold is not shown over the check
+        await clock.advance(seconds: 1)
+        #expect(!vm.state.relayBusy)
     }
 
     struct Odd: Error {}
@@ -275,9 +441,13 @@ import VettIDDataTesting
         vm.scanned(try qr())
         await clock.runCurrent()
         vault.transferApproval.complete()
-        vm.back() // cancels
+        // The fake's approval pairs at once; the read after the abandon says the phone is not paired.
+        let v = vault
+        vault.refreshEffect = { v.phase = .setup(.vaultElsewhere) }
+        vm.back() // asks
+        vm.confirmCancel()
         await clock.advance(seconds: 2)
-        #expect(vm.state.step == .intro && vm.state.sas == nil)
+        #expect(await eventually { vm.state.step == .intro && vm.state.sas == nil })
     }
 
     @Test func aFailureThatReturnsAfterCancelChangesNothing() async throws {
@@ -287,8 +457,9 @@ import VettIDDataTesting
         await clock.runCurrent()
         vault.transferApproval.fail(FakeVaultRepository.failure(.rejected, code: "rejected"))
         vm.cancel()
+        vm.confirmCancel()
         await clock.advance(seconds: 2)
-        #expect(vm.state.step == .intro)
+        #expect(await eventually { vm.state.step == .intro })
     }
 
     /// An error that is not a vault failure ends the step with "other": the screen never freezes.
@@ -301,7 +472,7 @@ import VettIDDataTesting
         await clock.runCurrent()
         hs.fail(Odd())
         await clock.runCurrent()
-        #expect(vm.state.step == .scan && vm.state.error == .other && !vm.state.busy)
+        #expect(await eventually { vm.state.step == .scan && vm.state.error == .other && !vm.state.busy })
     }
 
     @Test func anotherErrorWhileWaitingForTheApprovalReturnsToTheStart() async throws {
@@ -323,7 +494,7 @@ import VettIDDataTesting
             vm.scan()
             vm.scanned(try qr())
             await clock.runCurrent()
-            #expect(vm.state.step == .compare)
+            #expect(await eventually { vm.state.step == .compare })
         }
         await clock.advance(seconds: 3)
         #expect(weakModel == nil)

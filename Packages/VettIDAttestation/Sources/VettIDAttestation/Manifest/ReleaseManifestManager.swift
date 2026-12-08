@@ -83,24 +83,27 @@ public final class ReleaseManifestManager: @unchecked Sendable {
         self.store = store
     }
 
-    /// Verifies a freshly fetched served document (signature under a pinned key, strict format) and applies the
-    /// serial rule against the highest serial seen; on success stores it and raises the serial.
+    /// Verifies a freshly fetched served document (signature under a pinned key, strict format), applies the serial rule
+    /// against the highest serial seen, then the release log check of a build that pins it (VAULT-MESSAGING §11.10.1,
+    /// ``ManifestVerifier/logged(_:served:)``, which throws ``ReleaseLogFailure``); only then stores it and raises the
+    /// serial. The manifest returned carries its verified log entry.
     public func accept(_ served: [UInt8], now: Date) throws -> ReleaseManifest {
         try lock.withLock {
             let m = try verifier.verify(served)
             try m.checkSerial(seen: store.highestSerial)
+            let logged = try verifier.logged(m, served: served)
             store.highestSerial = m.serial
             store.servedManifest = served
             store.lastFetchAt = now
-            return m
+            return logged
         }
     }
 
-    /// The cached manifest, verified again (nil if none, or if it no longer verifies).
+    /// The cached manifest, verified again, its log entry included (nil if none, or if it no longer verifies).
     public func cached() -> ReleaseManifest? {
         lock.withLock {
             guard let b = store.servedManifest, let m = try? verifier.verify(b), m.serial >= store.highestSerial else { return nil }
-            return m
+            return try? verifier.logged(m, served: b)
         }
     }
 

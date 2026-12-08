@@ -112,7 +112,9 @@ public struct SharedWithYouScreen: View {
     public var body: some View {
         DetailScaffold(onBack: actions.onBack) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
+                // Lazy: the grants and rules are as many as the connection has (nothing below the screen is built before it is
+                // scrolled to).
+                LazyVStack(alignment: .leading, spacing: 0) {
                     LargeTitle(ItemsStrings.sharedTitle(name))
                     Text(ItemsStrings.sharedBody(name))
                         .vettIDFont(.bodyMedium)
@@ -378,7 +380,6 @@ struct CappedField: View {
             .onChange(of: text) { _, now in if now != typed { typed = now } }
     }
 }
-#endif
 
 /// Which masked fields of a received item the member has shown. Keyed by the field (its id, or its label and kind), not by
 /// position; every one is hidden again when the content changes (a new fetch, another item).
@@ -409,3 +410,4 @@ struct SharedMasking: Equatable {
         current = now
     }
 }
+#endif

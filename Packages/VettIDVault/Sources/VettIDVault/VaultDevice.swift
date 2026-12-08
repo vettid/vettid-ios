@@ -28,68 +28,6 @@ public enum EnrolledAttestation: Sendable {
     #endif
 }
 
-/// How a device is set up.
-public struct DeviceConfig: Sendable {
-    public static let roleApp = "app"
-    /// Interactive requests time out after 30 s (§8.1); a request is re-sent with the same inner id at most twice (§8.6).
-    public static let defaultTimeout: TimeInterval = 30
-
-    public let role: String
-    /// The name the vault shows for this device (`profile.name`).
-    public let name: String
-    /// The device's own relay base URL, as tokens name it (`aud`).
-    public let relayURL: String
-    public let transport: HTTPTransport
-    public let store: DeviceStateStore
-    /// vault.enrolled's attestation check (§11.3).
-    public let enrolledAttestation: EnrolledAttestation
-    public let now: @Sendable () -> Date
-    public let collectMode: MailboxCollector.Mode
-    public let pollWait: TimeInterval
-    public let requestTimeout: TimeInterval
-    /// TEST ONLY. The request timeout for a request of the given type instead of [requestTimeout] (nil: none): a test
-    /// that makes the answers to one type go missing waits briefly for those alone, and keeps room for every other answer
-    /// on a loaded machine.
-    public let requestTimeoutOf: (@Sendable (String) -> TimeInterval)?
-    /// The phone's monotonic clock in seconds, counting the time the phone sleeps (the vault's clock as last seen is the
-    /// newest answer's `ts` plus the time elapsed on it since, VAULT-MESSAGING §11.14.9 "A lost answer").
-    public let uptime: @Sendable () -> TimeInterval
-
-    /// `CLOCK_MONOTONIC`, which on Apple's systems keeps counting while the phone sleeps (`systemUptime` does not).
-    @Sendable public static func monotonicNow() -> TimeInterval { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1e9 }
-
-    public init(
-        role: String = roleApp,
-        name: String,
-        relayURL: String,
-        transport: HTTPTransport,
-        store: DeviceStateStore,
-        enrolledAttestation: EnrolledAttestation,
-        now: @escaping @Sendable () -> Date = { Date() },
-        collectMode: MailboxCollector.Mode = .longPoll,
-        pollWait: TimeInterval = RelayClient.defaultWait,
-        requestTimeout: TimeInterval = defaultTimeout,
-        requestTimeoutOf: (@Sendable (String) -> TimeInterval)? = nil,
-        uptime: @escaping @Sendable () -> TimeInterval = DeviceConfig.monotonicNow
-    ) {
-        self.role = role
-        self.name = name
-        self.relayURL = relayURL.hasSuffix("/") ? String(relayURL.dropLast()) : relayURL
-        self.transport = transport
-        self.store = store
-        self.enrolledAttestation = enrolledAttestation
-        self.now = now
-        self.collectMode = collectMode
-        self.pollWait = pollWait
-        self.requestTimeout = requestTimeout
-        self.requestTimeoutOf = requestTimeoutOf
-        self.uptime = uptime
-    }
-
-    /// How long a request of [type] waits for its answer before it is sent again (VAULT-MESSAGING §8.6).
-    func requestTimeout(for type: String) -> TimeInterval { requestTimeoutOf?(type) ?? requestTimeout }
-}
-
 /// One owner device of a vault (VAULT-MESSAGING §6.7, §9.1, §11.3), the counterpart of vettid-vault's reference
 /// `client.Device` and vettid-android `VaultDevice`.
 ///
@@ -129,6 +67,28 @@ public final class VaultDevice: @unchecked Sendable {
     let secrets: DeviceSecrets
     let st: DeviceState
     let lock = AsyncLock()
+    #if DEBUG
+    var beforeFinalSave: (@Sendable () async -> Void)? // TEST ONLY: before the write that ends a handling
+    var beforeRespDeposit: (@Sendable () async -> Void)? // TEST ONLY: after a handling, before its hs.resp's deposit
+    var beforeStartResend: (@Sendable () async -> Void)? // TEST ONLY: a start's work, before its hs.resp re-send
+    var flushSeen: (@Sendable (Bool) -> Void)? // TEST ONLY: a flush reached an entry (true: it left it alone)
+    var flushWaits: (@Sendable () -> Void)? // TEST ONLY: a flush waits for a running one to end
+    #endif
+    var flushing = false // a flush of the outbox runs (``flushOutbox()``); read and written under ``mem``
+    /// Completed when the running flush ends: the flushes that wait for it wake up. Under ``mem``.
+    var flushEnded: OneShot<Bool>?
+    /// When a pending `credential.ack` was last tried (the device's uptime). Under ``mem``.
+    var lastAckTry: TimeInterval?
+    /// The ids of outbox entries being deposited now (``deliver(_:keepOnFailure:since:)``). Under ``mem``.
+    var outboxInFlight: Set<String> = []
+    var quotaBackoff: [String: (until: TimeInterval, last: TimeInterval)] = [:] // §8.6, VaultDevice+Quota; under ``mem``
+    /// Whether an outbox entry may be deposited now (``flushMayGo(_:since:)``), or a request be sent (``requestMayGo(_:)``):
+    /// the manager's lock gate, nothing but the lock while one is pending. Nil: always. Under ``mem``.
+    var flushGate: (@Sendable () async -> Bool)?
+    /// How the device waits out a quota backoff before its flush (TEST ONLY: replaced to run it at once).
+    var quotaSleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+    /// Orders the writes of the state to the store (``save()``).
+    let saveOrder = NSLock()
     /// Serializes the credential operations (§3.5.3): one UTK taken, sealed and answered at a time.
     let credentialLock = AsyncLock()
     /// The changes and renews this device sent (``CredentialOps``), counted under ``credentialLock`` as each goes out:
@@ -142,14 +102,48 @@ public final class VaultDevice: @unchecked Sendable {
     var relays: [String: RelayClient] = [:]
     var keyring: Keyring
     var ini: Initiator?
+    /// TEST ONLY: runs in ``sendInit(_:)`` after a failed deposit, before the handshake is dropped.
+    #if DEBUG
+    var initRaceHook: (@Sendable (Initiator) -> Void)?
+    /// TEST ONLY: runs in ``storeFin`` once the fin is stored, with its id.
+    var finStoredHook: (@Sendable (String) -> Void)?
+    /// TEST ONLY: runs in ``prepareInit`` before the new handshake replaces the old one.
+    var beforePrepareInitHook: (@Sendable () -> Void)?
+    /// TEST ONLY: runs after a fin deposit was counted, just before it is sent.
+    var finSendHook: (@Sendable () -> Void)?
+    /// TEST ONLY: runs before a fin deposit is counted, after the flush chose the entry.
+    var finCountHook: (@Sendable () -> Void)?
+    #endif
+    /// The handshake whose `hs.resp` was handled last (``VaultDevice/sendInit(_:)`` reads it). Under ``mem``.
+    var answeredInit: ObjectIdentifier?
+    /// Counts the handshakes started (``prepareInit``): what an after-lock closure compares to know that its handshake is still
+    /// the current one (an object identity could be reused). Under ``mem``.
+    var handshakeGeneration: UInt64 = 0
+    /// The `hs.fin` of the handshake was refused for good (``notifyFinFailed(ifOwed:)``). Under ``mem``.
+    var finFailed = false
 
-    /// A vault rekey this device answered (`hs.resp` sent), awaiting its `hs.fin` (§6.5).
+    /// A vault rekey this device answered (`hs.resp` sent), awaiting its `hs.fin` (§6.5): the `hs.init`'s inner id, and its
+    /// `hs.resp` bytes until the relay has accepted them (nil after: a redelivered `hs.init` sends them again only while
+    /// they may not have arrived, §6.3, and is dropped otherwise, §6.5). Both nil in a record written before.
     struct Awaiting {
         let resp: Responder
         let createdMs: Int64
+        var initID: String?
+        var respBytes: [UInt8]?
+        /// After a `quota_exceeded` the re-send waits (``noteRespQuota(_:)``), on ``DeviceConfig/uptime``. Memory only.
+        var quotaUntil: TimeInterval = 0
+        var quotaBackoff: TimeInterval = 0
+        /// A deposit of its `hs.resp` was begun (``depositResp(_:_:)``): a later one is a re-send, whose refusal does not end
+        /// the responder, since an earlier copy may be at the vault. True for one restored from the file. Memory only.
+        var attempted = false
     }
 
     var awaiting: [Awaiting] = []
+    /// Responders a handling added that no successful ``save()`` has written yet: their `hs.resp` is never deposited before
+    /// a save holds them (§8.3). Under ``mem``.
+    var unsavedResps: Set<ObjectIdentifier> = []
+    /// Responders whose `hs.resp` is being deposited just now: a re-send does not overlap it. Under ``mem``.
+    var respsInFlight: Set<ObjectIdentifier> = []
     /// The unlock built and not yet answered (§11.4): what its result is opened and applied with.
     var pendingUnlock: PendingUnlock?
     /// The unlock last built (its request id), the standing token's recorded expiry before it and the one its build
@@ -163,23 +157,38 @@ public final class VaultDevice: @unchecked Sendable {
     }
     var pending: [String: OneShot<Inner>] = [:]
     var inbox: [VaultMessage] = []
+    /// What the handling and the inbox remember between calls (``EventMemory``). Under ``mem``.
+    var memory = EventMemory()
     var inboxWaiters: [OneShot<Bool>] = []
     let eventBroadcast = Broadcast<VaultMessage>()
     let timeDropBroadcast = Broadcast<String>()
     let ownerCheckBroadcast = Broadcast<String>()
-    let refusalBroadcast = Broadcast<Int>()
+    let refusalBroadcast = Broadcast<Int>(), keyBroadcast = Broadcast<CredentialKeySeen>()
     let sasBroadcast = Broadcast<String>()
+    let pairingHeldBroadcast = Broadcast<Bool>()
+    /// The id of the pairing `hs.fin` the relay holds for a quota (``pairingHeldByRelay``), and the value last emitted. Under ``mem``.
+    var pairingHeldFin: String?
+    var pairingHeldEmitted = false
     let countedBroadcast = Broadcast<String>()
     let reconnectBroadcast = Broadcast<Int>()
     /// How many times the collection came back (``relayReconnects()``).
-    var reconnects = 0
+    var reconnects = 0, collectCuts: (count: Int, sent: CollectSent?) = (0, nil), collectStreaming = false
+    /// When the latest cut was noticed (uptime).
+    var collectCutNoticed: TimeInterval?
     var isPaired: Bool
     var sas: String?
+    var sasRestored = true // a saved ``DeviceState/transferSas`` is the store's until a handshake here: shown as it is
     var refusals = 0
     var collector: Task<Void, Never>?
     var collectEnded: String?
-    var collectSince: Date?
+    var collectSince: (at: Date, sent: CollectSent?)?, collectLastSent: CollectSent?, collectRound = 0, collectFresh = false
+    /// The collection is a long poll while a call holds the background (``collectsLongPoll(_:)``).
+    var collectLongPoll = false
+    /// When the collector's last request ended (uptime).
+    var collectLastEnded: TimeInterval?
     var stopped = true
+    /// How many times ``stop()`` ran (``stopMark``).
+    var stops = 0
     /// Set by ``forget()``: nothing is written to the store any more.
     var forgotten = false
     /// Set by ``halt()``: nothing is sent or written to the store any more, and the stored state stays as it was.
@@ -188,6 +197,20 @@ public final class VaultDevice: @unchecked Sendable {
     var quieted = false
     /// The newest `ts` of a message from the vault and the monotonic time it arrived (in memory only).
     var vaultClock: (ts: Date, at: TimeInterval)?
+    /// The opening under way (``beginOpening(began:onMark:)``), in memory only: when it began on the monotonic clock, the ids
+    /// of the fresh requests sent since that still wait (one leaves as it ends), and whom to tell the opening's moment on the
+    /// vault's clock once one of them is answered (nil once told, and before any opening).
+    var opening: Opening?
+
+    /// An opening under way: see ``opening``.
+    struct Opening {
+        let began: TimeInterval
+        var requests: Set<String>
+        let onMark: @Sendable (Date) -> Void
+    }
+    /// The newest verified `ts` of a handshake message from the vault and the monotonic time it arrived (in memory only):
+    /// the keys' clock reads it besides ``vaultClock`` (``keyClockLocked()``).
+    var keyStamp: (ts: Date, at: TimeInterval)?
     /// The newest `ts` the vault stamped on an **answer** (in memory only): only answers settle a request (VAULT-MESSAGING
     /// 0.46.0 §11.14.9 step 1).
     var answerTs: Date?
@@ -215,7 +238,8 @@ public final class VaultDevice: @unchecked Sendable {
     /// A new device with fresh state; registers its mailbox on its relay.
     public static func create(_ cfg: DeviceConfig, secrets: DeviceSecrets) async throws -> VaultDevice {
         let d = try VaultDevice(cfg: cfg, secrets: secrets, st: DeviceState(role: cfg.role, name: cfg.name, relayURL: cfg.relayURL))
-        _ = try await d.own.register()
+        let limits = try await d.own.register().limits
+        d.mem.withLock { d.st.relayVisibilitySeconds = limits.visibilityTimeoutSeconds }
         try d.save()
         return d
     }
@@ -287,7 +311,7 @@ public final class VaultDevice: @unchecked Sendable {
     /// Whether the mailbox collector runs.
     public var collecting: Bool { mem.withLock { collector != nil && collectEnded == nil && !stopped } }
     /// When the collection's current relay request went out, nil while none is out.
-    public var collectRequestSince: Date? { mem.withLock { collectSince } }
+    public var collectRequestSince: Date? { mem.withLock { collectSince?.at } }
     /// This device's relay address (§6.2).
     public var relayAddr: RelayAddr {
         RelayAddr(url: cfg.relayURL, mailbox: RelayAuth.mailboxID(secrets.relay.publicKey), pk: secrets.relay.publicKey)
@@ -347,39 +371,33 @@ public final class VaultDevice: @unchecked Sendable {
 
     // MARK: - Persistence
 
-    /// Writes the state (with the keyring and the awaiting rekeys) to the store. Callers hold ``lock``.
+    /// Writes the state (with the keyring and the awaiting rekeys) to the store. Callers hold ``lock``: what follows a deposit
+    /// that ended outside it is saved through ``withLockSaving(_:)``.
     func save() throws {
-        let data: Data? = try mem.withLock {
-            if forgotten { return nil }
-            if halted { throw Self.haltedError }
-            if st.vault != nil {
-                st.vault?.sessions = Base64s.encodeStd(try keyring.export())
-                st.vault?.awaiting = awaiting.compactMap { a in
-                    // A responder that is done (aborted) has nothing left to keep.
-                    (try? a.resp.export()).map { AwaitingRekey(createdMs: a.createdMs, state: Base64s.encodeStd($0)) }
+        // One write at a time, in the order of the snapshots: an older snapshot must not be stored after a newer one.
+        try saveOrder.withLock {
+            let snap: (Data, Set<ObjectIdentifier>)? = try mem.withLock {
+                if forgotten { return nil }
+                if halted { throw Self.haltedError }
+                if st.vault != nil {
+                    st.vault?.sessions = Base64s.encodeStd(try keyring.export())
+                    st.vault?.awaiting = awaiting.compactMap { a in
+                        // A responder that is done (aborted) has nothing left to keep.
+                        (try? a.resp.export()).map {
+                            AwaitingRekey(
+                                createdMs: a.createdMs, state: Base64s.encodeStd($0), initId: a.initID,
+                                resp: a.respBytes.map(Base64s.encodeStd)
+                            )
+                        }
+                    }
                 }
+                return (try JSONEncoder().encode(st), Set(awaiting.map { ObjectIdentifier($0.resp) }))
             }
-            return try JSONEncoder().encode(st)
+            guard let (data, held) = snap else { return }
+            try cfg.store.save(Array(data))
+            // Every responder of the snapshot is in the file now.
+            mem.withLock { unsavedResps.subtract(held) }
         }
-        if let data { try cfg.store.save(Array(data)) }
-    }
-
-    /// The persisted rekeys awaiting `hs.fin`; one that does not restore or is past ``handshakeTTL`` is dropped.
-    func restoreAwaiting() -> [Awaiting] {
-        let cutoff = Self.ms(now().addingTimeInterval(-Self.handshakeTTL))
-        return (st.vault?.awaiting ?? []).filter { $0.createdMs >= cutoff }.compactMap { a in
-            guard let b = try? Base64s.decodeStd(a.state), let r = try? Responder.import(b) else { return nil }
-            return Awaiting(resp: r, createdMs: a.createdMs)
-        }
-    }
-
-    /// Ends the rekeys awaiting `hs.fin` for longer than ``handshakeTTL``, and all but the newest ``maxAwaiting``.
-    func pruneAwaiting(_ t: Date) {
-        let cutoff = Self.ms(t.addingTimeInterval(-Self.handshakeTTL))
-        let sorted = awaiting.sorted { $0.createdMs > $1.createdMs }
-        let keep = sorted.prefix(Self.maxAwaiting).filter { $0.createdMs >= cutoff }
-        for a in awaiting where !keep.contains(where: { $0.resp === a.resp }) { a.resp.abort() }
-        awaiting = Array(keep)
     }
 
     // MARK: - Lifecycle
@@ -387,35 +405,42 @@ public final class VaultDevice: @unchecked Sendable {
     /// Starts collecting from the device's mailbox and flushes the outbox; does nothing while a collection runs. A
     /// terminal relay error ends the collection (``collectionEnded``); start it again to go on.
     public func start() {
-        let begin: Bool = mem.withLock {
+        let begin: (round: Int, mark: Int)? = mem.withLock {
             // A quieted device collects nothing again (``quiet()``): its answers could not be sent.
-            if quieted { return false }
+            if quieted { return nil }
             stopped = false
-            if collector != nil, collectEnded == nil { return false }
+            if collector != nil, collectEnded == nil { return nil }
             collectEnded = nil
-            return true
+            collectRound += 1
+            return (collectRound, stops)
         }
-        guard begin else { return }
+        guard let (round, mark) = begin else { return }
+        // Never a lock-time call's (``lockTimeSend``), whoever starts it: its work asks the lock gate as any.
         let task = Task { [weak self] in
             guard let self else { return }
-            let flush = Task { await self.flushOutbox() }
-            defer { flush.cancel() }
-            let source = RelayMailbox(client: own, transport: cfg.transport)
-            let c = MailboxCollector(
-                source: source, mode: cfg.collectMode, wait: cfg.pollWait, now: cfg.now,
-                onRequest: { [weak self] out in self?.mem.withLock { self?.collectSince = out ? Date() : nil } },
-                onRecovered: { [weak self] in self?.relayCameBack() }
-            )
-            do {
-                try await c.run { m in try await self.handle(m) }
-            } catch let e as RelayError {
-                // A terminal relay error ends the collection; the next start() collects again.
-                mem.withLock { collectEnded = e.code }
-            } catch is CancellationError {
-                return
-            } catch {
-                // Anything else that ends it is reported the same way, so that the collection is started again.
-                mem.withLock { collectEnded = String(describing: type(of: error)) }
+            await Self.$lockTimeSend.withValue(false) {
+                // An hs.resp that may not have reached the relay (ungated, as a handling's), then (0.88.1) hs.confirm again
+                // after 12 days, then the outbox through the lock gate; none of them after a stop since this start. Accepted
+                // trade-offs: the re-send can hold up the confirmation and the flush while it waits (a `rate_limited`'s
+                // retries), and a cancel between its claim and its request leaves it attempted with nothing sent, which errs
+                // towards no second answer.
+                let flush = Task {
+                    #if DEBUG
+                    await self.beforeStartResend?()
+                    #endif
+                    await self.resendResps(since: mark)
+                    await self.tickConfirm(since: mark)
+                    await self.flushOutbox(since: mark)
+                }
+                defer { flush.cancel() }
+                do {
+                    try await collector(of: round).run { m in try await self.handle(m) }
+                } catch is CancellationError {
+                    return
+                } catch {
+                    // A terminal relay error, or anything else, ends the collection; the next start() collects again.
+                    collectionEnded(error, of: round)
+                }
             }
         }
         // A stop() since the start above wins: the collection it would have stopped is cancelled at once.
@@ -449,10 +474,14 @@ public final class VaultDevice: @unchecked Sendable {
     public func stop() {
         let task: Task<Void, Never>? = mem.withLock {
             stopped = true
-            defer {
-                collector = nil
-                collectSince = nil
+            stops += 1
+            // A request out is cut: what the relay handed it may stay leased (``collectorCuts``).
+            if let out = collectSince {
+                collectCuts = (collectCuts.count + 1, collectStreaming ? (cfg.uptime(), 0) : out.sent)
+                collectCutNoticed = cfg.uptime()
+                collectLastEnded = cfg.uptime()
             }
+            defer { (collector, collectSince, collectRound, collectStreaming) = (nil, nil, collectRound + 1, false) }
             return collector
         }
         task?.cancel()
@@ -465,7 +494,7 @@ public final class VaultDevice: @unchecked Sendable {
     }
 
     /// The limits this device's relay advertises (RELAY-PROTOCOL §6.1; register is idempotent).
-    public func relayLimits() async throws -> RelayLimits { try await own.register().limits }
+    public func relayLimits() async throws -> RelayLimits { try await registered() }
 
     /// A fresh inner id (a ULID by this device's clock), for a request the member may retry as the same one.
     public func newRequestID() -> String { Ulid.new(now()) }
@@ -474,16 +503,20 @@ public final class VaultDevice: @unchecked Sendable {
     /// nothing is written to the store again, and it holds no vault. Refused on a halted device (``halt()``), whose store
     /// the next process uses.
     public func forget() async throws {
+        defer { publishPairingHeld() }
         try await lock.withLock {
             try refuseHalted()
             stop()
             mem.withLock {
                 forgotten = true
+                handshakeGeneration &+= 1
+                forgetEventMemory()
                 keyring.destroy()
                 ini?.abort()
                 ini = nil
                 for a in awaiting { a.resp.abort() }
                 awaiting.removeAll()
+                unsavedResps.removeAll()
                 st.vault = nil
                 st.outbox.removeAll()
                 st.utks.removeAll()
@@ -504,10 +537,12 @@ public final class VaultDevice: @unchecked Sendable {
             stop()
             let (shots, waiters): ([OneShot<Inner>], [OneShot<Bool>]) = mem.withLock {
                 halted = true
+                handshakeGeneration &+= 1
                 ini?.abort()
                 ini = nil
                 for a in awaiting { a.resp.abort() }
                 awaiting.removeAll()
+                unsavedResps.removeAll()
                 defer { inboxWaiters.removeAll() }
                 return (Array(pending.values), inboxWaiters)
             }

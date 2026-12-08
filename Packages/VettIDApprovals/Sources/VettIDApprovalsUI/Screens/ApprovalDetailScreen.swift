@@ -8,8 +8,20 @@ import VettIDUI
 /// What the decision screen can ask for. Mirrors vettid-android `DecisionActions`.
 public struct DecisionActions {
     public var onBack: @MainActor () -> Void = {}
+    /// The screen's own request is answered: the screen closes itself, not whichever screen is on top by then (an answer can land
+    /// while another request's screen is in front of this one). Tells whether it removed anything; never acted on. Nil: ``onBack``.
+    public var onDone: (@MainActor () -> Bool)?
+    /// What the bottom Back or Close of a screen that says its request is over does: it closes the screen's own route like an
+    /// answer does (``onDone``), so a screen under it settles; only the navigation bar's Back (``onBack``) is a plain pop. A close
+    /// that removed nothing does nothing more: Back would pop a different screen.
+    var closing: @MainActor () -> Void {
+        let done = onDone, back = onBack
+        return { if let done { _ = done() } else { back() } }
+    }
     public var onPassword: @MainActor (String) -> Void = { _ in }
     public var onApprove: @MainActor () -> Void = {}
+    /// An access-session request's length chosen, in seconds.
+    public var onChooseSeconds: @MainActor (Int) -> Void = { _ in }
     public var onDeny: @MainActor () -> Void = {}
     /// Ticks or unticks an item of a share decision.
     public var onToggleShareItem: @MainActor (String) -> Void = { _ in }
@@ -32,6 +44,14 @@ public struct DecisionActions {
     public var onMute: @MainActor () -> Void = {}
     /// The screen left or the app went to the background: the password goes.
     public var onForgetSecrets: @MainActor () -> Void = {}
+    /// An approval's document (VAULT-MESSAGING 0.89.0 §10.4): its fetch again after a failure, and its end on screen.
+    public var onRetryDocument: @MainActor () -> Void = {}
+    /// The item list could not be read: read it again (``ApprovalDetailState/offersItemsRetry``).
+    public var onRetryItems: @MainActor () -> Void = {}
+    /// A run's cwd rule could not be read: read it again (``ApprovalDetailState/cwdCheck``).
+    public var onRetryCwd: @MainActor () -> Void = {}
+    /// The whole of the document of that hash, in that generation, has been on screen.
+    public var onDocumentShownWhole: @MainActor (String, Int) -> Void = { _, _ in }
 
     public init() {}
 }
@@ -44,14 +64,19 @@ public struct ApprovalDetailScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     let state: ApprovalDetailState
     let actions: DecisionActions
+    /// The screen's second (``DecisionSettle``): swapped in over another request, opened by a tap that waited for a cover, open
+    /// when a cover came up, or kept across the release gate. Every decision is shown disabled meanwhile (the route also refuses
+    /// it at the action); Back stays.
+    let settling: Bool
 
-    public init(state: ApprovalDetailState, actions: DecisionActions) {
+    public init(state: ApprovalDetailState, actions: DecisionActions, settling: Bool = false) {
         self.state = state
         self.actions = actions
+        self.settling = settling
     }
 
     public var body: some View {
-        screenBody.holdsInput(state.holdsInput)
+        screenBody.holdsInput(state.holdsInput).environment(\.approvalsSettling, settling)
     }
 
     @ViewBuilder private var screenBody: some View {
@@ -62,22 +87,32 @@ public struct ApprovalDetailScreen: View {
                     withdrawn(a)
                 } else if let status = state.criticalResult {
                     result(status)
+                } else if let outcome = state.outcome {
+                    held(a, outcome)
                 } else if state.retryUntil != nil || a.exp != nil || state.sessionEnd != nil {
                     // A password backoff counts down and the approve button comes back at its end; a request that expires
                     // while open turns into "Already decided"; a renewal whose session passes reads as a first request.
                     TimelineView(.periodic(from: .now, by: 1)) { context in live(a, now: context.date) }
                 } else {
-                    decision(a, now: Date())
+                    current(a, now: Date())
                 }
             } else if state.notHeld {
                 notHeld
+            } else if let ended = expiredWay(at: Date()) {
+                // A run or a proxy that expired and left the list says so on its own screen, with no buttons (AA8 "Refused or
+                // expired"), not "Already decided".
+                AgentWayScreen(state: state, request: ended.0, show: ended.1, actions: actions, now: Date(), expired: true)
             } else {
                 gone
             }
         }
         // The result, "Already decided" or "No longer on this phone" replaces the request in place: a new screen for VoiceOver.
         .announcesStepChanges(of: step)
-        .onChange(of: state.done, initial: true) { _, done in if done { actions.onBack() } }
+        .onChange(of: state.done, initial: true) { _, done in
+            // The answer landed: the screen closes itself, and when it is gone already nothing else is closed in its place.
+            guard done else { return }
+            if let close = actions.onDone { _ = close() } else { actions.onBack() }
+        }
         .onDisappear { actions.onForgetSecrets() }
         .onChange(of: scenePhase) { _, now in if now == .background { actions.onForgetSecrets() } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
@@ -90,8 +125,8 @@ public struct ApprovalDetailScreen: View {
     private var gone: some View {
         FormScaffold(
             title: ApprovalsStrings.goneTitle, message: ApprovalsStrings.goneBody, primaryLabel: ApprovalsStrings.back,
-            onPrimary: actions.onBack, onBack: actions.onBack
-        ) { LeftEndAccess(state: state, actions: actions) }
+            onPrimary: actions.closing, onBack: actions.onBack
+        ) { LeftEndAccess(state: state, actions: actions).disabled(settling) }
         .endAccessConfirmation(state, actions)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("approval_gone")
@@ -102,8 +137,8 @@ public struct ApprovalDetailScreen: View {
     private var notHeld: some View {
         FormScaffold(
             title: ApprovalsStrings.notHeldTitle, message: ApprovalsStrings.notHeldBody, primaryLabel: ApprovalsStrings.back,
-            onPrimary: actions.onBack, onBack: actions.onBack
-        ) { LeftEndAccess(state: state, actions: actions) }
+            onPrimary: actions.closing, onBack: actions.onBack
+        ) { LeftEndAccess(state: state, actions: actions).disabled(settling) }
         .endAccessConfirmation(state, actions)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("approval_not_held")
@@ -117,7 +152,7 @@ public struct ApprovalDetailScreen: View {
         let who = AccountNames.isolateOrNull(state.connectionName) ?? ApprovalsStrings.aConnection
         return FormScaffold(
             title: ApprovalTexts.title(a, name: state.connectionName), primaryLabel: ApprovalsStrings.withdrawnClose,
-            onPrimary: actions.onBack, onBack: actions.onBack,
+            onPrimary: actions.closing, onBack: actions.onBack,
             titleAccessibilityLabel: Self.titleSpoken(a, state),
             header: { TitleServiceLabel(shown: Self.labelsTitle(a, state)) }
         ) {
@@ -126,7 +161,7 @@ public struct ApprovalDetailScreen: View {
                     .accessibilityIdentifier("approval_withdrawn")
                 if state.offersMute(a) {
                     NoticeAction(label: ApprovalsStrings.withdrawnMute(who), identifier: "withdrawn_mute") { actions.onAskMute(true) }
-                        .disabled(state.muting)
+                        .disabled(state.muting || settling)
                 }
                 if let text = state.muteError.map({ ApprovalTexts.failure($0, retryUntil: nil, limit: nil, now: Date()) }) {
                     Text(text).vettIDFont(.bodyMedium).announced(text, .assertive).accessibilityIdentifier("withdrawn_error")
@@ -165,12 +200,21 @@ public struct ApprovalDetailScreen: View {
     private var step: Step {
         if state.approval == nil || state.gone { return state.notHeld ? .notHeld : .gone }
         if state.withdrawn { return .withdrawn }
-        return state.criticalResult == nil ? .decision : .result
+        return state.criticalResult == nil && state.outcome == nil ? .decision : .result
     }
 
     @ViewBuilder private func live(_ a: PendingApproval, now: Date) -> some View {
         // Expired while open: "Already decided" in its place, a new screen for VoiceOver.
-        if state.expired(at: now) { gone.onAppear { Announcer.screenChanged() } } else { decision(a, now: now) }
+        if state.expired(at: now) {
+            // A run or a proxy that expired while open says so on its own screen, with no buttons (AA8 "Refused or expired").
+            if case .device(let d) = a, let way = wayShow {
+                AgentWayScreen(state: state, request: d, show: way, actions: actions, now: now, expired: true)
+            } else {
+                gone.onAppear { Announcer.screenChanged() }
+            }
+        } else {
+            current(a, now: now)
+        }
     }
 
     private func result(_ status: String) -> some View {
@@ -182,14 +226,63 @@ public struct ApprovalDetailScreen: View {
         .accessibilityIdentifier("critical_result")
     }
 
+    /// A run or a proxy held for approval, which has its own screen (AA8).
+    private var wayShow: HeldShow? {
+        switch state.heldShow {
+        case .run?, .proxy?: state.heldShow
+        default: nil
+        }
+    }
+
+    /// The run or proxy that ended by its `exp`: gone from the list, not decided here, `exp` passed.
+    func expiredWay(at now: Date) -> (DeviceRequest, HeldShow)? {
+        guard state.gone, state.outcome == nil, state.endedByExpiry(at: now), case .device(let d)? = state.approval, let way = wayShow
+        else { return nil }
+        return (d, way)
+    }
+
+    @ViewBuilder private func current(_ a: PendingApproval, now: Date) -> some View {
+        if case .device(let d) = a, let way = wayShow {
+            AgentWayScreen(state: state, request: d, show: way, actions: actions, now: now)
+        } else {
+            decision(a, now: now)
+        }
+    }
+
+    /// How a decision on an agent's held request ended, said before the screen closes (AA5).
+    private func held(_ a: PendingApproval, _ outcome: DeviceOutcome) -> some View {
+        FormScaffold(
+            title: ApprovalTexts.outcome(outcome, who: ApprovalTexts.deviceSentenceInline(a)), primaryLabel: ApprovalsStrings.ok,
+            onPrimary: actions.onFinish, onBack: actions.onFinish
+        ) {
+            // AA8 "Approving and the pin": said only once the item's settings, read after the approval, show it.
+            if case .approved(_, _, true, let item?) = outcome {
+                Text(ApprovalsStrings.runPinRecorded(AccountNames.isolate(item)))
+                    .vettIDFont(.bodyMedium)
+                    .accessibilityIdentifier("device_pin_recorded")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("device_outcome")
+    }
+
+    /// The approve button is not offered where the app cannot approve (an agent's request it cannot show in full, or while the
+    /// item list is read), as on Android: only Deny stays.
+    private func approveLabel(_ a: PendingApproval, now: Date) -> String? {
+        if state.onlyDeny { return nil }
+        if case .device = a, !state.canApprove(at: now) { return nil }
+        return ApprovalTexts.approveLabel(a)
+    }
+
     private func decision(_ a: PendingApproval, now: Date) -> some View {
         FormScaffold(
-            title: ApprovalTexts.title(a, name: state.connectionName),
-            message: ApprovalTexts.body(a, name: state.connectionName),
-            primaryLabel: ApprovalTexts.approveLabel(a),
-            primaryEnabled: state.canApprove(at: now),
+            title: ApprovalTexts.title(a, name: state.connectionName, held: state.heldShow),
+            message: ApprovalTexts.body(a, name: state.connectionName, held: state.heldShow),
+            primaryLabel: approveLabel(a, now: now),
+            primaryEnabled: state.canApprove(at: now) && !settling,
             busy: state.busy,
             secondaryLabel: ApprovalTexts.denyLabel(a),
+            secondaryEnabled: !settling,
             onPrimary: actions.onApprove,
             onSecondary: actions.onDeny,
             onBack: actions.onBack,
@@ -218,7 +311,9 @@ struct TitleServiceLabel: View {
 
 /// The decision's content: the facts of the request, the password, "Block this request", the failure.
 struct DecisionContent: View {
+    @Environment(\.approvalsSettling) private var settling
     @Environment(\.vettIDColors) private var colors
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.vettIDTimeScale) private var timeScale
     let approval: PendingApproval
     let state: ApprovalDetailState
@@ -227,17 +322,39 @@ struct DecisionContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            switch approval {
-            case .share(let d):
-                ShareFacts(decision: d, excluded: state.shareExcluded, name: state.connectionName, onToggle: actions.onToggleShareItem)
-            case .grant(let g): GrantFacts(request: g, state: state, actions: actions)
-            default:
-                Facts(
-                    approval: approval, name: state.connectionName, service: state.connectionIsService,
-                    renewal: state.renewalUntil(at: now) != nil
-                )
+            // Everything but the password field waits while the screen settles: typing is not a decision (its submit is, and goes
+            // through the guarded Approve). A session request's length rows are decisions too.
+            Group {
+                switch approval {
+                case .share(let d):
+                    ShareFacts(decision: d, excluded: state.shareExcluded, name: state.connectionName, onToggle: actions.onToggleShareItem)
+                case .grant(let g): GrantFacts(request: g, state: state, actions: actions)
+                case .device(let d) where DeviceAsks.isSession(d):
+                    SessionFacts(request: d, state: state, actions: actions, now: now)
+                default:
+                    Facts(
+                        approval: approval, name: state.connectionName, service: state.connectionIsService,
+                        held: state.heldShow, now: now
+                    )
+                }
             }
-            if state.needs == .password {
+            .disabled(settling)
+            // An approval's document (§10.4), before the password and Approve; Approve waits for its end on screen.
+            if case .authentication(let x) = approval, x.hasDocument, let step = state.document {
+                ApprovalDocumentView(
+                    step: step, generation: state.documentGeneration, voiceOver: voiceOver, name: state.connectionName,
+                    seen: state.documentToApprove != nil,
+                    onRetry: actions.onRetryDocument, onSeenWhole: actions.onDocumentShownWhole
+                )
+                .equatable()
+                .disabled(settling)
+            }
+            if state.offersItemsRetry {
+                NoticeAction(label: ApprovalsStrings.retry, identifier: "items_retry") { actions.onRetryItems() }
+                    .disabled(settling)
+                    .padding(.top, Spacing.m)
+            }
+            if state.needs == .password, !state.onlyDeny {
                 SecretField(
                     ApprovalsStrings.password, text: Binding(get: { state.password }, set: { actions.onPassword($0) }),
                     supporting: ApprovalsStrings.passwordHint, onSubmit: actions.onApprove
@@ -245,7 +362,7 @@ struct DecisionContent: View {
                 .padding(.top, Spacing.l)
                 .accessibilityIdentifier("approval_password")
             }
-            RenewalNotices(state: state, actions: actions, now: now)
+            RenewalNotices(state: state, actions: actions, now: now).disabled(settling)
             if let error = state.error {
                 let text = ApprovalTexts.failure(error, retryUntil: state.retryUntil, limit: state.limit, now: now, timeScale: timeScale)
                 Text(text)
@@ -259,6 +376,11 @@ struct DecisionContent: View {
         }
         .disabled(state.busy)
     }
+}
+
+extension EnvironmentValues {
+    /// The decision screen's decisions wait (``DecisionSettle``): shown disabled by the parts that are not its scaffold's.
+    @Entry var approvalsSettling = false
 }
 
 /// Kept out of screenshots and screen recordings (IOS-PLAN §6.4 protection 3) unless the member allowed screenshots

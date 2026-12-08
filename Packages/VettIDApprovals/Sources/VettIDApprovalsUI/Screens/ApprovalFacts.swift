@@ -53,12 +53,14 @@ struct Facts: View {
     let name: String?
     /// The requesting connection is a service (VAULT-MESSAGING §6.4): "Service" beside its name.
     var service = false
-    /// A renewal request (0.78.0 §6.8 step 3): its notice says what a deny does instead of the decline-only line.
-    var renewal = false
+    /// What an agent's held request shows (AA5), from the member's item list.
+    var held: HeldShow?
+    var now = Date()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             switch approval {
+            case .device(let d) where held != nil: HeldFacts(request: d, show: held ?? .other, now: now)
             case .connection(.incoming(let r)): incoming(r)
             case .connection(.outgoing(let r)): outgoing(r)
             case .authentication(let x):
@@ -71,7 +73,8 @@ struct Facts: View {
                     FromValue(text: AccountNames.isolateOrNull(name) ?? ApprovalsStrings.aConnectionInline, service: service)
                 }
                 // The challenger's claim (§10.4), in full whatever the purpose; a fixed line when a purpose comes without one.
-                if let c = ApprovalTexts.contextNote(x) {
+                // With a document, it is shown with the document instead, as "The service's description" (0.89.0).
+                if !x.hasDocument, let c = ApprovalTexts.contextNote(x) {
                     FactLabel(ApprovalsStrings.context)
                     FactValue(c).accessibilityIdentifier("auth_context")
                 }
@@ -81,6 +84,7 @@ struct Facts: View {
                 }
                 expires(x.exp)
             case .critical(let c): CriticalFacts(use: c, name: name, service: service)
+            // A fallback: held approvals show ``HeldFacts`` and session requests ``SessionFacts``.
             case .device(let d):
                 FactLabel(ApprovalsStrings.device)
                 FactValue(ApprovalTexts.deviceLine(d))
@@ -88,7 +92,6 @@ struct Facts: View {
                     FactLabel(ApprovalsStrings.request)
                     FactValue(t)
                 }
-                if !renewal { Text(ApprovalsStrings.deviceV1).vettIDFont(.bodyMedium) }
             case .grant, .share: EmptyView()
             }
         }
@@ -375,6 +378,105 @@ struct ShareFacts: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityIdentifier("share_item_\(i.itemID)")
+    }
+}
+
+/// A service a desktop's block or removal names (ANDROID-PLAN 0.1.145): its name (with any "(connected <date>)") and the label
+/// "Service" after it, read together.
+struct DesktopServiceLine: View {
+    let target: DesktopTargets.Shown
+
+    var body: some View {
+        HStack(spacing: Spacing.s) {
+            Text(ApprovalTexts.desktopTarget(target)).vettIDFont(.bodyMedium)
+            ServiceLabel()
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("desktop_service")
+    }
+}
+
+/// An agent's held request on its screen (AA5): how long it waits, the kind of device (so that an agent calling itself "Work
+/// desktop" still shows "Agent"), and what it asks: for `item.use` the data the result is computed over, in a box with its label
+/// and length so that the agent's text cannot pass for one of the app's own lines; for a reveal the fields and, always, that
+/// the agent's app may keep the value in its history. Mirrors vettid-android `HeldFacts`.
+struct HeldFacts: View {
+    @Environment(\.vettIDColors) private var colors
+    let request: DeviceRequest
+    let show: HeldShow
+    let now: Date
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // A service named in the title carries the label beside its name (IOS-PLAN §4.13), first under the title, before
+            // the "Desktop" kind word, so that it cannot be read as the desktop's (ANDROID-PLAN 0.1.145).
+            if case .desktopConnection(_, let target, _) = show, target.service {
+                DesktopServiceLine(target: target).padding(.bottom, Spacing.m)
+            }
+            if let waiting = ApprovalTexts.waitingText(request.exp, now: now) {
+                Text(waiting).vettIDFont(.bodyMedium).padding(.bottom, Spacing.m).accessibilityIdentifier("device_waiting")
+            }
+            Text(ApprovalTexts.kindWord(request)).vettIDFont(.titleMedium).accessibilityIdentifier("device_kind")
+            switch show {
+            case .use(_, _, let data, let bytes): useData(data, bytes: bytes).padding(.top, Spacing.m)
+            case .get(_, let fields): reveal(fields).padding(.top, Spacing.m)
+            case .desktopConnection(_, _, let note?): desktopNote(note).padding(.top, Spacing.m)
+            default: EmptyView()
+            }
+        }
+    }
+
+    /// A block's note: the desktop's own words, labeled with its name (ANDROID-PLAN 0.1.146) and in their own box apart from the
+    /// body (0.1.145), so that they cannot pass for the app's; cleaned with their lines kept, each line isolated.
+    private func desktopNote(_ note: String) -> some View {
+        let (label, box) = Self.desktopNoteParts(request, note)
+        return VStack(alignment: .leading, spacing: Spacing.xs) {
+            Text(label)
+                .vettIDFont(.labelLarge).accessibilityIdentifier("desktop_note_label")
+            Text(box)
+                .vettIDFont(.bodyLarge)
+                .padding(Spacing.m)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(RoundedRectangle(cornerRadius: VettIDShape.small).stroke(colors.outline))
+                .accessibilityIdentifier("desktop_note")
+        }
+        // One element: the label and the note are read together, as the desktop's.
+        .accessibilityElement(children: .combine)
+    }
+
+    /// A block's note as shown, in order: the label ("Note from <name>:", the desktop's name isolated), then the box's text (the
+    /// note as cleaned, each line isolated).
+    static func desktopNoteParts(_ request: DeviceRequest, _ note: String) -> (label: String, box: String) {
+        (ApprovalTexts.desktopNoteLabel(request), AccountNames.isolateLines(note))
+    }
+
+    private func useData(_ data: DataView, bytes: Int) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            Text(ApprovalsStrings.heldUseData).vettIDFont(.labelMedium)
+            Text(ApprovalsStrings.heldUseBytes(bytes)).vettIDFont(.labelMedium).accessibilityIdentifier("use_data_bytes")
+            switch data {
+            case .text(let t): Text(t).vettIDFont(.bodyLarge).accessibilityIdentifier("use_data_text")
+            case .hex(let h):
+                Text(ApprovalsStrings.heldUseDataHex).vettIDFont(.bodySmall)
+                Text(h).vettIDFont(.bodyMedium).monospaced().accessibilityIdentifier("use_data_hex")
+            }
+        }
+        .padding(Spacing.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(RoundedRectangle(cornerRadius: VettIDShape.small).stroke(colors.outline))
+        // One element: the label, the length and the agent's text are read together, as the agent's data.
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("use_data_box")
+    }
+
+    private func reveal(_ fields: [String]?) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.m) {
+            Text(fields.map { ApprovalsStrings.heldGetFields($0.map { AccountNames.isolate($0) }.joined(separator: ", ")) }
+                ?? ApprovalsStrings.heldGetAll)
+                .vettIDFont(.bodyLarge).accessibilityIdentifier("get_fields")
+            // Always, with or without the `history` flag (since 0.42.0 every item.get is a reveal).
+            Text(ApprovalsStrings.heldGetHistory).vettIDFont(.bodyLarge).accessibilityIdentifier("get_history")
+        }
     }
 }
 #endif

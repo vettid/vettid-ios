@@ -57,6 +57,9 @@ public final class MemberApiClient: Sendable {
     private let pollInterval: TimeInterval
     private let sleep: @Sendable (TimeInterval) async throws -> Void
     private let now: @Sendable () -> Date
+    /// The phone's monotonic clock in seconds, counting the time it sleeps: the slot deadline runs on it, not on the wall clock
+    /// (which the member or the network may set).
+    private let uptime: @Sendable () -> TimeInterval
 
     public init(
         apiBase: String,
@@ -65,8 +68,10 @@ public final class MemberApiClient: Sendable {
         auth: MemberAuth,
         pollInterval: TimeInterval = defaultPollInterval,
         sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64($0 * 1e9)) },
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        uptime: @escaping @Sendable () -> TimeInterval = MemberApiClient.monotonicNow
     ) {
+        self.uptime = uptime
         base = apiBase.hasSuffix("/") ? String(apiBase.dropLast()) : apiBase
         self.manifestURL = manifestURL
         self.transport = transport
@@ -181,8 +186,16 @@ public final class MemberApiClient: Sendable {
     private func redeemed(_ o: JsonObject?) throws -> Redeemed {
         let r = try required(o)
         return Redeemed(
-            vaultID: try r.string("vault_id"), userGuid: try r.string("user_guid"), emailHint: try r.optString("email_hint") ?? ""
+            vaultID: try r.string("vault_id"), userGuid: try Self.userGuid(r), emailHint: try r.optString("email_hint") ?? ""
         )
+    }
+
+    /// (§6.7.1) An answer's `user_guid`: one that fails ``UserGuids/valid(_:)`` makes the answer malformed, as a missing one
+    /// does, so nothing of it is stored or used.
+    static func userGuid(_ o: JsonObject) throws -> String {
+        let g = try o.string("user_guid")
+        guard UserGuids.valid(g) else { throw CryptoError.format("user_guid") }
+        return g
     }
 
     // MARK: - Vault (alternate channel)
@@ -262,20 +275,20 @@ public final class MemberApiClient: Sendable {
         }
     }
 
-    /// ``enclave(release:)``, waiting while the release starts (503 `release_starting`, §11.10.5), for at most
-    /// ``maxStartTotal`` in all; then the last `release_starting` is thrown. Any other error, `503 vault_unavailable`
-    /// included, is thrown at once. [onStarting] hears each `release_starting` (its `retry_after` in seconds).
+    /// ``enclave(release:)``, waiting while the release starts (503 `release_starting`, §11.10.5). It stops asking once
+    /// ``maxStartTotal`` has passed on the monotonic clock since the first request (the requests' own time counts, not only
+    /// the waits between them; a request sent before then is still answered), and the last `release_starting` is thrown. Any other error,
+    /// `503 vault_unavailable` included, is thrown at once. [onStarting] hears each `release_starting` (its `retry_after` in
+    /// seconds).
     public func enclaveWait(release: String? = nil, onStarting: (@Sendable (Int) -> Void)? = nil) async throws -> EnclaveInfo {
-        var waited: TimeInterval = 0
+        let began = uptime()
         while true {
             do {
                 return try await enclave(release: release)
             } catch let e as MemberApiError {
-                guard e.code == MemberApiError.releaseStarting, waited < Self.maxStartTotal else { throw e }
+                guard e.code == MemberApiError.releaseStarting, uptime() - began < Self.maxStartTotal else { throw e }
                 onStarting?(e.retryAfterSeconds)
-                let wait = min(Double(max(e.retryAfterSeconds, 1)), Self.maxStartWait)
-                try await sleep(wait)
-                waited += wait
+                try await sleep(min(Double(max(e.retryAfterSeconds, 1)), Self.maxStartWait))
             }
         }
     }
@@ -323,14 +336,27 @@ public final class MemberApiClient: Sendable {
         return Slot(status: try o.string("status"), envelope: envelope, code: try o.optString("code"))
     }
 
+    /// How long the app waits for the answer of an enrollment, an unlock or a recovery open before it stops asking: a cold
+    /// vault starts in a minute or two (chosen; not in the spec, which gives only the slot's own 15-minute lifetime,
+    /// VAULT-MESSAGING §11.5). The request may still be applied: the next start reads the phase.
+    /// `CLOCK_MONOTONIC`, which on Apple's systems keeps counting while the phone sleeps.
+    @Sendable public static func monotonicNow() -> TimeInterval { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1e9 }
+
+    public static let slotDeadline: TimeInterval = 180
+
     /// Polls a slot until it is no longer queued (the API allows 2 polls per second), or, with [atMost], until that much
-    /// time was spent waiting between polls: the slot is then returned still queued.
-    public func poll(_ requestID: String, atMost: TimeInterval? = nil) async throws -> Slot {
+    /// time was spent waiting between polls: the slot is then returned still queued. With [deadline] the wait ends after
+    /// that much time (on the monotonic clock, the requests included) with an ``AltChannelFailure``.
+    public func poll(_ requestID: String, atMost: TimeInterval? = nil, deadline: TimeInterval? = nil) async throws -> Slot {
         var waited: TimeInterval = 0
+        let began = uptime()
         while true {
             let s = try await slot(requestID)
             if s.status != Slot.queued { return s }
             if let atMost, waited >= atMost { return s }
+            if let deadline, uptime() - began >= deadline {
+                throw AltChannelFailure(message: "no answer within \(Int(deadline)) s")
+            }
             try await sleep(pollInterval)
             waited += pollInterval
         }
@@ -351,7 +377,7 @@ public final class MemberApiClient: Sendable {
         let body = JsonBuilder().string("vault_id", vaultID).string("recovery_id", recoveryID).base64("app_key", appKey).build()
         let o = try required(try await call("POST", Self.claimPath, body: body, vault: vaultID))
         return Claimed(
-            userGuid: try o.string("user_guid"), emailHint: try o.optString("email_hint") ?? "",
+            userGuid: try Self.userGuid(o), emailHint: try o.optString("email_hint") ?? "",
             vaultID: try o.optString("vault_id"), recoveryID: try o.optString("recovery_id")
         )
     }
@@ -363,7 +389,7 @@ public final class MemberApiClient: Sendable {
         let body = JsonBuilder().string("locator", locator).base64("app_key", appKey).build()
         let o = try required(try await call("POST", Self.claimPath, body: body, vault: ""))
         return Claimed(
-            userGuid: try o.string("user_guid"), emailHint: try o.optString("email_hint") ?? "",
+            userGuid: try Self.userGuid(o), emailHint: try o.optString("email_hint") ?? "",
             vaultID: try o.string("vault_id"), recoveryID: try o.string("recovery_id")
         )
     }

@@ -1,8 +1,8 @@
 import Foundation
 import VettIDData
 
-/// The app's read of the phase (``AppPhase``), one at a time whoever asks. A start that could not read it (still `.starting`, or
-/// an iPhone that was locked) is read again when the app launches, comes to the foreground or protected data becomes available
+/// The app's read of the phase (``AppPhase``), one at a time whoever asks. A start that could not read it (still `.starting`, an
+/// iPhone that was locked, or no network) is read again when the app launches, comes to the foreground or protected data becomes available
 /// ([ask]); the member's own "Try again" ([tryAgain]) is always answered, whatever failed the read.
 @MainActor
 public final class PhaseReader {
@@ -18,7 +18,7 @@ public final class PhaseReader {
     /// Whether [phase] is a start that could not read this phone's state yet.
     public static func readsAgain(_ phase: AppPhase) -> Bool {
         switch phase {
-        case .starting, .unreachable(.phoneLocked, _): true
+        case .starting, .unreachable(.phoneLocked, _), .unreachable(.network, _), .unreachable(.offline, _): true
         default: false
         }
     }

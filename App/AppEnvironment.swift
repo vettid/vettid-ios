@@ -81,8 +81,30 @@ struct AppEnvironment: Equatable, Sendable {
     func trust() throws -> AltTrust {
         guard kind != .production else { return .production }
         return AltTrust(
-            nitroRoots: [NitroRoot.der], manifestKeys: try manifestKeys.map { try ManifestKey(base64: $0) }, timeScales: timeScales
+            nitroRoots: [NitroRoot.der], manifestKeys: try manifestKeys.map { try ManifestKey(base64: $0) }, timeScales: timeScales,
+            releaseLog: releaseLog
         )
+    }
+
+    /// The release log values this build pins (VAULT-MESSAGING §11.10.1; IOS-PLAN §4.22), in VettIDAttestation per channel,
+    /// never in an xcconfig: production's (in ``AltTrust/production``) and staging's are ``ReleaseLogPinned``'s; Debug and
+    /// the dev stack never pin them, so their attestation screen shows line 2 "Not checked".
+    var releaseLog: ReleaseLogPins? {
+        switch kind {
+        case .production: ReleaseLogPinned.production
+        case .staging: ReleaseLogPinned.staging
+        case .debug, .devstack: nil
+        }
+    }
+
+    /// The signed tag prefix of this build's channel (VAULT-RELEASES §5.2; ANDROID-PLAN 0.1.124 "Source" on the attestation
+    /// screen): Debug talks to staging; nil on the dev stack, whose releases no tag names.
+    var releaseTagPrefix: String? {
+        switch kind {
+        case .production: "release/prod/"
+        case .staging, .debug: "release/staging/"
+        case .devstack: nil
+        }
     }
 
     /// The time scales this build accepts from a vault (STAGING-TIME-SCALE §4 item 4, §5.2): production only 1 (in

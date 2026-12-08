@@ -17,7 +17,7 @@ import VettIDCrypto
     let r4 = ManifestSigner.entry(4, hexRep("cd"), "active")
 
     init() throws {
-        verifier = ManifestVerifier(pinned: [try signer.manifestKey])
+        verifier = ManifestVerifier(pinned: [try signer.manifestKey], releaseLog: nil)
         now = try date("2026-10-04T12:00:00Z")
     }
 
@@ -38,7 +38,7 @@ import VettIDCrypto
         let tampered = served.replacingOccurrences(of: Base64s.encodeStd(m), with: Base64s.encodeStd(ManifestSigner.manifest(8, r3, r4)))
         expectAttestation(.signature) { _ = try verifier.verify(Array(tampered.utf8)) }
         // A manifest signed by any other key fails closed under the production keys.
-        expectAttestation(.manifestKey) { _ = try ManifestVerifier(pinned: ManifestKeys.production).verify(try signer.serve(m)) }
+        expectAttestation(.manifestKey) { _ = try ManifestVerifier(pinned: ManifestKeys.production, releaseLog: nil).verify(try signer.serve(m)) }
     }
 
     @Test func strictFormat() throws {
@@ -144,14 +144,14 @@ import VettIDCrypto
     /// `vault/staging/pcr-manifest.json`: they verify under the staging pin, fail closed under the production pins, and
     /// the serial rule refuses going back from 17 to 1.
     @Test func servedStagingManifestsVerifyUnderTheStagingPinOnly() throws {
-        let verifier = ManifestVerifier(pinned: [try ManifestKey(base64: Self.stagingKeyA)])
+        let verifier = ManifestVerifier(pinned: [try ManifestKey(base64: Self.stagingKeyA)], releaseLog: nil)
         let doc1 = try resource("manifest", "staging-pcr-manifest-serial1.json")
         let m1 = try verifier.verify(doc1)
         #expect(m1.serial == 1)
         let r1 = try #require(m1.byNumber(1))
         #expect(r1.status == .active)
         #expect(m1.byPcr0("cbaf7412603d1b54dad85c2a7769396c153d20c6f4a1c0f5a13341653352edee48ecbdc31615a058f50e2685b61bf8e5") == r1)
-        expectAttestation(.manifestKey) { _ = try ManifestVerifier(pinned: ManifestKeys.production).verify(doc1) }
+        expectAttestation(.manifestKey) { _ = try ManifestVerifier(pinned: ManifestKeys.production, releaseLog: nil).verify(doc1) }
 
         let doc17 = try resource("manifest", "staging-pcr-manifest-serial17.json")
         let m17 = try verifier.verify(doc17)
@@ -177,7 +177,7 @@ import VettIDCrypto
     init() throws {
         d = try resourceObject("vectors", "release.json")
         key = try ManifestKey(base64: try d.string("manifest_key_spki_b64"))
-        verifier = ManifestVerifier(pinned: [key])
+        verifier = ManifestVerifier(pinned: [key], releaseLog: nil)
     }
 
     @Test func manifestSignature() throws {

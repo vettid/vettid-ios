@@ -21,6 +21,8 @@ struct CredentialOps: Sendable {
     static let codeUtkEmpty = "utk_empty"
     /// A resync within 10 minutes (scaled) of the device's last one, with body `{allowed_after}` (VAULT-MESSAGING §10.1).
     static let codeTooSoon = "too_soon"
+    /// The operations whose answer replaces the credential's key (§10.6). A recovery (IOS-PLAN ID8) joins them when built.
+    static let keyReplacing: Set<String> = ["credential.create", VaultApi.typeRotate, VaultApi.typeReset]
 
     let device: VaultDevice
     let normalizePasswords: @Sendable () -> Bool
@@ -31,8 +33,10 @@ struct CredentialOps: Sendable {
 
     /// Stores the UTKs and the blob a response carries, and confirms the blob (`credential.ack`, §3.5.3). Returns how
     /// many UTKs it carried.
+    /// [replacesKey]: the answer is of an operation that replaces the credential's key (``keyReplacing``); one that names
+    /// no `key` then says the key is not known (``VaultDevice/credentialKeyChanges()``).
     @discardableResult
-    func keep(_ body: [UInt8]) async throws -> Int {
+    func keep(_ body: [UInt8], replacesKey: Bool = false) async throws -> Int {
         let o = try StrictJson.parseObject(body.isEmpty ? VaultJSON.empty : body)
         var utks = 0
         if let arr = try o.optArray("utks") {
@@ -48,9 +52,36 @@ struct CredentialOps: Sendable {
         guard let v = VaultJSON.int(o, "credential_version") ?? VaultJSON.int(o, "version"), v >= 0 else {
             throw VaultStateError(message: "credential without version")
         }
-        try await device.keepCredential(blob: blob, version: v)
-        _ = try await device.op("credential.ack", body: JsonBuilder().uint("version", UInt64(v)).bytes())
+        try await device.keepCredential(blob: blob, version: v, awaitingAck: true)
+        // Vault status's Credential key row (VAULT-MESSAGING 0.83.8 §10.8): the key the answer names, once the blob is stored.
+        if let key = VaultJSON.string(o, "key"), !key.isEmpty {
+            device.noteCredentialKey(key)
+        } else if replacesKey {
+            device.noteCredentialKey(nil)
+        }
+        // The blob is stored: that is the outcome of the operation. A confirmation that is lost does not undo it
+        // (chosen; not in the spec, and unlike vettid-android, which throws): the ack stays pending and goes out at the
+        // next outbox flush (an unlock, a return to the foreground or the background;
+        // ``VaultDevice/sendPendingAck()``), outside the credential lock. Only `credential.ack` confirms a version, as
+        // in vettid-vault (which sets `Acked` through the ack alone); VAULT-MESSAGING §3.5.3 and §3.5.9 also count
+        // presenting the blob (an erratum is pending), so an operation that presents it does not settle the ack.
+        try await confirm(v)
         return utks
+    }
+
+    /// Sends `credential.ack` for [version] once; a failure leaves it pending (an outbox flush sends it again, outside the
+    /// credential lock). Only a `forbidden` (this device is not the holder, §3.5.9) and a cancellation are thrown: they say
+    /// something the caller must act on.
+    private func confirm(_ version: Int64) async throws {
+        do {
+            try await device.sendAck(version)
+        } catch let e as VaultOpError where e.code == Self.codeForbidden {
+            throw e
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            return
+        }
     }
 
     /// An unexpired UTK, fetching a pool (`credential.utk.get`) when the device holds none. A UTK is spent once the
@@ -205,11 +236,22 @@ struct CredentialOps: Sendable {
         // Every credential request carries an `exp` and stays unsettled until its answer or its `exp` has passed by more
         // than a minute (VAULT-MESSAGING 0.46.0 §11.14.9 step 1).
         let exp: Date
-        if let given = options.exp { exp = given } else { exp = try await requestExp() }
-        try await device.trackCredential(id, exp: exp)
+        do {
+            if let given = options.exp { exp = given } else { exp = try await requestExp() }
+        } catch let e as OutboxHeld {
+            try? await device.returnUTK(utk) // held by the lock gate: it never left the phone
+            throw e
+        }
+        await device.trackCredential(id, exp: exp)
         let r: VaultMessage
         do {
             r = try await device.request(type, body: body, innerID: id, exp: exp)
+        } catch let e as OutboxHeld {
+            // (ANDROID-PLAN "While pending") Its first send held by the lock gate: nothing was sent, so it is not unsettled
+            // and its UTK goes back to the pool; thrown as it is (not "unanswered").
+            await device.settleCredential(id)
+            try? await device.returnUTK(utk)
+            throw e
         } catch {
             // From the deposit on, the request may have reached the vault (a deposit the relay did not confirm may still
             // have been stored).
@@ -272,7 +314,7 @@ struct CredentialOps: Sendable {
                 body: r.inner.body.isEmpty ? nil : r.inner.body
             )
         }
-        try await keep(r.body)
+        try await keep(r.body, replacesKey: Self.keyReplacing.contains(type))
         return r.body
     }
 
@@ -296,8 +338,8 @@ struct CredentialOps: Sendable {
                 type: type, id: change.id, exp: change.exp,
                 body: try build(type, utk: utk, fields: fields + more, id: change.id, CredOpOptions())
             )
-            try await device.trackCredential(change.id, exp: change.exp)
-            return try await sendChange(held, first: true)
+            await device.trackCredential(change.id, exp: change.exp)
+            return try await heldGivesBack(utk) { try await sendChange(held, first: true) }
         }
     }
 
@@ -318,8 +360,8 @@ struct CredentialOps: Sendable {
                 type: type, id: change.id, exp: change.exp,
                 body: try build(type, utk: utk, fields: fields + more, id: change.id, CredOpOptions())
             )
-            try await device.trackCredential(change.id, exp: change.exp)
-            return try await sendChange(held, first: true)
+            await device.trackCredential(change.id, exp: change.exp)
+            return try await heldGivesBack(utk) { try await sendChange(held, first: true) }
         }
     }
 
@@ -349,24 +391,6 @@ struct CredentialOps: Sendable {
 
     /// What the caller stores once the request is fixed, returning the payload members that go with it.
     typealias OnMarker = @Sendable (ChangeRequest) async throws -> [SealedField]
-
-    /// The blob this device holds is still the one [change] was fixed on, right before the request is built: a blob kept
-    /// outside the credential lock (a fetch or a UTK top-up of a decision) never goes with a request fixed on another
-    /// version. Else refused with nothing sent; the caller clears the marker it stored (``VaultManager`` `changing`).
-    private func sameVersion(_ change: ChangeRequest, _ type: String) throws {
-        guard device.credentialVersion == change.version else { throw CredentialUnsettled(type: type, reason: .inFlight) }
-    }
-
-    /// [onMarker] for [change]; [utk] goes back to the pool when it fails: it never left the phone (IOS-PLAN 0.1.16 §4.5
-    /// (1)).
-    private func marked(_ change: ChangeRequest, _ utk: UtkRecord, _ onMarker: OnMarker) async throws -> [SealedField] {
-        do {
-            return try await onMarker(change)
-        } catch {
-            try? await device.returnUTK(utk)
-            throw error
-        }
-    }
 
     /// Step 1 before a change or a renew (VAULT-MESSAGING 0.47.0 §11.14.9 "Sent with the vault's current blob"): every
     /// earlier credential request of this device settled (the outbox flushed, waited for at most ``inFlightWait``), then
@@ -468,6 +492,11 @@ struct CredentialOps: Sendable {
         } catch let e as VaultOpError where e.type == held.type || e.code == Self.codeForbidden {
             // An earlier credential operation applied without its answer: never resent with the typed secrets.
             if e.code == Self.codeStaleCredential { try? await fetch() }
+            throw e
+        } catch let e as OutboxHeld where first {
+            // (ANDROID-PLAN "While pending") Its first send held by the lock gate: nothing was sent. Not unsettled; the
+            // caller returns the UTK, and the manager clears the change's marker (a failure that is not "unanswered").
+            await device.settleCredential(held.id)
             throw e
         } catch {
             // A cancellation too: a copy may have gone out, and the request is kept to be sent again.

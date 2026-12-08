@@ -22,6 +22,10 @@ enum ShellStrings {
         String(localized: "nav_votes", defaultValue: "Votes", bundle: .module)
     }
 
+    static var navDevices: String {
+        String(localized: "nav_devices", defaultValue: "Devices & agents", bundle: .module)
+    }
+
     static var navItems: String {
         String(localized: "nav_items", defaultValue: "Vault", bundle: .module)
     }
@@ -58,6 +62,23 @@ enum ShellStrings {
 
     static var alarmReview: String {
         String(localized: "credential_alarm_review", defaultValue: "Review", bundle: .module)
+    }
+
+    /// (VAULT-MESSAGING 0.84.0 §3.4; NEW, for the owner's approval) The lasting notice while `vault.status` has `relay: "refused"`.
+    static var relayRefusedTitle: String {
+        String(localized: "relay_refused_title", defaultValue: "Your vault couldn't move to its new address", bundle: .module)
+    }
+
+    static var relayRefusedBody: String {
+        String(
+            localized: "relay_refused_body",
+            defaultValue: "Your vault may not receive messages until its keys are replaced.",
+            bundle: .module
+        )
+    }
+
+    static var relayRefusedAction: String {
+        String(localized: "relay_refused_action", defaultValue: "Replace your vault's keys", bundle: .module)
     }
 
     /// (Release R, ANDROID-PLAN "Transfer") The offer to rotate after a PIN or password change.
@@ -162,13 +183,13 @@ enum ShellStrings {
     }
 
     static var accountMembershipCanceled: String {
-        String(localized: "account_membership_canceled", defaultValue: "Account cancelled", bundle: .module)
+        String(localized: "account_membership_canceled", defaultValue: "Account canceled", bundle: .module)
     }
 
     static func accountMembershipCanceledUntil(_ s: String) -> String {
         String(
             localized: "account_membership_canceled_until",
-            defaultValue: "Account cancelled: your vault is deleted on \(s)",
+            defaultValue: "Account canceled: your vault is deleted on \(s)",
             bundle: .module
         )
     }
@@ -214,7 +235,7 @@ enum ShellStrings {
     }
 
     static func accountSubscriptionCanceled(_ s: String) -> String {
-        String(localized: "account_subscription_canceled", defaultValue: "\(s): cancelled", bundle: .module)
+        String(localized: "account_subscription_canceled", defaultValue: "\(s): canceled", bundle: .module)
     }
 
     static var accountTerms: String {
@@ -280,7 +301,12 @@ enum ShellStrings {
     }
 
     static var ownerCheckNoticeFailedPin: String {
-        String(localized: "owner_check_notice_failed_pin", defaultValue: "A daily check failed: wrong PIN.", bundle: .module)
+        String(localized: "owner_check_notice_failed_pin", defaultValue: "A PIN check failed: wrong PIN.", bundle: .module)
+    }
+
+    /// A failed check whose `ref` is neither `pin` nor `password` (the vault sends only those two today).
+    static var ownerCheckNoticeFailed: String {
+        String(localized: "owner_check_notice_failed", defaultValue: "A daily check failed.", bundle: .module)
     }
 
     static var ownerCheckNoticeFailedPassword: String {

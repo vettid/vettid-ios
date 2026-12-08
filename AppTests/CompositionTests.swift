@@ -26,7 +26,10 @@ import VettIDTesting
         #expect(PhaseReader.readsAgain(.starting))
         #expect(PhaseReader.readsAgain(.unreachable(.phoneLocked)))
         #expect(PhaseReader.readsAgain(.unreachable(.phoneLocked, longUnreachable: true)))
-        for p: AppPhase in [.signedOut, .setup(.newVault), .locked, .unlocked, .unreachable(.network)] {
+        // A start that found no network is read again too, on return to the foreground and when a network comes back.
+        #expect(PhaseReader.readsAgain(.unreachable(.network)))
+        #expect(PhaseReader.readsAgain(.unreachable(.offline)))
+        for p: AppPhase in [.signedOut, .setup(.newVault), .locked, .unlocked, .unreachable(.clock)] {
             #expect(!PhaseReader.readsAgain(p), "\(p)")
         }
     }

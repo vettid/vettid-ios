@@ -7,10 +7,19 @@ import VettIDCrypto
 /// `features/vote/sync.go`) is not passed on.
 struct VoteSiteReader: Sendable {
     let site: any VoteSite
+    /// False while the vault's features are held (a lock, a hold, the owner check past its deadline, the release gate or
+    /// its check): nothing more is read from the site, so it does not learn which votes the member follows meanwhile.
+    var live: @MainActor @Sendable () -> Bool = { true }
 
-    /// A read of the site; cancelled work stops here.
-    func get(_ path: String, _ max: Int) async throws -> SiteAnswer {
+    /// Cancelled work, or work the vault's state no longer allows, stops here: before every read of the site.
+    func mayRead() async throws {
         try Task.checkCancellation()
+        guard await live() else { throw CancellationError() }
+    }
+
+    /// A read of the site; cancelled or held work stops here.
+    func get(_ path: String, _ max: Int) async throws -> SiteAnswer {
+        try await mayRead()
         let answer = await site.get(path, maxBytes: max)
         try Task.checkCancellation()
         return answer
@@ -123,31 +132,17 @@ struct VoteSiteReader: Sendable {
         }
     }
 
-    /// A vote's results as the site serves them.
-    struct ResultsFiles: Sendable {
-        let doc: [UInt8]
-        let sig: [UInt8]
-        let bundle: [UInt8]
-        let rows: [UInt8]
-    }
-
-    enum ResultsFetch: Sendable {
-        case files(ResultsFiles)
-        /// A document is over the limit the vault takes: a problem with the results, not a site that is down.
+    /// `results.json`, its signature and its bundle: the small documents of a vote's results, which are read at every
+    /// attempt (VAULT-MESSAGING 0.83.6 §10.19.6: a `gave_up` re-check compares their hashes before `rows.json`).
+    enum SmallFetch: Sendable {
+        case files(doc: [UInt8], sig: [UInt8], bundle: [UInt8])
+        /// A document is over the limit the vault takes.
         case tooLarge
-        /// `rows.json` is larger than the rows of these results can be: refused before it is read in full.
-        case rowsTooLarge
-        /// The site could not be reached for one of them.
         case siteDown
-        /// The site answered, and the results are not (all) there.
         case notPublished
     }
 
-    /// The four documents of a vote's results from the site, or why there are not. `rows.json` is read up to
-    /// [rowsCap] of the results read first (their `counts.eligible`), and never over ``VoteSiteLimits/rowsMax``.
-    func fetchResults(
-        _ proposalID: String, rowsCap: @Sendable ([UInt8]) -> Int = { VoteRows.rowsCap(results: $0) }
-    ) async throws -> ResultsFetch {
+    func fetchSmall(_ proposalID: String) async throws -> SmallFetch {
         var siteDown = false
         var tooLarge = false
         func fetch(_ name: String, _ max: Int) async throws -> [UInt8]? {
@@ -168,9 +163,31 @@ struct VoteSiteReader: Sendable {
         let sig = try await fetch("results.json.sig", VoteSiteLimits.sigMax)
         let bundle = try await fetch("results.json.sigstore.json", VoteSiteLimits.bundleMax)
         if tooLarge { return .tooLarge }
-        let rows = try await fetch("rows.json", min(VoteSiteLimits.rowsMax, rowsCap(doc)))
-        if tooLarge { return .rowsTooLarge }
-        guard let sig, let bundle, let rows else { return siteDown ? .siteDown : .notPublished }
-        return .files(ResultsFiles(doc: doc, sig: sig, bundle: bundle, rows: rows))
+        guard let sig, let bundle else { return siteDown ? .siteDown : .notPublished }
+        return .files(doc: doc, sig: sig, bundle: bundle)
+    }
+
+    enum RowsFetch: Sendable {
+        case rows([UInt8])
+        /// Larger than the cap: not the rows of these results (read up to the cap only).
+        case tooLarge
+        /// A definite 404: not published (yet), or never.
+        case absent
+        /// No answer, a timeout or a 5xx.
+        case down
+    }
+
+    /// `rows.json` up to [cap] bytes, and never over ``VoteSiteLimits/rowsMax``. [received] is told the bytes as they arrive,
+    /// also of a download that then drops (``VoteSite/getCounted(_:maxBytes:received:)``).
+    func fetchRows(_ proposalID: String, cap: Int, received: @escaping @Sendable (Int) -> Void = { _ in }) async throws -> RowsFetch {
+        try await mayRead()
+        let answer = await site.getCounted("p/\(proposalID)/rows.json", maxBytes: min(VoteSiteLimits.rowsMax, cap), received: received)
+        try Task.checkCancellation()
+        switch answer {
+        case .found(let b): return .rows(b)
+        case .absent: return .absent
+        case .tooLarge: return .tooLarge
+        case .unreachable: return .down
+        }
     }
 }

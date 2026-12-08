@@ -1,9 +1,12 @@
 import Foundation
 import UIKit
 import VettIDAltChan
+import VettIDCalls
+import VettIDCallsWebRTC
 import VettIDData
 import VettIDKeys
 import VettIDRelay
+import VettIDUI
 import VettIDVault
 
 /// The app's dependency wiring (vettid-android's Hilt `AppModule`): the build's environment (IOS-PLAN §5), the keys
@@ -26,6 +29,9 @@ final class AppComposition {
     /// A canary manifest opened with VettID or picked in Settings → Attestation, waiting for the root's dialog.
     let canaryInbox = CanaryManifestInbox()
     let firstRun: FirstRunGate
+    /// The app lock's start is under way (``startAppLock()``).
+    private var startingAppLock = false
+    private var startAppLockAgain = false
     let vault: VaultManager
     /// The app lock (ANDROID-PLAN D6, IOS-PLAN ID17): its key in the Secure Enclave; off where there is none
     /// (``NoAppLockKeys``).
@@ -38,6 +44,11 @@ final class AppComposition {
     let releaseInbox = ReleaseUpdateInbox()
     /// The feed's notifications (IOS-PLAN §6.7): the notifier, the taps, "Show in notifications".
     let notifications = AppNotifications()
+    /// Calls over the open vault (CALLS-PLAN C1), in every configuration: the call logic is built when the vault opens and
+    /// stopped when it does not, with the WebRTC media engine, CallKit and the microphone gate.
+    let calls: CallsHost
+    /// What the phone's network path says (IOS-PLAN §6.6); nil where a build wires its own transport.
+    let network: NetworkMonitor?
 
     /// The app's own wiring: the Secure Enclave and App Attest (or ``NoSecureHardware``), and the build's pinned trust.
     convenience init(environment: AppEnvironment) {
@@ -47,15 +58,18 @@ final class AppComposition {
         } catch {
             preconditionFailure("the build's manifest keys do not parse")
         }
+        let network = NetworkMonitor()
         self.init(environment: environment, wiring: AppWiring(
             hardware: HardwareKeys.current(protectedData:startOver:),
-            transport: HTTPTransport(session: URLSession(configuration: .ephemeral)),
-            trust: trust
+            transport: HTTPTransport(session: URLSession(configuration: .ephemeral), gate: network.gate),
+            trust: trust,
+            network: network
         ))
     }
 
     init(environment: AppEnvironment, wiring: AppWiring) {
         self.environment = environment
+        network = wiring.network
         let directory = Self.dataDirectory()
         // Whether a damaged App Attest key record may start over: the vault manager keeps it current.
         let startOver = AttestStartOver()
@@ -91,10 +105,18 @@ final class AppComposition {
             environment: environment.kind.rawValue.uppercased()
         )
         config.attestStartOver = startOver
+        config.releaseTagPrefix = environment.releaseTagPrefix
+        // IOS-PLAN §6.6: while the app is open the relay WebSocket collects (RELAY-PROTOCOL §6.4); the long-poll is its
+        // fallback, and the collection stops when the app leaves the foreground.
+        config.collectMode = .webSocket
         // The public votes site (IOS-PLAN §4.16): its own ephemeral session, no cookies, no cache, no redirects.
         config.votesSite = URLSessionVoteSite(base: environment.votesURL)
+        // An expensive or constrained path counts as metered (VAULT-MESSAGING 0.83.6 §10.19.6, owner decision a): the download
+        // cap of a `gave_up` vote's rows.json.
+        config.networkMeter = PathNetworkMeter()
         config.backgroundTasks = SystemBackgroundTasks()
         vault = VaultManager(config: config)
+        calls = CallsHost(vault: vault, audio: { RtcCallAudioSession() }, engines: { WebRtcMediaEngineFactory(audioSession: $0) })
         releaseNotes = ReleaseNotesClient(manifestURL: environment.manifestURL)
         appLock = AppLock(
             store: FileAppLockStore(
@@ -102,6 +124,8 @@ final class AppComposition {
             ),
             keys: hardware.appLock
         )
+        // The photos decoded for the lists are vault content: dropped with the connections (lock, hold) and at a wipe.
+        vault.connections.onForgetAll = { ProfilePhotoCache.shared.clear() }
         resetOnWipe()
     }
 
@@ -117,6 +141,7 @@ final class AppComposition {
             inbox.consume()
             canaryInbox.reset()
             notifications.reset()
+            ProfilePhotoCache.shared.clear()
         }
     }
 
@@ -133,7 +158,10 @@ final class AppComposition {
         let lock = appLock
         // Covered too while the return's check has not run: a tap decided from UIKit's "became active" can come before it.
         notifications.appCovered = { lock.state == .locked || lock.state == .pending || lock.foregroundCheckPending }
+        notifications.lockUp = { lock.state == .locked || lock.state == .pending }
         notifications.start(vault: vault)
+        // The calls follow the vault: built at an open, stopped at a lock or a sign-out; a lock waits for a live call's hang-up.
+        calls.start()
     }
 
     /// Reads the app lock's preferences once the first-run cleanup ran (before it, nothing is read); tried again when the
@@ -141,16 +169,38 @@ final class AppComposition {
     /// since it started: any other failure of the cleanup gives way to the root's screen that says so.
     func startAppLock() {
         guard appLock.state == .pending else { return }
-        do {
-            try firstRun.ensure()
-        } catch KeysError.unavailable {
-            return
-        } catch {
-            appLock.startFailed()
+        // A request that comes while a start is under way (the iPhone was unlocked meanwhile) is run again once it ended.
+        if startingAppLock {
+            startAppLockAgain = true
             return
         }
-        vault.resumePendingWipe()
-        appLock.start()
+        startingAppLock = true
+        let gate = firstRun
+        let lock = appLock
+        let vault = vault
+        // The cleanup and the reads run off the main actor (the keychain and the files); the lock stays pending until they
+        // are done, and the screen shows no lock screen before (chosen; not in the spec).
+        Task { [weak self] in
+            defer {
+                self?.startingAppLock = false
+                if self?.startAppLockAgain == true {
+                    self?.startAppLockAgain = false
+                    self?.startAppLock()
+                }
+            }
+            let cleaned = await Task.detached { Result { try gate.ensure() } }.value
+            switch cleaned {
+            case .success:
+                break
+            case .failure(KeysError.unavailable):
+                return
+            case .failure:
+                lock.startFailed()
+                return
+            }
+            vault.resumePendingWipe()
+            await lock.startOffMain()
+        }
     }
 
     /// `Application Support/VettID` (IOS-PLAN §6.1), excluded from backups when the files are written.
@@ -167,6 +217,8 @@ struct AppWiring {
     let hardware: @MainActor (any ProtectedData, AttestStartOver) -> HardwareKeys
     let transport: HTTPTransport
     let trust: AltTrust
+    /// The monitor behind the transport's gate, if the build has one.
+    var network: NetworkMonitor?
 }
 
 /// ``BackgroundTasks`` over the system's background tasks (as `leaveForeground` asks for them).

@@ -105,8 +105,6 @@ enum ApprovalsStrings {
 
     static var typeDevice: String { String(localized: "approvals_type_device", defaultValue: "Request from a device", bundle: .module) }
 
-    static var typeSession: String { String(localized: "approvals_type_session", defaultValue: "Access session request", bundle: .module) }
-
     static var nameNotShared: String {
         String(
             localized: "approvals_name_not_shared",

@@ -10,7 +10,7 @@ enum FeedTimes {
     static func time(_ d: Date) -> String { d.formatted(date: .omitted, time: .shortened) }
     static func full(_ d: Date) -> String { d.formatted(date: .abbreviated, time: .shortened) }
 
-    /// Needs attention ([day] nil), Today, Yesterday, Earlier (undated), then the date ("Mon 5 Oct").
+    /// Needs attention ([day] nil), Today, Yesterday, Earlier (undated), then the date in the region's order (``FeedSections/dayTitle(_:today:calendar:locale:)``).
     static func header(_ day: Date?, now: Date = Date(), calendar: Calendar = .current) -> String {
         guard let day else { return NotificationsStrings.needsAttention }
         let today = calendar.startOfDay(for: now)
@@ -197,9 +197,11 @@ struct FeedTile: View {
 
     var body: some View {
         if let c = item.connectionID.flatMap({ names.connections[$0] }) {
-            InitialTile(AccountNames.cleaned(c.displayName) ?? AccountNames.cleaned(c.name) ?? "",
-                        style: c.favorite ? .favorite : .connection,
-                        photo: ProfilePhotos.decode(c.photo))
+            ProfilePhotoLoading(c.photo) { photo in
+                InitialTile(AccountNames.cleaned(c.displayName) ?? AccountNames.cleaned(c.name) ?? "",
+                            style: c.favorite ? .favorite : .connection,
+                            photo: photo)
+            }
         } else {
             InitialTile("", icon: FeedIcons.icon(item.kind), colors: CategoryColors.of(FeedIcons.hue(item), dark: colors.isDark))
         }

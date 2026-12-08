@@ -23,12 +23,39 @@ public final class UnlockViewModel: UnlockActions {
     @ObservationIgnored private var approvedRelease: Int?
     /// One second of a countdown (a virtual clock in the tests).
     @ObservationIgnored private let tick: @Sendable () async throws -> Void
+    /// The wall clock the owner check's times are judged against (a virtual one in the tests).
+    @ObservationIgnored let now: @Sendable () -> Date
+    /// A wait of the given length before the owner check's times are judged again (a virtual clock in the tests).
+    @ObservationIgnored let recheck: @Sendable (Duration) async throws -> Void
+    @ObservationIgnored let ownerRepo: (any OwnerCheckRepository)?
+    /// Whether the screen is shown (``setVisible(_:)``): only then are the times judged again as time passes.
+    @ObservationIgnored var visible = false
+    @ObservationIgnored var judging: Task<Void, Never>?
     @ObservationIgnored private let followers = TaskBag()
     @ObservationIgnored private let countdowns = TaskBag()
     @ObservationIgnored private var ticker: Task<Void, Never>?
     @ObservationIgnored private var serviceTicker: Task<Void, Never>?
     @ObservationIgnored private var work: [Int: Task<Void, Never>] = [:]
     @ObservationIgnored private var nextWork = 0
+    /// The unlock being sent, the timer that says the wait is long, and whether the member cancelled the wait.
+    @ObservationIgnored private var attemptTask: Task<Void, Never>?
+    @ObservationIgnored private var slowTimer: Task<Void, Never>?
+    /// Counts the attempts: a task of an earlier one (cancelled, or slow to notice it) changes nothing.
+    @ObservationIgnored private var attemptGeneration = 0
+    /// How long an unlock waits before the screen says the vault may be starting.
+    @ObservationIgnored private let slowAfter: @Sendable () async throws -> Void
+    /// How long the release check may go with no sign of progress before it is given up and "Try again" is offered: a read
+    /// that never answers does not leave "Checking your vault's software" on the screen with no keypad and no way on.
+    /// Progress is the check's start and each `release_starting` while the routed release starts (a cold start takes 2-3
+    /// minutes, VAULT-RELEASES §8.6; that wait is bounded by `MemberApiClient.maxStartTotal`), so a starting release is
+    /// waited for, with the screen saying so. Longer than one request's own timeout (the system's 60 s, with up to 8 s
+    /// waiting for a network), so a slow request ends with its own error first. (chosen; not in the spec)
+    @ObservationIgnored private let preflightDeadline: @Sendable () async throws -> Void
+    /// The release check under way and its watchdog; a check of an earlier generation (superseded, or given up) changes
+    /// nothing.
+    @ObservationIgnored private var preflightTask: Task<Void, Never>?
+    @ObservationIgnored private var deadlineTimer: Task<Void, Never>?
+    @ObservationIgnored private var preflightGeneration = 0
 
     public init(
         vault: any VaultRepository,
@@ -37,12 +64,21 @@ public final class UnlockViewModel: UnlockActions {
         releaseNotes: (any ReleaseNotesRepository)? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
         tick: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(1)) },
-        recheck: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(15)) }
+        recheck: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        slowAfter: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(10)) },
+        preflightDeadline: @escaping @Sendable () async throws -> Void = {
+            try await Task.sleep(for: .seconds(UnlockViewModel.preflightDeadlineSeconds))
+        }
     ) {
+        self.slowAfter = slowAfter
+        self.preflightDeadline = preflightDeadline
         self.vault = vault
         self.account = account
         self.releaseNotes = releaseNotes
         self.tick = tick
+        self.now = now
+        self.recheck = recheck
+        ownerRepo = ownerCheck
         let hint = account.account?.emailHint
         state = UnlockState(email: hint?.isEmpty == false ? hint : nil, phoneSecret: vault.usesPhoneSecret)
         retryPreflight()
@@ -56,34 +92,25 @@ public final class UnlockViewModel: UnlockActions {
         followers.add(follow(self, read: { $0.vault.releaseUpdateHeld }, apply: { $0.state.updateHeld = $1 }))
         followers.add(follow(self, read: { $0.vault.unconfirmedMove }, apply: { $0.state.moveUnconfirmed = $1 }))
         if let ownerCheck {
+            // (vettid-android #460) One judgment for this follower, the loop and the tap: ``judged(_:at:)``. A change of
+            // the owner check starts the loop again (it stops when no time is ahead), once the screen is shown.
             followers.add(follow(
                 ownerCheck,
-                read: {
-                    OwnerCheckFlags(
-                        due: $0.ownerCheck?.gated(now()) == true, locked: $0.lockedByChecks, idle: $0.idleLockedNow(now())
-                    )
-                },
-                apply: { [weak self] _, f in self?.ownerCheck(due: f.due, lockedByChecks: f.locked, idleLocked: f.idle) }
-            ))
-            // The deadline passes by itself while the screen is open: the password is then asked for too.
-            followers.add(Task { @MainActor [weak self, weak ownerCheck] in
-                while !Task.isCancelled {
-                    do {
-                        try await recheck()
-                    } catch {
-                        return
-                    }
-                    guard let self, let repo = ownerCheck else { return }
-                    self.ownerCheck(
-                        due: repo.ownerCheck?.gated(now()) == true, lockedByChecks: repo.lockedByChecks,
-                        idleLocked: repo.idleLockedNow(now())
-                    )
+                read: { Self.judged($0, at: now()) },
+                apply: { [weak self] _, j in
+                    self?.ownerCheck(due: j.due, lockedByChecks: j.locked, idleLocked: j.idle)
+                    self?.startJudging()
                 }
-            })
+            ))
         }
     }
 
+    /// ``preflightDeadline``'s length in the app.
+    public nonisolated static let preflightDeadlineSeconds: Double = 90
+
     deinit {
+        deadlineTimer?.cancel()
+        judging?.cancel()
         followers.cancelAll()
         countdowns.cancelAll()
         notesTask?.cancel()
@@ -92,20 +119,25 @@ public final class UnlockViewModel: UnlockActions {
     /// The owner check's state, from its repository (the vault past its deadline, locked after ten checks, or (release L,
     /// §3.6.8) locked by itself because no check was passed in time: said here, with the unlock and the check on one screen).
     func ownerCheck(due: Bool, lockedByChecks: Bool, idleLocked: IdleLocked? = nil) {
-        state.checkDue = due || lockedByChecks || idleLocked != nil
+        let checkDue = due || lockedByChecks || idleLocked != nil
+        if state.checkDue && !checkDue { state.password = "" } // not kept for a check no longer due (§3.6.5)
+        state.checkDue = checkDue
         state.lockedByOwnerCheck = lockedByChecks
         state.idleLocked = idleLocked
     }
 
     // MARK: - Tasks
 
-    private func launch(_ body: @escaping @MainActor () async -> Void) {
+    @discardableResult
+    private func launch(_ body: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
         let id = nextWork
         nextWork += 1
-        work[id] = Task { [weak self] in
+        let task = Task { [weak self] in
             await body()
             self?.work[id] = nil
         }
+        work[id] = task
+        return task
     }
 
     /// TEST ONLY: returns once the model's tasks and the reactions to the repositories' changes have run.
@@ -126,26 +158,90 @@ public final class UnlockViewModel: UnlockActions {
         if state.serviceWaitSeconds > 0 { return }
         // The result of an earlier check goes too: no PIN is asked for until this one has verified the vault's software.
         // So does an open erase confirmation: it does not come back by itself.
+        let ticked = state.preflight?.offer
         state.loading = true
         state.preflightError = nil
         state.preflight = nil
+        state.checkStarting = false
+        // §6.7.1: a phone without a usable user_guid is told that it cannot open the vault (recover or erase) as soon as
+        // the release check has answered (an ended release or a rollback wins), with no PIN asked; nothing will ever add
+        // one.
+        state.noUserGuid = !vault.userGuidUsable
+        // On a phone with no usable user_guid the only message is a failed erase's (no keypad clears it): not kept past a new
+        // check, which may offer no erase.
+        if state.noUserGuid { state.message = nil }
         state.keysGone = false
         state.earlierSecret = false
         state.eraseConfirm = false
-        launch { [self] in
+        preflightGeneration += 1
+        let generation = preflightGeneration
+        preflightTask?.cancel()
+        startDeadline(generation)
+        preflightTask = launch { [self] in
+            let result: Result<PreflightInfo, any Error>
             do {
-                let p = try await vault.preflight()
+                result = .success(try await vault.preflight(onStarting: startingHeard(generation)))
+            } catch {
+                result = .failure(error)
+            }
+            // Superseded by a new check, or given up by the watchdog: its answer changes nothing.
+            guard generation == preflightGeneration else { return }
+            deadlineTimer?.cancel()
+            state.checkStarting = false
+            // Whatever the check's answer: the erase is offered only once it is known whether recover-only wins.
+            defer { state.keysGone = state.keysGone || state.noUserGuid }
+            do {
+                let p = try result.get()
                 state.loading = false
                 state.preflight = p
+                // A tick is for the offer it was given on: another release or PCR0 (or none) clears it; the same offer
+                // read again keeps it.
+                if ticked == nil || p.offer != ticked || p.rollback { state.approveOffer = false }
                 state.notes = nil
                 loadNotes(p)
             } catch let e as VaultFailure {
                 state.loading = false
                 state.preflightError = e.kind
+                state.approveOffer = false
                 if e.kind == .servicePaused { startServiceWait(e.retryAfterSeconds) }
             } catch {
+                // Any other failure is a check that did not answer too: "Try again" (never a screen with no way on).
                 state.loading = false
+                state.preflightError = .other
+                state.approveOffer = false
             }
+        }
+    }
+
+    /// A routed release that starts, heard by the release check of [generation]: progress, so the deadline starts again, and
+    /// the screen says the vault is starting.
+    private func startingHeard(_ generation: Int) -> @Sendable (Int) -> Void {
+        { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, generation == preflightGeneration, state.loading else { return }
+                state.checkStarting = true
+                startDeadline(generation)
+            }
+        }
+    }
+
+    /// (Re)starts the watchdog of the release check of [generation]: with no progress for ``preflightDeadline``, the check is
+    /// given up as one that did not answer ("Try again"; a retry starts a new check, which waits again), and its late answer
+    /// changes nothing. The check stops being waited for; what it waits on (a session opening shared with other callers)
+    /// may go on.
+    private func startDeadline(_ generation: Int) {
+        deadlineTimer?.cancel()
+        deadlineTimer = Task { [weak self, preflightDeadline] in
+            guard (try? await preflightDeadline()) != nil, !Task.isCancelled else { return }
+            guard let self, generation == preflightGeneration, state.loading else { return }
+            preflightGeneration += 1
+            preflightTask?.cancel()
+            state.loading = false
+            state.checkStarting = false
+            // As a check that did not answer (not mapped to a clock off: nothing answered to say so).
+            state.preflightError = .noResponse
+            state.approveOffer = false
+            state.keysGone = state.keysGone || state.noUserGuid
         }
     }
 
@@ -167,6 +263,7 @@ public final class UnlockViewModel: UnlockActions {
     // MARK: - The PIN and the password
 
     public func setPin(_ v: String) {
+        if state.cancelPinNeeded, !v.isEmpty { state.cancelPinTyped = true }
         state.pin = String(v.filter { $0.isASCII && $0.isNumber }.prefix(UnlockState.maxPin))
         state.message = nil
     }
@@ -183,16 +280,23 @@ public final class UnlockViewModel: UnlockActions {
 
     public func submit() {
         if state.returnAsksPin { return returnWithPin() }
+        // While a recovery is pending only its cancel is sent (``cancelRecoveryAndUnlock()``): a plain unlock would only be
+        // answered `recovery_pending` again, and nothing should turn into the cancel without the member choosing it.
+        guard !state.recoveryPending else { return }
         attempt(.unlock(cancelRecovery: false))
     }
 
     public func cancelRecoveryAndUnlock() {
-        guard state.cancelAllowed else { return }
+        // Refused here: a PIN typed for it does not stay in memory (the kept one does, for the next tap).
+        guard state.cancelAllowed else {
+            if state.cancelPinNeeded { state.pin = "" }
+            return
+        }
         attempt(.unlock(cancelRecovery: true))
     }
 
     public func submitEarlierSecret() {
-        guard state.keysGone, state.earlierSecret else {
+        guard state.keysGone, state.earlierSecretOffered else {
             state.pin = ""
             return
         }
@@ -212,6 +316,8 @@ public final class UnlockViewModel: UnlockActions {
     public func confirmErase() {
         let s = state
         guard s.eraseConfirm, s.eraseOffered, !s.erasing else { return }
+        // A failure of this attempt is new, and said again.
+        state.message = nil
         state.eraseConfirm = false
         state.erasing = true
         state.pin = ""
@@ -224,7 +330,9 @@ public final class UnlockViewModel: UnlockActions {
                 state.erasing = false
                 state.message = .failed(e.kind, code: e.code)
             } catch {
+                // Never a silent failure: any other one is said too.
                 state.erasing = false
+                state.message = .failed(.other, code: nil)
             }
         }
     }
@@ -289,22 +397,38 @@ public final class UnlockViewModel: UnlockActions {
 
     // MARK: - One unlock
 
-    private enum Kind {
+    enum Kind {
         case unlock(cancelRecovery: Bool)
         case earlierSecret
     }
 
     private func attempt(_ kind: Kind) {
         let s = state
-        guard s.submitAllowed, !s.erasing else {
-            // Refused here: the PIN handed over for it does not stay in memory.
-            if !s.recoveryPending { state.pin = "" }
+        // Judged again at the tap (vettid-android #460): a check come due since the screen last judged is refused below.
+        let due = s.submitAllowed && !s.erasing ? dueAtTap(kind, s) : nil
+        if let j = due { ownerCheck(due: j.due, lockedByChecks: j.locked, idleLocked: j.idle) }
+        guard s.submitAllowed, !s.erasing, due == nil else {
+            // Refused here: the PIN handed over for it does not stay in memory, unless it is the one kept for the cancel.
+            if !s.recoveryPending || s.cancelPinNeeded { state.pin = "" }
             return
         }
         state.busy = true
+        state.slowUnlock = false
         state.message = nil
-        launch { [self] in
+        attemptGeneration += 1
+        let generation = attemptGeneration
+        slowTimer?.cancel()
+        let timer = Task { [weak self, slowAfter] in
+            guard (try? await slowAfter()) != nil else { return }
+            if let self, generation == attemptGeneration, state.busy { state.slowUnlock = true }
+        }
+        slowTimer = timer
+        attemptTask = launch { [self] in
             let r = await send(kind, s)
+            timer.cancel()
+            // The member stopped waiting (``cancelUnlock()``) or went on to another attempt: nothing is said of this one's
+            // outcome (the request may still apply; the next start reads the phase, VAULT-MESSAGING §11.5).
+            guard generation == attemptGeneration else { return }
             // §3.6.5: the password is not kept beyond the unlock and the check that follows it.
             state.password = ""
             state.notRecognised = Self.notRecognised(after: r, before: state.notRecognised)
@@ -339,8 +463,23 @@ public final class UnlockViewModel: UnlockActions {
         }
     }
 
+    /// "Cancel" on the long wait: stops waiting for the vault's answer. The request may still apply at the vault (a slow
+    /// "Cancel the recovery and unlock" too); the next start reads the phase (VAULT-MESSAGING §11.5).
+    public func cancelUnlock() {
+        guard state.busy else { return }
+        attemptGeneration += 1
+        attemptTask?.cancel()
+        slowTimer?.cancel()
+        // The keypad is free and the typed secrets go at once, not when the task notices the cancel.
+        state.busy = false
+        state.slowUnlock = false
+        state.pin = ""
+        state.password = ""
+    }
+
     private func apply(_ r: UnlockAttempt, keptTransfer: Bool) {
         state.busy = false
+        state.slowUnlock = false
         switch r {
         // §11.7.1: not a PIN failure: no "wrong PIN" text, no count, no backoff. The notice says what to do.
         case .signerRefused:
@@ -348,20 +487,19 @@ public final class UnlockViewModel: UnlockActions {
         case .success:
             state.pin = ""
             state.recoveryPending = false
+            state.cancelPinWrong = false
+            state.cancelPinTyped = false
         // §11.14.9 step 5: the vault holds the PIN change's candidate; the new PIN is asked for (nothing was counted).
         case .newPinNeeded:
             state.pin = ""
             state.pinStep = .new
         case .badPin(let wait):
-            state.pin = ""
-            state.message = .badPin
-            startBackoff(wait)
+            pinRefused(wait, badPin: true)
         case .backoff(let wait):
-            state.pin = ""
-            startBackoff(wait)
+            pinRefused(wait, badPin: false)
         // The PIN stays in memory so that "Cancel the recovery and unlock" can send it again.
         case .recoveryPending:
-            state.recoveryPending = true
+            recoveryStillPending()
         case .stateRollback:
             state.pin = ""
             state.stateRollback = true
@@ -376,41 +514,23 @@ public final class UnlockViewModel: UnlockActions {
         }
     }
 
-    /// An unreadable answer: the vault may not know this phone. A sealed answer shows that it does; other failures say
-    /// nothing either way. The member API refusing this phone's app key (`401`) is no proof either, but the member may then
-    /// erase VettID here too.
-    static func notRecognised(after r: UnlockAttempt, before: Bool) -> Bool {
-        guard case .failed(let kind, let code, _) = r else { return false }
-        // A sealed `unknown_device` is not here: it is the proof of a replacement, and the phone was wiped already
-        // (``HolderPolicy``).
-        return code == UnlockState.codeUnreadable || kind == .unauthorized || before
-    }
-
-    /// The keys-gone offer: set by `device_secret`, kept through failures that never reached the vault, cleared by any
-    /// other answer of the vault.
-    static func keysGone(after r: UnlockAttempt, before: Bool) -> Bool {
-        guard case .failed(let kind, _, _) = r else { return false }
-        if kind == .deviceSecret { return true }
-        return UnlockMessage.transientFailures.contains(kind) ? before : false
-    }
-
-    /// Whether an earlier phone secret could help (IOS-PLAN §6.3 item 5): not when the App Attest key is gone (§6.2),
-    /// which no secret replaces.
-    static func earlierSecretHelps(_ r: UnlockAttempt) -> Bool {
-        guard case .failed(_, let code, _) = r else { return true }
-        return code != VaultFailure.codeAppAttestKeyGone
-    }
-
-    /// The `signer_refused` notice: set by that answer, cleared by any other sealed answer, kept through failures.
-    static func signerRefused(after r: UnlockAttempt, before: Bool) -> Bool {
-        switch r {
-        case .signerRefused: true
-        case .failed: before
-        default: false
-        }
+    /// `recovery_pending`: the PIN stays in memory so that "Cancel the recovery and unlock" can send it, unless it was typed
+    /// for a cancel so answered (not expected: the cancel skips that answer). Then another is typed.
+    private func recoveryStillPending() {
+        state.recoveryPending = true
+        if state.cancelPinNeeded { state.pin = "" }
     }
 
     // MARK: - Countdowns
+
+    /// `bad_pin` (`badPin`) or `backoff`: the PIN goes and the wait starts. Only the cancel is sent while a recovery is
+    /// pending: its PIN was refused, and another is asked for (``UnlockState/cancelPinWrong``).
+    private func pinRefused(_ wait: Int64, badPin: Bool) {
+        state.pin = ""
+        if badPin { state.message = .badPin }
+        if state.recoveryPending { state.cancelPinWrong = true }
+        startBackoff(wait)
+    }
 
     private func startBackoff(_ seconds: Int64) {
         guard seconds > 0 else { return }
@@ -444,11 +564,4 @@ public final class UnlockViewModel: UnlockActions {
         countdowns.add(task)
         return task
     }
-}
-
-/// What the unlock screen follows of the owner check.
-private struct OwnerCheckFlags: Equatable, Sendable {
-    let due: Bool
-    let locked: Bool
-    let idle: IdleLocked?
 }

@@ -33,6 +33,10 @@ public final class ApprovalsManager: ApprovalsRepository {
     /// Bumped on every change of the stored events, so that ``approvals`` is observed to change.
     private var storedVersion = 0
     public private(set) var forgetCount = 0
+    /// Approvals a `pending.list` read showed otherwise than their event (AA8): deny only. Memory; cleared with the lists.
+    @ObservationIgnored var mismatched: Set<String> = []
+    /// Approvals a newer one `replaces` (§6.8 step 4): gone, also when a late copy arrives. Memory; cleared with the lists.
+    @ObservationIgnored var replaced: Set<String> = []
 
     @ObservationIgnored let connections: ConnectionsManager
     @ObservationIgnored let ops: @MainActor () async throws -> any ApprovalOps
@@ -41,12 +45,18 @@ public final class ApprovalsManager: ApprovalsRepository {
     @ObservationIgnored let now: @Sendable () -> Date
     /// The items by id, to name what a vault before 0.21.0 asks about (``SharePending``); empty when not known.
     @ObservationIgnored let itemNames: @MainActor () -> [String: ShareItem]
+    /// The items with their fields' labels, to resolve what an agent's request is about (AA5: nothing is approved that the
+    /// list cannot name); empty when not read.
+    @ObservationIgnored let itemCache: @MainActor () -> [ItemSummary]
+    /// The item's settings for an agent and an item, read now (`leash.item.list`): a run's `cwd` rule (AA8 "Fail closed") and the
+    /// recorded fingerprint after an approval. Throws when the read fails.
+    @ObservationIgnored let itemWaysRead: @MainActor (_ agentID: String, _ itemID: String) async throws -> ItemWaysRead?
     /// Bumped whenever what was read from the open vault is dropped: a list read before is not published.
     @ObservationIgnored var generation = 0
     /// Counts the approvals that arrived or left (decided here or on another device), and when each did: a list read
     /// before that neither brings back one that left nor drops one that arrived (chosen; not in the spec).
     @ObservationIgnored var changes = 0
-    @ObservationIgnored private var changedAt: [String: Int] = [:]
+    @ObservationIgnored var changedAt: [String: Int] = [:]
     /// The approvals that arrived as events since the approvals were last dropped (``mayHaveBeenDropped(_:)``).
     @ObservationIgnored private var arrivedSinceForget: Set<String> = []
     /// The first page's `ts` of each `pending.list` read on its way, by read (``readPendingAsks(_:generation:)``).
@@ -120,6 +130,12 @@ public final class ApprovalsManager: ApprovalsRepository {
     /// Told of a withdrawn ask's feed item to mark read, by its `ref` (VAULT-MESSAGING 0.80.0 §10.4 "Closing"): [onlySingle]
     /// for an ask this phone does not hold, whose item is read only if it stands for no batch.
     @ObservationIgnored public var onAskRead: @MainActor (_ ref: String, _ onlySingle: Bool) -> Void = { _, _ in }
+    /// Told of each read of the open asks (`pending.list`, every page) that was applied: what it merged (the waiting asks'
+    /// replay after a passed owner check, ANDROID-PLAN 0.1.132 Notifications 7).
+    @ObservationIgnored var onOpenAsksRead: @MainActor (OpenAsksRead) -> Void = { _ in }
+    /// The reads of the approvals begun (``refreshApprovals(quietly:requests:covered:)``): each read's stamp, monotonic
+    /// whatever the clock does.
+    @ObservationIgnored private(set) var readsBegun = 0
     /// The batches whose first ask was withdrawn while others were open, by its `ref` (``batchAskClosed(_:)``).
     @ObservationIgnored var withdrawnBatches: [String: Set<String>] = [:]
     /// The asks closed as withdrawn (`decided{withdrawn: true}`), newest last, at most ``maxClosedAsks``, for a screen
@@ -135,9 +151,13 @@ public final class ApprovalsManager: ApprovalsRepository {
         openUnlockWindow: @escaping @MainActor (String) async throws -> Void = { _ in },
         now: @escaping @Sendable () -> Date = { Date() },
         itemNames: @escaping @MainActor () -> [String: ShareItem] = { [:] },
+        itemCache: @escaping @MainActor () -> [ItemSummary] = { [] },
+        itemWaysRead: @escaping @MainActor (_ agentID: String, _ itemID: String) async throws -> ItemWaysRead? = { _, _ in nil },
         held: @escaping @MainActor () -> Bool = { false }
     ) {
         self.itemNames = itemNames
+        self.itemCache = itemCache
+        self.itemWaysRead = itemWaysRead
         sessionBook.held = held
         self.connections = connections
         self.ops = ops
@@ -157,7 +177,8 @@ public final class ApprovalsManager: ApprovalsRepository {
         let keys = Set(fromEvents.map(\.key))
         var seen = Set<String>()
         let all = (fromEvents + listed.filter { !keys.contains($0.key) } + connections.requests.map(PendingApproval.connection))
-            .filter { ($0.exp ?? .distantFuture) > t && seen.insert($0.key).inserted }
+            .filter { ($0.exp ?? .distantFuture) > t && !replaced.contains($0.key) && seen.insert($0.key).inserted }
+            .map(denyIfDiffering)
         // One question per item and subject (0.23.0 §10.12).
         return ShareQuestions.dedupe(all).sorted { $0.receivedAt > $1.receivedAt }
     }
@@ -220,6 +241,8 @@ public final class ApprovalsManager: ApprovalsRepository {
         pendingListAnswered = false
         sessionClosedAt = [:]
         listed = []
+        mismatched = []
+        replaced = []
         if !stored.isEmpty {
             stored = []
             storedVersion += 1
@@ -245,7 +268,7 @@ public final class ApprovalsManager: ApprovalsRepository {
     /// One event of the vault (§9.1): an approval to keep, or another device's decision.
     public func onEvent(_ m: VaultMessage) {
         if ApprovalParser.types.contains(m.type) {
-            keep(m.type, m.object, ts: m.ts)
+            keep(m.type, eventObject(m), ts: m.ts)
         } else if m.type == "sync.event" {
             onSync(m.object, ts: m.ts)
         }
@@ -293,7 +316,9 @@ public final class ApprovalsManager: ApprovalsRepository {
     func keep(_ type: String, _ o: JsonObject, ts: Date? = nil) {
         if ignoredByPendingList(type, o, ts: ts) { return }
         guard let p = ApprovalParser.parse(type, o, at: now()) else { return }
-        if closedAsk(p, ts: ts) || supersededSession(p, ts: ts) { return }
+        if closedAsk(p, ts: ts) || supersededSession(p, ts: ts) || replaced.contains(p.key) { return }
+        // A request referred again (§6.8 step 4): the approval it replaces goes, and never comes back.
+        let replacedByThis = Self.replacedKey(p)
         let at = now()
         changes += 1
         changedAt[p.key] = changes
@@ -317,27 +342,23 @@ public final class ApprovalsManager: ApprovalsRepository {
             d.items = d.items.filter { !named.contains($0.itemID) } + added
             listed[i] = .share(d)
         }
+        replacedByThis.map(markReplaced)
+        // An approval that arrives after one kept for the same `approval_id` and asks otherwise is deny only, as a `pending.list`
+        // entry that differs is (AA8; ``noteMismatches(_:)``): a run, say, that changed its arguments is never approved as the old.
+        if case .device(let new) = p, new.type == Self.approvalType,
+           case .device(let old)? = stored.lazy.compactMap(parsed).first(where: { $0.key == p.key }), !new.asksSame(as: old) {
+            mismatched.insert(p.key)
+        }
         edit { events in
             let old = events.first { parsed($0)?.key == p.key }
-            events.removeAll { parsed($0)?.key == p.key }
+            events.removeAll { e in parsed(e)?.key == p.key || replacedByThis.map { parsed(e)?.key == $0 } ?? false }
             // A device has at most one session request, and a newer one replaces the older (§6.8).
             removeSessions(ofSameDeviceAs: p, from: &events)
             // Several `share.pending` batches of one rule add up (§10.12).
             let body = if case .share = p, let old { Self.mergedShare(old.body, o) } else { o.raw }
             events.append(StoredEvent(type: type, body: body, at: at, ts: ts))
         }
-    }
-
-    /// [o] with the items of [old] it does not name added (by `item_id`).
-    static func mergedShare(_ old: String, _ o: JsonObject) -> String {
-        guard let prev = try? StrictJson.parseObject(Array(old.utf8)) else { return o.raw }
-        let newItems = VaultJSON.objects(o, "items")
-        let named = Set(newItems.compactMap { VaultJSON.string($0, "item_id") })
-        let kept = VaultJSON.objects(prev, "items").filter { !named.contains(VaultJSON.string($0, "item_id") ?? "") }
-        let b = JsonBuilder()
-        for (name, value) in o.members where name != "items" { b.raw(name, value.raw) }
-        b.raw("items", JsonBuilder.array((kept + newItems).map(\.raw)))
-        return b.build()
+        replacedByThis.map(decided)
     }
 
     /// `sync.event`: another device decided (§10.1).
@@ -445,15 +466,37 @@ public final class ApprovalsManager: ApprovalsRepository {
 
     public func refreshApprovals() async throws { try await refreshApprovals(quietly: false) }
 
+    /// Which lists the last read of the approvals answered (a list a vault does not have, and one that failed, did not).
+    struct ReadCoverage: Equatable {
+        var grant = false
+        var critical = false
+        var share = false
+        /// `pending.list`: the open asks that arrived only as events.
+        var pending = false
+
+        init() {}
+
+        init(_ lists: Lists, _ pending: PendingRead) {
+            grant = lists.grants != nil
+            critical = lists.critical != nil
+            share = lists.shares != nil
+            if case .answered = pending { self.pending = true }
+        }
+    }
+
     /// [requests] false: the connection requests are read by the caller. What was read is shown even when another list
     /// failed; then that list's failure is thrown, so that the screen does not say there is nothing to approve when it
     /// could not tell. A list the vault does not have (an older release) is no failure; the open asks' failure is
     /// ``openAsksError``.
-    func refreshApprovals(quietly: Bool, requests: Bool = true) async throws {
+    /// [covered]: told what this read's own lists answered, when the read was applied (not when the vault was locked, held or wiped
+    /// meanwhile).
+    func refreshApprovals(quietly: Bool, requests: Bool = true, covered: (@MainActor (ReadCoverage) -> Void)? = nil) async throws {
         rereadDeviceSessions()
         let g = generation
         let since = changes
         let t = now()
+        readsBegun += 1
+        let stamp = readsBegun
         // Reads may overlap (the quiet one and the screen's): what was decided stays marked until no read that began before
         // it is on its way.
         readSinces.append(since)
@@ -473,6 +516,7 @@ public final class ApprovalsManager: ApprovalsRepository {
         case .failed(let kind): openAsksError = kind
         case .answered, .unsupported: openAsksError = nil
         }
+        covered?(ReadCoverage(lists, pending.result))
         let changed = { (key: String) in (self.changedAt[key] ?? 0) > since }
         // A list the vault did not answer covers nothing: what was known of it stays (VAULT-MESSAGING 0.55.7 §10.12).
         let next = mergedWithChanges(lists.approvals(at: t), since: since, changed: changed) + listed.filter { !lists.covers($0) }
@@ -490,9 +534,7 @@ public final class ApprovalsManager: ApprovalsRepository {
                 return Self.withItems(e, batched[p.key] ?? [])
             }
         }
-        if case .answered(let asks, let readTs) = pending.result {
-            mergePendingAsks(asks, readTs: readTs, at: t, since: since, changed: changed)
-        }
+        onOpenAsksRead(merged(pending.result, at: t, since: since, changed: changed, stamp: stamp))
         withdrawnBatchesListed()
         if let failure = requestsFailure ?? lists.failures.first { throw failure }
     }
@@ -500,16 +542,6 @@ public final class ApprovalsManager: ApprovalsRepository {
     /// The ids of the items each share question's batches brought after change [since].
     private func batchedItems(since: Int) -> [String: Set<String>] {
         batchLog.filter { $0.at > since }.reduce(into: [:]) { $0[$1.key, default: []].formUnion($1.items.map(\.itemID)) }
-    }
-
-    /// [e] with only the items [ids] names, or nil when it names none of them.
-    static func withItems(_ e: StoredEvent, _ ids: Set<String>) -> StoredEvent? {
-        guard let o = try? StrictJson.parseObject(Array(e.body.utf8)) else { return nil }
-        let left = VaultJSON.objects(o, "items").filter { ids.contains(VaultJSON.string($0, "item_id") ?? "") }
-        if left.isEmpty { return nil }
-        let b = JsonBuilder()
-        for (name, value) in o.members where name != "items" { b.raw(name, value.raw) }
-        return StoredEvent(type: e.type, body: b.raw("items", JsonBuilder.array(left.map(\.raw))).build(), at: e.at)
     }
 
     /// At most this many share decisions, and as many batches, are remembered for reads on their way: past that, the

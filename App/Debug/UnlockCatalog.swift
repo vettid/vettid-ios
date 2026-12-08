@@ -127,7 +127,7 @@ enum UnlockCatalog {
         add("update_refused", "The update was refused") { $0.message = .updateRefused(code: "target", release: 5) }
         add("previous_pin", "A PIN change got no answer: the previous PIN") { $0.pinStep = .previous }
         add("new_pin", "A PIN change got no answer: the new PIN") { $0.pinStep = .new }
-        add("not_recognised", "Not recognised: erase offered") { s in
+        add("not_recognised", "Not recognized: erase offered") { s in
             s.notRecognised = true
             s.message = .failed(.other, code: UnlockState.codeUnreadable)
         }
@@ -152,8 +152,14 @@ enum UnlockCatalog {
             s.keptTransfer = true
             s.message = .moveBackFailed
         }
-        add("move_failure", "Finish the move did not finish") { $0.moveFailure = .transferIncomplete }
-        add("no_user_guid", "Moved from an older release") { $0.message = .failed(.notSupported, code: UnlockAttempt.codeNoUserGuid) }
+        add("move_failure", "Finish the move did not finish") { $0.moveFailure = MoveFailure(.transferIncomplete) }
+        add("move_no_user_guid", "Finish the move: no user_guid") {
+            $0.moveFailure = MoveFailure(.notSupported, code: UnlockAttempt.codeNoUserGuid)
+        }
+        add("no_user_guid", "No user_guid: recover or erase") {
+            $0.message = .failed(.notSupported, code: UnlockAttempt.codeNoUserGuid)
+            $0.keysGone = true
+        }
         all.append(Entry(id: "starting", title: "Opening VettID", screen: .starting))
         let stuck = [
             Stuck(id: "unreachable", title: "Cannot connect", kind: .network),
