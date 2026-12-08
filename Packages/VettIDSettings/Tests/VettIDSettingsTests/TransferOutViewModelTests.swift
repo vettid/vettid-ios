@@ -367,3 +367,27 @@ import VettIDDataTesting
         vm.leave()
     }
 }
+
+extension TransferOutViewModelTests {
+    /// The countdown follows the wait's deadline on a monotonic clock, not a count of ticks: when each second comes ten
+    /// seconds of that clock late (the app was suspended), a 30-second wait is over within three seconds.
+    @Test func aWrongPinsWaitFollowsItsDeadline() async {
+        let wait = FakeWaitClock()
+        let sleep = clock.sleep
+        let vm = TransferOutViewModel(
+            move: vault, vault: vault, now: clock.now, sleep: { try await sleep($0); wait.advance(seconds: 10) },
+            waitNow: { wait.now() }
+        )
+        await atCompare(vm, pending)
+        vm.codesMatch()
+        type(vm, pin: "111111", password: "pw")
+        vault.fail["transferApprove"] = FakeVaultRepository.failure(.badPin, code: "bad_pin", retry: 30)
+        vm.approve()
+        await clock.runCurrent()
+        #expect(vm.state.error == .badPin && vm.state.waitSeconds == 30)
+        await clock.advance(seconds: 3)
+        // A count of ticks would still show 27.
+        #expect(vm.state.waitSeconds == 0)
+        vm.leave()
+    }
+}

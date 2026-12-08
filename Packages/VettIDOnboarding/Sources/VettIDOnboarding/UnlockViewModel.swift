@@ -23,6 +23,8 @@ public final class UnlockViewModel: UnlockActions {
     @ObservationIgnored private var approvedRelease: Int?
     /// One second of a countdown (a virtual clock in the tests).
     @ObservationIgnored private let tick: @Sendable () async throws -> Void
+    /// The monotonic clock a wait's countdown reads (``WaitDeadline``); tests move it.
+    @ObservationIgnored private let waitNow: @Sendable () -> ContinuousClock.Instant
     /// The wall clock the owner check's times are judged against (a virtual one in the tests).
     @ObservationIgnored let now: @Sendable () -> Date
     /// A wait of the given length before the owner check's times are judged again (a virtual clock in the tests).
@@ -68,7 +70,8 @@ public final class UnlockViewModel: UnlockActions {
         slowAfter: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(10)) },
         preflightDeadline: @escaping @Sendable () async throws -> Void = {
             try await Task.sleep(for: .seconds(UnlockViewModel.preflightDeadlineSeconds))
-        }
+        },
+        waitNow: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
         self.slowAfter = slowAfter
         self.preflightDeadline = preflightDeadline
@@ -76,6 +79,7 @@ public final class UnlockViewModel: UnlockActions {
         self.account = account
         self.releaseNotes = releaseNotes
         self.tick = tick
+        self.waitNow = waitNow
         self.now = now
         self.recheck = recheck
         ownerRepo = ownerCheck
@@ -549,7 +553,8 @@ public final class UnlockViewModel: UnlockActions {
 
     private func countdown(_ field: WritableKeyPath<UnlockState, Int64> & Sendable) -> Task<Void, Never> {
         let tick = tick
-        let deadline = WaitDeadline(seconds: state[keyPath: field])
+        let waitNow = waitNow
+        let deadline = WaitDeadline(seconds: state[keyPath: field], now: waitNow())
         let task = Task { @MainActor [weak self] in
             while (self?.state[keyPath: field] ?? 0) > 0 {
                 do {
@@ -558,7 +563,7 @@ public final class UnlockViewModel: UnlockActions {
                     return
                 }
                 guard let self else { return }
-                state[keyPath: field] = deadline.left(after: state[keyPath: field])
+                state[keyPath: field] = deadline.left(after: state[keyPath: field], now: waitNow())
             }
         }
         countdowns.add(task)

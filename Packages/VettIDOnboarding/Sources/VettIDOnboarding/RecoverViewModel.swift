@@ -40,6 +40,8 @@ public final class RecoverViewModel: RecoverActions {
     @ObservationIgnored private var finishing = false
     /// One second of the rate limit's countdown (a virtual clock in the tests).
     @ObservationIgnored private let tick: @Sendable () async throws -> Void
+    /// The monotonic clock a wait's countdown reads (``WaitDeadline``); tests move it.
+    @ObservationIgnored private let waitNow: @Sendable () -> ContinuousClock.Instant
     @ObservationIgnored private let work = Work()
     @ObservationIgnored private var retryTicker: Task<Void, Never>?
     @ObservationIgnored private var countedFor: String?
@@ -57,12 +59,14 @@ public final class RecoverViewModel: RecoverActions {
         move: any MoveRepository,
         vault: any VaultRepository,
         account: any AccountRepository,
-        tick: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(1)) }
+        tick: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(1)) },
+        waitNow: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
         self.move = move
         self.vault = vault
         self.account = account
         self.tick = tick
+        self.waitNow = waitNow
         let origin = account.apiOrigin
         var trimmed = Substring(origin)
         while trimmed.hasSuffix("/") { trimmed = trimmed.dropLast() }
@@ -318,7 +322,8 @@ public final class RecoverViewModel: RecoverActions {
         retryTicker?.cancel()
         state.retrySeconds = seconds
         let tick = tick
-        let deadline = WaitDeadline(seconds: seconds)
+        let waitNow = waitNow
+        let deadline = WaitDeadline(seconds: seconds, now: waitNow())
         retryTicker = Task { @MainActor [weak self] in
             while (self?.state.retrySeconds ?? 0) > 0 {
                 do {
@@ -327,7 +332,7 @@ public final class RecoverViewModel: RecoverActions {
                     return
                 }
                 guard let self else { return }
-                state.retrySeconds = deadline.left(after: state.retrySeconds)
+                state.retrySeconds = deadline.left(after: state.retrySeconds, now: waitNow())
             }
         }
     }

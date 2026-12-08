@@ -520,3 +520,29 @@ import VettIDDataTesting
         #expect(TypedRecoveryCode.parse(typed, api: "https://account.staging.vettid.org") == .badCheck)
     }
 }
+
+extension RecoverViewModelTests {
+    /// The countdown follows the wait's deadline on a monotonic clock, not a count of ticks: when a tick comes ten seconds of
+    /// that clock late (the app was suspended), the wait shows ten seconds less, and it ends when the deadline passes.
+    @Test func aRateLimitedClaimsWaitFollowsItsDeadline() async throws {
+        let wait = FakeWaitClock()
+        let step = clock.tick
+        let vm = RecoverViewModel(
+            move: vault, vault: vault, account: vault, tick: { try await step(); wait.advance(seconds: 10) }, waitNow: { wait.now() }
+        )
+        await vm.settle()
+        vm.type()
+        vm.setTyped(typed)
+        vault.fail["registerTypedRecovery"] = VaultFailure(.rateLimited, code: "rate_limited", retryAfterSeconds: 60)
+        vm.submitTyped()
+        await vm.settle()
+        #expect(vm.state.retrySeconds == 60)
+        await clock.advance(seconds: 2)
+        await vm.settle()
+        // Two ticks, each ten seconds of the clock late: 40 (a count of ticks would show 58).
+        #expect((30...40).contains(vm.state.retrySeconds), "\(vm.state.retrySeconds)")
+        await clock.advance(seconds: 4)
+        await vm.settle()
+        #expect(vm.state.retrySeconds == 0)
+    }
+}

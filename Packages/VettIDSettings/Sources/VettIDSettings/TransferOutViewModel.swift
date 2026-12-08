@@ -129,6 +129,8 @@ public final class TransferOutViewModel: TransferOutActions {
     @ObservationIgnored private let vault: any VaultRepository
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
+    /// The monotonic clock a wait's countdown reads (``WaitDeadline``); tests move it.
+    @ObservationIgnored private let waitNow: @Sendable () -> ContinuousClock.Instant
     @ObservationIgnored private let work = Work()
     @ObservationIgnored private var waiter: Task<Void, Never>?
     @ObservationIgnored private var ticker: Task<Void, Never>?
@@ -141,12 +143,14 @@ public final class TransferOutViewModel: TransferOutActions {
         move: any MoveRepository,
         vault: any VaultRepository,
         now: @escaping @Sendable () -> Date = { Date() },
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        waitNow: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
         self.move = move
         self.vault = vault
         self.now = now
         self.sleep = sleep
+        self.waitNow = waitNow
     }
 
     deinit {
@@ -384,7 +388,8 @@ public final class TransferOutViewModel: TransferOutActions {
     private func startBackoff(_ seconds: Int64) {
         backoff?.cancel()
         state.waitSeconds = seconds
-        let deadline = WaitDeadline(seconds: seconds)
+        let waitNow = waitNow
+        let deadline = WaitDeadline(seconds: seconds, now: waitNow())
         backoff = Task { @MainActor [weak self, sleep] in
             while !Task.isCancelled, (self?.state.waitSeconds ?? 0) > 0 {
                 do {
@@ -393,7 +398,7 @@ public final class TransferOutViewModel: TransferOutActions {
                     return
                 }
                 guard let vm = self else { return }
-                vm.state.waitSeconds = deadline.left(after: vm.state.waitSeconds)
+                vm.state.waitSeconds = deadline.left(after: vm.state.waitSeconds, now: waitNow())
             }
         }
     }
