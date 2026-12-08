@@ -136,6 +136,7 @@ struct NotificationsTests {
         #expect(AppNotifications.options(.inApp, level: .timeSensitive) == [.list, .sound])
         #expect(AppNotifications.options(.usual, level: .active) == [.banner, .list, .sound])
         #expect(AppNotifications.options(.usual, level: .passive) == [.list])
+        #expect(AppNotifications.options(.alert, level: .passive) == [.banner, .list, .sound])
         #expect(AppNotifications.options(.remove, level: .active) == [])
     }
 

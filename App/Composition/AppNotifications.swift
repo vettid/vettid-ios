@@ -236,7 +236,8 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// In the foreground: a banner (the notifier posts nothing about the screen in front); Vault activity and an update in
     /// place go to the list only. A request's notification gets one banner (IOS-PLAN 0.1.95 §4.12): its sound and the list only
     /// when the in-app banner is for it, and none at all, removed, when the vault or the app lock holds it back; a batch's later
-    /// ask is judged by its own ask, and its update in place is the list only, with no sound.
+    /// ask is answered by the in-app banner its change got (its update in place the list only, with no sound), and with none
+    /// by a system banner, also for an update in place.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
@@ -269,6 +270,7 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         switch answer {
         case .inApp: [.list, .sound]
         case .usual: SystemNotificationPoster.presentation(level)
+        case .alert: [.banner, .list, .sound]
         case .remove: []
         }
     }

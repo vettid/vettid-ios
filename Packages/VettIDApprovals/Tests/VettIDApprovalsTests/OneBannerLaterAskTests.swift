@@ -5,8 +5,10 @@ import Testing
 @testable import VettIDData
 
 /// A batch's later ask (IOS-PLAN 0.1.95 §4.12, "One banner per request"; VAULT-MESSAGING §10.4.1): judged on its own, by its
-/// own key, once per ask, whatever the batch's earlier choice was. Observed as the answer `willPresent` gets and what the
-/// banner shows, with the banner and its choices together as in the app.
+/// own key, once per ask, whatever the batch's earlier choice was. Its notification names its change, not its ask, so it is
+/// answered by the in-app banner its change got: the sound and the list only (an update in place, the list only) with it,
+/// else the system banner, also for an update in place. Observed as the answer `willPresent` gets and what the banner shows,
+/// with the banner and its choices together as in the app.
 @MainActor
 @Suite struct OneBannerLaterAskTests {
     typealias Note = BannerChoices.Note
@@ -111,8 +113,8 @@ import Testing
         #expect(b.choices.choices["auth:a1"] == .system, "the first ask's choice is its own")
     }
 
-    /// Its wait runs out with no ask: the usual options, and the ask, when it is kept, gets no in-app banner; its notification,
-    /// presented again, keeps the usual options with no second wait.
+    /// Its wait runs out with no ask: the system banner, and the ask, when it is kept, gets no in-app banner; its notification,
+    /// presented again, keeps the system banner with no second wait.
     @Test func aLaterAskWhoseWaitRanOutGetsNoInAppBannerWhenItComes() async {
         let b = banner()
         firstAsk(b, inApp: false)
@@ -120,11 +122,11 @@ import Testing
         let task = Task { await answer(b, Self.later()) }
         await clock.waitForAsks(1)
         clock.pass(BannerChoices.wait)
-        #expect(await task.value == .usual)
+        #expect(await task.value == .alert)
         laterAsk(b)
         await settle()
         #expect(b.current == nil && b.choices.choices["auth:a2"] == .system)
-        #expect(await answerNow(b, Self.later()) == .usual)
+        #expect(await answerNow(b, Self.later()) == .alert)
         #expect(clock.asked == [BannerChoices.wait])
     }
 
@@ -164,7 +166,7 @@ import Testing
             await settle()
             #expect(b.current?.arrival.key == shown, "\(showing)")
             #expect(b.choices.choices["auth:a2"] == .system, "\(showing)")
-            #expect(await answerNow(b, Self.later()) == .usual, "\(showing): its system banner")
+            #expect(await answerNow(b, Self.later()) == .alert, "\(showing): its system banner")
         }
     }
 
@@ -198,65 +200,170 @@ import Testing
         }
     }
 
-    // MARK: - One change, one ask
+    // MARK: - A change does not name its ask
 
-    static let a3 = Samples.auth("a3", conn: "c1", purpose: .signin)
+    static let a3 = Samples.auth("a3", conn: "c1", at: Samples.t0.addingTimeInterval(1), purpose: .signin)
+    static let g2 = Samples.grant("g2", conn: "c1")
+    static let g3 = Samples.grant("g3", conn: "c1", at: Samples.t0.addingTimeInterval(2))
 
     /// The later ask's notification of [count], as before phase P.
-    static func later(_ count: Int) -> Note {
-        Note(kind: signin, ref: "a1", connectionID: "c1", itemID: "batch-1", laterAsk: count)
+    static func later(_ count: Int, update: Bool = false) -> Note {
+        Note(kind: signin, ref: "a1", connectionID: "c1", update: update, itemID: "batch-1", laterAsk: count)
     }
 
-    /// Two changes of the batch seen before either ask is kept: which ask came with which change is not known, so none is
-    /// guessed. Neither ask gets an in-app banner, and each notification gets the usual options with no wait.
-    @Test func twoChangesWaitingTogetherAreLinkedToNoAsk() async {
+    /// After the first ask's banner closed, the batch's notification still posted.
+    func firstAskClosed() -> ArrivalBanner {
         let b = banner()
         firstAsk(b, inApp: false)
+        return b
+    }
+
+    /// Two changes waiting, one new ask listed: which change brought it is not known, and nothing is guessed. The ask gets the
+    /// in-app banner by its own key, whose View opens it, and both changes' notifications are answered by that banner: the
+    /// list only for an update in place, the sound and the list only for a new one, with no wait.
+    @Test func twoChangesWaitingWithOneNewAskGetItsBanner() async {
+        let b = firstAskClosed()
         b.itemsChanged(Self.batch(2))
         b.itemsChanged(Self.batch(3))
-        b.update(entries: [Self.a1, Self.a2, Self.a3], mayShow: true, text: { $0.key })
+        b.update(entries: [Self.a1, Self.a3], mayShow: true, text: { $0.key })
         await settle()
-        #expect(b.current == nil, "no banner for a guessed ask")
-        #expect(b.choices.choices["auth:a2"] == .system && b.choices.choices["auth:a3"] == .system)
-        #expect(await answerNow(b, Self.later(2)) == .usual)
-        #expect(await answerNow(b, Self.later(3)) == .usual)
+        #expect(b.current?.arrival.key == "auth:a3")
+        #expect(await answerNow(b, Self.later(2, update: true)) == .usual)
+        #expect(await answerNow(b, Self.later(3, update: true)) == .usual)
+        #expect(await answerNow(b, Self.later(3)) == .inApp)
+        #expect(clock.asked == [ArrivalBanner.shortDuration], "no wait")
+        await arm(b, arms: 1)
+        b.view()
+        #expect(taps.approvalKey == "auth:a3", "View opens a real ask")
+    }
+
+    /// A count that grew by two at once, one new ask listed: the same.
+    @Test func aCountThatGrewByTwoWithOneNewAskGetsItsBanner() async {
+        let b = firstAskClosed()
+        b.itemsChanged(Self.batch(3))
+        b.update(entries: [Self.a1, Self.a2], mayShow: true, text: { $0.key })
+        await settle()
+        #expect(b.current?.arrival.key == "auth:a2")
+        #expect(await answerNow(b, Self.later(2, update: true)) == .usual)
+        #expect(await answerNow(b, Self.later(3, update: true)) == .usual)
+        #expect(clock.asked == [ArrivalBanner.shortDuration], "no wait")
+    }
+
+    /// One change with two new asks of mixed kinds, a grant listed after the sign-in: the banner goes to the newest ask that is
+    /// time-critical from arrival, the sign-in, and the grant gets none.
+    @Test func oneChangeWithTwoNewAsksOfMixedKindsGivesTheTimeCriticalOneTheBanner() async {
+        let b = firstAskClosed()
+        b.itemsChanged(Self.batch(2))
+        b.update(entries: [Self.a1, Self.a2, Self.g3], mayShow: true, text: { $0.key })
+        await settle()
+        #expect(b.current?.arrival.key == "auth:a2")
+        #expect(b.choices.choices["grant:g3"] == .system)
+        #expect(await answerNow(b, Self.later(2)) == .inApp)
+    }
+
+    /// Of two time-critical asks taken together, the newest gets the banner; the other gets none.
+    @Test func ofTwoTimeCriticalNewAsksTheNewestGetsTheBanner() async {
+        let b = firstAskClosed()
+        b.itemsChanged(Self.batch(3))
+        b.update(entries: [Self.a1, Self.a3, Self.a2], mayShow: true, text: { $0.key })
+        await settle()
+        #expect(b.current?.arrival.key == "auth:a3")
+        #expect(b.choices.choices["auth:a2"] == .system)
+    }
+
+    /// An update in place whose changes' asks get no in-app banner gets the system banner, never the list alone: two changes
+    /// waiting where no banner can show, and one change with two new asks none of which is time-critical.
+    @Test func anUpdateInPlaceWithNoInAppBannerGetsTheSystemBanner() async {
+        let gated = firstAskClosed()
+        gated.itemsChanged(Self.batch(2))
+        gated.itemsChanged(Self.batch(3))
+        gated.update(entries: [Self.a1, Self.a2, Self.a3], mayShow: false, text: { $0.key })
+        await settle()
+        #expect(gated.current == nil)
+        #expect(await answerNow(gated, Self.later(2, update: true)) == .alert)
+        #expect(await answerNow(gated, Self.later(3, update: true)) == .alert)
+
+        let grants = firstAskClosed()
+        grants.itemsChanged(Self.batch(2))
+        grants.update(entries: [Self.a1, Self.g2, Self.g3], mayShow: true, text: { $0.key })
+        await settle()
+        #expect(grants.current == nil)
+        #expect(await answerNow(grants, Self.later(2, update: true)) == .alert)
         #expect(clock.asked.isEmpty, "no wait")
     }
 
-    /// A count that grew by two at once brought two asks under one notification: not guessed either.
-    @Test func aCountThatGrewByTwoAtOnceIsLinkedToNoAsk() async {
-        let b = banner()
-        firstAsk(b, inApp: false)
+    /// A notification waiting for its change, which is then taken with two new asks: answered by the banner, when it shows.
+    @Test func aWaitingNotificationIsAnsweredByItsChangesBanner() async {
+        let b = firstAskClosed()
         b.itemsChanged(Self.batch(3))
+        let task = Task { await answer(b, Self.later(3)) }
+        await clock.waitForAsks(1)
         b.update(entries: [Self.a1, Self.a2, Self.a3], mayShow: true, text: { $0.key })
-        await settle()
-        #expect(b.current == nil)
-        #expect(await answerNow(b, Self.later(3)) == .usual)
-        #expect(clock.asked.isEmpty)
+        clock.pass(BannerChoices.wait)
+        #expect(await task.value == .inApp)
+        #expect(b.current?.arrival.key == "auth:a3")
     }
 
-    /// One change at a time, each linked to the ask that came with it, of whatever kind: a grant that joins the batch is
-    /// linked to its change, and its notification gets the usual options at once, with no wait and whatever the scene
-    /// (it is not time-critical from arrival); the sign-in after it gets its own in-app banner, under its own change.
-    @Test func eachChangeIsLinkedToItsOwnAskOfAnyKind() async {
-        let b = banner()
-        firstAsk(b, inApp: false)
-        let g2 = Samples.grant("g2", conn: "c1")
+    /// A lone new ask that is not the change's own, listed before the real one (here a grant of the same connection): it is not
+    /// taken for the change's ask. The change's notification, an update in place, gets the system banner rather than the
+    /// grant's list only, and the real ask, listed after, gets no in-app banner beside it.
+    @Test func aLoneUnrelatedAskListedBeforeTheRealOneIsNotTakenForIt() async {
+        let b = firstAskClosed()
         b.itemsChanged(Self.batch(2))
-        b.update(entries: [Self.a1, g2], mayShow: true, text: { $0.key })
+        b.update(entries: [Self.a1, Self.g2], mayShow: true, text: { $0.key })
+        await settle()
+        #expect(await answerNow(b, Self.later(2, update: true)) == .alert)
+        b.update(entries: [Self.a1, Self.g2, Self.a2], mayShow: true, text: { $0.key })
+        await settle()
+        #expect(b.current == nil, "no second banner for the change")
+    }
+
+    /// The same when the unrelated ask is time-critical: its banner is its own, by its own key, and View opens it, a real ask.
+    @Test func aLoneUnrelatedTimeCriticalAskGetsItsOwnBanner() async {
+        let b = firstAskClosed()
+        b.itemsChanged(Self.batch(2))
+        b.update(entries: [Self.a1, Self.a3], mayShow: true, text: { $0.key })
+        await settle()
+        #expect(b.current?.arrival.key == "auth:a3")
+        await arm(b, arms: 1)
+        b.view()
+        #expect(taps.itemID == "batch-1" && taps.approvalKey == "auth:a3")
+    }
+
+    /// A grant that joins the batch, then a sign-in under the next change: the grant's change gets the system banner at once,
+    /// with no wait and whatever the scene; the sign-in its own in-app banner, under its own change.
+    @Test func eachChangeIsAnsweredByItsOwnTake() async {
+        let b = firstAskClosed()
+        b.itemsChanged(Self.batch(2))
+        b.update(entries: [Self.a1, Self.g2], mayShow: true, text: { $0.key })
         await settle()
         #expect(b.current == nil && b.choices.choices["grant:g2"] == .system)
         let inactive = Task { await b.choices.answer(Self.later(2), blocked: { false }, active: { false }) }
         for _ in 0..<500 where clock.asked.isEmpty { await Task.yield() }
         clock.pass(BannerChoices.wait)
-        #expect(await inactive.value == .usual, "a grant: the usual options, not removed")
+        #expect(await inactive.value == .alert, "the system banner, not removed")
         #expect(clock.asked.isEmpty, "no wait")
         b.itemsChanged(Self.batch(3))
-        b.update(entries: [Self.a1, g2, Self.a3], mayShow: true, text: { $0.key })
+        b.update(entries: [Self.a1, Self.g2, Self.a3], mayShow: true, text: { $0.key })
         await settle()
         #expect(b.current?.arrival.key == "auth:a3")
         #expect(await answerNow(b, Self.later(3)) == .inApp)
-        #expect(await answerNow(b, Self.later(2)) == .usual, "the grant's change keeps its own ask")
+        #expect(await answerNow(b, Self.later(2)) == .alert, "the grant's change keeps its own answer")
+    }
+
+    /// The batch's first ask, its arrival waiting for its entry when a change is taken with a new ask that gets no in-app banner:
+    /// the first ask, listed later, gets no in-app banner beside the change's system banner.
+    @Test func aFirstAskListedAfterItsBatchsChangeWasTakenGetsNoBanner() async {
+        let b = banner()
+        b.itemsChanged(Self.batch(nil))
+        b.arrived(kind: Self.signin, ref: "a1", itemID: "batch-1")
+        b.itemsChanged(Self.batch(2))
+        b.update(entries: [Self.g2], mayShow: true, text: { $0.key })
+        await settle()
+        #expect(await answerNow(b, Self.later(2, update: true)) == .alert)
+        b.update(entries: [Self.a1, Self.g2], mayShow: true, text: { $0.key })
+        await settle()
+        #expect(b.current == nil)
     }
 
     /// A batch that began with a grant just before: its first ask is never taken for the later one.

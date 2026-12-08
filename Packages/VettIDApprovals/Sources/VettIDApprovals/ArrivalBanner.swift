@@ -8,7 +8,8 @@ import VettIDData
 /// 0.1.95 §4.12, ``BannerChoices``): the request the banner is for gets its notification's sound and no system banner, so the
 /// banner announces its text politely. There is no queue: a request arriving while another's banner shows gets its system
 /// banner, unless its notification will show none, and then its banner replaces the one showing. A batch's later ask gets a
-/// banner of its own, judged by its own key, whose View opens that ask; its notification, when it updates one still posted,
+/// banner of its own, judged by its own key, whose View opens that ask: the newest time-critical one of the new asks taken
+/// with its connection's changes, since a change does not name its ask; its notification, when it updates one still posted,
 /// shows none, so its banner replaces one showing, its own batch's or another request's.
 @MainActor
 @Observable
@@ -95,9 +96,10 @@ public final class ArrivalBanner {
         if arrivals.isWaiting { revision += 1 }
     }
 
-    /// The feed was cleared.
+    /// The feed was cleared: its batch changes go with their counts, in the choices too.
     public func feedCleared() {
         arrivals.forgetFeed()
+        choices.feedCleared()
         dismiss()
     }
 
@@ -142,10 +144,9 @@ public final class ArrivalBanner {
         }
     }
 
-    /// A batch's changes taken: each linked to its ask, whose key its notification is then judged by, or to none.
+    /// A batch's changes taken, each with the ask whose banner answers for its notification, or none.
     private func laterAsksTaken(_ taken: ApprovalArrivals.Taken) {
-        for link in taken.links { choices.laterAsk(itemID: link.change.itemID, count: link.change.count, key: link.key) }
-        for change in taken.unclear { choices.laterUnclear(change) }
+        for link in taken.links { choices.laterTaken(link.change, banner: link.key) }
     }
 
     /// Shows [s] if it may show now, read live: nothing covers the shell (the app lock, a sheet, a cover or an alert; the

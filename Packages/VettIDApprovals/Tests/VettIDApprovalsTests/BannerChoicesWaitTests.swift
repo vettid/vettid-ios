@@ -130,7 +130,8 @@ import Testing
         init() { instant = OSAllocatedUnfairLock(initialState: base) }
 
         @MainActor func choices() -> BannerChoices {
-            let c = BannerChoices(now: { BannerChoicesWaitTests.t }, instant: { [instant] in instant.withLock { $0 } }, sleepUntil: { [release] _ in
+            let instant = instant
+            let c = BannerChoices(now: { BannerChoicesWaitTests.t }, instant: { instant.withLock { $0 } }, sleepUntil: { [release] _ in
                 while !release.withLock({ $0 }) {
                     try Task.checkCancellation()
                     await Task.yield()
@@ -193,12 +194,12 @@ import Testing
         clock.pass(BannerChoices.wait)
         #expect(await gone.value == .remove)
         #expect(c.waitingKeys == 0, "after a wait ran out with no choice made")
-        c.laterAsk(itemID: "batch-1", count: 2, key: "auth:a2")
+        c.laterTaken(LaterChange(itemID: "batch-1", count: 2), banner: "auth:a2")
         #expect(c.waitingKeys == 0, "a later ask kept with none waiting")
         c.laterSeen(LaterChange(itemID: "batch-1", count: 3))
         let later = Task { await answer(c, Self.note(item: "batch-1", laterAsk: 3)) }
         await clock.waitForAsks(3)
-        c.laterAsk(itemID: "batch-1", count: 3, key: "auth:a3")
+        c.laterTaken(LaterChange(itemID: "batch-1", count: 3), banner: "auth:a3")
         #expect(c.waitingKeys == 1, "moved to the ask's key")
         clock.pass(BannerChoices.wait)
         _ = await later.value
@@ -219,26 +220,75 @@ import Testing
 
     // MARK: - A batch's later ask
 
+    /// A count that jumps far is one change, not one per count, and a notification within it is known as the change's.
+    @Test func aCountThatJumpsFarIsOneChange() async {
+        var arrivals = ApprovalArrivals()
+        let item = { (n: Int) in [ArrivalFeedItem(itemID: "batch-1", kind: Self.signin, connectionID: "c1", count: n)] }
+        arrivals.itemsChanged(item(2))
+        let changes = arrivals.itemsChanged(item(1_000_000))
+        #expect(changes == [LaterChange(itemID: "batch-1", counts: 3...1_000_000)])
+        let c = choices()
+        for change in changes { c.laterSeen(change) }
+        c.laterTaken(changes[0], banner: nil)
+        #expect(await answerNow(c, Self.note(item: "batch-1", laterAsk: 500_000)) == .alert)
+        #expect(clock.asked.isEmpty, "no wait")
+    }
+
+    /// A change dropped from those waiting by the cap is not taken for an item first seen at its count: its notification does
+    /// not take the first ask's choice (the in-app banner here), and gets the system banner.
+    @Test func aChangeDroppedByTheCapIsNotTakenForAFirstSeenItem() async {
+        let c = choices()
+        c.listed([Self.auth("a1")], forgets: 0)
+        c.choose("auth:a1", .inApp)
+        c.laterSeen(LaterChange(itemID: "batch-0", count: 2))
+        for i in 1...BannerChoices.laterLimit { c.laterSeen(LaterChange(itemID: "batch-\(i)", count: 2)) }
+        #expect(await answerNow(c, Self.note(item: "batch-0", laterAsk: 2)) == .alert)
+        #expect(await answerNow(c, Self.note(item: "batch-new", laterAsk: 2)) == .inApp, "an item first seen at its count")
+    }
+
+    /// The feed cleared (a lock, a hold, a wipe): the batch changes, their claims and the keys known as answered or expired go.
+    /// A change seen before is then not waited for (the item is first seen at its count when it comes back), a claim made
+    /// before answers nothing, and a key answered before is judged again.
+    @Test func aClearedFeedForgetsTheChangesTheClaimsAndTheEndedKeys() async {
+        let c = choices()
+        c.listed([Self.auth("a1"), Self.auth("a9")], forgets: 0)
+        c.listed([Self.auth("a1")], forgets: 0)
+        c.choose("auth:a1", .inApp)
+        c.laterSeen(LaterChange(itemID: "batch-1", count: 2))
+        c.laterSeen(LaterChange(itemID: "batch-2", count: 2))
+        let ran = Task { await answer(c, Self.note(item: "batch-2", laterAsk: 2)) }
+        await clock.waitForAsks(1)
+        clock.pass(BannerChoices.wait)
+        #expect(await ran.value == .alert, "its wait ran out: a claim")
+        #expect(await answerNow(c, Self.note("a9")) == .remove, "known as answered")
+        c.feedCleared()
+        #expect(await answerNow(c, Self.note(item: "batch-1", laterAsk: 2)) == .inApp, "judged by its own key, with no wait")
+        #expect(await answerNow(c, Self.note(item: "batch-2", laterAsk: 2)) == .inApp, "no claim left")
+        let asked = clock.asked.count
+        #expect(await answerNow(c, Self.note("a9")) == .usual, "judged again: it waits")
+        #expect(clock.asked.count == asked + 1)
+    }
+
     /// Past the cap of batch changes remembered, a change whose ask is still open is kept: its notification is answered by its
     /// ask's choice, with no wait.
     @Test func aLinkWhoseAskIsOpenIsKeptPastTheCap() async {
         let c = choices()
-        c.laterAsk(itemID: "batch-0", count: 2, key: "auth:x0")
+        c.laterTaken(LaterChange(itemID: "batch-0", count: 2), banner: "auth:x0")
         c.listed([Self.auth("x0")], forgets: 0)
         c.choose("auth:x0", .inApp)
-        for i in 1...BannerChoices.laterLimit { c.laterAsk(itemID: "batch-\(i)", count: 2, key: "auth:y\(i)") }
+        for i in 1...BannerChoices.laterLimit { c.laterTaken(LaterChange(itemID: "batch-\(i)", count: 2), banner: "auth:y\(i)") }
         #expect(await answerNow(c, Note(kind: Self.signin, ref: "f0", connectionID: "c1", itemID: "batch-0", laterAsk: 2)) == .inApp)
         #expect(clock.asked.isEmpty, "no wait")
     }
 
-    /// A later ask known as answered while another ask of its batch is open: the usual options with no wait, and no choice
-    /// recorded for it.
-    @Test func aLaterAskKnownAsAnsweredGetsTheUsualOptionsWithNoWait() async {
+    /// A later ask whose banner ask is known as answered while another ask of its batch is open: no in-app banner comes, so
+    /// the system banner with no wait, and no choice recorded for it.
+    @Test func aLaterAskWhoseBannerAskIsKnownAsAnsweredGetsTheSystemBannerWithNoWait() async {
         let c = choices()
-        c.laterAsk(itemID: "batch-1", count: 2, key: "auth:a2")
+        c.laterTaken(LaterChange(itemID: "batch-1", count: 2), banner: "auth:a2")
         c.listed([Self.auth("a2"), Self.auth("a3")], forgets: 0)
         c.listed([Self.auth("a3")], forgets: 0)
-        #expect(await answerNow(c, Self.note(item: "batch-1", laterAsk: 2)) == .usual)
+        #expect(await answerNow(c, Self.note(item: "batch-1", laterAsk: 2)) == .alert)
         #expect(clock.asked.isEmpty, "no wait")
         #expect(c.choices["auth:a2"] == nil)
     }
