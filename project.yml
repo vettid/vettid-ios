@@ -90,6 +90,11 @@ targets:
         VettIDManifestHost: $(VETTID_MANIFEST_HOST)
         VettIDManifestKeys: $(VETTID_MANIFEST_KEYS)
         VettIDVotesHost: $(VETTID_VOTES_HOST)
+        # Whether production pins the release log check's values (IOS-PLAN §4.22, VAULT-RELEASES §7.1 step 2): "unpinned"
+        # while VettIDAttestation's ReleaseLogPinned.production is nil, "pinned" once it is set; AppTests holds the two equal.
+        # scripts/release-check.sh refuses to ship a Release archive that says "unpinned" (--ship, and
+        # scripts/testflight-archive.sh Release).
+        VettIDReleaseLogProduction: unpinned
         # Calls (owner decisions, Ground Control #10740 a and #12192 a): audio, so that a live call keeps going when VettID
         # leaves the foreground, and voip, without which CallKit refuses the app's provider (no call starts or rings); nothing
         # else (no fetch, no processing). scripts/release-check.sh requires exactly these two.

@@ -28,5 +28,9 @@ icon=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIcons:CFBundlePrimaryIcon:CFBu
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "${app}/Info.plist")
 [[ -f "${app}/PrivacyInfo.xcprivacy" ]] || { echo "no PrivacyInfo.xcprivacy in ${app}" >&2; exit 1; }
 [[ "${version}" == "${build}" ]] || { echo "build number ${version}, expected ${build}" >&2; exit 1; }
+# No Release archive ships while production pins no release log values (IOS-PLAN §4.22, VAULT-RELEASES §7.1 step 2).
+if [[ "${config}" == Release ]]; then
+  scripts/release-check.sh --release-log-gate "${app}" || { rm -rf "${out}"; exit 1; }
+fi
 echo "archived ${config} build ${build} (icon ${icon}): ${out}"
 echo "next: Xcode > Window > Organizer > Archives: Validate App, then Distribute App"

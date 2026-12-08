@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import VettIDAltChan
 import VettIDAttestation
@@ -100,5 +101,13 @@ struct AppEnvironmentTests {
         #expect(AltTrust.production.releaseLog == nil && ReleaseLogPinned.production == nil && ReleaseLogPinned.staging == nil)
         let current = try AppEnvironment.current.trust()
         #expect(current.releaseLog == nil)
+    }
+
+    /// The Info.plist's VettIDReleaseLogProduction says what ReleaseLogPinned.production is ("unpinned" while it is nil):
+    /// scripts/release-check.sh reads it to refuse shipping a Release archive whose production pins nothing (IOS-PLAN
+    /// §4.22, VAULT-RELEASES §7.1 step 2), so it must never drift from the value the code uses.
+    @Test func theInfoPlistSaysWhetherProductionPinsTheReleaseLog() {
+        let marker = Bundle.main.object(forInfoDictionaryKey: "VettIDReleaseLogProduction") as? String
+        #expect(marker == (ReleaseLogPinned.production == nil ? "unpinned" : "pinned"))
     }
 }

@@ -25,17 +25,58 @@
 # the VettID target must link no `*Testing` product and compile no file of
 # AppDevStack/; and the VettIDDevStack targets must be simulator only.
 #
+# Shipping a Release archive (the App Store or TestFlight) also needs the
+# release log check pinned for production (IOS-PLAN §4.22, VAULT-RELEASES §7.1
+# step 2): the app's VettIDReleaseLogProduction must say "pinned"
+# (VettIDAttestation's ReleaseLogPinned.production set; AppTests holds the two
+# equal). That gate fails a Release archive with --ship and in
+# scripts/testflight-archive.sh Release; without --ship the state is only
+# printed, so that the check of every commit still passes while production
+# pins nothing. Staging archives are not gated.
+#
 #   scripts/release-check.sh              build both, check both
 #   scripts/release-check.sh --self-test  also plant a TEST string and a
 #                                         staging host in a copy of each
 #                                         app and require the check to fail
+#   scripts/release-check.sh --ship       build both, check both, and refuse
+#                                         a Release archive whose production
+#                                         pins no release log values
+#   scripts/release-check.sh --release-log-gate <VettID.app>
+#                                         that gate alone, on a built app
 set -euo pipefail
+
+# check_release_log_pinned <app>: a Release app ships only once production pins the release log check's values.
+check_release_log_pinned() {
+  local app=$1 state
+  state=$(/usr/libexec/PlistBuddy -c 'Print :VettIDReleaseLogProduction' "${app}/Info.plist" 2>/dev/null || true)
+  case "${state}" in
+    pinned) echo "${app}: production pins the release log check (VettIDReleaseLogProduction pinned)" ;;
+    unpinned)
+      echo "${app}: NOT SHIPPABLE: production pins no release log values (ReleaseLogPinned.production is nil;" \
+        "IOS-PLAN §4.22, VAULT-RELEASES §7.1 step 2). No Release archive goes to the App Store or TestFlight until it does." >&2
+      return 1
+      ;;
+    *) echo "${app}: VettIDReleaseLogProduction '${state}', expected pinned or unpinned" >&2; return 1 ;;
+  esac
+}
+
+if [[ "${1:-}" == "--release-log-gate" ]]; then
+  [[ -n "${2:-}" ]] || { echo "usage: $0 --release-log-gate <VettID.app>" >&2; exit 2; }
+  check_release_log_pinned "$2"
+  exit
+fi
 
 cd "$(dirname "$0")/.."
 
 OUT=build/release-check
 SELF_TEST=0
-[[ "${1:-}" == "--self-test" ]] && SELF_TEST=1
+SHIP=0
+case "${1:-}" in
+  --self-test) SELF_TEST=1 ;;
+  --ship) SHIP=1 ;;
+  "") ;;
+  *) echo "usage: $0 [--self-test | --ship | --release-log-gate <VettID.app>]" >&2; exit 2 ;;
+esac
 
 # Strings no Release or Staging app may contain.
 # The deterministic randomness hook of VettIDCrypto (debug builds only), VettIDDataTesting's fake, VettIDKeysTesting's
@@ -554,6 +595,14 @@ check_no_stack_logging "$(app_of Release)"
 check_no_stack_logging "$(app_of Staging)"
 check_calls "$(app_of Release)"
 check_calls "$(app_of Staging)"
+# The release log gate: required with --ship; otherwise the Release archive's state is printed and, unpinned, not refused.
+if [[ ${SHIP} -eq 1 ]]; then
+  check_release_log_pinned "$(app_of Release)"
+elif ! check_release_log_pinned "$(app_of Release)"; then
+  state=$(/usr/libexec/PlistBuddy -c 'Print :VettIDReleaseLogProduction' "$(app_of Release)/Info.plist" 2>/dev/null || true)
+  [[ "${state}" == unpinned ]] || exit 1
+  echo "note: this Release archive is checked but not shippable (--ship refuses it) until production pins the release log"
+fi
 # The components of the media stack's binary are the ones the licence list names (a WebRTC upgrade that adds one fails here).
 webrtc_xcframework=$(find "${OUT}/DerivedData/SourcePackages/artifacts" -type d -name WebRTC.xcframework -print -quit)
 [[ -n "${webrtc_xcframework}" ]] || { echo "no WebRTC.xcframework under ${OUT}/DerivedData" >&2; exit 1; }
@@ -1018,6 +1067,27 @@ PY
     exit 1
   fi
   echo "self-test: the licenses check refuses a list naming another version"
+  # The release log gate: a Release app whose production pins nothing, or that does not say, is refused; one that pins is
+  # accepted (synthetic copies with the marker set).
+  gate_copy="${OUT}/planted/Release-release-log/VettID.app"
+  for state in unpinned "" other pinned; do
+    rm -rf "$(dirname "${gate_copy}")"
+    mkdir -p "$(dirname "${gate_copy}")"
+    cp -R "$(app_of Release)" "${gate_copy}"
+    if [[ -z "${state}" ]]; then
+      /usr/libexec/PlistBuddy -c 'Delete :VettIDReleaseLogProduction' "${gate_copy}/Info.plist"
+    else
+      /usr/libexec/PlistBuddy -c "Set :VettIDReleaseLogProduction ${state}" "${gate_copy}/Info.plist"
+    fi
+    if [[ "${state}" == pinned ]]; then
+      scripts/release-check.sh --release-log-gate "${gate_copy}" >/dev/null ||
+        { echo "self-test FAILED: the release log gate refused a pinned Release app" >&2; exit 1; }
+    elif scripts/release-check.sh --release-log-gate "${gate_copy}" >/dev/null 2>&1; then
+      echo "self-test FAILED: the release log gate accepted a Release app with VettIDReleaseLogProduction '${state}'" >&2
+      exit 1
+    fi
+  done
+  echo "self-test: the release log gate refuses an unpinned Release app (or one that does not say) and passes a pinned one"
   unstore Release AppIcon "with the non-production icon name" \
     "plutil -replace CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName -string AppIcon-NonProduction Info.plist"
   unstore Staging AppIcon-NonProduction "with the production icon name" \
