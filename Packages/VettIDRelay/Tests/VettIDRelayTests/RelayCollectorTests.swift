@@ -14,7 +14,7 @@ extension MailboxCollectorTests {
     /// A socket this side ended for an unanswered ping is collected by long-poll for the refusal pause (5 s), not for the
     /// fallback's five minutes.
     @Test func aSocketEndedForAPingFallsBackForTheRefusalPause() async throws {
-        let ended = RelayStream.closeError(code: 1001, endedByPing: true, error: URLError(.networkConnectionLost)) as? RelayError
+        let ended = RelayStream.closeError(code: 1001, pingEnd: .unanswered, error: URLError(.networkConnectionLost)) as? RelayError
         #expect(ended?.code == "http_ping")
         let clock = PauseClock()
         let src = FakeSource([.messages([Self.msg("01P")]), .messages([Self.msg("01Q")])], stream: FakeStream([], end: ended))
@@ -73,8 +73,14 @@ extension MailboxCollectorTests {
     /// is its largest with [fullJitter], else none. Gaps between them less [held] are the pauses, rounded up to the next
     /// whole round.
     func socketGaps(sessions: Int, held: TimeInterval, end: Error?, fullJitter: Bool = false) async -> [TimeInterval] {
+        await socketGaps(Array(repeating: (held, end), count: sessions), fullJitter: fullJitter)
+    }
+
+    /// ``socketGaps(sessions:held:end:fullJitter:)`` with each socket's own hold and end: the gaps less the hold of the
+    /// socket before each.
+    func socketGaps(_ sessions: [(held: TimeInterval, end: Error?)], fullJitter: Bool = false) async -> [TimeInterval] {
         let clock = PauseClock()
-        let sockets = (1...sessions).map { FakeStream([Self.msg("01S\($0)")], end: end) }
+        let sockets = sessions.indices.map { FakeStream([Self.msg("01S\($0)")], end: sessions[$0].end) }
         let polls = (0..<2_000).map { SourceStep.messages([Self.msg("01P\($0)")]) }
         let src = FakeSource(polls, stream: sockets[0], later: Array(sockets.dropFirst()))
         let opened = Recorder<Date>()
@@ -84,15 +90,16 @@ extension MailboxCollectorTests {
         )
         await #expect(throws: RelayError.self) {
             try await collector.run {
-                if $0.msgID.hasPrefix("01S") {
+                if $0.msgID.hasPrefix("01S"), let i = Int($0.msgID.dropFirst(3)) {
                     opened.add(clock.value)
-                    clock.advance(held)
+                    clock.advance(sessions[i].held)
                 } else {
                     clock.advance(1)
                 }
             }
         }
-        return zip(opened.all.dropFirst(), opened.all).map { $0.timeIntervalSince($1) - held }
+        let times = opened.all
+        return times.indices.dropFirst().map { times[$0].timeIntervalSince(times[$0 - 1]) - sessions[$0 - 1].held }
     }
 
     /// A session that held a minute and then closed normally (a relay restart) is collected by long-poll for the first
@@ -122,7 +129,7 @@ extension MailboxCollectorTests {
     @Test func aMailboxUnknownCloseWinsOverAPingEnd() async throws {
         let gone = RelayError(status: 404, code: RelayError.mailboxUnknown)
         let lost = URLError(.networkConnectionLost)
-        let ended = RelayStream.closeError(code: RelayStream.closeMailboxUnknown, endedByPing: true, error: lost)
+        let ended = RelayStream.closeError(code: RelayStream.closeMailboxUnknown, pingEnd: .unanswered, error: lost)
         #expect(ended as? RelayError == gone)
         let src = FakeSource([.messages([Self.msg("01L")])], stream: FakeStream([], end: ended))
         let got = Recorder<String>()
@@ -142,7 +149,7 @@ extension MailboxCollectorTests {
             #expect(e?.status == 503, "a 5xx, so that the vault counts it as a cut")
         }
         #expect(RelayStream.closeError(code: RelayStream.normalClosure, error: lost) == nil)
-        let ownEnd = RelayStream.closeError(code: RelayStream.goingAway, endedByPing: true, error: lost) as? RelayError
+        let ownEnd = RelayStream.closeError(code: RelayStream.goingAway, pingEnd: .unanswered, error: lost) as? RelayError
         #expect(ownEnd?.code == "http_ping", "this side's own ping end still wins")
         let end = RelayStream.closeError(code: RelayStream.goingAway, error: lost)
         let gaps = await socketGaps(sessions: 3, held: 60, end: end, fullJitter: true)
@@ -215,7 +222,7 @@ extension MailboxCollectorTests {
         #expect(!RelayStream.tickIsLate(.seconds(RelayStream.pingInterval + RelayStream.lateTick)))
         #expect(RelayStream.tickIsLate(.seconds(RelayStream.pingInterval + RelayStream.lateTick) + .milliseconds(1)))
         let lost = URLError(.networkConnectionLost)
-        let late = RelayStream.closeError(code: 0, endedByPing: true, pingLate: true, error: lost)
+        let late = RelayStream.closeError(code: 0, pingEnd: .late, error: lost)
         #expect((late as? RelayError)?.code == RelayError.pingLate)
         let gaps = await socketGaps(sessions: 4, held: 60, end: late)
         #expect(gaps.count == 3 && gaps.allSatisfy { $0 > 5 && $0 <= 6 }, "\(gaps)")
@@ -252,6 +259,70 @@ extension MailboxCollectorTests {
         onTime.end(late: false)
         #expect(onTime.endedByUs && !onTime.endedLate, "the late tick's ping was answered")
         #expect(!PingState().endedLate && !PingState().endedByUs)
+    }
+
+    /// A late tick's ping end adds nothing to the pauses in a row: after it, a real refusal still pauses 5 s (not 10 s),
+    /// and the one after that 10 s.
+    @Test func aLateEndThenARefusalPausesFromTheStart() async throws {
+        let late = RelayStream.closeError(code: 0, pingEnd: .late, error: URLError(.networkConnectionLost))
+        let refused = RelayError(status: 503, code: "http_503")
+        let gaps = await socketGaps([(60, late), (0, refused), (0, refused), (0, nil)])
+        #expect(gaps.count == 3 && gaps[0] > 5 && gaps[0] <= 6 && gaps[1] > 5 && gaps[1] <= 6 && gaps[2] > 10 && gaps[2] <= 11, "\(gaps)")
+    }
+
+    /// A session that held a minute and then failed on the transport starts the pauses in a row over: two short refusals
+    /// pause 5 s and 10 s, the transport failure the fallback period, and the refusal after it 5 s again (not 20 s).
+    @Test func aHeldSessionLostOnTheTransportStartsThePausesOver() async throws {
+        let refused = RelayError(status: 503, code: "http_503")
+        let lost = URLError(.networkConnectionLost)
+        let gaps = await socketGaps([(0, refused), (0, refused), (60, lost), (0, refused), (0, nil)])
+        #expect(gaps.count == 4 && gaps[0] > 5 && gaps[0] <= 6 && gaps[1] > 10 && gaps[1] <= 11, "\(gaps)")
+        #expect(gaps[2] >= 300 && gaps[3] > 5 && gaps[3] <= 6, "\(gaps)")
+    }
+
+    /// The ping end is read from the ping state as one value, whatever order its writers came in: a late tick's end stays
+    /// late when its ping's failure comes after it, and an on-time tick's end of a ping a late tick sent is late.
+    @Test func theCloseReadsThePingStatesFirstEnd() {
+        let lost = URLError(.networkConnectionLost)
+        let lateTick = PingState()
+        #expect(lateTick.sending(late: false))
+        #expect(!lateTick.sending(late: true))
+        lateTick.end(late: true)
+        lateTick.end()
+        #expect(lateTick.ending == .late)
+        #expect((RelayStream.closeError(code: RelayStream.goingAway, pingEnd: lateTick.ending, error: lost) as? RelayError)?.code
+            == RelayError.pingLate)
+        let resumed = PingState()
+        #expect(resumed.sending(late: true))
+        #expect(!resumed.sending(late: false))
+        resumed.end(late: false)
+        #expect((RelayStream.closeError(code: 0, pingEnd: resumed.ending, error: lost) as? RelayError)?.code == RelayError.pingLate)
+        let onTime = PingState()
+        #expect(onTime.sending(late: false))
+        onTime.end()
+        #expect((RelayStream.closeError(code: 0, pingEnd: onTime.ending, error: lost) as? RelayError)?.code == "http_ping")
+        #expect(RelayStream.closeError(code: RelayStream.normalClosure, pingEnd: PingState().ending, error: lost) == nil)
+    }
+
+    /// A socket the relay closes with 1001 or 1013 before it delivered anything is a failed round all the same: `onFailed`
+    /// with nothing handed and a 503 (a cut for the vault), then the request's end, in that order.
+    @Test func aRelayCloseBeforeAnyFrameIsAFailedRound() async throws {
+        for code in [RelayStream.goingAway, RelayStream.tryAgainLater] {
+            let events = Recorder<String>()
+            let end = RelayStream.closeError(code: code, error: URLError(.networkConnectionLost))
+            let src = FakeSource([], stream: FakeStream([], end: end))
+            await #expect(throws: RelayError.self) {
+                try await MailboxCollector(
+                    source: src, mode: .webSocket, sleep: { _ in },
+                    onRequest: { events.add($0 ? "out" : "in") },
+                    onFailed: { e, handed in
+                        let r = e as? RelayError
+                        events.add("failed \(r?.code ?? "\(e)") \(r?.status ?? 0) handed=\(handed)")
+                    }
+                ).run { _ in }
+            }
+            #expect(Array(events.all.prefix(3)) == ["out", "failed closed_\(code) 503 handed=false", "in"], "\(code): \(events.all)")
+        }
     }
 
     /// The edges: a normal close after exactly ``MailboxCollector/heldSession`` starts the pauses over, one just short
