@@ -27,12 +27,15 @@ public extension FailureKind {
         case .credentialFrozen: DataStrings.failureFrozen
         case .rotationRequired: DataStrings.failureRotationRequired
         case .notSupported: DataStrings.failureNotSupported
+        case .requestChanged: DataStrings.failureRequestChanged
         case .noResponse: DataStrings.failureNoResponse
         case .vaultExists: DataStrings.failureVaultExists
         case .attestation: DataStrings.failureAttestation
         case .rollback: DataStrings.failureRollback
         case .manifest: DataStrings.failureManifest
         case .manifestUnavailable: DataStrings.failureManifestUnavailable
+        case .releaseLogUpdateApp: DataStrings.releaseLogUpdateApp
+        case .releaseLogFailed: DataStrings.releaseLogFailed
         case .releaseUnknown: DataStrings.failureReleaseUnknown
         case .enclave: DataStrings.failureEnclave
         case .notFound: DataStrings.failureNotFound
@@ -135,12 +138,15 @@ public extension FailureKind {
         case .credentialFrozen: "data_failure_frozen"
         case .rotationRequired: "data_failure_rotation_required"
         case .notSupported: "data_failure_not_supported"
+        case .requestChanged: "data_failure_request_changed"
         case .noResponse: "data_failure_no_response"
         case .vaultExists: "data_failure_vault_exists"
         case .attestation: "data_failure_attestation"
         case .rollback: "data_failure_rollback"
         case .manifest: "data_failure_manifest"
         case .manifestUnavailable: "data_failure_manifest_unavailable"
+        case .releaseLogUpdateApp: "release_log_update_app"
+        case .releaseLogFailed: "release_log_failed"
         case .releaseUnknown: "data_failure_release_unknown"
         case .enclave: "data_failure_enclave"
         case .notFound: "data_failure_not_found"
@@ -215,6 +221,17 @@ public extension FailureKind {
     /// ``enrollmentStarted``'s text with the time from which the start-over is possible (iPhone only, no Android text).
     static func enrollmentStartedText(after: Date) -> String {
         DataStrings.failureEnrollmentStartedAfter(after.formatted(date: .abbreviated, time: .shortened))
+    }
+
+    /// (iPhone only, no Android text; chosen; not in the spec) ``enrollmentStarted`` refused with
+    /// ``VaultManager/codeTransferWaiting``: a move to this phone is still under way, not an enrollment's unknown outcome.
+    static var transferWaitingText: String { DataStrings.failureTransferWaiting }
+
+    /// The text of this failure with its [code]: a refusal while a move to this phone is under way says so
+    /// (``transferWaitingText``); any other is ``message(timeScale:)``.
+    func message(code: String?, timeScale: UInt64) -> String {
+        if self == .enrollmentStarted, code == VaultManager.codeTransferWaiting { return Self.transferWaitingText }
+        return message(timeScale: timeScale)
     }
 }
 

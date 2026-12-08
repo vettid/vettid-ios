@@ -29,3 +29,9 @@ public extension View {
             }
     }
 }
+
+/// What VoiceOver says, politely, when the soonest time-critical request is running out: "<Name> expires in 2 minutes"
+/// ([label] cleaned and bidi-isolated by the caller, [seconds] left in words as ``spokenDuration(_:)``).
+public func expiryAnnouncementText(label: String, seconds: Int64) -> String {
+    UIStrings.approvalsExpiresAnnounce(label: label, time: spokenDuration(seconds))
+}

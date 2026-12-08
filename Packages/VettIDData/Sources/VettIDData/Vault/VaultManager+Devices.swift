@@ -25,7 +25,7 @@ extension VaultManager {
     }
 
     /// Pairing an agent or a desktop: the code, the comparison, the approval. Memory only, cleared with ``devices``; its events
-    /// come in ``activityEvent(_:)``, only while the vault takes events.
+    /// come in ``devicesEvent(_:)``, only while the vault takes events.
     static func pairingManager(_ manager: VaultManager) -> PairingManager {
         let ref = ManagerRef()
         ref.manager = manager
@@ -40,7 +40,9 @@ extension VaultManager {
                 try await d.refresh()
                 return d.devices
             },
-            onPaired: { ref.manager?.devices.refreshQuietly() }
+            onPaired: { ref.manager?.devices.refreshQuietly() },
+            // A code pairing shows its relay only when it is not this app's own (ANDROID-PLAN 0.1.143).
+            builtInRelay: manager.config.relayURL
         )
     }
 }

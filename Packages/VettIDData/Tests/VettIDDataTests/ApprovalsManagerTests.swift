@@ -9,7 +9,8 @@ import VettIDDataTesting
 // swiftlint:disable line_length
 
 /// TEST ONLY. The vault calls of ``ApprovalsManager``, answered from fixtures; every call recorded.
-final class FakeApprovalOps: ApprovalOps, @unchecked Sendable {
+@MainActor
+final class FakeApprovalOps: ApprovalOps {
     var calls: [String] = []
     var errors: [String: VaultOpError] = [:]
     var grants = #"{"pending":[]}"#
@@ -34,6 +35,8 @@ final class FakeApprovalOps: ApprovalOps, @unchecked Sendable {
     var pendingPageSize = 50
     var pendingTs = Date(timeIntervalSince1970: 1_791_115_200)
     var pendingError: VaultOpError?
+    /// When set, `pending.list` answers it as bytes that do not read strictly (a duplicate member somewhere), in one page.
+    var pendingRaw: String?
     var pendingCalls: [String] = []
     /// When set, a call for a page from index [gateFrom] on waits for it (a read on its way).
     var listGate: TestDeferred<Void>?
@@ -43,14 +46,29 @@ final class FakeApprovalOps: ApprovalOps, @unchecked Sendable {
     /// A page after the first names the cursor it was asked for as `next`, so the listing never ends.
     var pendingStuck = false
 
+    /// A second failure for a call, thrown once ``errors`` has none left for it.
+    var failAgain: [String: VaultOpError] = [:]
+
     private func call(_ name: String) throws {
         calls.append(name)
-        if let e = errors.removeValue(forKey: name.components(separatedBy: ":")[0]) { throw e }
+        let key = name.components(separatedBy: ":")[0]
+        if let e = errors.removeValue(forKey: key) {
+            if let again = failAgain.removeValue(forKey: key) { errors[key] = again }
+            throw e
+        }
     }
 
     static func error(_ code: String) -> VaultOpError { VaultOpError(type: "x", code: code, detail: "", body: nil) }
 
-    func authenticateApprove(_ requestID: String) async throws { try call("authApprove:\(requestID)") }
+    func authenticateApprove(_ requestID: String, documentSha256: String?) async throws {
+        try call("authApprove:\(requestID)" + (documentSha256.map { ":\($0)" } ?? ""))
+    }
+    /// The documents `connection.authenticate.document` answers, in turn (the last one again once they run out).
+    var documents: [String?] = []
+    func authenticateDocument(_ requestID: String) async throws -> String? {
+        try call("authDocument:\(requestID)")
+        return documents.count > 1 ? documents.removeFirst() : documents.first ?? nil
+    }
     func authenticateDeny(_ requestID: String) async throws { try call("authDeny:\(requestID)") }
     func grantList() async throws -> JsonObject {
         try call("grantList")
@@ -99,6 +117,7 @@ final class FakeApprovalOps: ApprovalOps, @unchecked Sendable {
         pendingCalls.append(after ?? "nil")
         if let pendingError { throw pendingError }
         guard pendingSupported else { throw Self.error("unsupported_type") }
+        if let pendingRaw { return PendingListPage(body: try StrictJson.parseObject(Array("{}".utf8)), ts: pendingTs, bytes: Array(pendingRaw.utf8), strict: false) }
         var from = after.flatMap(Int.init) ?? 0
         if after != nil, pendingRestarts > 0 {
             pendingRestarts -= 1
@@ -114,6 +133,12 @@ final class FakeApprovalOps: ApprovalOps, @unchecked Sendable {
         return answer
     }
     func sessionDeny(_ requestID: String) async throws { try call("sessionDeny:\(requestID)") }
+    /// What `device.session.approve` answers as `expires_at`.
+    var sessionExpiresAt: String?
+    func sessionApprove(_ requestID: String, seconds: Int?) async throws -> String? {
+        try call("sessionApprove:\(requestID):\(seconds.map(String.init) ?? "nil")")
+        return sessionExpiresAt
+    }
     func sessionEnd(deviceID: String) async throws { try call("sessionEnd:\(deviceID)") }
     /// What `device.list` answers: each device's id and `session_expires_at`.
     var devices: [(id: String, sessionExpiresAt: String?)] = []
@@ -130,9 +155,12 @@ final class FakeApprovalOps: ApprovalOps, @unchecked Sendable {
         if let devicesGate { try await devicesGate.value() }
         return answer
     }
+    /// What `approval.decide` answers as `result`.
+    var decideResult: String?
+
     func approvalDecide(_ approvalID: String, approve: Bool) async throws -> String? {
         try call("approvalDecide:\(approvalID):\(approve)")
-        return nil
+        return decideResult
     }
 }
 

@@ -107,10 +107,9 @@ import VettIDDataTesting
         #expect(m.state.error == .noResponse && !m.state.loading)
     }
 
-    /// Yields until [condition] holds (at most a few thousand turns of the main actor).
+    /// Waits until [condition] holds (20 s at most; see `eventually`).
     private func waitFor(_ condition: () -> Bool) async {
-        for _ in 0..<5000 where !condition() { await Task.yield() }
-        #expect(condition())
+        #expect(await eventually { condition() })
     }
 
     /// §10.4.1: a connection's asks within 10 minutes of the first are one entry; later ones start a new batch; a single
@@ -137,6 +136,18 @@ import VettIDDataTesting
         connections.connections = [Samples.connection("c1"), Samples.connection("c2", first: nil)]
         let m = await model()
         #expect(m.state.connectionName("c1") == "Sam Lee" && m.state.connectionName("c2") == nil && m.state.connectionName(nil) == nil)
+    }
+
+    /// A service without First Last is named by its own name on its sign-in requests; a person's display name is not.
+    @Test func aServiceWithoutFirstLastIsNamedByItsOwnName() async {
+        var service = Samples.connection("c1", first: nil)
+        service.name = "Example Bank"
+        service.isService = true
+        var person = Samples.connection("c2", first: nil)
+        person.name = "Countess"
+        connections.connections = [service, person]
+        let m = await model()
+        #expect(m.state.connectionName("c1") == "Example Bank" && m.state.connectionName("c2") == nil)
     }
 
     /// 0.23.0 §10.4.1: a paused connection is listed with "Resume requests" and "Remove connection" (confirmed).
@@ -200,7 +211,7 @@ import VettIDDataTesting
         #expect(m.state.error == .ownerCheckRequired)
         vault.ownerCheck = OwnerCheckView(state: .ok, deadline: Date(), hold: false)
         // The view model follows the check on a later turn of the main actor.
-        for _ in 0..<2000 where !(m.state.error == nil && fake.calls.count == 2) { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(await eventually { m.state.error == nil && fake.calls.count == 2 })
         await m.settle()
         #expect(m.state.error == nil && fake.calls.count == 2)
         fake.fail["refreshApprovals"] = VaultFailure(.network)

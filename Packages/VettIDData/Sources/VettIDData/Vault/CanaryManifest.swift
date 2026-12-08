@@ -32,8 +32,8 @@ public struct CanaryManifestView: Equatable, Sendable {
 /// The canary manifest of VAULT-RELEASES §10.1 step 9 on this phone (VAULT-MESSAGING §11.10.1 "A canary manifest"): a
 /// release manifest signed with a key this build pins but not published yet, handed to the app as a file, verified like
 /// the published one and used instead of it only while its serial is higher (``VettIDAttestation/CanaryManifests``).
-/// Failures are ``VaultFailure``s of kind ``FailureKind/manifest`` with one of ``CanaryManifestCodes``. Mirrors
-/// vettid-android `CanaryManifestRepository`.
+/// Failures are ``VaultFailure``s of kind ``FailureKind/manifest`` (of the release log check's own kinds for its
+/// failures) with one of ``CanaryManifestCodes``. Mirrors vettid-android `CanaryManifestRepository`.
 @MainActor
 public protocol CanaryManifestRepository: AnyObject, Observable, Sendable {
     /// The installed canary manifest, or nil. Cleared when the published manifest reaches its serial.
@@ -66,6 +66,11 @@ public enum CanaryManifestCodes {
     /// not be read (chosen; not in the spec), or the published manifest could not be read (other than a 404: nothing
     /// published yet) or did not verify (the owner's decision, vettid-ios #67).
     public static let unchecked = "canary_unchecked"
+    /// (VAULT-MESSAGING §11.10.1) Its release log entry is missing or does not verify (``FailureKind/releaseLogFailed``).
+    public static let releaseLog = "canary_release_log"
+    /// (§11.10.1) Its release log entry names a log or key this build's pinned root does not accept, or an entry
+    /// `apiVersion` it does not accept (``FailureKind/releaseLogUpdateApp``).
+    public static let releaseLogUpdateApp = "canary_release_log_update_app"
 }
 
 /// A served manifest document the app was handed (opened with VettID from Files or AirDrop, or picked in Settings →

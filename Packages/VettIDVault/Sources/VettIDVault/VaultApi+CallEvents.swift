@@ -13,6 +13,9 @@ public enum CallEvent: Sendable, CustomStringConvertible, CustomDebugStringConve
     case ringing(callId: String)
     case ended(CallEnded)
     case ice(CallIce)
+    /// (C4) `call.update`, **unchecked**: pass the message to ``VaultApi/callUpdateVerified(_:pinnedFingerprint:caller:)`` with
+    /// the connection of the call it names (``updateCallId``).
+    case update(VaultMessage)
 
     public var description: String {
         switch self {
@@ -21,6 +24,7 @@ public enum CallEvent: Sendable, CustomStringConvertible, CustomDebugStringConve
         case .ringing(let id): "CallEvent(ringing, \(id))"
         case .ended(let e): "CallEvent(ended, \(e.callId), \(e.reason))"
         case .ice(let i): "CallEvent(ice, \(i.callId))"
+        case .update: "CallEvent(update)"
         }
     }
     public var debugDescription: String { description }
@@ -39,7 +43,8 @@ public enum CallEvent: Sendable, CustomStringConvertible, CustomDebugStringConve
     }
 }
 
-private let callEventTypes: Set<String> = ["call.offer", "call.answer", "call.ringing", "call.end", "call.ice"]
+/// The vault events of calls: the calls take them from the device (``VaultApi/callEvents()``), whatever else is held back.
+public let callEventTypes: Set<String> = ["call.offer", "call.answer", "call.ringing", "call.end", "call.ice", "call.update"]
 
 private func parseCandidate(_ v: JsonValue) -> CallCandidate? {
     guard let o = try? v.asObject(), let candidate = VaultJSON.string(o, "candidate") else { return nil }
@@ -73,7 +78,8 @@ private func parseIce(_ m: VaultMessage) -> CallIce? {
 
 private func parseEnd(_ m: VaultMessage) -> CallEnded? {
     guard let id = VaultJSON.string(m.object, "call_id"), let reason = VaultJSON.string(m.object, "reason") else { return nil }
-    return CallEnded(callId: id, reason: reason)
+    let by = VaultJSON.string(m.object, "superseded_by").flatMap { Ulid.isValid($0) && $0 != id ? $0 : nil }
+    return CallEnded(callId: id, reason: reason, supersededBy: by)
 }
 
 /// [events] as call events: the `call.*` ones, in the order they arrived; anything else is left out.
@@ -87,6 +93,7 @@ public func callEventsIn<S: AsyncSequence & Sendable>(
         case "call.answer": return .answer(m)
         case "call.ringing": return VaultJSON.string(m.object, "call_id").map { .ringing(callId: $0) }
         case "call.end": return parseEnd(m).map { .ended($0) }
+        case "call.update": return .update(m)
         default: return parseIce(m).map { .ice($0) }
         }
     }

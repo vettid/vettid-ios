@@ -15,6 +15,8 @@ public struct UnlockFlow: View {
     private let releaseNotes: (any ReleaseNotesRepository)?
     private let onOpenAccountSite: @MainActor () -> Void
     @State private var model: UnlockViewModel?
+    @State private var appeared = false
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.vettIDColors) private var colors
 
     public init(
@@ -43,8 +45,21 @@ public struct UnlockFlow: View {
             if model == nil {
                 model = UnlockViewModel(vault: vault, account: account, ownerCheck: ownerCheck, releaseNotes: releaseNotes)
             }
+            appeared = true
+            tellShown()
         }
+        .onDisappear {
+            appeared = false
+            tellShown()
+        }
+        .onChange(of: scenePhase) { tellShown() }
     }
+
+    /// Whether the screen counts as shown: on the screen, with the app active. The model judges the owner check's times
+    /// again while it is, and at each return to it (vettid-android `UnlockRoute`).
+    static func shown(appeared: Bool, phase: ScenePhase) -> Bool { appeared && phase == .active }
+
+    private func tellShown() { model?.setVisible(Self.shown(appeared: appeared, phase: scenePhase)) }
 }
 
 /// The unlock screen for [state] (stateless). The PIN is typed on the in-app keypad (IOS-PLAN §6.5): its digits stay in
@@ -96,9 +111,10 @@ public struct UnlockScreen: View {
             && steps.asksNext(asksPin: true, digits: pin.count, minPin: UnlockState.minPinLength)
     }
 
-    /// The password step of a due check (the keypad has given way to it).
+    /// The password step of a due check (the keypad has given way to it); never while a recovery is pending, whose notice
+    /// has the cancel's own password field (``pinBlockAsksPassword(_:)``).
     private var passwordStep: Bool {
-        state.checkDue && steps.passwordShown(asksPin: true, digits: pin.count, minPin: UnlockState.minPinLength)
+        Self.pinBlockAsksPassword(state) && steps.passwordShown(asksPin: true, digits: pin.count, minPin: UnlockState.minPinLength)
     }
 
     /// The primary button is the plain "Unlock" (not a retry, a return or nothing).
@@ -109,7 +125,8 @@ public struct UnlockScreen: View {
     private var basePrimaryLabel: String? {
         if state.returnAsksPin, let m = state.moveUnconfirmed { return OnboardingStrings.releaseUpdateReturn(Int(m.from.number)) }
         if state.preflightError != nil && !blocked { return OnboardingStrings.unlockRetry }
-        if blocked || state.recoveryPending { return nil }
+        // §6.7.1: nothing to send from a phone that can never unlock.
+        if blocked || state.recoveryPending || state.noUserGuid { return nil }
         return OnboardingStrings.unlockSubmit
     }
 
@@ -172,7 +189,10 @@ public struct UnlockScreen: View {
             VStack(alignment: .leading, spacing: Spacing.m) {
                 ForEach(UnlockBlock.blocks(for: state), id: \.self) { block in
                     switch block {
-                    case .notices: UnlockNotices(state: state, actions: actions)
+                    case .notices:
+                        UnlockNotices(state: state, actions: actions, pinTyped: pin.count) {
+                            Self.cancelRecovery(state, pin, actions)
+                        }
                     case .pin:
                         pinEntry
                         UnlockMessageNotice(state: state)
@@ -186,7 +206,17 @@ public struct UnlockScreen: View {
                         )
                     case .returnCancel:
                         TextLink(OnboardingStrings.releaseUpdateNotNow, identifier: "unlock_return_cancel") { actions.cancelReturn() }
-                    case .wayForward: wayForward
+                    case .wayForward:
+                        // Without the PIN block (a phone with no usable user_guid), a failed erase's message shows here.
+                        if Self.messageAboveWayForward(state) { UnlockMessageNotice(state: state) }
+                        UnlockWayForward(
+                            state: state, actions: actions, pinReady: pin.count >= UnlockState.minPinLength,
+                            onRecover: onOpenAccountSite, contactSupport: contactSupport,
+                            onEarlierSecret: {
+                                actions.setPin(pin.take())
+                                actions.submitEarlierSecret()
+                            }
+                        )
                     }
                 }
             }
@@ -282,15 +312,8 @@ public struct UnlockScreen: View {
                 .padding(.top, Spacing.s)
         }
         if !keypadFixed { keypad }
-        if state.waitSeconds > 0 {
-            Text(OnboardingStrings.unlockWait(formatWait(state.waitSeconds)))
-                .vettIDFont(.bodySmall)
-                .frame(maxWidth: .infinity)
-                // Said once when the wait starts, never at each tick.
-                .accessibilityLabel(OnboardingStrings.unlockWait(spokenDuration(state.waitSeconds)))
-                .announcedOnce(OnboardingStrings.unlockWait(spokenDuration(state.waitSeconds)))
-                .accessibilityIdentifier("unlock_wait")
-        }
+        UnlockWaitLine(state: state)
+        // While a recovery is pending its notice has the password field (the cancel's), not this one (``passwordStep``).
         if passwordStep {
             SecretField(
                 OnboardingStrings.unlockPasswordLabel,
@@ -304,22 +327,42 @@ public struct UnlockScreen: View {
         }
     }
 
-    /// An ended release or a rollback wins: no erase there, whatever else the last answers said.
-    @ViewBuilder private var wayForward: some View {
-        if state.recoverOnly {
-            RecoverOnlyNotice(onRecover: onOpenAccountSite, contactSupport: contactSupport)
-        } else if state.notRecognised {
-            NotRecognisedNotice(erasing: state.erasing, onErase: { actions.askErase() })
-        } else if state.keysGone {
-            StuckNotice(
-                erasing: state.erasing, earlierSecret: state.earlierSecret, pinReady: pin.count >= UnlockState.minPinLength,
-                onErase: { actions.askErase() }, onRecover: onOpenAccountSite,
-                onEarlierSecret: {
-                    actions.setPin(pin.take())
-                    actions.submitEarlierSecret()
-                }
-            )
-        }
+    /// The PIN block's password field: when the owner check is due, except while a recovery is pending, whose notice has the
+    /// cancel's own (``UnlockState/cancelPasswordNeeded``), never two.
+    static func pinBlockAsksPassword(_ state: UnlockState) -> Bool { state.checkDue && !state.recoveryPending }
+
+    /// "Cancel the recovery and unlock": when the cancel needs a PIN typed (``UnlockState/cancelPinNeeded``), the keypad's
+    /// goes with it; otherwise the PIN kept from the `recovery_pending` answer does, and the keypad's is not taken.
+    static func cancelRecovery(_ state: UnlockState, _ pin: PinBuffer, _ actions: any UnlockActions) {
+        if state.cancelPinNeeded { actions.setPin(pin.take()) }
+        actions.cancelRecoveryAndUnlock()
+    }
+
+    /// The way forward under the unlock's results, one at most.
+    enum WayForward: Equatable {
+        /// [recoverBesideMove]: the move card of a "Finish the move" refused `no_user_guid` says the words; after a failed
+        /// check, "Recover your vault" comes beside it (no erase).
+        case recoverOnly, notRecognised, stuckWords, recoverBesideMove, stuck, none
+
+        /// "Recover your vault" is offered (on a phone with no usable `user_guid`, also after a failed check: owner decision
+        /// a, 2026-11-19). The erase only where ``UnlockState/eraseOffered``.
+        var offersRecover: Bool { self != .notRecognised && self != .none }
+    }
+
+    /// The unlock's message (a failed erase's, ``UnlockViewModel/confirmErase()``) is shown above the way forward wherever
+    /// there is no PIN block to show it under (a phone with no usable `user_guid`, a recovery pending, a failed check).
+    static func messageAboveWayForward(_ state: UnlockState) -> Bool { !state.showsPin }
+
+    /// An ended release or a rollback wins: no erase there, whatever else the last answers said. On a phone with no usable
+    /// `user_guid` whose release check failed, the stuck words alone (§6.7.1, as vettid-android #412).
+    static func wayForward(_ state: UnlockState) -> WayForward {
+        if state.recoverOnly { return .recoverOnly }
+        // Its erase only where it is offered (a phone with no usable user_guid: after a check that answered).
+        if state.notRecognised, state.eraseOffered { return .notRecognised }
+        if state.stuckWordsOnly { return .stuckWords }
+        if state.noUserGuid, state.moveNoUserGuid, !state.loading, !state.eraseOffered { return .recoverBesideMove }
+        if state.stuckNoticeShown { return .stuck }
+        return .none
     }
 
     private func forgetSecrets() {
@@ -348,7 +391,8 @@ enum UnlockBlock: Hashable {
         if state.returnAsksPin { out.append(.returnCancel) }
         out.append(.wayForward)
         // Last: after the PIN and every result of the unlock, as the Android app does.
-        if let p = state.preflight, p.offer != nil, !p.rollback { out.append(.offer) }
+        // Not on a phone that can never unlock (§6.7.1): no approval can go with an unlock.
+        if let p = state.preflight, p.offer != nil, !p.rollback, !state.noUserGuid { out.append(.offer) }
         return out
     }
 }
@@ -357,14 +401,20 @@ enum UnlockBlock: Hashable {
 struct UnlockNotices: View {
     let state: UnlockState
     let actions: any UnlockActions
+    /// The digits typed on the keypad, and the cancel of a pending recovery (which hands them over when it needs them).
+    var pinTyped = 0
+    var cancelRecovery: (@MainActor () -> Void)?
 
     var body: some View {
         if state.loading {
+            // The routed release starting (§11.10.5): the text of the same wait during an unlock, below.
             HStack(spacing: Spacing.m) {
                 ProgressView()
-                Text(OnboardingStrings.unlockChecking).vettIDFont(.bodyMedium)
+                Text(state.checkStarting ? RecoveryScreenStrings.recoverRegisteringStarting : OnboardingStrings.unlockChecking)
+                    .vettIDFont(.bodyMedium)
             }
             .accessibilityElement(children: .combine)
+            .accessibilityIdentifier(state.checkStarting ? "unlock_check_starting" : "unlock_checking")
         }
         if state.busy, state.slowUnlock {
             // The unlock waits long for the vault: it may be starting (Android's text for the same wait of a recovery's
@@ -429,14 +479,12 @@ struct UnlockNotices: View {
                 message: OnboardingStrings.unlockIdleLocked(idle.afterSeconds) + (state.stagingNote.map { "\n\n" + $0 } ?? "")
             )
             .accessibilityIdentifier("unlock_idle_locked")
-        } else if state.checkDue {
+        } else if state.checkDue && !state.noUserGuid {
             NoticeCard(.info, title: OnboardingStrings.unlockOwnerCheckTitle, message: OnboardingStrings.unlockOwnerCheckBody)
                 .accessibilityIdentifier("unlock_owner_check")
         }
-        if let f = state.moveFailure {
-            NoticeCard(
-                .warning, title: OnboardingStrings.finishMoveTitle, message: f.message(timeScale: state.timeScale), announce: .polite
-            ) {
+        if let card = UnlockMoveCard(state) {
+            NoticeCard(card.kind, title: card.title, message: card.message, announce: .polite) {
                 TextLink(OnboardingStrings.continueLabel) { actions.dismissMoveFailure() }
             }
             .accessibilityIdentifier("unlock_move_failure")
@@ -474,117 +522,8 @@ struct UnlockNotices: View {
         if state.stateRollback {
             NoticeCard(.urgent, title: OnboardingStrings.unlockRollbackStateTitle, message: OnboardingStrings.unlockRollbackStateBody)
         }
-        if state.recoveryPending { RecoveryPendingNotice(state: state, actions: actions) }
-    }
-}
-
-/// The lock the member asked for, until the vault has confirmed it. These appear and change by themselves, so each is
-/// announced to VoiceOver when it does (as vettid-android: the failures interrupt).
-struct LockNoticeView: View {
-    let lock: LockNotice
-    let actions: any UnlockActions
-    @Environment(\.vettIDColors) private var colors
-
-    var body: some View {
-        switch lock {
-        // Nothing has failed yet: no warning, only that the lock is on its way.
-        case .unconfirmed where !lock.inDoubt:
-            Text(OnboardingStrings.unlockLockLocking)
-                .vettIDFont(.bodyMedium)
-                .foregroundStyle(colors.onSurfaceVariant)
-                .announced(OnboardingStrings.unlockLockLocking)
-                .accessibilityIdentifier("unlock_lock_locking")
-        case .unconfirmed:
-            NoticeCard(
-                .urgent, title: OnboardingStrings.unlockLockUnconfirmedTitle, message: OnboardingStrings.unlockLockUnconfirmedBody,
-                announce: .assertive
-            ) {
-                TextLink(OnboardingStrings.unlockLockTryAgain) { actions.retryLock() }
-            }
-            .accessibilityIdentifier("unlock_lock_unconfirmed")
-        case .confirmedLate:
-            NoticeCard(.success, title: OnboardingStrings.unlockLockConfirmed, message: "", announce: .polite) {
-                TextLink(OnboardingStrings.unlockLockOk) { actions.dismissLockNotice() }
-            }
-            .accessibilityIdentifier("unlock_lock_confirmed")
-        // (Release L) The vault was opened again after this lock: not locked, and said so. This phone stays locked.
-        case .openedAgain:
-            NoticeCard(
-                .warning, title: OnboardingStrings.unlockLockOpenedAgainTitle, message: OnboardingStrings.unlockLockOpenedAgainBody,
-                announce: .assertive
-            ) {
-                // (Owner decision 2026-10-24) A fresh lock of the vault as it is now.
-                TextLink(OnboardingStrings.unlockLockAgain) { actions.lockAgain() }
-                    .accessibilityIdentifier("unlock_lock_again")
-                TextLink(OnboardingStrings.unlockLockOk) { actions.dismissLockNotice() }
-            }
-            .accessibilityIdentifier("unlock_lock_opened_again")
-        case .none:
-            EmptyView()
-        }
-    }
-}
-
-/// A recovery is in progress (§11.11.4): cancel it and unlock; with a phone secret the password goes with it, for the
-/// owner check that follows at once (release R).
-struct RecoveryPendingNotice: View {
-    let state: UnlockState
-    let actions: any UnlockActions
-    @Environment(\.vettIDColors) private var colors
-
-    var body: some View {
-        NoticeCard(.urgent, title: OnboardingStrings.unlockRecoveryTitle, message: OnboardingStrings.unlockRecoveryBody) {
-            Button { actions.cancelRecoveryAndUnlock() } label: {
-                Text(OnboardingStrings.unlockRecoveryCancel).vettIDFont(.labelLarge).foregroundStyle(colors.error)
-                    .textButtonTarget()
-            }
-            .buttonStyle(.plain)
-            .disabled(!state.cancelAllowed)
-            .accessibilityIdentifier("recovery_cancel")
-        }
-        .accessibilityIdentifier("recovery_pending")
-        if state.phoneSecret {
-            SecretField(
-                OnboardingStrings.unlockPasswordLabel,
-                text: Binding(get: { state.password }, set: { actions.setPassword($0) }),
-                onSubmit: { actions.cancelRecoveryAndUnlock() }
-            )
-            .disabled(state.busy)
-            .accessibilityIdentifier("unlock_cancel_password")
-        }
-    }
-}
-
-/// The failure of the last unlock under the PIN.
-struct UnlockMessageNotice: View {
-    let state: UnlockState
-
-    var body: some View {
-        switch state.message {
-        case .moveBackFailed:
-            NoticeCard(.urgent, title: OnboardingStrings.moveDidntFinish, message: OnboardingStrings.moveBackFailed, announce: .assertive)
-                .accessibilityIdentifier("move_back_failed")
-        case .updateRefused(let code):
-            NoticeCard(
-                .warning, title: OnboardingStrings.unlockTitle, message: OnboardingStrings.unlockUpdateRefused(code),
-                announce: .assertive
-            )
-        // An unreadable result is the "not recognised" notice, with its erase action.
-        case .failed(let kind, let code) where code != UnlockState.codeUnreadable || !state.notRecognised:
-            let text = switch code {
-            case UnlockState.codeUnreadable: OnboardingStrings.unlockUnreadable
-            case UnlockAttempt.codeNoUserGuid: OnboardingStrings.unlockNoUserGuid
-            // IOS-PLAN §4.3 point 6: still routed to the release the move left, never the rollback's text.
-            case VaultManager.codeReleaseNotRouted:
-                OnboardingStrings.releaseUpdateRoutePending(Int(state.moveUnconfirmed?.to.number ?? state.preflight?.lastNumber ?? 0))
-            default: kind.message(timeScale: state.timeScale)
-            }
-            // The service paused for maintenance or not there yet: temporary, not alarming.
-            let temporary = kind == .servicePaused || kind == .vaultUnavailable
-            NoticeCard(temporary ? .warning : .urgent, title: OnboardingStrings.unlockTitle, message: text, announce: .assertive)
-                .accessibilityIdentifier("unlock_failed")
-        default:
-            EmptyView()
+        if state.recoveryPending {
+            RecoveryPendingNotice(state: state, actions: actions, pinTyped: pinTyped, cancel: cancelRecovery)
         }
     }
 }

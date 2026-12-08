@@ -42,6 +42,15 @@ public struct TransferInContent: View {
         state.step == .compare && state.checking ? MoveStrings.transferInCheckingLeave : nil
     }
 
+    /// The text of the notice for a cancel that did not take effect; none without one.
+    static func cancelNoticeText(_ notice: CancelNotice?) -> String? {
+        switch notice {
+        case .refused: MoveStrings.transferInCancelRefused
+        case .notReached: MoveStrings.transferInCancelNotReached
+        case nil: nil
+        }
+    }
+
     private var back: @MainActor () -> Void {
         let actions = actions
         let onLeave = onLeave
@@ -50,10 +59,27 @@ public struct TransferInContent: View {
 
     public var body: some View {
         Group { screen }
+            .alert(MoveStrings.cancelMoveTitle, isPresented: confirming) {
+                // Explicit actions, not the binding's setter: the question closes by the state alone.
+                Button(MoveStrings.cancelMoveKeep, role: .cancel) { Self.answer(keepWaiting: true, actions) }
+                    .accessibilityIdentifier("keep_waiting_button")
+                Button(MoveStrings.cancelMoveConfirm, role: .destructive) { Self.answer(keepWaiting: false, actions) }
+                    .accessibilityIdentifier("confirm_button")
+            } message: {
+                Text(MoveStrings.cancelMoveBody)
+            }
             .announcesStepChanges(of: state.step)
             // The comparison and the waits for the old phone run for minutes (up to 11); the screen stays on.
             .keepsScreenOn(state.step == .connecting || state.step == .compare)
     }
+
+    /// The answers of "Cancel the move?": Keep waiting abandons nothing, Cancel the move abandons.
+    static func answer(keepWaiting: Bool, _ actions: any TransferInActions) {
+        if keepWaiting { actions.dismissCancel() } else { actions.confirmCancel() }
+    }
+
+    /// "Cancel the move?" while a transfer to this phone waits (ANDROID-PLAN 0.1.141, 0.1.142).
+    private var confirming: Binding<Bool> { Binding(get: { state.confirmCancel }, set: { _ in }) }
 
     @ViewBuilder private var screen: some View {
         switch state.step {
@@ -74,11 +100,7 @@ public struct TransferInContent: View {
             if state.phoneSecret, let finishPane {
                 finishPane
             } else {
-                MovedScreen(
-                    body: state.canUnlockLater
-                        ? MoveStrings.onboardingMovedTransferredBody : MoveStrings.onboardingMovedTransferredNoGuidBody,
-                    onGo: actions.finish
-                )
+                MovedScreen(body: MoveStrings.onboardingMovedTransferredBody, onGo: actions.finish)
             }
         case .rejected:
             Outcome(
@@ -120,7 +142,7 @@ public struct TransferInContent: View {
         ) {
             VStack(alignment: .leading, spacing: Spacing.l) {
                 NoticeCard(.info, title: MoveStrings.recoverNeedTitle, message: MoveStrings.transferInNeedBody)
-                MoveFailure(kind: state.error, timeScale: timeScale)
+                MoveFailure(kind: state.error, code: state.errorCode, timeScale: timeScale)
             }
         }
         .accessibilityElement(children: .contain)
@@ -135,7 +157,7 @@ public struct TransferInContent: View {
             VStack(alignment: .leading, spacing: Spacing.l) {
                 ScannerBox(onText: actions.scanned, onTypeInstead: actions.paste, camera: camera, typeLabel: MoveStrings.transferInPaste)
                 InputProblem(kind: state.inputProblem)
-                MoveFailure(kind: state.error, timeScale: timeScale)
+                MoveFailure(kind: state.error, code: state.errorCode, timeScale: timeScale)
             }
         }
         .accessibilityElement(children: .contain)
@@ -160,7 +182,7 @@ public struct TransferInContent: View {
                 }
                 .accessibilityIdentifier("transfer_code")
                 InputProblem(kind: state.inputProblem)
-                MoveFailure(kind: state.error, timeScale: timeScale)
+                MoveFailure(kind: state.error, code: state.errorCode, timeScale: timeScale)
             }
         }
         .accessibilityElement(children: .contain)
@@ -172,7 +194,10 @@ public struct TransferInContent: View {
             title: state.checking ? MoveStrings.transferInCheckingTitle : MoveStrings.transferInCompareTitle,
             message: state.checking ? nil : MoveStrings.transferInCompareBody, primaryLabel: nil,
             // No abandon from the end of the vault's 10 minutes (§11.14.10 rule 5): Back only leaves then.
-            secondaryLabel: state.closing ? nil : MoveStrings.transferInCancel, onPrimary: {}, onSecondary: actions.cancel
+            secondaryLabel: state.closing ? nil : MoveStrings.transferInCancel, onPrimary: {}, onSecondary: actions.cancel,
+            // Back asks "Cancel the move?" (the app has no edge swipe: its screens are not pushed); from minute 10 it does
+            // nothing, so it is not shown (chosen; not in the spec).
+            onBack: state.closing ? nil : back
         ) {
             VStack(alignment: .leading, spacing: Spacing.l) {
                 if state.checking {
@@ -192,6 +217,11 @@ public struct TransferInContent: View {
                         timeLeft: (state.secondsLeft, MoveStrings.transferInWaiting(spokenDuration(state.secondsLeft)))
                     )
                 }
+                // Under the code and the wait, above Cancel (chosen; not in the spec): why a confirmed cancel did not take effect.
+                if let notice = state.cancelNotice, let text = Self.cancelNoticeText(notice) {
+                    NoticeCard(.warning, title: text, message: "", announce: .assertive)
+                        .accessibilityIdentifier(notice == .refused ? "cancel_refused_notice" : "cancel_not_reached_notice")
+                }
             }
         }
         .accessibilityElement(children: .contain)
@@ -199,16 +229,23 @@ public struct TransferInContent: View {
     }
 }
 
-/// A failure as a notice: the vault's own text, or "Your vault did not answer…" when it did not answer.
-private struct MoveFailure: View {
+/// A failure as a notice: the vault's own text, or "Your vault did not answer…" when it did not answer; a new code refused
+/// while the last move cannot be abandoned ([code] ``VaultManager/codeTransferWaiting``) says that a move is under way.
+struct MoveFailure: View {
     let kind: FailureKind?
+    let code: String?
     let timeScale: UInt64
+
+    /// The notice's text for [kind] with its [code].
+    static func message(_ kind: FailureKind, code: String?, timeScale: UInt64) -> String {
+        kind == .noResponse ? MoveStrings.transferInNoAnswer : kind.message(code: code, timeScale: timeScale)
+    }
 
     var body: some View {
         if let kind {
             NoticeCard(
-                .urgent, title: MoveStrings.recoverFailedTitle,
-                message: kind == .noResponse ? MoveStrings.transferInNoAnswer : kind.message(timeScale: timeScale), announce: .assertive
+                .urgent, title: MoveStrings.recoverFailedTitle, message: Self.message(kind, code: code, timeScale: timeScale),
+                announce: .assertive
             )
             .accessibilityIdentifier("error")
         }
@@ -295,6 +332,8 @@ public struct MovedScreen: View {
 public struct TransferInRoute: View {
     private let move: any MoveRepository
     private let vault: any VaultRepository
+    /// The phase the screen is left in (``leave(_:move:movedIn:phase:)``); none: the onboarding's.
+    private let account: (any AccountRepository)?
     private let onLeave: @MainActor () -> Void
     private let onRecover: @MainActor () -> Void
     private let camera: AnyView?
@@ -302,19 +341,21 @@ public struct TransferInRoute: View {
     @State private var model: TransferInViewModel?
 
     public init(
-        move: any MoveRepository, vault: any VaultRepository, onLeave: @escaping @MainActor () -> Void,
-        onRecover: @escaping @MainActor () -> Void = {}, camera: AnyView? = nil
+        move: any MoveRepository, vault: any VaultRepository, account: any AccountRepository,
+        onLeave: @escaping @MainActor () -> Void, onRecover: @escaping @MainActor () -> Void = {}, camera: AnyView? = nil
     ) {
-        self.init(move: move, vault: vault, onLeave: onLeave, onRecover: onRecover, camera: camera, model: nil)
+        self.init(move: move, vault: vault, account: account, onLeave: onLeave, onRecover: onRecover, camera: camera, model: nil)
     }
 
     /// TEST ONLY: [model] is the route's own from the start (a transfer already under way).
     init(
-        move: any MoveRepository, vault: any VaultRepository, onLeave: @escaping @MainActor () -> Void,
-        onRecover: @escaping @MainActor () -> Void = {}, camera: AnyView?, model: TransferInViewModel?
+        move: any MoveRepository, vault: any VaultRepository, account: (any AccountRepository)? = nil,
+        onLeave: @escaping @MainActor () -> Void, onRecover: @escaping @MainActor () -> Void = {}, camera: AnyView?,
+        model: TransferInViewModel?
     ) {
         self.move = move
         self.vault = vault
+        self.account = account
         self.onLeave = onLeave
         self.onRecover = onRecover
         self.camera = camera
@@ -327,35 +368,69 @@ public struct TransferInRoute: View {
             finishPane: AnyView(FinishMoveRoute(vault: vault) { model?.finish() }), onRecover: onRecover
         )
         .onAppear { if model == nil { model = TransferInViewModel(move: move, vault: vault) } }
-        .onDisappear { Self.leave(model, move: move, movedIn: vault.movedIn) }
+        .onDisappear { Self.leave(model, move: move, movedIn: vault.movedIn, phase: account?.phase ?? .signedOut) }
         // The pasted code is also forgotten when the app leaves the foreground and when the iPhone locks (IOS-PLAN §6.3;
         // chosen; vettid-android has no such rule).
-        .onChange(of: scenePhase) { _, now in if now == .background { model?.setInput("") } }
+        .onChange(of: scenePhase) { _, now in
+            if now == .background { model?.forgetCode() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
-            model?.setInput("")
+            model?.forgetCode()
         }
     }
 
     /// The screen goes: a transfer under way is cancelled, and the pasted code is forgotten. Not when the transfer completed
     /// ([movedIn]): the approval can replace this screen with the move's last screen before the model shows it, and then
-    /// nothing is dropped.
-    static func leave(_ model: TransferInViewModel?, move: any MoveRepository, movedIn: Bool) {
+    /// nothing is dropped. Nor when the vault's [phase] took the onboarding away (a read that could not reach the vault, a
+    /// lock): the member did not leave, so a transfer whose start is stored is waited for in the background instead, and
+    /// its screen comes back with the phase (``SetupStage/transferWaiting``).
+    static func leave(_ model: TransferInViewModel?, move: any MoveRepository, movedIn: Bool, phase: AppPhase) {
         guard let model else { return }
         model.setInput("")
-        // From the end of the vault's 10 minutes the transfer is not abandoned (§11.14.10 rule 5): the manager waits for it
-        // in the background, and how it ended is told on the welcome screen.
-        if model.closesNow, !movedIn {
+        guard !movedIn else { return }
+        // (ANDROID-PLAN 0.1.141) A transfer whose code was shown (or a different code waiting behind "Cancel the move?") is
+        // never abandoned by leaving the screen: the manager waits for it in the background, as from minute 10 (§11.14.10
+        // rule 5), and how it ended is told on the welcome screen. The same when the screen went with the onboarding (chosen;
+        // not in the spec): only the member's own confirmed cancel abandons. Not while a scan is connecting: its handshake
+        // is dropped as when the member leaves (IOS-PLAN 0.1.83).
+        let step = model.state.step
+        let tookAway = !onboards(phase) && move.transferStartedAt != nil && step != .connecting
+        if !model.state.abandoning, step == .compare || model.state.pendingCode != nil || tookAway {
+            model.handOver()
             move.waitForTransferInBackground()
             return
         }
-        guard cancels(model.state.step), !movedIn else { return }
-        model.cancel()
-        // The model is freed with the screen and takes its own work with it: the handshake is dropped from a task of its own
-        // (best effort, as ``TransferOutViewModel/leave()`` rejects its code).
-        Task { @MainActor in try? await move.abandonTransferIn() }
+        // A confirmed cancel's abandon is under way: it runs on, whatever the screen does (it waits in the background itself when
+        // it fails).
+        guard !model.state.abandoning, cancels(step) else { return }
+        // A handshake with no code shown: dropped only when none waits (read first: a transfer that waits, or cannot be read
+        // back, is waited for in the background instead, never dropped unasked). The model is freed with the screen and takes
+        // its own work with it, so this runs on a task of its own.
+        model.handOver()
+        Task { @MainActor in
+            do {
+                if try await move.transferInWaiting() == nil {
+                    // A drop that fails leaves a stored start that nothing waits for: the background does.
+                    do { try await move.abandonTransferIn() } catch { move.waitForTransferInBackground() }
+                } else {
+                    move.waitForTransferInBackground()
+                }
+            } catch {
+                move.waitForTransferInBackground()
+            }
+        }
     }
 
-    /// The steps in which leaving cancels the transfer (the handshake is under way); after the approval nothing is cancelled.
-    static func cancels(_ step: TransferInStep) -> Bool { step == .connecting || step == .compare }
+    /// The steps in which leaving drops the transfer (the handshake is under way, no code shown yet); once the code is shown
+    /// it is handed to the background instead.
+    static func cancels(_ step: TransferInStep) -> Bool { step == .connecting }
+
+    /// Whether [phase] shows the onboarding, where this screen is (the app's root shows another flow otherwise).
+    static func onboards(_ phase: AppPhase) -> Bool {
+        switch phase {
+        case .signedOut, .setup: true
+        default: false
+        }
+    }
 }
 #endif

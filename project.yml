@@ -63,6 +63,11 @@ packages:
     path: Packages/VettIDVotes
   VettIDDevices:
     path: Packages/VettIDDevices
+  VettIDCalls:
+    path: Packages/VettIDCalls
+  # The WebRTC media engine and the webrtc-sdk binary (about 700 MB to fetch; the app links it in every configuration).
+  VettIDCallsWebRTC:
+    path: Packages/VettIDCallsWebRTC
   # TEST ONLY: linked by test targets, never by the app (release check).
   VettIDTesting:
     path: Packages/VettIDTesting
@@ -85,6 +90,15 @@ targets:
         VettIDManifestHost: $(VETTID_MANIFEST_HOST)
         VettIDManifestKeys: $(VETTID_MANIFEST_KEYS)
         VettIDVotesHost: $(VETTID_VOTES_HOST)
+        # Whether production pins the release log check's values (IOS-PLAN §4.22, VAULT-RELEASES §7.1 step 2): "unpinned"
+        # while VettIDAttestation's ReleaseLogPinned.production is nil, "pinned" once it is set; AppTests holds the two equal.
+        # scripts/release-check.sh refuses to ship a Release archive that says "unpinned" (--ship, and
+        # scripts/testflight-archive.sh Release).
+        VettIDReleaseLogProduction: unpinned
+        # Calls (owner decisions, Ground Control #10740 a and #12192 a): audio, so that a live call keeps going when VettID
+        # leaves the foreground, and voip, without which CallKit refuses the app's provider (no call starts or rings); nothing
+        # else (no fetch, no processing). scripts/release-check.sh requires exactly these two.
+        UIBackgroundModes: [audio, voip]
         # A canary manifest (VAULT-RELEASES §10.1 step 9, VAULT-MESSAGING §11.10.1) is opened with VettID from Files, the
         # share sheet or AirDrop, in every configuration (the canary phone runs the release build). JSON is declared at
         # rank Alternate (VettID is never the default app for JSON) as a viewer; an opened file is copied in (not opened
@@ -140,14 +154,41 @@ targets:
         # The camera for QR codes (the setup code, an invitation) and message photos (IOS-PLAN §8 I2.4); adding a saved photo
         # to the library, the add-only permission, asked only after the warning (IOS-PLAN §4). Choosing photos needs no
         # permission (the system's picker). (chosen; not in the spec: vettid-android has no such texts.)
-        INFOPLIST_KEY_NSCameraUsageDescription: "VettID uses the camera to scan QR codes, such as your setup code or an invitation, and to take photos you send. Nothing is recorded, and a photo stays in memory until you send it."
+        INFOPLIST_KEY_NSCameraUsageDescription: "VettID uses the camera to scan QR codes, such as your setup code or an invitation, to take photos you send, and for video calls. Nothing is recorded, and a photo stays in memory until you send it."
         INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: "VettID adds a photo to your library only when you choose Save to phone."
+        # The microphone, for calls only (CALLS-PLAN; the text approved by the owner), in every configuration.
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "VettID uses the microphone only during calls, so the person you're talking to can hear you."
+        # The local network, for a call's direct path to a phone on the same network (owner decision, Ground Control #12588 a):
+        # iOS asks the member before an app reaches other devices there, with this text.
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: "VettID connects calls directly to the other phone when you're on the same network."
         # Face ID for the app lock (IOS-PLAN ID17; chosen; not in the spec: vettid-android has no such text).
         INFOPLIST_KEY_NSFaceIDUsageDescription: "VettID uses Face ID only to open the app when you turn on the app lock."
         MARKETING_VERSION: 2.0.0
         CURRENT_PROJECT_VERSION: 1
         # The entitlements above, in every configuration.
         CODE_SIGN_ENTITLEMENTS: Config/VettID-production.entitlements
+    # No Release archive while production pins no release log values (IOS-PLAN §4.22, VAULT-RELEASES §7.1 step 2):
+    # Xcode's Product > Archive and `xcodebuild archive` (ACTION install) of Release fail here when the built Info.plist's
+    # VettIDReleaseLogProduction is not "pinned". Builds and tests (ACTION build) and the other configurations are not
+    # gated. scripts/release-check.sh archives Release to check it (unsigned, VETTID_RELEASE_CHECK_ARCHIVE=YES); that
+    # setting is honored only when code signing is off, so a signed archive never passes unpinned.
+    postBuildScripts:
+      - name: Release log gate
+        basedOnDependencyAnalysis: false
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
+        script: |
+          if [ "${ACTION}" = install ] && [ "${CONFIGURATION}" = Release ]; then
+            state=$(/usr/libexec/PlistBuddy -c 'Print :VettIDReleaseLogProduction' "${TARGET_BUILD_DIR}/${INFOPLIST_PATH}" 2>/dev/null || true)
+            if [ "${state}" != pinned ]; then
+              if [ "${VETTID_RELEASE_CHECK_ARCHIVE:-}" = YES ] && [ "${CODE_SIGNING_ALLOWED}" = NO ]; then
+                echo "warning: an unsigned Release archive for scripts/release-check.sh only: VettIDReleaseLogProduction '${state}', not shippable"
+                exit 0
+              fi
+              echo "error: no Release archive while production pins no release log values (VettIDReleaseLogProduction '${state}', expected pinned; IOS-PLAN §4.22, VAULT-RELEASES §7.1 step 2)"
+              exit 1
+            fi
+          fi
     dependencies:
       - package: VettIDCrypto
       - package: VettIDAttestation
@@ -170,6 +211,10 @@ targets:
       - package: VettIDItems
       - package: VettIDVotes
       - package: VettIDDevices
+      - package: VettIDCalls
+      - package: VettIDCalls
+        product: VettIDCallsUI
+      - package: VettIDCallsWebRTC
 
   # TEST ONLY: the app's sources and screens against the local dev stack on the simulator (IOS-PLAN §8 exit I1 (a)),
   # with VettIDAltChanTesting's TEST App Attest attester and VettIDKeysTesting's software keys composed by
@@ -198,6 +243,7 @@ targets:
         # The dev stack's member API and relay are plain HTTP on the Mac's 127.0.0.1.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+        UIBackgroundModes: [audio, voip]
     settings:
       base:
         # Its own bundle id, beside the VettID app built in the DevStack configuration (com.vettid.app.devstack).
@@ -217,8 +263,10 @@ targets:
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         # The non-production icon in its DevStack configuration (Config/DevStack.xcconfig).
         ASSETCATALOG_COMPILER_APPICON_NAME: $(VETTID_APP_ICON)
-        INFOPLIST_KEY_NSCameraUsageDescription: "VettID uses the camera to scan QR codes, such as your setup code or an invitation, and to take photos you send. Nothing is recorded, and a photo stays in memory until you send it."
+        INFOPLIST_KEY_NSCameraUsageDescription: "VettID uses the camera to scan QR codes, such as your setup code or an invitation, to take photos you send, and for video calls. Nothing is recorded, and a photo stays in memory until you send it."
         INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: "VettID adds a photo to your library only when you choose Save to phone."
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "VettID uses the microphone only during calls, so the person you're talking to can hear you."
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: "VettID connects calls directly to the other phone when you're on the same network."
         MARKETING_VERSION: 2.0.0
         CURRENT_PROJECT_VERSION: 1
         SKIP_INSTALL: YES
@@ -247,6 +295,10 @@ targets:
       - package: VettIDItems
       - package: VettIDVotes
       - package: VettIDDevices
+      - package: VettIDCalls
+      - package: VettIDCalls
+        product: VettIDCallsUI
+      - package: VettIDCallsWebRTC
       # TEST ONLY: the TEST iOS attester and the software keys.
       - package: VettIDAltChan
         product: VettIDAltChanTesting
@@ -265,8 +317,9 @@ targets:
       - target: VettID
       - package: VettIDTesting
 
-  # UI tests, never part of an archive: screenshots of the debug gallery (VettIDScreenshots scheme) and the
-  # staging end-to-end tests on a real iPhone (VettIDStagingUITests scheme, scripts/staging-ui-test.sh). Not run by CI.
+  # UI tests, never part of an archive: screenshots of the debug gallery and the AutoFill check (VettIDScreenshots
+  # scheme), and the staging end-to-end tests on a real iPhone (VettIDStagingUITests scheme, scripts/staging-ui-test.sh).
+  # Not run by CI.
   VettIDAppUITests:
     type: bundle.ui-testing
     platform: iOS
@@ -339,6 +392,8 @@ schemes:
         - package: VettIDVotes/VettIDVotesUITests
         - package: VettIDDevices/VettIDDevicesTests
         - package: VettIDDevices/VettIDDevicesUITests
+        - package: VettIDCalls/VettIDCallsTests
+        - package: VettIDCalls/VettIDCallsUITests
         - package: VettIDTesting/VettIDTestingTests
     profile:
       config: Release
@@ -366,9 +421,9 @@ schemes:
         VettIDAppUITests: [test]
     test:
       config: Debug
-      targets:
-        - name: VettIDAppUITests
-          skippedTests: [StagingTests]
+      testPlans:
+        - path: AppUITests/DebugUITests.xctestplan
+          defaultPlan: true
 
   # The staging end-to-end tests (STAGING-TESTING §3, §5) against the Staging build on a real iPhone, through
   # scripts/staging-ui-test.sh; each test is skipped without its inputs. The UI test bundle is built for testing only,

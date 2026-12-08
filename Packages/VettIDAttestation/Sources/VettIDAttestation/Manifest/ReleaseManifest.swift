@@ -62,6 +62,9 @@ public struct ReleaseManifest: Sendable {
     /// The id of the pinned key whose signature verified this manifest (ANDROID-PLAN 0.1.124: shown under the attestation's
     /// line 1); nil for a manifest parsed without its signature.
     public internal(set) var keyID: String?
+    /// The verified release log entry of this manifest (VAULT-MESSAGING §11.10.1 "What is kept"), kept with it for the
+    /// attestation screen's line 2; nil when this build does not check the log (its `tlog` is ignored) or before the check.
+    public internal(set) var loggedEntry: LoggedEntry?
 
     /// hex(SHA-256(manifest bytes)): a request's `manifest_sha256` and the bucket object name.
     public var sha256Hex: String { Bytes.hex(Bytes.sha256(bytes)) }
@@ -147,6 +150,8 @@ public struct ServedManifest: Sendable {
     public let manifestBytes: [UInt8]
     public let sig: [UInt8]
     public let keyID: String
+    /// The `tlog` member as served (0.99.0), read only by the release log check; nil when absent.
+    let tlog: JsonValue?
 
     public static func parse(_ raw: [UInt8]) throws -> ServedManifest {
         guard !raw.isEmpty, raw.count <= ReleaseManifest.maxServed else { throw AttestationError.format("served manifest size") }
@@ -156,7 +161,7 @@ public struct ServedManifest: Sendable {
             guard !m.isEmpty, m.count <= ReleaseManifest.maxBytes else { throw AttestationError.format("served manifest") }
             let keyID = try o.string("key_id")
             guard Bytes.isLowerHex(keyID, 16) else { throw AttestationError.format("served manifest key_id") }
-            return ServedManifest(manifestBytes: m, sig: try o.base64("sig", 64), keyID: keyID)
+            return ServedManifest(manifestBytes: m, sig: try o.base64("sig", 64), keyID: keyID, tlog: o["tlog"])
         } catch is CryptoError {
             throw AttestationError.format("served manifest")
         }
@@ -168,10 +173,13 @@ public struct ManifestKey: Sendable {
     /// hex(SHA-256(SPKI DER)[0:8]).
     public let keyID: String
     let publicKey: P256.Signing.PublicKey
+    /// The SubjectPublicKeyInfo DER, which a release log entry's `verifier` must equal byte for byte.
+    let spki: [UInt8]
 
     public init(spki: [UInt8]) throws {
         guard let k = try? P256.Signing.PublicKey(derRepresentation: spki) else { throw AttestationError.format("manifest key") }
         publicKey = k
+        self.spki = spki
         keyID = Bytes.hex(Array(Bytes.sha256(spki).prefix(8)))
     }
 
@@ -184,8 +192,32 @@ public struct ManifestKey: Sendable {
 /// Verifies served manifests against the pinned keys (§11.10.1).
 public struct ManifestVerifier: Sendable {
     private let pinned: [ManifestKey]
+    private let releaseLog: ReleaseLogCheck?
 
-    public init(pinned: [ManifestKey]) { self.pinned = pinned }
+    /// [releaseLog]: the build's pinned release log values (``ReleaseLogPinned``), nil for a build that does not check the
+    /// log (VAULT-MESSAGING §11.10.1: it ignores `tlog`). No default: every caller says which, so that no path skips the
+    /// check unnoticed.
+    public init(pinned: [ManifestKey], releaseLog: ReleaseLogPins?) {
+        self.pinned = pinned
+        self.releaseLog = releaseLog.map { ReleaseLogCheck(pins: $0, manifestKeys: pinned) }
+    }
+
+    /// Whether this build checks the release log: only with its channel's pinned values.
+    public var checksReleaseLog: Bool { releaseLog != nil }
+
+    /// The release log check (VAULT-MESSAGING §11.10.1, the attestation screen's line 2) of [manifest], which ``verify(_:)``
+    /// returned for the served document [served] and which then passed the serial rule. With the pinned values it returns
+    /// the manifest with its verified entry (``ReleaseManifest/loggedEntry``), or throws: the manifest is not trusted.
+    /// Without them the manifest is returned as it is: `tlog` is ignored and no entry is kept.
+    public func logged(_ manifest: ReleaseManifest, served: [UInt8]) throws(ReleaseLogFailure) -> ReleaseManifest {
+        guard let releaseLog else { return manifest }
+        guard let s = try? ServedManifest.parse(served) else { throw .manifestMismatch }
+        // The document checked is the one [manifest] was verified from: the same key, as well as the same manifest.
+        guard let k = manifest.keyID, Bytes.constantTimeEquals(Array(k.utf8), Array(s.keyID.utf8)) else { throw .manifestMismatch }
+        var m = manifest
+        m.loggedEntry = try releaseLog.check(s, manifest: manifest)
+        return m
+    }
 
     /// Checks the signature under the pinned key `key_id` selects, then parses the manifest strictly.
     public func verify(_ s: ServedManifest) throws -> ReleaseManifest {
@@ -204,8 +236,9 @@ public struct ManifestVerifier: Sendable {
 
     /// Verifies a served document that a request names by hash and serial (0.10.0): it parses, SHA-256 of its manifest
     /// equals [sha256Hex], its signature verifies under a pinned key, the manifest parses strictly, and its serial
-    /// equals [serial].
-    public func verifyByHash(_ doc: [UInt8], sha256Hex: String, serial: UInt64) throws -> ReleaseManifest {
+    /// equals [serial]. It does not run the release log check (``logged(_:served:)``): a manifest it returns is not
+    /// trusted for a request until that check passed too.
+    func verifyByHash(_ doc: [UInt8], sha256Hex: String, serial: UInt64) throws -> ReleaseManifest {
         let s = try ServedManifest.parse(doc)
         let got = Bytes.hex(Bytes.sha256(s.manifestBytes))
         guard Bytes.isLowerHex(sha256Hex, 64), Bytes.constantTimeEquals(Array(got.utf8), Array(sha256Hex.utf8)) else {

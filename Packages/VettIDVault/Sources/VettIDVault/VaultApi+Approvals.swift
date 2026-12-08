@@ -22,8 +22,22 @@ extension VaultApi {
 
     /// `connection.authenticate.approve`: signs the challenge with the credential key; the unlock window must be open
     /// (`credential.unlock` first, else `credential_locked`). `not_found` for a request that ended.
-    public func authenticateApprove(_ requestID: String) async throws {
-        _ = try await approvalOp("connection.authenticate.approve", JsonBuilder().string("request_id", requestID))
+    /// (0.89.0 §10.4 "Approval documents") [documentSha256]: the hash of the document the app fetched and showed, so that the
+    /// vault signs the document form; `document_not_fetched` when this device has not fetched that document, `bad_request`
+    /// for another hash, `update_required` for none on a `document_required` challenge (the challenge stays open).
+    public func authenticateApprove(_ requestID: String, documentSha256: String?) async throws {
+        let b = JsonBuilder().string("request_id", requestID)
+        if let documentSha256 { b.string("document_sha256", documentSha256) }
+        _ = try await approvalOp("connection.authenticate.approve", b)
+    }
+
+    /// `connection.authenticate.document` (0.89.0): the challenge's document, standard base64, while `pending.list` would
+    /// list the ask for this device; `not_found` otherwise, and for a challenge without one. The vault records the fetch:
+    /// only a device that fetched the document can approve it in the document form.
+    /// Nil when the answer has no `document` string.
+    public func authenticateDocument(_ requestID: String) async throws -> String? {
+        let o = try await approvalOp("connection.authenticate.document", JsonBuilder().string("request_id", requestID))
+        return VaultJSON.string(o, "document")
     }
 
     /// `connection.authenticate.deny`: a decline (§10.4.1: it starts the cooldown).
@@ -90,7 +104,9 @@ extension VaultApi {
         if let after { b.string("after", after) }
         if let limit { b.uint("limit", UInt64(min(max(limit, 1), 100))) }
         let r = try await device.request("pending.list", body: b.bytes())
-        return PendingListPage(body: VaultJSON.object(try VaultDevice.okBody("pending.list", r)), ts: r.ts)
+        let bytes = try VaultDevice.okBody("pending.list", r)
+        let strict = (try? StrictJson.parseObject(bytes.isEmpty ? VaultJSON.empty : bytes)) != nil
+        return PendingListPage(body: VaultJSON.object(bytes), ts: r.ts, bytes: strict ? [] : bytes, strict: strict)
     }
 
     // MARK: - Critical-item uses (§10.13)
@@ -157,11 +173,18 @@ public struct GrantAnswer: Equatable, Sendable {
 
 /// A page of `pending.list` (VAULT-MESSAGING 0.70.0 §10.4.2): the response body and the vault's time when it answered.
 public struct PendingListPage: Sendable {
+    /// The answer read strictly; `{}` when it did not read so (a duplicate member somewhere): then [strict] is false.
     public var body: JsonObject
     public var ts: Date
+    /// The answer's bytes when it did not read strictly, so that it can be read leniently and every agent approval in it is
+    /// deny only (ANDROID-PLAN 0.1.138 AA8 "Fail closed"); empty otherwise.
+    public var bytes: [UInt8]
+    public var strict: Bool
 
-    public init(body: JsonObject, ts: Date) {
+    public init(body: JsonObject, ts: Date, bytes: [UInt8] = [], strict: Bool = true) {
         self.body = body
         self.ts = ts
+        self.bytes = bytes
+        self.strict = strict
     }
 }

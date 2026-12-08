@@ -36,6 +36,21 @@ import VettIDDataTesting
         #expect(held.state.held)
     }
 
+    @Test func showALinkInsteadAsksTheRepositoryAsThisScreensOwner() async throws {
+        let m = vm()
+        await sync(m)
+        let owner = try #require(pairing.owners.first)
+        pairing.state = PairingState(stage: .code(PairingCode(pairingID: "p1", link: "", exp: exp, code: "ABCD-EFGH")))
+        await sync(m)
+        m.copied()
+        #expect(m.state.copied)
+        m.linkInstead()
+        await sync(m)
+        #expect(pairing.calls.last == "showLink" && pairing.linkOwners == [owner])
+        // The button's label is forgotten with the old code.
+        #expect(!m.state.copied)
+    }
+
     @Test func theSheetOpensOnlyOverAComparisonAndPairsWithTheChosenAccess() async {
         let m = vm()
         await sync(m)

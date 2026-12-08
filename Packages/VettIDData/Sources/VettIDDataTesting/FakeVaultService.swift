@@ -108,6 +108,8 @@ public final class FakeVaultService: @unchecked Sendable {
     var noHolderValue = false
     var vaultMade = false
     var failNextTypes: Set<String> = []
+    /// The vault locks itself as the next request of each type arrives (``lockBefore(_:)``).
+    var lockBeforeTypes: Set<String> = []
     /// The next request of a type is refused with this error (``refuseNext(_:code:message:body:)``).
     var refuseNextAnswers: [String: (error: InnerError, body: String)] = [:]
     /// A vault.enrolled held back until the next enrollment request (``EnrollAnswer/answerLostEnrolledLate``).
@@ -124,7 +126,7 @@ public final class FakeVaultService: @unchecked Sendable {
     var plainSlots: [String: String] = [:]
     var enclaveOfflineValue = false
     /// The next descriptor fetches are refused with these statuses.
-    var enclaveRefusals: [Int] = []
+    var enclaveRefusals: [(status: Int, body: String)] = []
     var redeemVaultID: String?
     var holdLateValue = false
     var settingsVersion: UInt64 = 1
@@ -158,6 +160,7 @@ public final class FakeVaultService: @unchecked Sendable {
     var memberLockAnswerValue: MemberLockAnswer = .lock
     var heldSlots: [String: [UInt8]] = [:]
     var holdMessagesValue = false
+    var heldAnswerTypes: Set<String> = [], heldAnswersValue: [[UInt8]] = []
     var relayLocksValue = 0
     var relayLockNames: [String?] = []
     var memberLockNames: [String?] = []
@@ -212,6 +215,7 @@ public final class FakeVaultService: @unchecked Sendable {
     var lockOn: String?
     var stampsOnVaultClockValue = false
     var requestsSeenValue: [String] = []
+    var pairCreate = PairCreateSeen()
     /// Requests that reached the vault's mailbox while it was locked, handled after the next unlock (subject to `exp`).
     var lockedRequests: [Inner] = []
     var lastExpValue: [String: Date] = [:]
@@ -232,7 +236,7 @@ public final class FakeVaultService: @unchecked Sendable {
     var statusVaultValue: String?
     var holdsDeletionUnlinkValue = false
     var slotQueuedAfterDeletionValue = 0
-    var statusGateValue: FakeHTTPServer.Gate?
+    var statusGateValue, enclaveGateValue, redeemGateValue: FakeHTTPServer.Gate? // ``holdEnclaveReads()``, ``holdRedeems()``
     /// Holds the device relay's `register` answers (a session being opened) until released.
     var registerGateValue: FakeHTTPServer.Gate?
     // The rotation, a new credential and the clone alarm (FakeVaultService+Credential.swift), under ``cond``.
@@ -377,7 +381,7 @@ public final class FakeVaultService: @unchecked Sendable {
     /// `GET /api/vault/status` answers `401 unauthorized` to the app key.
     /// How many `GET /api/vault/status` the service received.
     /// The next descriptor fetches (`GET /api/vault/enclave`) are refused with these statuses, in order.
-    public func enclaveRefusals(_ statuses: Int...) { locked { enclaveRefusals += statuses } }
+    public func enclaveRefusals(_ statuses: Int...) { locked { enclaveRefusals += statuses.map { ($0, #"{"error":"refused"}"#) } } }
     /// The status shows this vault's id instead of the service's own (nil: the own).
     public func statusShowsVault(_ id: String?) { locked { statusVaultValue = id } }
     public var statusReads: Int { locked { statusReadsValue } }
@@ -432,7 +436,7 @@ public final class FakeVaultService: @unchecked Sendable {
     /// The manifest key the served manifest is signed with: the manager's pin.
     public var manifestKey: ManifestKey { get throws { try ManifestKey(spki: Array(manifestSigner.publicKey.derRepresentation)) } }
 
-    public var trust: AltTrust { get throws { AltTrust(nitroRoots: [], manifestKeys: [try manifestKey], timeScales: timeScales) } }
+    public var releaseLog: ReleaseLogPins? // The release log values the phone pins (``trust``); set before the phone is made.
 
     /// The enclave check of the tests (§11.2 without Nitro): the descriptor as served, the manifest's entry for its
     /// release; its record says every check passed (nothing is checked), or which one failed.
@@ -441,10 +445,11 @@ public final class FakeVaultService: @unchecked Sendable {
     /// The served manifest of [serial], listing this service's release 3 `active` (and release 4 `active` when
     /// [release4]), signed by [signer] (the TEST key).
     public func servedManifest(
-        serial: UInt64 = 7, signer: P256.Signing.PrivateKey? = nil, release4: Bool = false, release3: Bool = true
+        serial: UInt64 = 7, signer: P256.Signing.PrivateKey? = nil, release4: Bool = false, release3: Bool = true,
+        release3Number: UInt64 = 3
     ) throws -> [UInt8] {
         let entries = ((release3 ? [3] : []) + (release4 ? [4] : [])).map { (n: UInt64) in
-            JsonBuilder().uint("release", n).string("pcr0", Self.pcr0(n)).string("pcr1", Self.pcr1).string("pcr2", Self.pcr2).string("seal_key", "arn:aws:kms:us-east-1:000000000000:key/test\(n == 3 ? "" : String(n))").string("status", "active").string("published_at", "2026-09-01T00:00:00Z").string("notes", "https://vettid.org/security/releases/\(n)/").build()
+            JsonBuilder().uint("release", n == 3 ? release3Number : n).string("pcr0", Self.pcr0(n)).string("pcr1", Self.pcr1).string("pcr2", Self.pcr2).string("seal_key", "arn:aws:kms:us-east-1:000000000000:key/test\(n == 3 ? "" : String(n))").string("status", "active").string("published_at", "2026-09-01T00:00:00Z").string("notes", "https://vettid.org/security/releases/\(n)/").build()
         }
         let m = JsonBuilder().uint("v", 1).uint("serial", serial).string("issued_at", "2026-10-02T12:00:00Z").raw("releases", JsonBuilder.array(entries)).bytes()
         let key = signer ?? manifestSigner
@@ -461,8 +466,8 @@ public final class FakeVaultService: @unchecked Sendable {
             // Every vault route is signed by the app key (§11.12.2).
             guard r.header(AppRequestSigning.header) != nil else { return .json(401, #"{"error":"unauthorized"}"#) }
             switch (r.method, r.path) {
-            case ("POST", "/api/vault/enroll/redeem"): return redeem(r)
-            case ("GET", "/api/vault/enclave"): return enclave(r)
+            case ("POST", "/api/vault/enroll/redeem"): return redeemGateValue.map { .held($0, redeem(r)) } ?? redeem(r)
+            case ("GET", "/api/vault/enclave"): return enclaveGateValue.map { .held($0, enclave(r)) } ?? enclave(r)
             case ("POST", "/api/vault/enroll"): return enroll(r)
             case ("POST", "/api/vault/unlock"): return unlock(r)
             case ("POST", "/api/vault/lock"): return memberLock(r)
@@ -505,7 +510,7 @@ public final class FakeVaultService: @unchecked Sendable {
 
     private func enclave(_ r: FakeHTTPServer.Request) -> FakeHTTPServer.Answer {
         if enclaveOfflineValue { return .failure(.notConnectedToInternet) }
-        if !enclaveRefusals.isEmpty { return .json(enclaveRefusals.removeFirst(), #"{"error":"refused"}"#) }
+        if !enclaveRefusals.isEmpty { return Self.answer(enclaveRefusals.removeFirst()) }
         if releases.askedUnavailable, Self.askedRelease(r) != nil { return .json(410, #"{"error":"release_unavailable"}"#) }
         guard let n = route(asked: Self.askedRelease(r)) else { return .json(409, #"{"error":"vault_busy","retry_after":1}"#) }
         let release = Self.pcr0(n)
@@ -591,6 +596,5 @@ public final class FakeVaultService: @unchecked Sendable {
         return try Envelope.sealSealed(kem, senderKid: Kid.anonymous, padded: try Padding.padFixed(try inner.marshal(.sealed), Padding.altChannel)).0
     }
 }
-
 // swiftlint:enable line_length
 #endif

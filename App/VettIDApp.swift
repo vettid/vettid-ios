@@ -2,6 +2,9 @@ import Combine
 import SwiftUI
 import UIKit
 import VettIDAltChan
+import VettIDCalls
+import VettIDCallsUI
+import VettIDCallsWebRTC
 import VettIDData
 import VettIDOnboarding
 import VettIDOnboardingUI
@@ -73,6 +76,7 @@ struct RootView: View {
     let composition: AppComposition
     @Binding var themeMode: ThemeMode
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(ScreenshotAllowance.self) private var screenshots
 
     var body: some View {
         AppLockGate(lock: composition.appLock, themeMode: themeMode) {
@@ -82,6 +86,12 @@ struct RootView: View {
             appRoot
             #endif
         }
+        // The calls' own window: the call screen and the microphone dialogs over everything but the app lock (IOS-PLAN §6.6).
+        .callsWindow(
+            composition.calls, themeMode: themeMode,
+            hiddenFromAccessibility: composition.appLock.state == .locked || composition.appLock.state == .pending,
+            videoView: { CallVideoView.make() }, screenshots: screenshots
+        )
         // The app lock's settings could not be read at launch (the iPhone not unlocked since it started): read again.
         .onChange(of: scenePhase) { _, now in if now == .active { composition.startAppLock() } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
@@ -98,7 +108,7 @@ struct RootView: View {
         AppRoot(
             environment: environment, vault: composition.vault, inbox: composition.inbox, canaryInbox: composition.canaryInbox,
             appLock: composition.appLock, releaseNotes: composition.releaseNotes, releaseInbox: composition.releaseInbox,
-            inviteInbox: composition.inviteInbox, notifications: composition.notifications
+            inviteInbox: composition.inviteInbox, notifications: composition.notifications, calls: composition.calls
         )
     }
 }
@@ -118,6 +128,8 @@ struct AppRoot: View {
     let inviteInbox: InviteLinkInbox
     /// The feed's notifications: the screen in front, a tap waiting for the shell, the permission.
     let notifications: AppNotifications?
+    /// Calls over the open vault: the Call button of a connection's page; nil in the debug catalog's previews.
+    let calls: CallsHost?
     /// Where the member is in the open app, kept while the check past the deadline covers it.
     @State private var shell: ShellModel
     /// The last phase shown before "Finish the move" began (``RootHold``).
@@ -132,7 +144,7 @@ struct AppRoot: View {
     init(
         environment: AppEnvironment, vault: VaultManager, inbox: SetupLinkInbox, canaryInbox: CanaryManifestInbox, appLock: AppLock,
         releaseNotes: any ReleaseNotesRepository, releaseInbox: ReleaseUpdateInbox, inviteInbox: InviteLinkInbox,
-        notifications: AppNotifications? = nil
+        notifications: AppNotifications? = nil, calls: CallsHost? = nil
     ) {
         self.environment = environment
         self.vault = vault
@@ -143,6 +155,7 @@ struct AppRoot: View {
         self.releaseInbox = releaseInbox
         self.inviteInbox = inviteInbox
         self.notifications = notifications
+        self.calls = calls
         _held = State(initialValue: vault.phase)
         _shell = State(initialValue: ShellModel(account: vault, vault: vault, ownerChecks: vault.ownerChecks))
     }
@@ -153,8 +166,7 @@ struct AppRoot: View {
             // IOS-PLAN §4.4 (1): the vault does not count this phone as its credential's holder; over whatever sent the
             // request, which stays. Nothing is erased.
             // The notices of a move are the root's, above every phase (vettid-android `VettIdApp`).
-            VStack(spacing: 0) {
-                MoveNotices(vault: vault, phase: vault.phase)
+            MoveHoldScope(vault: vault, phase: vault.phase) {
                 content.credentialRequiredCover(
                     vault.credentialRequired, onRetry: { vault.credentialRequiredTryAgain() },
                     onLock: { Task { try? await vault.lock() } }
@@ -191,15 +203,13 @@ struct AppRoot: View {
             }
             // A lock (or anything that leaves the open app) starts the next open afresh, as vettid-android's new shell does.
             .onChange(of: vault.phase) { _, now in
-                // "Finish the move" locks and unlocks the vault under the screen that asked: the root stays as it was until
-                // the outcome (vettid-android `holdsRoot`).
+                // "Finish the move" locks and unlocks the vault under the screen that asked: the root stays as it was until the
+                // outcome (vettid-android `holdsRoot`).
                 if !vault.finishingMove { held = now }
                 closeIfNotOpen()
             }
             .onChange(of: vault.finishingMove) { _, finishing in
-                guard !finishing else { return }
-                held = vault.phase
-                closeIfNotOpen()
+                if !finishing { held = vault.phase; closeIfNotOpen() }
             }
             // SwiftUI hands Universal Links (`applinks:`) here too, as well as the `vettid` scheme and opened files.
             .onOpenURL { url in
@@ -258,19 +268,23 @@ struct AppRoot: View {
 
     /// IOS-PLAN §6.6: what is in flight (a lock's first attempt, the outbox, a vote window's lock) is finished in a
     /// background task, within the time iOS gives it, then the collection stops (not when the app came back meanwhile). At the task's expiration the
-    /// work is cancelled and the task ended. Nothing assumes it ran longer.
+    /// collection stops at once, the work is cancelled and the task ended. Nothing assumes it ran longer.
     private func leaveForeground() {
         let app = UIApplication.shared
         let background = BackgroundTask()
         let remaining = app.backgroundTimeRemaining
         // A margin before iOS's own end, and never more than half a minute (chosen; not in the spec).
         let seconds = remaining.isFinite ? min(max(remaining - 5, 1), 25) : 25
+        // This leaving, by the returns counted so far: a later leaving's expiration is its own.
+        let began = vault.foregroundReturns
         let work = Task { @MainActor in
-            await vault.onBackground(budget: .seconds(seconds))
+            await vault.onBackground(budget: .seconds(seconds), began: began)
             background.end(app)
         }
         background.id = app.beginBackgroundTask(withName: "vault-background") {
             MainActor.assumeIsolated {
+                // The collection stops before the app is suspended, not in the cancelled work's own time.
+                vault.backgroundExpired(began: began)
                 work.cancel()
                 background.end(app)
             }
@@ -328,23 +342,54 @@ struct AppRoot: View {
                 },
                 askedOut: shell.askedOut, askedFailure: { shell.carriedFailure(now: $0) }
             ) { gate, now in
-                AppShell(
-                    account: vault, vault: vault, ownerChecks: vault.ownerChecks, credential: vault, profiles: vault.profiles,
-                    appLock: appLock, model: shell, gate: gate, now: now,
-                    version: .of(Bundle.main.infoDictionary ?? [:]), installedFrom: InstalledFromBuild.current,
-                    promptReason: AppLockTexts.reason, canary: vault.canary, canaryInbox: canaryInbox,
-                    releaseUpdates: vault.releaseUpdate, releaseNotes: releaseNotes, releaseInbox: releaseInbox,
-                    connections: vault.connections, connectionRequests: vault.connections, inviteInbox: inviteInbox,
-                    messages: vault.messages, attachments: vault.attachments, feed: vault.feed, approvals: vault.approvals,
-                    history: vault.history, historyExport: vault.historyExport, items: vault.items, sharing: vault.sharing,
-                    votes: vault.votes, devices: vault.devices, pairing: vault.pairing, move: move
-                ) { openPortal() }
-                .environment(\.accountDeletionURL, AccountDeletion.url(origin: environment.apiOrigin))
-                .modifier(OptionalNotificationsHook(
-                    notifications: notifications, model: shell, feed: vault.feed, checks: vault.ownerChecks
-                ))
+                let screen = OpenAppScreen.of(behind: vault.releaseUpdate.behind, checking: vault.releaseUpdate.checking)
+                switch screen {
+                case .releaseGate, .releaseCheck:
+                    // Until the vault is on the current release (owner decision 2026-11-17), only its update and the ways to
+                    // leave it. Inside the owner check's gate: the update asks for the check first when it is due. What the
+                    // notifications said is taken away, as when the app is covered.
+                    ReleaseRequiredGate(
+                        updates: vault.releaseUpdate, ownerCheck: vault.ownerChecks, notes: releaseNotes, vault: vault,
+                        account: vault, credential: vault, checking: screen == .releaseCheck,
+                        checkFailure: vault.releaseUpdate.checkFailure,
+                        onTryAgain: { Task { await vault.releaseUpdate.refreshOffer() } }
+                    ) { openPortal() }
+                    .environment(\.accountDeletionURL, AccountDeletion.url(origin: environment.apiOrigin))
+                    .modifier(GateCoversShell(notifications: notifications) { shell.markApprovalsCovered() })
+                case .shell:
+                    AppShell(
+                        account: vault, vault: vault, ownerChecks: vault.ownerChecks, credential: vault, profiles: vault.profiles,
+                        appLock: appLock, model: shell, gate: gate, now: now,
+                        version: .of(Bundle.main.infoDictionary ?? [:]), installedFrom: InstalledFromBuild.current,
+                        promptReason: AppLockTexts.reason, canary: vault.canary, canaryInbox: canaryInbox,
+                        releaseUpdates: vault.releaseUpdate, releaseNotes: releaseNotes, releaseInbox: releaseInbox,
+                        connections: vault.connections, connectionRequests: vault.connections, inviteInbox: inviteInbox,
+                        messages: vault.messages, attachments: vault.attachments, feed: vault.feed, approvals: vault.approvals,
+                        history: vault.history, historyExport: vault.historyExport, items: vault.items, sharing: vault.sharing,
+                        votes: vault.votes, devices: vault.devices, itemWays: vault.itemWays, pairing: vault.pairing, move: move,
+                        calls: calls.map { ShellCalls($0) }, arrivals: notifications?.arrivals
+                    ) { openPortal() }
+                    .environment(\.accountDeletionURL, AccountDeletion.url(origin: environment.apiOrigin))
+                    .modifier(OptionalNotificationsHook(
+                        notifications: notifications, model: shell, feed: vault.feed, checks: vault.ownerChecks
+                    ))
+                }
             }
         }
+    }
+}
+
+/// What the open vault shows (owner decision 2026-11-17): the release gate with the update while the vault is behind its
+/// release, with "Checking your vault's software" while its release is read (again, until that succeeds), and the shell
+/// otherwise.
+enum OpenAppScreen: Equatable {
+    case releaseGate
+    case releaseCheck
+    case shell
+
+    static func of(behind: Bool, checking: Bool) -> OpenAppScreen {
+        if behind { return .releaseGate }
+        return checking ? .releaseCheck : .shell
     }
 }
 
@@ -448,108 +493,6 @@ struct OwnerCheckGateView<Content: View>: View {
             // The gate leaves with the open app (a lock, say): nothing is covered then.
             .onDisappear { onCovered(false) }
         }
-    }
-}
-
-/// When a due daily check opens (VAULT-MESSAGING §3.6.5, "the check opens when you leave this screen"; §3.6.5 also
-/// forbids showing cached vault content): at once, except while a screen holds input the member has not saved or sent
-/// (an item or rule being edited, a message or photos being written, a form with typed fields: ``View/holdsInput(_:)``).
-/// Over such a screen it waits until the member leaves it (the input goes with it), leaves it for a deeper screen
-/// (any change of the pushed screens) or returns to the app from the background, or until ``limit`` has passed since
-/// the check came due, whichever is first; the input is kept under the cover. Agreed with vettid-android, which follows
-/// (its `AppShell` today defers by screen with `armed`, set by a change of the back stack entry or by ON_START while the
-/// check is due, and has no limit).
-/// Only screens that hold input in progress defer it; any other screen is covered at once, so no cached vault content stays
-/// on show while the vault is held (VAULT-MESSAGING §3.6.5). The screens declare their input (chosen; not in the spec).
-struct OwnerCheckDeferral: Equatable {
-    /// How long a due check waits over a screen with input in progress before it covers it anyway, the input kept
-    /// (chosen; not in the spec: 5 minutes, agreed with vettid-android, which follows).
-    static let limit: TimeInterval = 5 * 60
-
-    /// Everything that arms or times the check is state of the gate view, so that a change decides again.
-    private(set) var armed = false
-    /// The app went to the background and has not come back to the foreground yet: `.inactive` to `.active` (Control Center,
-    /// a permission prompt, the app lock's Face ID) is not a return.
-    private(set) var wasBackground = false
-    /// When the check was first seen due. The limit is measured from the vault's deadline, or from this when it is earlier
-    /// (the vault says the check is held while the phone's clock has not reached the deadline).
-    private(set) var dueSince: Date?
-
-    /// Whether the check covers the shell: [opened] (the check screen is up and not done, or one was sent after an
-    /// unlock that cancelled a recovery: at once), or due and not waiting on [input]. Waiting ends when the member leaves
-    /// the screen or returns from the background (``armed``), or at the limit after the check came due. Pure: the gate
-    /// latches the answer (a check that covered stays until it is passed).
-    /// (ANDROID-PLAN 0.1.124) [askedOut]: a check the member asked for is with the vault or shows its tick; the due check
-    /// waits for it whatever the rest (two checks never go together, and the tick is not cut short).
-    func covers(gated: Bool, input: Bool, deadline: Date?, now: Date, opened: Bool, askedOut: Bool = false) -> Bool {
-        if opened { return true }
-        if askedOut { return false }
-        guard gated else { return false }
-        if !input || armed { return true }
-        let since = [deadline, dueSince].compactMap { $0 }.min()
-        return since.map { now >= $0.addingTimeInterval(Self.limit) } ?? false
-    }
-
-    /// The member left the screen (the pushed screens changed).
-    mutating func screenChanged(gated: Bool) { if gated { armed = true } }
-
-    /// The scene's phase changed: a return to the foreground from the background arms a due check.
-    mutating func scene(_ phase: ScenePhase, gated: Bool) {
-        if phase == .background { wasBackground = true }
-        if phase == .active, wasBackground {
-            wasBackground = false
-            screenChanged(gated: gated)
-        }
-    }
-
-    /// The check became due or is no longer due.
-    mutating func gateChanged(gated: Bool, now: Date) {
-        if gated {
-            if dueSince == nil { dueSince = now }
-        } else {
-            armed = false
-            dueSince = nil
-        }
-    }
-}
-
-/// A check that covered the shell stays until it is passed or no longer due: nothing under it (a screen registering input
-/// in the same frame, a view appearing) takes it away. State of the gate view, so that a change decides again.
-struct OwnerCheckLatch: Equatable {
-    private(set) var latched = false
-
-    func covered(_ raw: Bool) -> Bool { raw || latched }
-
-    mutating func observe(_ raw: Bool) { if raw { latched = true } }
-
-    mutating func release() { latched = false }
-}
-
-/// What the daily owner check does to the shell under it (VAULT-MESSAGING §3.6.5; vettid-android `clearAndSetSemantics`):
-/// nothing of it is seen, read by VoiceOver, touched or typed into, and its sheets and dialogs close
-/// (``EnvironmentValues/vettIDCovered``), while the views and their state stay, so that what the member had entered is
-/// there after the check. Secret fields keep their value in memory only, as before; nothing is stored.
-struct CoveredByCheck: ViewModifier {
-    let covered: Bool
-    /// A cover above this one (``View/credentialRequiredCover``) stays: this only adds to it, never lifts it.
-    @Environment(\.vettIDCovered) private var outer
-    @Environment(\.scenePhase) private var scenePhase
-
-    func body(content: Content) -> some View {
-        content
-            .environment(\.vettIDCovered, covered || outer)
-            // To the screens the shell is as if in the background while the check covers it: the typed secrets and the
-            // revealed values go as they do there (IOS-PLAN §6.3), and nothing is announced or notified. Drafts of
-            // non-secret input stay.
-            .environment(\.scenePhase, covered ? .background : scenePhase)
-            .disabled(covered)
-            .allowsHitTesting(!covered)
-            .accessibilityHidden(covered)
-            .opacity(covered ? 0 : 1)
-            // No field of the shell keeps the keyboard.
-            .onChange(of: covered) { _, now in
-                if now { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
-            }
     }
 }
 

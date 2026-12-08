@@ -105,10 +105,9 @@ import VettIDDataTesting
         #expect(vm.state.error == .noResponse, "an older success does not clear a newer failure")
     }
 
-    /// Yields until [condition] holds (at most a few thousand turns of the main actor).
+    /// Waits until [condition] holds (20 s at most; see `eventually`).
     private func waitFor(_ condition: () -> Bool) async {
-        for _ in 0..<5000 where !condition() { await Task.yield() }
-        #expect(condition())
+        #expect(await eventually { condition() })
     }
 
     /// A refresh that fails with items shown keeps them and says why.

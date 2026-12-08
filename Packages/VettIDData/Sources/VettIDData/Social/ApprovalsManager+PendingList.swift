@@ -60,6 +60,26 @@ extension ApprovalsManager {
         var body: String
     }
 
+    /// What a read of `pending.list` did (``onOpenAsksRead``).
+    enum OpenAsksRead: Equatable {
+        /// Every page read and merged: the approval keys it listed, and the read's stamp (``readsBegun`` when it began).
+        case merged(Set<String>, stamp: Int)
+        /// `unsupported_type` (a vault before 0.70.0, or one known as such): there are no open asks to read.
+        case unsupported
+        /// A page failed, or an answer read later was merged first: nothing merged.
+        case failed
+    }
+
+    /// [read] merged when it answered (``mergePendingAsks(_:readTs:at:since:changed:)``), and what it did.
+    func merged(_ read: PendingRead, at t: Date, since: Int, changed: (String) -> Bool, stamp: Int) -> OpenAsksRead {
+        switch read {
+        case .answered(let asks, let readTs):
+            mergePendingAsks(asks, readTs: readTs, at: t, since: since, changed: changed).map { .merged($0, stamp: stamp) } ?? .failed
+        case .unsupported: .unsupported
+        case .failed: .failed
+        }
+    }
+
     /// What the read of `pending.list` found.
     enum PendingRead {
         /// Every page was read; [ts] is the first page's `ts`.
@@ -127,20 +147,38 @@ extension ApprovalsManager {
                 first = answer.ts
                 if g == generation { pendingReadTs[id] = answer.ts }
             }
-            for entry in VaultJSON.objects(answer.body, "asks") {
-                let kind = VaultJSON.string(entry, "kind") ?? ""
-                guard let body = VaultJSON.obj(entry, "body") else { continue }
+            let (entries, next) = Self.entries(of: answer)
+            for (kind, body) in entries {
                 // An ask's id is unique: one listed twice means the listing started again.
                 let ask = ["approval_id", "request_id", "invocation_id"].lazy.compactMap { VaultJSON.string(body, $0) }.first
                 if let ask, !seen.insert("\(kind):\(ask)").inserted { return .restarted }
                 // Other kinds (`action`, `location`, and any a later release adds) are skipped.
                 if let type = Self.pendingKinds[kind] { asks.append(OpenAsk(type: type, body: body.raw)) }
             }
-            guard let next = VaultJSON.string(answer.body, "next"), !next.isEmpty else { return .complete(asks, ts: first) }
+            guard let next, !next.isEmpty else { return .complete(asks, ts: first) }
             if next == after { return .incomplete }
             after = next
         }
         return .incomplete
+    }
+
+    /// The entries `{kind, body}` of a page and its `next`. An answer that did not read strictly (a duplicate member somewhere) is
+    /// read leniently, and every `approval` in it is deny only (ANDROID-PLAN 0.1.138 AA8 "Fail closed"; ``ApprovalParser/denyOnly(_:)``).
+    static func entries(of answer: PendingListPage) -> (entries: [(kind: String, body: JsonObject)], next: String?) {
+        if answer.strict {
+            let all = VaultJSON.objects(answer.body, "asks").compactMap { e in
+                VaultJSON.obj(e, "body").map { (kind: VaultJSON.string(e, "kind") ?? "", body: $0) }
+            }
+            return (all, VaultJSON.string(answer.body, "next"))
+        }
+        guard let top = (try? JSONSerialization.jsonObject(with: Data(answer.bytes))) as? [String: Any] else { return ([], nil) }
+        let all = (top["asks"] as? [Any] ?? []).compactMap { e -> (kind: String, body: JsonObject)? in
+            guard let e = e as? [String: Any], let body = e["body"] as? [String: Any] else { return nil }
+            let kind = e["kind"] as? String ?? ""
+            let strict = kind == "approval" ? ApprovalParser.denyOnly(body) : ApprovalParser.reencoded(body)
+            return strict.map { (kind: kind, body: $0) }
+        }
+        return (all, top["next"] as? String)
     }
 
     /// The end of a read (merged or not): its cut goes unless a list was merged with it, and when no read is left on its
@@ -167,14 +205,19 @@ extension ApprovalsManager {
     /// holds that is not kept comes back (received now, since the list does not say when; chosen; not in the spec), and
     /// what changed since [since] (an event later than [readTs] that arrived, a decision or a closing) is not undone. A
     /// list older than one merged before is not merged (chosen; not in the spec). A device has one session request at most.
-    func mergePendingAsks(_ asks: [OpenAsk], readTs: Date, at t: Date, since: Int, changed: (String) -> Bool) {
-        if let merged = mergedListTs, readTs < merged { return }
+    /// The approval keys `pending.list` listed, or nil when an answer read later was merged before this one (nothing
+    /// merged).
+    @discardableResult
+    func mergePendingAsks(_ asks: [OpenAsk], readTs: Date, at t: Date, since: Int, changed: (String) -> Bool) -> Set<String>? {
+        if let merged = mergedListTs, readTs < merged { return nil }
         mergedListTs = readTs
         // An event as old as the list, processed before its first page answered, is for the list to judge.
         func changedAfter(_ key: String, _ ts: Date?) -> Bool { changed(key) && !(ts.map { $0 <= readTs } ?? false) }
         let listed = listedAsks(asks, readTs: readTs, at: t, since: since)
         let (order, byKey, deviceOf) = (listed.order, listed.byKey, listed.deviceOf)
         pendingListAnswered = true
+        noteMismatches(byKey)
+        noteReplaced(byKey)
         // Closes no later than the list are for the list to judge now (and creations that old are ignored).
         closedAsks.removeAll { ($0.ts ?? .distantFuture) <= readTs }
         sessionClosedAt = sessionClosedAt.filter { $0.value.ts > readTs }
@@ -187,6 +230,7 @@ extension ApprovalsManager {
                     kept.append(e)
                     continue
                 }
+                if replaced.contains(p.key) { continue }
                 let listed = byKey[p.key]
                 if changedAfter(p.key, e.ts) {
                     kept.append(e)
@@ -199,12 +243,40 @@ extension ApprovalsManager {
                 have.insert(p.key)
                 if case .device(let d) = p, d.type == Self.sessionType, let id = d.deviceID { sessionDevices.insert(id) }
             }
-            for key in order where !have.contains(key) && !changed(key) {
+            for key in order where !have.contains(key) && !changed(key) && !replaced.contains(key) {
                 guard let ask = byKey[key] else { continue }
                 if let id = deviceOf[key], !sessionDevices.insert(id).inserted { continue }
                 kept.append(StoredEvent(type: ask.type, body: ask.body, at: t))
             }
             events = kept
+        }
+        return Set(byKey.keys).subtracting(replaced)
+    }
+
+    /// AA8: an approval whose `pending.list` entry reads otherwise than the event kept for the same `approval_id` (what it asks,
+    /// its flags, `previous_*`, `replaces` or `proxy`, its name, role, type or device) is deny only, while the vault holds it.
+    private func noteMismatches(_ listed: [String: OpenAsk]) {
+        var differ = Set<String>()
+        for e in stored where e.type == Self.approvalType {
+            guard case .device(let old)? = parsed(e), let ask = listed[PendingApproval.device(old).key] else { continue }
+            guard let o = try? StrictJson.parseObject(Array(ask.body.utf8)),
+                  case .device(let new)? = ApprovalParser.parse(ask.type, o, at: now()),
+                  new.asksSame(as: old) else {
+                differ.insert(PendingApproval.device(old).key)
+                continue
+            }
+        }
+        mismatched.formUnion(differ)
+    }
+
+    /// The approvals the listed ones replace, remembered as gone (their feed items read).
+    private func noteReplaced(_ listed: [String: OpenAsk]) {
+        for ask in listed.values {
+            guard let o = try? StrictJson.parseObject(Array(ask.body.utf8)), let p = ApprovalParser.parse(ask.type, o, at: now()),
+                  let r = Self.replacedKey(p), replaced.insert(r).inserted else { continue }
+            changes += 1
+            changedAt[r] = changes
+            decided(r)
         }
     }
 

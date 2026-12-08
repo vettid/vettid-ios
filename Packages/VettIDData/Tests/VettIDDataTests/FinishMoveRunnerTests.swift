@@ -22,9 +22,10 @@ import VettIDDataTesting
         var takens: [Int?] = []
         var runner: FinishMoveRunner!
 
-        init(unlock: (@MainActor (Fixture) async throws -> UnlockAttempt)? = nil) {
+        init(refused: UnlockAttempt? = nil, unlock: (@MainActor (Fixture) async throws -> UnlockAttempt)? = nil) {
             runner = FinishMoveRunner(
                 hold: .seconds(90), sleep: clock.sleep,
+                refusedBeforeLock: { refused },
                 lock: { [unowned self] in
                     locked += 1
                     generation += 1
@@ -54,6 +55,18 @@ import VettIDDataTesting
         Task { @MainActor in try await f.runner.run(pin: pin, taken: taken) }
     }
 
+    /// (§6.7.1) An unlock known to refuse (no `user_guid` on this phone) ends the run with its answer: nothing is locked or
+    /// sent, so the open vault stays open.
+    @Test func anUnlockKnownToRefuseLocksNothing() async throws {
+        let refused = UnlockAttempt.failed(.notSupported, code: UnlockAttempt.codeNoUserGuid)
+        let f = Fixture(refused: refused)
+        // Answered, so that a run that went on to the lock would end (and fail here) rather than wait.
+        f.answer.complete(.success)
+        #expect(try await f.runner.run(pin: "975310") == refused)
+        #expect(f.locked == 0 && f.unlocks == 0, "neither locked nor unlocked")
+        #expect(f.outcomes == [refused] && f.runner.failure?.noUserGuid == true && !f.runner.finishing && !f.rotateOffered)
+    }
+
     @Test func aScreenThatGoesAwayStillGetsTheVaultOpened() async throws {
         let f = Fixture()
         let caller = start(f)
@@ -75,14 +88,14 @@ import VettIDDataTesting
         caller.cancel()
         f.answer.complete(.failed(.transferIncomplete, code: "transfer_incomplete"))
         await f.clock.runCurrent()
-        #expect(f.runner.failure == .transferIncomplete && !f.runner.finishing && !f.rotateOffered)
+        #expect(f.runner.failure?.kind == .transferIncomplete && !f.runner.finishing && !f.rotateOffered)
     }
 
     @Test func aWrongPinAndABackoffAreTheFailuresOfTheUnlockScreen() async throws {
         let f = Fixture()
         f.answer.complete(.badPin(retryAfterSeconds: 0))
         #expect(try await f.runner.run(pin: "111111") == .badPin(retryAfterSeconds: 0))
-        #expect(f.runner.failure == .badPin)
+        #expect(f.runner.failure?.kind == .badPin)
         f.runner.clearFailure()
         #expect(f.runner.failure == nil)
     }
@@ -97,14 +110,14 @@ import VettIDDataTesting
         } catch {
             Issue.record("\(error)")
         }
-        #expect(f.runner.failure == .network && !f.runner.finishing)
+        #expect(f.runner.failure?.kind == .network && !f.runner.finishing)
     }
 
     @Test func anyOtherErrorIsRecordedAsOther() async {
         struct Odd: Error {}
         let f = Fixture { _ in throw Odd() }
         _ = try? await f.runner.run(pin: "975310")
-        #expect(f.runner.failure == .other)
+        #expect(f.runner.failure?.kind == .other)
     }
 
     @Test func aSuccessOffersTheRotation() async throws {
