@@ -111,18 +111,16 @@ public final class BannerChoices {
 
     /// The answer for a request's notification while the app is in front. [blocked]: the vault locked, held or due, or the app
     /// lock covering the app. [active]: the scene is active. In this order: a blocked or ended request goes; a replay, an
-    /// update in place, a request that is not time-critical from arrival and one the banner cannot show for get the usual
-    /// options; a choice made answers; otherwise the notification waits for its entry at most ``wait``, and then, if nothing
+    /// update in place and a request that is not time-critical from arrival get the usual options; a choice made answers, and
+    /// one the banner cannot show for with none made gets the usual options; otherwise the notification waits for its entry at most ``wait``, and then, if nothing
     /// blocks and the scene is active, answers by the choice made, or with the usual options (and the request gets no in-app
     /// banner later).
     public func answer(_ note: Note, blocked: () -> Bool, active: () -> Bool) async -> Answer {
         guard let key = note.key else { return .usual }
         if blocked() || ended(note, key) { return .remove }
         if note.replay || note.update || !Self.critical(key) { return .usual }
-        if gatesOpen == false {
-            choose(key, .system)
-            return .usual
-        }
+        // A choice already made holds "however the banner closed"; only a request with none gets the system banner here.
+        if gatesOpen == false { return Self.answer(choose(key, .system)) }
         if let c = choices[key] { return Self.answer(c) }
         // A batch's first ask that ended while a later one is open: no entry comes for it.
         if known(key) { return .usual }

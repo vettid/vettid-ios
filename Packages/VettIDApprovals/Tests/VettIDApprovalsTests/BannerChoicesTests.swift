@@ -226,6 +226,17 @@ import Testing
         #expect(c.choices["auth:a1"] == .system && clock.asked.isEmpty)
     }
 
+    /// A request the in-app banner was for keeps its sound and the list only however the banner closed, even once the shell
+    /// says no banner can show.
+    @Test func aKeptInAppChoiceHoldsWhenTheGatesClose() async {
+        let c = choices()
+        c.listed([Self.auth("a1")], forgets: 0)
+        c.choose("auth:a1", .inApp)
+        c.gatesOpen = false
+        #expect(await answer(c, note()) == .inApp)
+        #expect(c.choices["auth:a1"] == .inApp && clock.asked.isEmpty)
+    }
+
     @Test func aNotificationOfNoRequestGetsTheUsualOptions() async {
         let c = choices()
         #expect(await answer(c, note("m1", kind: "message.received")) == .usual)
