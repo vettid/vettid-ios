@@ -18,7 +18,10 @@
 # document type a canary manifest is opened with, or its configuration's app
 # icon or the privacy manifest (what App Store Connect needs), or has another
 # bundle id,
-# or is not signed for App Attest's production environment. The archives
+# or is not signed for App Attest's production environment. Neither app may
+# hold the release log check's synthetic TEST material (IOS-PLAN §4.22): the synthetic TrustedRoot's bytes, or any synthetic public key as raw bytes, SubjectPublicKeyInfo
+# DER, base64 or hex (scripts/synthetic-scan.py derives the patterns, as the check runs, from the vectors' synthetic/
+# directory in VettIDAttestation's test resources, which no app bundles). The archives
 # must hold the VettID app alone; the VettID and VettIDStagingUITests
 # schemes must not name the VettIDDevStack app or its UI tests (IOS-PLAN
 # §8 exit I1 (a): built by its own scheme, in the DevStack configuration);
@@ -204,6 +207,15 @@ check_votes_host() {
     return 1
   fi
   echo "${app}: VettIDVotesHost ${expected}"
+}
+
+# The release log check's synthetic TEST material (IOS-PLAN §4.22): the vectors' synthetic/ directory, the scan's only
+# pattern source (in the test target's resources, never in an app: the scan itself refuses an app that holds them).
+SYNTHETIC_DIR=Packages/VettIDAttestation/Tests/VettIDAttestationTests/Resources/releaselog-vectors/synthetic
+
+# check_no_synthetic <app>: every file of the app, as bytes, holds none of the synthetic root or keys in any encoding.
+check_no_synthetic() {
+  python3 -I scripts/synthetic-scan.py "${SYNTHETIC_DIR}" "$1"
 }
 
 check_release() {
@@ -595,6 +607,8 @@ check_no_stack_logging "$(app_of Release)"
 check_no_stack_logging "$(app_of Staging)"
 check_calls "$(app_of Release)"
 check_calls "$(app_of Staging)"
+check_no_synthetic "$(app_of Release)"
+check_no_synthetic "$(app_of Staging)"
 # The release log gate: required with --ship; otherwise the Release archive's state is printed and, unpinned, not refused.
 if [[ ${SHIP} -eq 1 ]]; then
   check_release_log_pinned "$(app_of Release)"
@@ -657,6 +671,46 @@ if [[ ${SELF_TEST} -eq 1 ]]; then
   plant_votes_host Release check_release "votes.staging.vettid.org"
   plant_votes_host Staging check_staging ""
   plant_votes_host Staging check_staging "votes.vettid.org"
+  # The synthetic release log material: each app passes the scan as built, and a copy with the synthetic root, or with a
+  # synthetic key in each encoding, is refused for it. The planted bytes are made here with base64, tail and xxd from the
+  # synthetic files, independently of scripts/synthetic-scan.py's own derivation; the raw and DER forms are appended to the
+  # executable (a binary is read as bytes), the text forms are files of their own.
+  plant_synthetic() {
+    local config=$1 what=$2 errors
+    local copy="${OUT}/planted/${config}-synthetic/VettID.app"
+    rm -rf "${OUT}/planted/${config}-synthetic"
+    mkdir -p "$(dirname "${copy}")"
+    cp -R "$(app_of "${config}")" "${copy}"
+    local exe
+    exe="${copy}/$(plutil -extract CFBundleExecutable raw "${copy}/Info.plist")"
+    case "${what}" in
+      root) cp "${SYNTHETIC_DIR}/trusted_root.json" "${copy}/root.json" ;;
+      der:*) base64 -d <<<"${what#der:}" >>"${exe}" ;;
+      raw:*) base64 -d <<<"${what#raw:}" | tail -c 65 >>"${exe}" ;;
+      xy:*) base64 -d <<<"${what#xy:}" | tail -c 64 >>"${exe}" ;;
+      base64:*) printf '%s' "${what#base64:}" >"${copy}/planted.txt" ;;
+      rawbase64:*) base64 -d <<<"${what#rawbase64:}" | tail -c 65 | base64 | tr -d '\n' >"${copy}/planted.txt" ;;
+      hex:*) base64 -d <<<"${what#hex:}" | tail -c 65 | xxd -p | tr -d '\n' >"${copy}/planted.txt" ;;
+      derhex:*) base64 -d <<<"${what#derhex:}" | xxd -p | tr -d '\n' | tr 'a-f' 'A-F' >"${copy}/planted.txt" ;;
+      *) echo "self-test FAILED: unknown synthetic plant ${what}" >&2; exit 1 ;;
+    esac
+    if errors=$(check_no_synthetic "${copy}" 2>&1 >/dev/null); then
+      echo "self-test FAILED: ${config} accepted the synthetic ${what%%:*} (${what#*:})" >&2
+      exit 1
+    fi
+    grep -qF 'synthetic release log material' <<<"${errors}" ||
+      { echo "self-test FAILED: ${config} refused the synthetic ${what%%:*} for another reason: ${errors}" >&2; exit 1; }
+    echo "self-test: ${config} refuses an app with the synthetic ${what%%:*} (${what#*:})"
+  }
+  synthetic_keys=$(jq -r '.tlogs[].publicKey.rawBytes' "${SYNTHETIC_DIR}/trusted_root.json"; jq -r '.manifest_keys[].spki' "${SYNTHETIC_DIR}/config.json")
+  [[ $(wc -l <<<"${synthetic_keys}") -ge 2 ]] || { echo "self-test FAILED: no synthetic keys read from ${SYNTHETIC_DIR}" >&2; exit 1; }
+  for config in Release Staging; do
+    check_no_synthetic "$(app_of "${config}")" >/dev/null || { echo "self-test FAILED: ${config} does not pass the synthetic scan" >&2; exit 1; }
+    plant_synthetic "${config}" root
+    while IFS= read -r key; do
+      for form in der raw xy base64 rawbase64 hex derhex; do plant_synthetic "${config}" "${form}:${key}"; done
+    done <<<"${synthetic_keys}"
+  done
   plant Release check_release "VettIDTesting"
   plant Release check_release "VettIDDataTesting"
   plant Release check_release "VETTID TEST ONLY: the repository-level fake"
