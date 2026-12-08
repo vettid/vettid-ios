@@ -135,4 +135,11 @@ struct NotificationWiringSourceTests {
             "_reader = State(initialValue: PhaseReader(phase: { vault.phase }, refresh: { try? await vault.refresh() }))",
         ], "the phase is read only through the reader: \(refreshes)")
     }
+
+    /// A change of PIN or password refused later with a wait is kept in the app's wait registry from launch, whichever screen
+    /// is open.
+    @Test(.enabled(if: NotificationWiringSourceTests.onSimulator, "the sources are not on a phone"))
+    func decidedRefusalsKeepTheirWaitFromLaunch() throws {
+        try pinned("App/Composition/AppComposition.swift", ["WaitRegistry.shared.follow(vault)"])
+    }
 }

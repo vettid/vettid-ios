@@ -15,6 +15,7 @@ public final class WaitRegistry {
     public static let shared = WaitRegistry()
 
     private var waits: [Operation: (kind: FailureKind, deadline: WaitDeadline)] = [:]
+    private var following: Task<Void, Never>?
 
     public init() {}
 
@@ -35,6 +36,25 @@ public final class WaitRegistry {
         let deadline = WaitDeadline(seconds: f.retryAfterSeconds)
         waits[operation] = (f.kind, deadline)
         return deadline
+    }
+
+    /// A change of PIN or password, or a new credential, whose lost answer was decided as a refusal with a wait
+    /// (``ChangeCheck/Status/refused(_:code:retryAfterSeconds:)``): its wait is kept as the refusal arrives, whichever screen
+    /// is open or none, so a screen opened later holds its send too. (chosen; not in the spec)
+    public func record(_ check: ChangeCheck?) {
+        guard let check, case .refused(let kind, let code, let wait) = check.status else { return }
+        let operation: Operation = switch check.type {
+        case .pin: .changePin
+        case .password: .changePassword
+        case .reset: .newCredential
+        }
+        _ = record(operation, error: VaultFailure(kind, code: code, retryAfterSeconds: wait))
+    }
+
+    /// Keeps the waits of [vault]'s decided changes (``record(_:)``) from now on, in place of any vault followed before.
+    public func follow(_ vault: any VaultRepository) {
+        following?.cancel()
+        following = VettIDSettings.follow(self, read: { _ in vault.changeCheck }, apply: { $0.record($1) })
     }
 
     /// A wipe: nothing is kept for the vault that was here.

@@ -32,6 +32,23 @@ import VettIDDataTesting
         #expect(!RotateViewModel(repo: repo, waits: waits).state.waiting)
     }
 
+    /// A change refused later with a wait, decided while no screen is open (the shell's notice says it): the wait is kept,
+    /// and the screen opened afterwards holds its send for it. The same for a password change and a new credential.
+    @Test func aRefusalDecidedWithTheScreenClosedKeepsItsWait() async {
+        waits.follow(repo)
+        repo.changeCheck = ChangeCheck(.pin, .refused(.backoff, code: "backoff", retryAfterSeconds: 600))
+        #expect(await eventually(within: .seconds(5)) { waits.current(.changePin) != nil })
+        let opened = ChangePinViewModel(vault: repo, waits: waits)
+        #expect(opened.state.waiting && opened.state.error == .backoff)
+        repo.changeCheck = ChangeCheck(.password, .refused(.rateLimited, code: "rate_limited", retryAfterSeconds: 600))
+        #expect(await eventually(within: .seconds(5)) { waits.current(.changePassword) != nil })
+        repo.changeCheck = ChangeCheck(.reset, .refused(.backoff, code: "backoff", retryAfterSeconds: 600))
+        #expect(await eventually(within: .seconds(5)) { waits.current(.newCredential) != nil })
+        // A refusal with no wait records none.
+        repo.changeCheck = ChangeCheck(.pin, .refused(.badPin, code: "bad_pin"))
+        #expect(await eventually(within: .seconds(5)) { waits.current(.changePin) == nil })
+    }
+
     @Test func aWaitThatEndedIsForgotten() {
         _ = waits.record(.rotate, error: FakeVaultRepository.failure(.backoff, retry: 1))
         #expect(waits.current(.rotate) != nil)

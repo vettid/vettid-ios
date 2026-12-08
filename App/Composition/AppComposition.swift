@@ -6,6 +6,7 @@ import VettIDCallsWebRTC
 import VettIDData
 import VettIDKeys
 import VettIDRelay
+import VettIDSettings
 import VettIDUI
 import VettIDVault
 
@@ -160,6 +161,8 @@ final class AppComposition {
         notifications.appCovered = { lock.state == .locked || lock.state == .pending || lock.foregroundCheckPending }
         notifications.lockUp = { lock.state == .locked || lock.state == .pending }
         notifications.start(vault: vault)
+        // A change refused later with a wait keeps that wait whichever screen is open, so none sends during it.
+        WaitRegistry.shared.follow(vault)
         // The calls follow the vault: built at an open, stopped at a lock or a sign-out; a lock waits for a live call's hang-up.
         calls.start()
     }
