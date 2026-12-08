@@ -132,6 +132,57 @@ extension MailboxCollectorTests {
         #expect(got.all.isEmpty, "no long-poll after the mailbox's end")
     }
 
+    /// A relay that restarts closes every session with 1001 (going away), and one that sheds a session with 1013: both
+    /// take the jittered pause of a normal close, not the fixed fallback period, so the phones don't all reopen together.
+    @Test func aRelayGoingAwayTakesTheJitteredPause() async throws {
+        let lost = URLError(.networkConnectionLost)
+        for code in [RelayStream.goingAway, RelayStream.tryAgainLater] {
+            #expect(RelayStream.closeError(code: code, error: lost) == nil, "\(code)")
+        }
+        let ownEnd = RelayStream.closeError(code: RelayStream.goingAway, endedByPing: true, error: lost) as? RelayError
+        #expect(ownEnd?.code == "http_ping", "this side's own ping end still wins")
+        let end = RelayStream.closeError(code: RelayStream.goingAway, error: lost)
+        let gaps = await socketGaps(sessions: 3, held: 60, end: end, fullJitter: true)
+        #expect(gaps.count == 2 && gaps.allSatisfy { $0 > 6.25 && $0 <= 7.25 }, "5 s and 1.25 s of jitter each time: \(gaps)")
+    }
+
+    /// A transport failure (a relay gone without a close frame) pauses the socket for the fallback period and the jitter.
+    @Test func aTransportFailurePauseIsJittered() {
+        #expect(MailboxCollector(source: FakeSource([]), random: { $0.lowerBound }).transportPause() == 300)
+        #expect(MailboxCollector(source: FakeSource([]), random: { $0.upperBound }).transportPause() == 305)
+        #expect(MailboxCollector(source: FakeSource([]), fallback: 8, random: { $0.upperBound }).transportPause() == 10)
+    }
+
+    /// A tick a whole interval late (the app was suspended) ends the socket as late, and that end does not add to the
+    /// pauses in a row: sessions of a minute each ended so pause 5 s each time, not 5 s, 10 s, 20 s.
+    @Test func aLateTickPingEndDoesNotAddToThePauses() async throws {
+        #expect(!RelayStream.tickIsLate(.seconds(RelayStream.pingInterval)))
+        #expect(!RelayStream.tickIsLate(.seconds(2 * RelayStream.pingInterval) - .milliseconds(1)))
+        #expect(RelayStream.tickIsLate(.seconds(2 * RelayStream.pingInterval)))
+        let lost = URLError(.networkConnectionLost)
+        let late = RelayStream.closeError(code: 0, endedByPing: true, pingLate: true, error: lost)
+        #expect((late as? RelayError)?.code == RelayError.pingLate)
+        let gaps = await socketGaps(sessions: 4, held: 60, end: late)
+        #expect(gaps.count == 3 && gaps.allSatisfy { $0 > 5 && $0 <= 6 }, "\(gaps)")
+    }
+
+    /// The edges: a normal close after exactly ``MailboxCollector/heldSession`` starts the pauses over, one just short
+    /// of it adds to them; a ping end just short of the fallback period keeps the count, one after exactly it resets it.
+    @Test func thePauseCountEdges() async throws {
+        let c = MailboxCollector(source: FakeSource([]), now: { Date(timeIntervalSince1970: 0) }, random: { $0.lowerBound })
+        var refusals = 3
+        _ = c.closedNormally(lasted: MailboxCollector.heldSession, refusals: &refusals)
+        #expect(refusals == 1, "reset to 0, then this pause counted")
+        refusals = 3
+        _ = c.closedNormally(lasted: MailboxCollector.heldSession - 0.001, refusals: &refusals)
+        #expect(refusals == 4)
+        let ping = RelayError(status: 503, code: "http_ping")
+        let short = await socketGaps(sessions: 3, held: c.fallback - 0.001, end: ping)
+        #expect(short.count == 2 && short[0] > 5 && short[0] <= 6 && short[1] > 10 && short[1] <= 11, "\(short)")
+        let held = await socketGaps(sessions: 3, held: c.fallback, end: ping)
+        #expect(held.count == 2 && held.allSatisfy { $0 > 5 && $0 <= 6 }, "\(held)")
+    }
+
     /// A slow upgrade refusal (3 s each, a late 429) is no session that held: repeated, the pause still backs off to 300 s.
     @Test func aSlowUpgradeRefusalStillBacksOff() {
         let c = MailboxCollector(source: FakeSource([]), random: { $0.lowerBound })

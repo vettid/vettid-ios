@@ -16,6 +16,10 @@ public protocol CollectStream: Sendable {
 /// Mirrors vettid-android `RelayStream`.
 public final class RelayStream: CollectStream, @unchecked Sendable {
     public static let normalClosure = 1000
+    /// The close of a relay that shuts down (vettid-relay closes every session with it on a restart or a deploy).
+    public static let goingAway = 1001
+    /// RELAY-PROTOCOL §7.2: a session closed with 1013 (`rate_limited`) backs off before it is opened again.
+    public static let tryAgainLater = 1013
     public static let closeMailboxUnknown = 4404
     static let pingInterval: TimeInterval = 25
 
@@ -39,7 +43,7 @@ public final class RelayStream: CollectStream, @unchecked Sendable {
                         }
                         continuation.finish(throwing: Self.closeError(
                             code: task.closeCode.rawValue, upgradeStatus: response?.statusCode ?? 0, upgradeHeaders: headers,
-                            endedByPing: pings.endedByUs, error: error
+                            endedByPing: pings.endedByUs, pingLate: pings.endedLate, error: error
                         ))
                         return
                     }
@@ -67,14 +71,17 @@ public final class RelayStream: CollectStream, @unchecked Sendable {
 
     /// The ping every ``pingInterval``; a ping still unanswered at the next tick, or one that fails, ends the socket, so that
     /// `receive()` fails and the collector falls back. (After the app resumes from the background a late tick can end a
-    /// live socket whose ping was never sent or answered in time; the only cost is a reconnect.)
+    /// live socket whose ping was never sent or answered in time; the only cost is a reconnect, and such an end is told as
+    /// late, ``tickIsLate(_:)``, so that it does not add to the collector's pauses in a row.)
     private static func keepalive(_ task: URLSessionWebSocketTask, _ pings: PingState) -> Task<Void, Never> {
         Task {
+            let clock = ContinuousClock()
             while !Task.isCancelled {
+                let slept = clock.now
                 try? await Task.sleep(nanoseconds: UInt64(pingInterval * 1e9))
                 if Task.isCancelled { return }
                 guard pings.sending() else {
-                    pings.end()
+                    pings.end(late: tickIsLate(clock.now - slept))
                     task.cancel(with: .goingAway, reason: nil)
                     return
                 }
@@ -102,21 +109,33 @@ public final class RelayStream: CollectStream, @unchecked Sendable {
 
     public func close() { task.cancel(with: .normalClosure, reason: nil) }
 
-    /// What a session that ended with close [code] reports: nothing for a normal closure, `mailbox_unknown` for 4404, a
+    /// Whether a keepalive tick came [elapsed] after the one before late enough that the app was suspended in between: a
+    /// whole interval more than it slept (chosen; not in the spec). Its unanswered ping says nothing of the network.
+    static func tickIsLate(_ elapsed: Duration) -> Bool { elapsed >= .seconds(2 * pingInterval) }
+
+    /// What a session that ended with close [code] reports: nothing for a normal closure, a relay going away (1001) or a
+    /// session closed to back off (1013), `mailbox_unknown` for 4404, a
     /// refused upgrade ([upgradeStatus] ≥ 400) as the relay's error parser reads its status and headers (`Retry-After`,
     /// RELAY-PROTOCOL §7.2; the body of a refused upgrade is not available to `URLSessionWebSocketTask`, so the code is
     /// `http_<status>`), a transport error otherwise.
     static func closeError(
-        code: Int, upgradeStatus: Int = 0, upgradeHeaders: [String: String] = [:], endedByPing: Bool = false, error: Error
+        code: Int, upgradeStatus: Int = 0, upgradeHeaders: [String: String] = [:], endedByPing: Bool = false,
+        pingLate: Bool = false, error: Error
     ) -> Error? {
         // The relay's own end of the mailbox wins over ours (a 4404 racing a failed ping still ends the collection).
         if code == closeMailboxUnknown { return RelayError(status: 404, code: RelayError.mailboxUnknown) }
         // A socket this side ended for an unanswered ping is no transport failure of the path to hold against the socket for
         // minutes: it is collected by long-poll for the pause of a refusal, as when a resume made a tick late (chosen; not in
         // the spec).
-        if endedByPing { return RelayError(status: 503, code: "http_ping", message: "ping unanswered") }
+        // A late tick's end ([pingLate]) is told apart: it does not count as another socket pause in a row.
+        if endedByPing {
+            return RelayError(status: 503, code: pingLate ? RelayError.pingLate : "http_ping", message: "ping unanswered")
+        }
         switch code {
-        case normalClosure: return nil
+        // A relay that restarts closes with 1001 and one that sheds a session with 1013: both are collected by long-poll for
+        // the jittered pause of a normal close (``MailboxCollector/closedNormally(lasted:refusals:)``), so that the phones
+        // of a restarting relay don't all reopen together.
+        case normalClosure, goingAway, tryAgainLater: return nil
         default:
             if upgradeStatus >= 400 { return RelayClient.error(HTTPAnswer(status: upgradeStatus, headers: upgradeHeaders, body: [])) }
             return code == 0 ? (error as? URLError) ?? URLError(.networkConnectionLost) : URLError(.networkConnectionLost)
@@ -141,9 +160,12 @@ final class PingState: @unchecked Sendable {
 
     func answered() { lock.withLock { outstanding = false } }
 
-    /// The session is being ended by this side for a ping.
-    func end() { lock.withLock { ended = true } }
+    private var late = false
+
+    /// The session is being ended by this side for a ping; [late]: at a tick that came late (``RelayStream/tickIsLate(_:)``).
+    func end(late: Bool = false) { lock.withLock { ended = true; self.late = late } }
     var endedByUs: Bool { lock.withLock { ended } }
+    var endedLate: Bool { lock.withLock { ended && late } }
 }
 
 /// What a ``MailboxCollector`` collects from: a relay client, or a fake in tests.
@@ -304,7 +326,9 @@ public struct MailboxCollector: Sendable {
                     // A socket that held for a while before it ended is not another refusal in a row, unless this side ended
                     // it for an unanswered ping (chosen; not in the spec; ``refusalsForPause(_:lasted:keepsCount:)``).
                     let lasted = now().timeIntervalSince(started)
-                    socketRefusals = Self.refusalsForPause(socketRefusals, lasted: lasted, keepsCount: refused && lasted < fallback)
+                    // A late tick's ping end is not one (the app was suspended): it counts as a session that held.
+                    let keepsCount = refused && lasted < fallback && e.code != RelayError.pingLate
+                    socketRefusals = Self.refusalsForPause(socketRefusals, lasted: lasted, keepsCount: keepsCount)
                     pollUntil = now().addingTimeInterval(socketPause(e, socketRefusals))
                     socketRefusals += 1
                     // The long-poll that follows at once is the wait; it backs off itself if it fails too.
@@ -314,7 +338,7 @@ public struct MailboxCollector: Sendable {
             } catch is URLError {
                 // Transport failures only: a handler's own error (storage, decoding) ends the run, as in vettid-android.
                 try Task.checkCancellation()
-                if useSocket { pollUntil = now().addingTimeInterval(fallback) }
+                if useSocket { pollUntil = now().addingTimeInterval(transportPause()) }
                 failures += 1
                 try await sleep(retryDelay(failures, 0))
             }
@@ -344,6 +368,11 @@ public struct MailboxCollector: Sendable {
     static func refusalsForPause(_ refusals: Int, lasted: TimeInterval, keepsCount: Bool = false) -> Int {
         !keepsCount && lasted >= minSession ? 0 : refusals
     }
+
+    /// How long the long-poll stands in for a WebSocket that a transport failure ended (a relay that went away without a
+    /// close frame): the fallback period, plus the same jitter as every other socket pause, so that the phones of a relay
+    /// that dropped them don't all reopen together (chosen; not in the spec).
+    func transportPause() -> TimeInterval { fallback + random(0...min(Self.pauseJitter, fallback / 4)) }
 
     /// The pause of a session the relay closed normally: a refusal's without a retry_after (5 s, doubled per refusal).
     static let normalClose = RelayError(status: 503, code: "closed")
@@ -417,4 +446,10 @@ final class Handed: @unchecked Sendable {
     private var on = false
     var value: Bool { lock.withLock { on } }
     func set() { lock.withLock { on = true } }
+}
+
+extension RelayError {
+    /// The code of a socket this side ended for a ping left unanswered across a suspension (``RelayStream/tickIsLate(_:)``):
+    /// no relay code, and no refusal in a row.
+    static let pingLate = "http_ping_late"
 }
