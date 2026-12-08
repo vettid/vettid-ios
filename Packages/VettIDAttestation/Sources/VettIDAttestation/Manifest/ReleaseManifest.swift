@@ -62,6 +62,9 @@ public struct ReleaseManifest: Sendable {
     /// The id of the pinned key whose signature verified this manifest (ANDROID-PLAN 0.1.124: shown under the attestation's
     /// line 1); nil for a manifest parsed without its signature.
     public internal(set) var keyID: String?
+    /// The verified release log entry of this manifest (VAULT-MESSAGING §11.10.1 "What is kept"), kept with it for the
+    /// attestation screen's line 2; nil when this build does not check the log (its `tlog` is ignored) or before the check.
+    public internal(set) var loggedEntry: LoggedEntry?
 
     /// hex(SHA-256(manifest bytes)): a request's `manifest_sha256` and the bucket object name.
     public var sha256Hex: String { Bytes.hex(Bytes.sha256(bytes)) }
@@ -189,8 +192,29 @@ public struct ManifestKey: Sendable {
 /// Verifies served manifests against the pinned keys (§11.10.1).
 public struct ManifestVerifier: Sendable {
     private let pinned: [ManifestKey]
+    private let releaseLog: ReleaseLogCheck?
 
-    public init(pinned: [ManifestKey]) { self.pinned = pinned }
+    /// [releaseLog]: the build's pinned release log values (``ReleaseLogPinned``), nil for a build that does not check the
+    /// log (VAULT-MESSAGING §11.10.1: it ignores `tlog`).
+    public init(pinned: [ManifestKey], releaseLog: ReleaseLogPins? = nil) {
+        self.pinned = pinned
+        self.releaseLog = releaseLog.map { ReleaseLogCheck(pins: $0, manifestKeys: pinned) }
+    }
+
+    /// Whether this build checks the release log: only with its channel's pinned values.
+    public var checksReleaseLog: Bool { releaseLog != nil }
+
+    /// The release log check (VAULT-MESSAGING §11.10.1, the attestation screen's line 2) of [manifest], which ``verify(_:)``
+    /// returned for the served document [served] and which then passed the serial rule. With the pinned values it returns
+    /// the manifest with its verified entry (``ReleaseManifest/loggedEntry``), or throws: the manifest is not trusted.
+    /// Without them the manifest is returned as it is: `tlog` is ignored and no entry is kept.
+    public func logged(_ manifest: ReleaseManifest, served: [UInt8]) throws(ReleaseLogFailure) -> ReleaseManifest {
+        guard let releaseLog else { return manifest }
+        guard let s = try? ServedManifest.parse(served) else { throw .manifestMismatch }
+        var m = manifest
+        m.loggedEntry = try releaseLog.check(s, manifest: manifest)
+        return m
+    }
 
     /// Checks the signature under the pinned key `key_id` selects, then parses the manifest strictly.
     public func verify(_ s: ServedManifest) throws -> ReleaseManifest {

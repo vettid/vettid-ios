@@ -28,6 +28,14 @@ public struct LoggedEntry: Sendable, Equatable {
     /// The entry's global log index.
     public let logIndex: UInt64
     public let integratedTime: Date
+
+    /// An entry as the check returned it, or as the phone stored it with the verification record.
+    public init(host: String, logID: [UInt8], logIndex: UInt64, integratedTime: Date) {
+        self.host = host
+        self.logID = logID
+        self.logIndex = logIndex
+        self.integratedTime = integratedTime
+    }
 }
 
 /// The release log check (VAULT-MESSAGING §11.10.1, 0.99.0; VAULT-RELEASES §7.1; IOS-PLAN §4.22): a manifest is

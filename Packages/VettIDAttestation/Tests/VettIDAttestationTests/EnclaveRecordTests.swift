@@ -38,10 +38,12 @@ import VettIDCrypto
         try n.attest(at: t0, userData: AltChannel.etkUserData(desc))
     }
 
-    /// The record's results are a run: [passed] passes, then one failure when [failed], then "Not checked".
-    func expectRun(_ r: EnclaveRecord, passed: Int, failed: Bool, sourceLocation: SourceLocation = #_sourceLocation) {
+    /// The record's results are a run: [passed] passes, then one failure when [failed], then "Not checked"; line 2
+    /// ("Logged publicly") reads "Not checked" instead of "Passed" unless the log was checked ([logged]).
+    func expectRun(_ r: EnclaveRecord, passed: Int, failed: Bool, logged: Bool = false, sourceLocation: SourceLocation = #_sourceLocation) {
         for (i, c) in AttestationCheck.allCases.enumerated() {
-            let want: CheckResult = i < passed ? .passed : failed && i == passed ? .failed : .notRun
+            var want: CheckResult = i < passed ? .passed : failed && i == passed ? .failed : .notRun
+            if c == .log, want == .passed, !logged { want = .notRun }
             #expect(r.result(c) == want, "\(c)", sourceLocation: sourceLocation)
         }
     }
@@ -73,41 +75,41 @@ import VettIDCrypto
         func run(_ d: [UInt8], _ a: [UInt8], now: Date? = nil, verifier: EnclaveVerifier? = nil) -> EnclaveVerification {
             (verifier ?? ev).verify(descriptor: d, attestation: a, manifest: m7, enroll: false, now: now ?? t0)
         }
-        // Line 2: a chain to another root (and a document that is not a COSE_Sign1).
+        // Line 3: a chain to another root (and a document that is not a COSE_Sign1).
         let otherRoot = EnclaveVerifier(nitro: NitroVerifier(roots: [NitroRoot.der]))
-        expectRun(run(desc, att, verifier: otherRoot).record, passed: 1, failed: true)
-        expectRun(run(desc, [0x01, 0x02]).record, passed: 1, failed: true)
-        // Line 3: the chain verifies, the signature does not (its last byte changed).
+        expectRun(run(desc, att, verifier: otherRoot).record, passed: 2, failed: true)
+        expectRun(run(desc, [0x01, 0x02]).record, passed: 2, failed: true)
+        // Line 4: the chain verifies, the signature does not (its last byte changed).
         var badSig = att
         badSig[badSig.count - 1] ^= 0x01
         let sig = run(desc, badSig)
-        expectRun(sig.record, passed: 2, failed: true)
+        expectRun(sig.record, passed: 3, failed: true)
         #expect(throws: AttestationError.self) { try sig.enclave() }
-        // Line 4: user_data over other bytes; a descriptor that does not parse.
-        expectRun(run(descriptor("i-test-2", hexRep("cd")), att).record, passed: 3, failed: true)
-        expectRun(run(Array("{}".utf8), att).record, passed: 3, failed: true)
-        // Line 5: too old.
-        expectRun(run(desc, att, now: t0.addingTimeInterval(27 * 3600)).record, passed: 4, failed: true)
-        // Line 6: a debug enclave.
+        // Line 5: user_data over other bytes; a descriptor that does not parse.
+        expectRun(run(descriptor("i-test-2", hexRep("cd")), att).record, passed: 4, failed: true)
+        expectRun(run(Array("{}".utf8), att).record, passed: 4, failed: true)
+        // Line 6: too old.
+        expectRun(run(desc, att, now: t0.addingTimeInterval(27 * 3600)).record, passed: 5, failed: true)
+        // Line 7: a debug enclave.
         var dbg = nsm
         dbg.pcr1 = hexRep("00")
-        expectRun(run(desc, try attest(dbg, desc)).record, passed: 5, failed: true)
-        // Line 7: the descriptor names another release than PCR0.
+        expectRun(run(desc, try attest(dbg, desc)).record, passed: 6, failed: true)
+        // Line 8: the descriptor names another release than PCR0.
         let wrongRelease = descriptor("i-test-1", hexRep("ab"))
-        expectRun(run(wrongRelease, try attest(nsm, wrongRelease)).record, passed: 6, failed: true)
-        // Line 8: a descriptor living too long.
+        expectRun(run(wrongRelease, try attest(nsm, wrongRelease)).record, passed: 7, failed: true)
+        // Line 9: a descriptor living too long.
         let long = descriptor("i-test-1", hexRep("cd"), life: 25 * 3600)
-        expectRun(run(long, try attest(nsm, long)).record, passed: 7, failed: true)
-        // Line 9: a release in no entry; PCR1 other than the entry's.
+        expectRun(run(long, try attest(nsm, long)).record, passed: 8, failed: true)
+        // Line 10: a release in no entry; PCR1 other than the entry's.
         var unlisted = nsm
         unlisted.pcr0 = hexRep("12")
         let descU = descriptor("i-test-4", hexRep("12"))
         let u = run(descU, try attest(unlisted, descU)).record
-        expectRun(u, passed: 8, failed: true)
+        expectRun(u, passed: 9, failed: true)
         #expect(u.releaseNumber == nil)
         var other = nsm
         other.pcr1 = hexRep("99")
-        expectRun(run(desc, try attest(other, desc)).record, passed: 8, failed: true)
+        expectRun(run(desc, try attest(other, desc)).record, passed: 9, failed: true)
     }
 
     @Test func valuesAreRecordedOnlyOnceRead() throws {
@@ -155,6 +157,12 @@ import VettIDCrypto
                 let r = EnclaveRecord(at: t0, passed: passed, failed: failed)
                 expectRun(r, passed: passed, failed: failed)
                 #expect(EnclaveRecord.run(r.results).map { [$0.passed, $0.failed ? 1 : 0] } == [passed, failed ? 1 : 0])
+                // As shown (line 2 "Not checked" without an entry), it reads back as the same run once a later line ran (a
+                // verification always goes on to line 3 after line 2).
+                let shown = Dictionary(uniqueKeysWithValues: AttestationCheck.allCases.map { ($0, r.result($0)) })
+                if passed != 2 || failed {
+                    #expect(EnclaveRecord.run(shown).map { [$0.passed, $0.failed ? 1 : 0] } == [passed, failed ? 1 : 0])
+                }
             }
         }
         var gap = EnclaveRecord(at: t0, passed: 3, failed: false).results
@@ -163,7 +171,7 @@ import VettIDCrypto
         var twoFailed = EnclaveRecord(at: t0, passed: 3, failed: true).results
         twoFailed[.match] = .failed
         #expect(EnclaveRecord.run(twoFailed) == nil)
-        var missing = EnclaveRecord(at: t0, passed: 9, failed: false).results
+        var missing = EnclaveRecord(at: t0, passed: 10, failed: false).results
         missing[.validity] = nil
         #expect(EnclaveRecord.run(missing) == nil)
     }

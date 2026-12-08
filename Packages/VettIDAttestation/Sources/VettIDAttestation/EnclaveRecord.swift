@@ -5,6 +5,10 @@ import Foundation
 public enum AttestationCheck: String, CaseIterable, Codable, Sendable {
     /// The release manifest's format, its signature under a pinned key, its serial not going back (§11.10.1).
     case manifest
+    /// (VAULT-MESSAGING §11.10.1 "The release log check") The manifest's entry in the release transparency log: "Logged
+    /// publicly", line 2. Passed only with the entry it verified (``EnclaveRecord/loggedEntry``); a build that does not pin
+    /// the check never passes it (``EnclaveRecord/result(_:)``).
+    case log
     /// The document's format (a COSE_Sign1, ES384 only) and its certificate chain to the pinned AWS Nitro root.
     case chain
     /// The document's COSE_Sign1 ES384 signature by the chain's leaf.
@@ -57,6 +61,9 @@ public struct EnclaveRecord: Equatable, Sendable {
     /// The manifest's signing key id and serial: once ``AttestationCheck/manifest`` passed.
     public var manifestKeyID: String?
     public var manifestSerial: UInt64?
+    /// The verified release log entry of the manifest this verification used (VAULT-MESSAGING §11.10.1 "What is kept"):
+    /// once ``AttestationCheck/log`` passed; nil in a build that does not check the log.
+    public var loggedEntry: LoggedEntry?
     public var pcr0: String?
     public var pcr1: String?
     public var pcr2: String?
@@ -76,7 +83,14 @@ public struct EnclaveRecord: Equatable, Sendable {
         results = Self.results(passed: passed, failed: failed)
     }
 
-    public func result(_ c: AttestationCheck) -> CheckResult { results[c] ?? .notRun }
+    /// [c]'s state on the screen. Line 2 ("Logged publicly") reads "Passed" only with the entry it verified: in a build that
+    /// does not check the log (a Debug build, or a channel whose values are not pinned yet) the manifest goes on to the
+    /// enclave's checks with no entry, and line 2 reads "Not checked", never "Passed" (IOS-PLAN §4.22).
+    public func result(_ c: AttestationCheck) -> CheckResult {
+        let r = results[c] ?? .notRun
+        if c == .log, r == .passed, loggedEntry == nil { return .notRun }
+        return r
+    }
 
     /// Every one of [checks] passed.
     public func verified(_ checks: AttestationCheck...) -> Bool { checks.allSatisfy { result($0) == .passed } }
@@ -84,11 +98,12 @@ public struct EnclaveRecord: Equatable, Sendable {
     /// The check that failed, or nil.
     public var failed: AttestationCheck? { AttestationCheck.allCases.first { result($0) == .failed } }
 
-    /// Every check passed.
-    public var allPassed: Bool { AttestationCheck.allCases.allSatisfy { result($0) == .passed } }
+    /// Every check passed; line 2 also when this build does not check the log (it reads "Not checked", and nothing
+    /// failed).
+    public var allPassed: Bool { AttestationCheck.allCases.allSatisfy { results[$0] == .passed } }
 
-    /// How many checks passed, in order (the run so far).
-    public var passedCount: Int { AttestationCheck.allCases.prefix { result($0) == .passed }.count }
+    /// How many checks passed, in order (the run so far; line 2 counted also when this build does not check the log).
+    public var passedCount: Int { AttestationCheck.allCases.prefix { results[$0] == .passed }.count }
 
     /// This record with [passed] checks passed and the next one failed when [failed]; every later one not run.
     func with(passed: Int, failed: Bool) -> EnclaveRecord {
@@ -108,8 +123,12 @@ public struct EnclaveRecord: Equatable, Sendable {
 
     /// [results] read back (a stored record): only a run, the passes in order followed by at most one failure and nothing
     /// after it; anything else is nil, so the screen never shows a pass that was not recorded in order.
-    public static func run(_ results: [AttestationCheck: CheckResult]) -> (passed: Int, failed: Bool)? {
-        guard Set(results.keys) == Set(AttestationCheck.allCases) else { return nil }
+    /// Line 2 stored "Not checked" while a later line ran is the record of a build that does not check the log: read as
+    /// part of the run, and still "Not checked" on screen unless the record holds the entry.
+    public static func run(_ stored: [AttestationCheck: CheckResult]) -> (passed: Int, failed: Bool)? {
+        guard Set(stored.keys) == Set(AttestationCheck.allCases) else { return nil }
+        var results = stored
+        if results[.log] == .notRun, let next = results[.chain], next != .notRun { results[.log] = .passed }
         let passed = AttestationCheck.allCases.prefix { results[$0] == .passed }.count
         let failed = passed < AttestationCheck.allCases.count && results[AttestationCheck.allCases[passed]] == .failed
         guard Self.results(passed: passed, failed: failed) == results else { return nil }
@@ -118,6 +137,17 @@ public struct EnclaveRecord: Equatable, Sendable {
 
     /// A manifest refused (its signature, key, format or serial): line 1 failed, nothing else checked.
     public static func manifestFailed(at: Date) -> EnclaveRecord { EnclaveRecord(at: at, passed: 0, failed: true) }
+
+    /// A manifest [m] (signature, format and serial rule passed) refused by the release log check [f]: line 1 passed, with
+    /// its key id and serial, line 2 failed and nothing else checked; a high-s `sig` fails line 1 instead
+    /// (VAULT-MESSAGING §11.10.1, ``ReleaseLogFailure/attestationLine``).
+    public static func logFailed(_ f: ReleaseLogFailure, manifest m: ReleaseManifest, at: Date) -> EnclaveRecord {
+        guard f.attestationLine == 2 else { return manifestFailed(at: at) }
+        var r = EnclaveRecord(at: at, passed: 1, failed: true)
+        r.manifestKeyID = m.keyID
+        r.manifestSerial = m.serial
+        return r
+    }
 }
 
 /// Where a verification's record goes: the phone keeps the last one (IOS-PLAN §6.9). Mirrors vettid-android
