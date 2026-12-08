@@ -3,7 +3,7 @@ import Testing
 @testable import VettIDApprovals
 @testable import VettIDData
 
-/// One banner per request (IOS-PLAN 0.1.94 §4.12): the answer `willPresent` gives a request's notification while the app is in
+/// One banner per request (IOS-PLAN 0.1.95 §4.12): the answer `willPresent` gives a request's notification while the app is in
 /// front, for each case the plan lists, with the wait's time passed by the test.
 @MainActor
 @Suite struct BannerChoicesTests {

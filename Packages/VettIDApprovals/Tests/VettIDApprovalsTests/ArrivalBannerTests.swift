@@ -185,7 +185,7 @@ import Testing
     }
 
     /// A second request whose notification shows no banner (notifications not allowed, the banner style None, none posted)
-    /// replaces the banner showing (IOS-PLAN 0.1.94 §4.12).
+    /// replaces the banner showing (IOS-PLAN 0.1.95 §4.12).
     @Test func aNewerBannerTakesTheEarlierOnesPlaceWithItsOwnTime() async {
         let b = banner()
         Self.arrive(b)

@@ -86,7 +86,7 @@ struct NotificationWiringSourceTests {
         ])
     }
 
-    /// One banner per request (IOS-PLAN 0.1.94 §4.12): `willPresent` answers a request's notification by the banner's choices,
+    /// One banner per request (IOS-PLAN 0.1.95 §4.12): `willPresent` answers a request's notification by the banner's choices,
     /// with the notifier's own rule for posting as what holds it back, removes it when the answer is none, and presents any
     /// other notification as `SystemNotificationPoster` says.
     @Test(.enabled(if: NotificationWiringSourceTests.onSimulator, "the sources are not on a phone"))
