@@ -2,17 +2,19 @@
 # The approvals indicator on a real iPhone (IOS-PLAN §4.12): runs testStagingApprovalsArrival, which unlocks and waits
 # on Messages, and starts a member-site sign-in on the staging member service as the test member when the test prints
 # "ARRIVAL_READY: yes", so that the "Sign in to <name>?" request arrives while the app is open and in front. The test
-# reports the banner, View (with --view), the indicator, the Approvals row's countdown and the indicator after the
-# request expires undecided. The test member must already be connected to the member service.
+# reports the banner, View (with --view or --view-late), that no system notification banner shows with it
+# ("ARRIVAL_SYSTEM_BANNER: none|shown"), the indicator, the Approvals row's countdown and the indicator after the request
+# expires undecided. The test member must already be connected to the member service.
 #
-#   scripts/staging-arrival-test.sh --device <id> --inputs <file> [--email-from <file>] [--view] [--build]
+#   scripts/staging-arrival-test.sh --device <id> --inputs <file> [--email-from <file>] [--view | --view-late] [--build]
 #                                   [--skip-build] [--keep-result]
 #
 #   --device <id>        the iPhone (`xcrun devicectl list devices`)
 #   --inputs <file>      a private file outside the repository (chmod 600) with VETTID_STAGING_PIN and
 #                        VETTID_STAGING_PASSWORD, and VETTID_STAGING_EMAIL unless --email-from names the file that has it
 #   --email-from <file>  a private file with the VETTID_STAGING_EMAIL line (only that line is read)
-#   --view               the test taps the banner's View instead of waiting the banner out
+#   --view               the test taps the banner's View about 1 s after it appears instead of waiting the banner out
+#   --view-late          the same, about 9.5 s after it appears (the banner closes at 10 s); the request must open
 #   --build              build the Staging app and the tests first (through scripts/staging-ui-test.sh, whose test is
 #                        skipped without inputs)
 #   --skip-build         reuse the last build-for-testing (one of --build and --skip-build is required)
@@ -39,6 +41,7 @@ while [[ $# -gt 0 ]]; do
     --inputs) need "$1" "${2:-}"; INPUTS=${2:-}; shift 2 ;;
     --email-from) need "$1" "${2:-}"; EMAIL_FROM=${2:-}; shift 2 ;;
     --view) VIEW=1; shift ;;
+    --view-late) VIEW=late; shift ;;
     --build) BUILD=1; shift ;;
     --skip-build) SKIP=1; shift ;;
     --keep-result) KEEP=1; shift ;;
@@ -84,7 +87,7 @@ fi
 # The test's inputs: the private file and the option, in a temporary copy.
 IN="${WORK}/inputs"
 grep -v -E '^(VETTID_STAGING_EMAIL|VETTID_STAGING_ARRIVAL_VIEW|VETTID_STAGING_WAIT)=' "${INPUTS}" >"${IN}" || true
-if [[ ${VIEW} -eq 1 ]]; then printf '\nVETTID_STAGING_ARRIVAL_VIEW=1\n' >>"${IN}"; fi
+if [[ "${VIEW}" != 0 ]]; then printf '\nVETTID_STAGING_ARRIVAL_VIEW=%s\n' "${VIEW}" >>"${IN}"; fi
 chmod 600 "${IN}"
 
 args=(--device "${DEVICE}" --test testStagingApprovalsArrival --inputs "${IN}" --skip-build)

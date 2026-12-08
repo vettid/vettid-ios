@@ -132,9 +132,11 @@
 #                                        "SIGNIN_STATE: approved|not_approved|not_opened|wrong_screen|missing".
 #   testStagingApprovalsArrival          unlocked, waits on Messages for a time-critical request (started by
 #                                        scripts/staging-arrival-test.sh after "ARRIVAL_READY: yes"): the in-app banner,
-#                                        View (VETTID_STAGING_ARRIVAL_VIEW=1), the approvals indicator, the Approvals row's
-#                                        countdown, and the indicator after the request expires (IOS-PLAN §4.12); prints
-#                                        "ARRIVAL_<NAME>: <state>" lines, state words and m:ss only.
+#                                        View (VETTID_STAGING_ARRIVAL_VIEW=1 taps it about 1 s in, =late about 9.5 s in),
+#                                        no system notification banner with it ("ARRIVAL_SYSTEM_BANNER: none|shown"), the
+#                                        approvals indicator, the Approvals row's countdown, and the indicator after the
+#                                        request expires (IOS-PLAN §4.12); prints "ARRIVAL_<NAME>: <state>" lines, state
+#                                        words and m:ss only.
 #
 # Inputs per test: testStagingEnroll needs all four of EMAIL, CODE, PIN and PASSWORD; every other test PIN and PASSWORD;
 # testStagingConnectAccept also VETTID_STAGING_LINK; VETTID_STAGING_SAFETY_CODE is optional (testStagingConnectApprove);
@@ -425,6 +427,7 @@ xcodebuild test-without-building \
     if (/ARRIVAL_ROWS: ([0-9]{1,2})\s*$/) { $_ = "ARRIVAL_ROWS: $1\n"; next }
     if (/ARRIVAL_BANNER_SECONDS: ([0-9]{1,3}|stayed)\s*$/) { $_ = "ARRIVAL_BANNER_SECONDS: $1\n"; next }
     if (/ARRIVAL_VIEW_TAPPED_AT: ([0-9]{1,3}\.[0-9]|none)\s*$/) { $_ = "ARRIVAL_VIEW_TAPPED_AT: $1\n"; next }
+    if (/ARRIVAL_SYSTEM_BANNER: (none|shown)\s*$/) { $_ = "ARRIVAL_SYSTEM_BANNER: $1\n"; next }
     if (/ROTATE_STATE: (done|failed|none)\s*$/) { $_ = "ROTATE_STATE: $1\n"; next }
     if (/CALL_STATE: (waiting|answered|microphone|microphone_blocked|calling|ringing|connecting|reconnecting|active|ended|failed|(?:held|dropped) [0-9]+)\s*$/) {
       $_ = "CALL_STATE: $1\n"; next

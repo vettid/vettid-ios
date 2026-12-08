@@ -4,8 +4,10 @@ import XCTest
 /// unlocked on another screen than Approvals. `scripts/staging-arrival-test.sh` starts the sign-in after `ARRIVAL_READY`.
 extension StagingTests {
     /// Unlock; `ARRIVAL_READY`; the banner (its text, View, how long it shows); the indicator; Approvals, opened by
-    /// tapping the indicator (the rows and the countdown); with `VETTID_STAGING_ARRIVAL_VIEW=1` View is tapped instead of
-    /// waiting the banner out. Then the request is left to expire (up to 330 s) and the indicator must clear. Fails on
+    /// tapping the indicator (the rows and the countdown); with `VETTID_STAGING_ARRIVAL_VIEW=1` View is tapped about a second
+    /// after the banner appears, and with `VETTID_STAGING_ARRIVAL_VIEW=late` at about 9.5 s of its 10 s, instead of waiting
+    /// the banner out. No system notification banner may show with it (IOS-PLAN 0.1.94 §4.12, one banner per request).
+    /// Then the request is left to expire (up to 330 s) and the indicator must clear. Fails on
     /// any step that is not as the spec says. The times are read from the accessibility labels (the pill's time, or
     /// the pill's spoken label; the row's "Expires in" line, or the row's combined label); the visual m:ss, the badges
     /// and the layout are checked only in the screenshots, which are kept in the result bundle. Then the vault is locked.
@@ -13,7 +15,7 @@ extension StagingTests {
     func testStagingApprovalsArrival() throws {
         let pin = try Self.pin()
         let password = try Self.input("VETTID_STAGING_PASSWORD")
-        let viewMode = ProcessInfo.processInfo.environment["VETTID_STAGING_ARRIVAL_VIEW"] == "1"
+        let viewMode = ArrivalView(ProcessInfo.processInfo.environment["VETTID_STAGING_ARRIVAL_VIEW"])
 
         let app = launch()
         guard openAtStart(app, pin: pin, password: password) else { return }
@@ -42,10 +44,41 @@ extension StagingTests {
         lock(app)
     }
 
-    /// The banner: its text and View, the indicator beside it, then View tapped (`viewMode`) or the banner waited out.
-    /// False when no banner came (the rest is skipped; the expiry is still waited for).
+    /// When View is tapped: never (`wait`: the banner is waited out), about a second after the banner appears, or about 9.5 s.
+    enum ArrivalView {
+        case wait, early, late
+
+        init(_ value: String?) {
+            switch value {
+            case "1": self = .early
+            case "late": self = .late
+            default: self = .wait
+            }
+        }
+
+        /// Seconds after the banner appears.
+        var tapAt: TimeInterval? {
+            switch self {
+            case .wait: nil
+            case .early: 1.0 // the banner takes no tap for its first second
+            case .late: 9.5 // the banner closes at 10 s
+            }
+        }
+    }
+
+    /// Whether the system shows a notification banner now (SpringBoard's short look of a notification).
     @MainActor
-    private func arrivalBanner(_ app: XCUIApplication, banner: XCUIElement, viewMode: Bool) -> Bool {
+    private func systemBannerShown() -> Bool {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        return springboard.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier IN %@", ["NotificationShortLookView", "BannerNotification"])).firstMatch.exists
+    }
+
+    /// The banner: its text and View, the indicator beside it, then View tapped (`viewMode`) or the banner waited out,
+    /// with SpringBoard looked at for a system notification banner a few times meanwhile. False when no banner came (the
+    /// rest is skipped; the expiry is still waited for).
+    @MainActor
+    private func arrivalBanner(_ app: XCUIApplication, banner: XCUIElement, viewMode: ArrivalView) -> Bool {
         let appeared = banner.waitForExistence(timeout: 180)
         let shownAt = Date()
         print("ARRIVAL_BANNER: \(appeared ? "shown" : "none")")
@@ -53,10 +86,9 @@ extension StagingTests {
             fail(app, "No banner within 3 minutes of the sign-in.")
             return false
         }
-        // With View, the tap comes about a second after the banner appears, before anything slower: the app's local
-        // notification for the same request (IOS-PLAN §4.12, before phase P) lands over the banner a few seconds in and
-        // covers View, and XCUITest waits for it to leave before an element tap, which puts the tap at the banner's own
-        // close. So one snapshot of the app gives the banner's texts and View's place, and View is tapped by its place.
+        // With View, nothing slow comes before the tap: on a slower iPhone a few reads take seconds, and the banner closes
+        // at 10 s. So one snapshot of the app gives the banner's texts and View's place, and View is tapped by its place, at
+        // its time (an element tap would first wait for the app to settle).
         let tree = try? app.snapshot()
         let all = tree.map { ordered(under: $0) } ?? []
         let bannerNode = all.first { $0.identifier == "arrival_banner" }
@@ -64,14 +96,12 @@ extension StagingTests {
         let signIn = labels.contains { $0.contains("Sign in to ") }
         let viewNode = all.first { $0.elementType == .button && $0.label == "View" }
         let hasView = viewNode != nil
-        if viewMode {
-            let wait = 1.0 - Date().timeIntervalSince(shownAt) // the banner takes no tap for its first second
-            if wait > 0 { Thread.sleep(forTimeInterval: wait) }
-            if let frame = viewNode?.frame {
-                let origin = app.coordinate(withNormalizedOffset: .zero)
-                origin.withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
-            }
-            print("ARRIVAL_VIEW_TAPPED_AT: \(hasView ? String(format: "%.1f", Date().timeIntervalSince(shownAt)) : "none")")
+        var systemBanner = false
+        if let tapAt = viewMode.tapAt {
+            systemBanner = systemBannerSeen(since: shownAt, until: tapAt - 2)
+            tapView(app, frame: viewNode?.frame, at: tapAt, since: shownAt)
+            // After an early tap, still within the time a system banner would show.
+            if viewMode == .early, systemBannerShown() { systemBanner = true }
         } else {
             snap(app, "banner")
         }
@@ -79,18 +109,47 @@ extension StagingTests {
         print("ARRIVAL_BANNER_VIEW: \(hasView ? "yes" : "no")")
         if !signIn { fail(app, "The banner does not read \"Sign in to …?\".") }
         if !hasView { fail(app, "The banner has no View.") }
-        if viewMode {
+        if viewMode != .wait {
             arrivalViewOpened(app, banner: banner)
         } else {
             expectPendingPill(app, "ARRIVAL_INDICATOR_WITH_BANNER")
+            systemBanner = systemBannerSeen(since: shownAt, until: 9)
             let left = waitUntil(timeout: 60) { !banner.exists }
             let seconds = Int(Date().timeIntervalSince(shownAt).rounded())
             print("ARRIVAL_BANNER_SECONDS: \(left ? String(seconds) : "stayed")")
             if !left || seconds < 8 || seconds > 13 { fail(app, "The banner showed for \(left ? "\(seconds) s" : "over 60 s"), not 10 s.") }
         }
+        print("ARRIVAL_SYSTEM_BANNER: \(systemBanner ? "shown" : "none")")
+        if systemBanner { fail(app, "A system notification banner showed with the in-app banner.") }
         expectPendingPill(app, "ARRIVAL_INDICATOR")
         snap(app, "indicator")
         return true
+    }
+
+    /// A system banner for the request would show from its arrival, with the in-app banner: looked for at about 2, 5 and 8 s
+    /// after [shownAt], those before [end] (with View, those that leave the tap its time). True when one showed.
+    @MainActor
+    private func systemBannerSeen(since shownAt: Date, until end: TimeInterval) -> Bool {
+        var seen = false
+        for mark in [2.0, 5.0, 8.0] where mark < end {
+            let wait = mark - Date().timeIntervalSince(shownAt)
+            guard wait > -1 else { continue }
+            if wait > 0 { Thread.sleep(forTimeInterval: wait) }
+            if systemBannerShown() { seen = true }
+        }
+        return seen
+    }
+
+    /// Taps View by its place [frame] (nil when there was none) [tapAt] s after [shownAt], and prints when.
+    @MainActor
+    private func tapView(_ app: XCUIApplication, frame: CGRect?, at tapAt: TimeInterval, since shownAt: Date) {
+        let wait = tapAt - Date().timeIntervalSince(shownAt)
+        if wait > 0 { Thread.sleep(forTimeInterval: wait) }
+        if let frame {
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            origin.withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
+        }
+        print("ARRIVAL_VIEW_TAPPED_AT: \(frame != nil ? String(format: "%.1f", Date().timeIntervalSince(shownAt)) : "none")")
     }
 
     /// After View: the sign-in request opens and the banner is gone; then back.
