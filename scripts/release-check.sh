@@ -721,7 +721,7 @@ if [[ ${SELF_TEST} -eq 1 ]]; then
   # synthetic files, independently of scripts/synthetic-scan.py's own derivation; the raw and DER forms are appended to the
   # executable (a binary is read as bytes), the text forms are files of their own.
   plant_synthetic() {
-    local config=$1 what=$2 errors
+    local config=$1 what=$2 label=${3:-the root} errors
     local copy="${OUT}/planted/${config}-synthetic/VettID.app"
     rm -rf "${OUT}/planted/${config}-synthetic"
     mkdir -p "$(dirname "${copy}")"
@@ -740,20 +740,22 @@ if [[ ${SELF_TEST} -eq 1 ]]; then
       *) echo "self-test FAILED: unknown synthetic plant ${what}" >&2; exit 1 ;;
     esac
     if errors=$(check_no_synthetic "${copy}" 2>&1 >/dev/null); then
-      echo "self-test FAILED: ${config} accepted the synthetic ${what%%:*} (${what#*:})" >&2
+      echo "self-test FAILED: ${config} accepted the synthetic ${label} (${what%%:*})" >&2
       exit 1
     fi
     grep -qF 'synthetic release log material' <<<"${errors}" ||
-      { echo "self-test FAILED: ${config} refused the synthetic ${what%%:*} for another reason: ${errors}" >&2; exit 1; }
-    echo "self-test: ${config} refuses an app with the synthetic ${what%%:*} (${what#*:})"
+      { echo "self-test FAILED: ${config} refused the synthetic ${label} (${what%%:*}) for another reason: ${errors}" >&2; exit 1; }
+    echo "self-test: ${config} refuses an app with the synthetic ${label} (${what%%:*})"
   }
   synthetic_keys=$(jq -r '.tlogs[].publicKey.rawBytes' "${SYNTHETIC_DIR}/trusted_root.json"; jq -r '.manifest_keys[].spki' "${SYNTHETIC_DIR}/config.json")
   [[ $(wc -l <<<"${synthetic_keys}") -ge 2 ]] || { echo "self-test FAILED: no synthetic keys read from ${SYNTHETIC_DIR}" >&2; exit 1; }
   for config in Release Staging; do
     check_no_synthetic "$(app_of "${config}")" >/dev/null || { echo "self-test FAILED: ${config} does not pass the synthetic scan" >&2; exit 1; }
     plant_synthetic "${config}" root
+    n=0
     while IFS= read -r key; do
-      for form in der raw xy base64 rawbase64 hex derhex; do plant_synthetic "${config}" "${form}:${key}"; done
+      n=$((n + 1))
+      for form in der raw xy base64 rawbase64 hex derhex; do plant_synthetic "${config}" "${form}:${key}" "key ${n}"; done
     done <<<"${synthetic_keys}"
   done
   plant Release check_release "VettIDTesting"
