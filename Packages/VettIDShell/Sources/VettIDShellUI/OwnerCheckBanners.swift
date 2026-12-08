@@ -57,9 +57,11 @@ public struct OwnerCheckBanners: View {
                 if notice.urgent {
                     UrgentBanner(text, actionLabel: ShellStrings.ownerCheckNoticeOk, action: onDismissNotices)
                         .accessibilityIdentifier("owner_check_notice")
+                        .disabled(Self.held(.dismissNotices, busy: busy))
                 } else {
                     InfoBanner(text, actionLabel: ShellStrings.ownerCheckNoticeOk, onAction: onDismissNotices)
                         .accessibilityIdentifier("owner_check_notice")
+                        .disabled(Self.held(.dismissNotices, busy: busy))
                 }
             }
             if gate.warningShown {
@@ -73,6 +75,7 @@ public struct OwnerCheckBanners: View {
             if gate.holdOff {
                 InfoBanner(Self.holdOffText(gate.holdOffUntil), actionLabel: ShellStrings.ownerCheckHoldOn, onAction: onHoldOn)
                     .accessibilityIdentifier("owner_check_hold_off")
+                    .disabled(Self.held(.holdOn, busy: busy))
             }
             if let error {
                 UrgentBanner(error.message(timeScale: timeScale), actionLabel: ShellStrings.ownerCheckNoticeOk, action: onClearError)
@@ -86,8 +89,19 @@ public struct OwnerCheckBanners: View {
                     .accessibilityIdentifier("owner_check_presence_banner")
             }
         }
-        // A banner's action on its way is not pressed twice.
-        .disabled(busy)
+    }
+
+    /// A banner's action. "OK" on the notices and "Turn on" run an action of their own (``busy``); "Check now" opens the
+    /// check and "OK" on a failure clears it, neither of which waits for one.
+    enum Action: CaseIterable { case dismissNotices, holdOn, checkNow, clearError }
+
+    /// Whether [action]'s button is held: only the actions that run one, while one runs, so that it is not pressed twice.
+    /// "Check now" stays available meanwhile. (chosen; not in the spec)
+    static func held(_ action: Action, busy: Bool) -> Bool {
+        switch action {
+        case .dismissNotices, .holdOn: busy
+        case .checkNow, .clearError: false
+        }
     }
 
     /// The early warning: the deadline's time; without one, "within the hour", or on a scaled vault [scaledAhead]
