@@ -436,7 +436,7 @@ public final class FakeVaultService: @unchecked Sendable {
     /// The manifest key the served manifest is signed with: the manager's pin.
     public var manifestKey: ManifestKey { get throws { try ManifestKey(spki: Array(manifestSigner.publicKey.derRepresentation)) } }
 
-    public var trust: AltTrust { get throws { AltTrust(nitroRoots: [], manifestKeys: [try manifestKey], timeScales: timeScales) } }
+    public var releaseLog: ReleaseLogPins? // The release log values the phone pins (``trust``); set before the phone is made.
 
     /// The enclave check of the tests (§11.2 without Nitro): the descriptor as served, the manifest's entry for its
     /// release; its record says every check passed (nothing is checked), or which one failed.

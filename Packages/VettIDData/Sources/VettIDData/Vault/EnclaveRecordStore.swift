@@ -1,5 +1,6 @@
 import Foundation
 import VettIDAttestation
+import VettIDCrypto
 import VettIDKeys
 
 /// Where Settings → Attestation reads the record of this phone's last verification of the enclave its vault runs on
@@ -113,7 +114,9 @@ final class EnclaveRecordStore: @unchecked Sendable {
             results: Dictionary(uniqueKeysWithValues: AttestationCheck.allCases.map { ($0.rawValue, r.result($0).rawValue) }),
             manifestKeyID: r.manifestKeyID, manifestSerial: r.manifestSerial, pcr0: r.pcr0, pcr1: r.pcr1, pcr2: r.pcr2,
             attestedAtMs: r.attestedAt.map(ms), notAfterMs: r.notAfter.map(ms), releaseNumber: r.releaseNumber,
-            releaseStatus: r.releaseStatus?.rawValue, releaseEndsAtMs: r.releaseEndsAt.map(ms), refusal: r.refusal?.rawValue
+            releaseStatus: r.releaseStatus?.rawValue, releaseEndsAtMs: r.releaseEndsAt.map(ms), refusal: r.refusal?.rawValue,
+            logHost: r.loggedEntry?.host, logID: r.loggedEntry.map { Bytes.hex($0.logID) }, logIndex: r.loggedEntry?.logIndex,
+            loggedAtMs: r.loggedEntry.map { ms($0.integratedTime) }
         )
         return (try? JSONEncoder().encode(s)).map { Array($0) }
     }
@@ -150,7 +153,13 @@ final class EnclaveRecordStore: @unchecked Sendable {
             r.manifestKeyID = s.manifestKeyID
             r.manifestSerial = s.manifestSerial
         }
-        if passed >= 3 {
+        // The release log entry (VAULT-MESSAGING §11.10.1 "What is kept"): line 2 passed with it. Without one, line 2 reads
+        // "Not checked".
+        if passed >= 2, let host = s.logHost, let id = s.logID, let logID = try? Bytes.unhex(id), logID.count == 32,
+           let index = s.logIndex, let at = s.loggedAtMs {
+            r.loggedEntry = LoggedEntry(host: host, logID: logID, logIndex: index, integratedTime: date(at))
+        }
+        if passed >= 4 {
             r.pcr0 = s.pcr0
             r.pcr1 = s.pcr1
             r.pcr2 = s.pcr2
@@ -185,10 +194,16 @@ struct StoredEnclaveRecord: Codable {
     var releaseStatus: String?
     var releaseEndsAtMs: Int64?
     var refusal: String?
+    /// The release log entry (VAULT-MESSAGING §11.10.1): the log's host and ID (hex), the entry's index and integrated time.
+    var logHost: String?
+    var logID: String?
+    var logIndex: UInt64?
+    var loggedAtMs: Int64?
 
     enum CodingKeys: String, CodingKey {
         case atMs = "at_ms", results, manifestKeyID = "manifest_key_id", manifestSerial = "manifest_serial", pcr0, pcr1, pcr2
         case attestedAtMs = "attested_at_ms", notAfterMs = "not_after_ms", releaseNumber = "release_number"
         case releaseStatus = "release_status", releaseEndsAtMs = "release_ends_at_ms", refusal
+        case logHost = "log_host", logID = "log_id", logIndex = "log_index", loggedAtMs = "logged_at_ms"
     }
 }

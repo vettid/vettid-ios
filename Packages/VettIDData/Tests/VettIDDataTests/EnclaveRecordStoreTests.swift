@@ -28,7 +28,7 @@ import VettIDKeys
     }
 
     func sample() -> EnclaveRecord {
-        var r = EnclaveRecord(at: Date(timeIntervalSince1970: 1_790_000_000.123), passed: 9, failed: false)
+        var r = EnclaveRecord(at: Date(timeIntervalSince1970: 1_790_000_000.123), passed: AttestationCheck.allCases.count, failed: false)
         r.manifestKeyID = "0123456789abcdef"
         r.manifestSerial = 7
         r.pcr0 = String(repeating: "a3", count: 48)
@@ -48,6 +48,39 @@ import VettIDKeys
         #expect(EnclaveRecordStore.decode(try #require(EnclaveRecordStore.encode(r))) == r)
         let failed = EnclaveRecord(at: Date(timeIntervalSince1970: 1_790_000_000), passed: 4, failed: true)
         #expect(EnclaveRecordStore.decode(try #require(EnclaveRecordStore.encode(failed))) == failed)
+    }
+
+    /// The release log entry (VAULT-MESSAGING §11.10.1 "What is kept") reads back with line 2 "Passed"; a record without
+    /// one (a build that does not check the log) reads back with line 2 "Not checked" and every other line as it was, and a
+    /// stored entry is dropped unless line 2 passed.
+    @Test func theLogEntryIsKeptAndLineTwoIsNeverPassedWithoutIt() throws {
+        var logged = sample()
+        logged.loggedEntry = LoggedEntry(
+            host: "rekor.sigstage.dev", logID: Array(repeating: 0xa5, count: 32), logIndex: 987_654_321,
+            integratedTime: Date(timeIntervalSince1970: 1_796_000_000)
+        )
+        let backBytes = try #require(EnclaveRecordStore.encode(logged))
+        let back = try #require(EnclaveRecordStore.decode(backBytes))
+        #expect(back == logged && back.result(.log) == .passed)
+        let unloggedBytes = try #require(EnclaveRecordStore.encode(sample()))
+        let unlogged = try #require(EnclaveRecordStore.decode(unloggedBytes))
+        #expect(unlogged.result(.log) == .notRun && unlogged.loggedEntry == nil)
+        #expect(unlogged.result(.manifest) == .passed && unlogged.result(.match) == .passed && unlogged.refusal == .notActive)
+        // A log failure: line 1 passed, line 2 failed, no entry.
+        var logFailed = EnclaveRecord(at: Date(timeIntervalSince1970: 1_790_000_000), passed: 1, failed: true)
+        logFailed.manifestKeyID = "0123456789abcdef"
+        logFailed.manifestSerial = 7
+        let lfBytes = try #require(EnclaveRecordStore.encode(logFailed))
+        let lf = try #require(EnclaveRecordStore.decode(lfBytes))
+        #expect(lf == logFailed && lf.failed == .log)
+        // An entry stored beside a line 2 that did not pass is not read.
+        var s = try JSONDecoder().decode(StoredEnclaveRecord.self, from: Data(try #require(EnclaveRecordStore.encode(logged))))
+        s.results = Dictionary(uniqueKeysWithValues: AttestationCheck.allCases.map {
+            ($0.rawValue, $0 == .manifest ? "passed" : $0 == .log ? "failed" : "notRun")
+        })
+        s.refusal = nil
+        let dropped = try #require(EnclaveRecordStore.decode(Array(try JSONEncoder().encode(s))))
+        #expect(dropped.loggedEntry == nil && dropped.result(.log) == .failed)
     }
 
     /// A stored record that does not read as a run, or names what this build does not know, is no record.

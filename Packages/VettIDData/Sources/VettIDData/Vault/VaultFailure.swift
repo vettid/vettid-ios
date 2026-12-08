@@ -50,6 +50,13 @@ public enum FailureKind: Hashable, Sendable, CaseIterable {
     case manifest
     /// The release manifest could not be loaded (the server answered, but not with the document).
     case manifestUnavailable
+    /// (VAULT-MESSAGING §11.10.1 "The release log check") The manifest's release log entry names a log or key the pinned
+    /// root does not accept, or a `dsse` entry of an `apiVersion` this build does not accept: this build cannot check
+    /// the release list and a newer one can. Nothing was sent.
+    case releaseLogUpdateApp
+    /// (§11.10.1) Every other failure of the release log check: the release list could not be checked against the public
+    /// log. Nothing was sent; the member tries again.
+    case releaseLogFailed
     /// The vault runs a release that is not in the manifest this app trusts (VAULT-MESSAGING §11.10.1: "absent from the
     /// manifest is unknown: apps refuse to send it a PIN"). Every try loads the manifest again.
     case releaseUnknown
@@ -171,7 +178,8 @@ public enum FailureKind: Hashable, Sendable, CaseIterable {
             .termsRequired, .rateLimited, .vaultUnavailable, .servicePaused,
             .releaseEnded, .badPin, .badPassword, .backoff, .credentialFrozen, .rotationRequired, .notSupported, .noResponse,
             .vaultExists, .attestation, .rollback, .capabilityRollback, .releaseTooOld, .enrollmentStarted, .manifest,
-            .manifestUnavailable, .releaseUnknown, .enclave, .notFound, .connectionUnavailable, .inviteInvalid, .inviteExpired,
+            .manifestUnavailable, .releaseLogUpdateApp, .releaseLogFailed, .releaseUnknown, .enclave, .notFound,
+            .connectionUnavailable, .inviteInvalid, .inviteExpired,
             .inviteNotConnection, .inviteUnavailable, .blocked, .credentialLocked, .conflict, .limit, .inUse,
             .ownerCheckRequired, .rejected, .signerRefused, .clock, .noVault, .localState, .eraseFailed, .deviceSecret,
             .transferIncomplete, .moveNotFinished, .busy, .retry, .counterUnavailable, .storedMismatch, .weakPassword, .hardwareKeys,
