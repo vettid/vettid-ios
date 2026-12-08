@@ -28,6 +28,9 @@ import VettIDUI
         #expect(OnboardingStrings.rootStartingSlowBody.contains("still waiting"))
         #expect(height(StartingScreen()) > 0)
         #expect(height(StartingScreen(reread: {}, stuckAfter: .zero)) > 0)
+        // The model is made with the screen, so the foreground's task never runs before it exists.
+        #expect(StartingScreen(reread: {}, stuckAfter: .zero).initialModel != nil)
+        #expect(StartingScreen().initialModel == nil)
     }
 
     /// Every screen that sends a PIN, a password or a code says a wait the same way (a `429` or a backoff).

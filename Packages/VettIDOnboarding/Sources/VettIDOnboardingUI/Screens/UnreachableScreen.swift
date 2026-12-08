@@ -175,21 +175,22 @@ public struct UnreachableFlow: View {
 public struct StartingScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var model: StartingViewModel?
-    private let make: (@MainActor () -> StartingViewModel)?
+    /// The model this screen was made with: there from the start, so the foreground's `.task` never runs without it.
+    let initialModel: StartingViewModel?
 
     /// Without [reread] ("Try again") the screen is the spinner alone.
     public init(reread: (@MainActor () async -> Void)? = nil, stuckAfter: Duration = .seconds(20)) {
-        if let reread {
-            make = { @MainActor in StartingViewModel(stuckAfter: stuckAfter, reread: reread) }
-        } else {
-            make = nil
-        }
+        self.init(made: reread.map { StartingViewModel(stuckAfter: stuckAfter, reread: $0) })
     }
 
     /// For tests and previews: a model made by the caller (a short bound, a clock of its own).
     init(model: StartingViewModel) {
-        make = nil
-        _model = State(initialValue: model)
+        self.init(made: model)
+    }
+
+    private init(made: StartingViewModel?) {
+        initialModel = made
+        _model = State(initialValue: made)
     }
 
     public var body: some View {
@@ -204,7 +205,6 @@ public struct StartingScreen: View {
                 FullScreenProgress(OnboardingStrings.rootStarting)
             }
         }
-        .onAppear { if model == nil { model = make?() } }
         // Restarted each time the app comes back to the foreground; cancelled when it leaves.
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
