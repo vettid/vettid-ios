@@ -86,8 +86,8 @@ import Testing
         #expect(c.waitingKeys == 0)
     }
 
-    /// No key is left with an empty list of waiters: after a wait runs out, after one moves to a later ask's key, and after a
-    /// later ask is kept with none waiting.
+    /// No key is left with an empty list of waiters: after a wait runs out, one with no choice made (its notification gone),
+    /// after one moves to a later ask's key, and after a later ask is kept with none waiting.
     @Test func noEmptyWaiterListIsKept() async {
         let c = choices()
         let first = Task { await answer(c, Self.note()) }
@@ -95,11 +95,16 @@ import Testing
         clock.pass(BannerChoices.wait)
         _ = await first.value
         #expect(c.waitingKeys == 0, "after a wait ran out")
+        let gone = Task { await answer(c, Self.note("a9"), posted: { false }) }
+        await clock.waitForAsks(2)
+        clock.pass(BannerChoices.wait)
+        #expect(await gone.value == .remove)
+        #expect(c.waitingKeys == 0, "after a wait ran out with no choice made")
         c.laterAsk(itemID: "batch-1", count: 2, key: "auth:a2")
         #expect(c.waitingKeys == 0, "a later ask kept with none waiting")
         c.laterSeen(LaterChange(itemID: "batch-1", count: 3))
         let later = Task { await answer(c, Self.note(item: "batch-1", laterAsk: 3)) }
-        await clock.waitForAsks(2)
+        await clock.waitForAsks(3)
         c.laterAsk(itemID: "batch-1", count: 3, key: "auth:a3")
         #expect(c.waitingKeys == 1, "moved to the ask's key")
         clock.pass(BannerChoices.wait)
