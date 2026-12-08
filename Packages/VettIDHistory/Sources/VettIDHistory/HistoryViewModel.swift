@@ -87,6 +87,9 @@ public final class HistoryViewModel {
     /// Bumped by every refresh and reload: only the latest refresh, when it ends, says no refresh runs any more (two quick
     /// refreshes chain; the first one's end must not let a page load run beside the second on the same pager).
     @ObservationIgnored private var refreshGeneration = 0
+    /// The oldest `seq` read when the chain was first found broken: the break lies at or above it. The banner clears only
+    /// after an unfiltered read that checks out down to it (or to the log's end). (chosen; not in the spec)
+    @ObservationIgnored private var breakFloor: Int64?
     private var local: HistoryState
 
     /// [connectionID]: a connection's History (its page's "History"). [query]: a device's History (ANDROID-PLAN 0.1.53 AA1), the
@@ -212,11 +215,11 @@ public final class HistoryViewModel {
 
     /// "Try again": with nothing shown, a full reload; with entries shown, what failed again (the refresh of the newest
     /// page, or the next page).
-    /// With no failure and the "does not match" banner up, "Try again" reads the list afresh (the banner's action; it
-    /// clears only if the chain then checks out).
+    /// With no failure and the "does not match" banner up, "Try again" reads the list afresh (the banner's action). The
+    /// banner stays: it clears only once an unfiltered read checks out past the break (``breakFloor``), not on a failed
+    /// read, a filtered one, or a newest page that does not reach the break.
     public func retry() {
         if local.entries.isEmpty || (local.chainBroken && local.error == nil) {
-            local.chainBroken = false
             reload()
         } else if local.refreshFailed {
             local.refreshFailed = false
@@ -302,7 +305,7 @@ public final class HistoryViewModel {
             local.end = snap.end
             local.localSearch = snap.localSearch
             local.partial = snap.partial
-            local.chainBroken = local.chainBroken || snap.chainBroken
+            noteChain(snap)
             local.loading = false
             local.loadingMore = false
             local.error = nil
@@ -312,6 +315,22 @@ public final class HistoryViewModel {
             local.loading = false
             local.loadingMore = false
             local.error = failureKind(error)
+        }
+    }
+
+    /// Keeps the "does not match" banner up from the first broken read until an unfiltered read checks out past the break.
+    private func noteChain(_ snap: HistoryPager.Snapshot) {
+        let oldest: Int64? = snap.entries.last?.seq
+        if snap.chainBroken {
+            if !local.chainBroken || breakFloor == nil { breakFloor = oldest ?? Int64.min }
+            local.chainBroken = true
+            return
+        }
+        guard local.chainBroken, snap.filter.isEmpty, let floor = breakFloor else { return }
+        let reached: Bool = snap.end || (oldest.map { $0 <= floor } ?? false)
+        if reached {
+            local.chainBroken = false
+            breakFloor = nil
         }
     }
 
