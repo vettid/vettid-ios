@@ -98,18 +98,14 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
             composition.startAppLock()
         }
-        // A network that comes back reads a phase that could not be read for want of one (IOS-PLAN §6.6).
-        .onChange(of: composition.network?.restoreCount) {
-            guard PhaseReader.readsAgain(composition.vault.phase) else { return }
-            Task { try? await composition.vault.refresh() }
-        }
     }
 
     private var appRoot: some View {
         AppRoot(
             environment: environment, vault: composition.vault, inbox: composition.inbox, canaryInbox: composition.canaryInbox,
             appLock: composition.appLock, releaseNotes: composition.releaseNotes, releaseInbox: composition.releaseInbox,
-            inviteInbox: composition.inviteInbox, notifications: composition.notifications, calls: composition.calls
+            inviteInbox: composition.inviteInbox, notifications: composition.notifications, calls: composition.calls,
+            networkRestores: composition.network?.restoreCount
         )
     }
 }
@@ -131,6 +127,9 @@ struct AppRoot: View {
     let notifications: AppNotifications?
     /// Calls over the open vault: the Call button of a connection's page; nil in the debug catalog's previews.
     let calls: CallsHost?
+    /// How many times a network came back (nil without a network monitor): each time, a phase that could not be read for want
+    /// of one is read again.
+    let networkRestores: Int?
     /// Where the member is in the open app, kept while the check past the deadline covers it.
     @State private var shell: ShellModel
     /// The last phase shown before "Finish the move" began (``RootHold``).
@@ -149,8 +148,9 @@ struct AppRoot: View {
     init(
         environment: AppEnvironment, vault: VaultManager, inbox: SetupLinkInbox, canaryInbox: CanaryManifestInbox, appLock: AppLock,
         releaseNotes: any ReleaseNotesRepository, releaseInbox: ReleaseUpdateInbox, inviteInbox: InviteLinkInbox,
-        notifications: AppNotifications? = nil, calls: CallsHost? = nil
+        notifications: AppNotifications? = nil, calls: CallsHost? = nil, networkRestores: Int? = nil
     ) {
+        self.networkRestores = networkRestores
         self.environment = environment
         self.vault = vault
         self.inbox = inbox
@@ -190,6 +190,9 @@ struct AppRoot: View {
             .environment(\.vettIDCovered, (shownPhase == .unlocked && shell.checkCovers) || vault.credentialRequired)
             // The launch read goes through the same guard as "Try again" and the foreground: one read at a time.
             .task { await reader.ask() }
+            // A network that comes back reads a phase that could not be read for want of one (IOS-PLAN §6.6): through the same
+            // reader, so it never runs beside another read.
+            .onChange(of: networkRestores) { Task { await reader.ask() } }
             // A start before the first unlock (or while the iPhone was locked) read nothing: read again once the app is
             // active and protected data is available (IOS-PLAN §6.1, §6.3).
             .onChange(of: scenePhase) { _, now in
