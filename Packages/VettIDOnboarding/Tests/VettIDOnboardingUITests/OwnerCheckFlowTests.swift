@@ -144,14 +144,31 @@ import VettIDUI
         vm.setPassword("pw")
         vm.submit()
         #expect(await eventually { vm.state.passedTick })
-        // Within the hold: early in the 1 s one; with VoiceOver, past 1 s and within the 3 s.
-        try? await Task.sleep(for: voiceOver ? .milliseconds(1_500) : .milliseconds(300))
+        // Within the hold: early in the 1 s one; with VoiceOver, past 1 s and well within the 3 s.
+        try? await Task.sleep(for: voiceOver ? .milliseconds(1_300) : .milliseconds(100))
         #expect(told.done == 0 && vm.state.passedTick, "still held")
         vault.lockedByOwnerCheck = true
         #expect(await eventually { vm.state.locked })
         #expect(!vm.state.passedTick, "the tick went with the lock")
-        try? await Task.sleep(for: voiceOver ? .milliseconds(2_000) : .milliseconds(1_000))
+        // Well past where the hold would have ended.
+        try? await Task.sleep(for: voiceOver ? .milliseconds(2_500) : .milliseconds(1_500))
         #expect(told.done == 0 && !vm.state.passed, "the hold's end closed nothing")
+    }
+
+    /// End to end: a gated flow opened with an asked check's backoff still running (the shell's ``carriedWait``) counts
+    /// down from what is left, with Check off.
+    @Test func aGatedFlowCountsDownTheCarriedBackoff() async {
+        vault.ownerCheck = OwnerCheckView(state: .held, deadline: Date().addingTimeInterval(-600), failures: 1)
+        let vm = OwnerCheckViewModel(repo: vault, vault: vault, tick: { try await Task.sleep(for: .seconds(100)) })
+        let flow = OwnerCheckFlow(mode: .gated, repo: vault, vault: vault, model: vm, carriedWait: 20)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = UIHostingController(rootView: flow.vettIDTheme())
+        window.isHidden = false
+        window.layoutIfNeeded()
+        defer { window.isHidden = true }
+        #expect(await eventually { vm.state.waitSeconds > 0 })
+        #expect(vm.state.mode == .gated && vm.state.waitSeconds == 20 && !vm.state.entriesAllowed)
+        vm.cancel()
     }
 
     /// A backoff's seconds are told with the answer that brings it (the shell carries them to a gated check).
