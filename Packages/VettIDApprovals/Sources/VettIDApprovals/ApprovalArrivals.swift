@@ -95,9 +95,12 @@ public struct LaterLink: Equatable, Sendable {
 /// change is read from the items (``itemsChanged(_:at:)``). Nothing the change carries names the ask it brought (the item
 /// keeps its first ask's `ref`, and the count and `seq` name none; VAULT-MESSAGING §10.4.1, §10.9), and the asks listed near
 /// it in time may be others: so a change is never linked to one ask by timing. Once new asks of the batch's kinds are listed
-/// for its connection, the connection's waiting changes are taken together: the newest of those asks that is time-critical
-/// from arrival gets the in-app banner, by its own entry key, so that View opens a real ask, and the changes' notifications
-/// are answered by that banner (``LaterLink``); the other asks get none (all chosen; not in the spec).
+/// for its connection, the connection's waiting counts are taken, at most one per new ask (oldest first; the rest wait for
+/// more asks): the newest of those asks that is time-critical from arrival gets the in-app banner, by its own entry key, so
+/// that View opens a real ask, and the counts' notifications are answered by that banner (``LaterLink``); the other asks
+/// get none. Counts taken with no time-critical ask stay open: a time-critical ask of the connection listed later, with no
+/// count waiting, still gets the in-app banner for them. Time decides only which asks are new (``batchSlack``), never
+/// which ask a count brought (all chosen; not in the spec).
 public struct ApprovalArrivals: Equatable, Sendable {
     /// The most arrivals kept while their entries are not listed yet (the oldest go first).
     static let waitingLimit = 64
@@ -105,10 +108,13 @@ public struct ApprovalArrivals: Equatable, Sendable {
     static let shownLimit = 256
     /// How long an arrival waits for its entry to be listed (chosen; not in the spec).
     static let waitingLife: TimeInterval = 30
-    /// How much older than a batch's change an entry may be and still be its new ask (chosen; not in the spec).
+    /// How much older than a batch's change an entry may be and still be one of its connection's new asks: a freshness
+    /// filter, the one place time still decides, never a link (chosen; not in the spec).
     static let batchSlack: TimeInterval = 10
 
-    private struct Waiting: Equatable, Sendable { var key: String; var itemID: String; var at: Date }
+    /// [held]: left waiting by the last take though listed (the scene only inactive): it does not expire until a take that
+    /// does not hold it.
+    private struct Waiting: Equatable, Sendable { var key: String; var itemID: String; var at: Date; var held = false }
     private struct Batch: Equatable, Sendable {
         var connectionID: String
         var itemID: String
@@ -118,9 +124,14 @@ public struct ApprovalArrivals: Equatable, Sendable {
         var at: Date
         /// The batch's first ask, never a later one.
         var first: String?
+        var held = false
+
+        var counts: Int { count - from }
     }
     private var waiting: [Waiting] = []
     private var batches: [Batch] = []
+    /// Counts taken with no time-critical ask, kept open for one listed later (``waitingLife`` from their change).
+    private var opened: [Batch] = []
     private var counts: [String: Int] = [:]
     private var shown: Set<String> = []
 
@@ -180,7 +191,7 @@ public struct ApprovalArrivals: Equatable, Sendable {
     }
 
     /// Whether an arrival waits for its entry to be listed.
-    public var isWaiting: Bool { !waiting.isEmpty || !batches.isEmpty }
+    public var isWaiting: Bool { !waiting.isEmpty || !batches.isEmpty || !opened.isEmpty }
 
     /// The arrivals whose entries are in [entries] now, oldest first, each once for ever (until ``reset()``); an arrival whose
     /// entry is not there stays waiting for ``waitingLife`` after [now]. An entry that is not time-critical from arrival is
@@ -205,13 +216,17 @@ public struct ApprovalArrivals: Equatable, Sendable {
     public mutating func takeAll(
         _ entries: [PendingApproval], now: Date = Date(), holding: (String) -> Bool = { _ in false }
     ) -> Taken {
-        waiting.removeAll { now.timeIntervalSince($0.at) > Self.waitingLife }
-        batches.removeAll { now.timeIntervalSince($0.at) > Self.waitingLife }
+        waiting.removeAll { !$0.held && now.timeIntervalSince($0.at) > Self.waitingLife }
+        batches.removeAll { !$0.held && now.timeIntervalSince($0.at) > Self.waitingLife }
+        opened.removeAll { now.timeIntervalSince($0.at) > Self.waitingLife }
+        for i in waiting.indices { waiting[i].held = false }
+        for i in batches.indices { batches[i].held = false }
         guard isWaiting else { return Taken() }
         let byKey = Dictionary(entries.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
         var t = Taken()
+        for i in waiting.indices where byKey[waiting[i].key] != nil && holding(waiting[i].key) { waiting[i].held = true }
         waiting.removeAll { w in
-            guard let entry = byKey[w.key], !holding(w.key) else { return false }
+            guard let entry = byKey[w.key], !w.held else { return false }
             if shown.insert(w.key).inserted {
                 if let kind = Self.kind(of: entry) {
                     t.arrivals.append(ApprovalArrival(key: w.key, itemID: w.itemID, kind: kind, entry: entry))
@@ -226,37 +241,84 @@ public struct ApprovalArrivals: Equatable, Sendable {
         return t
     }
 
-    /// Takes each connection's waiting batch changes once new asks of the batch's kinds are listed for it (``LaterLink``).
+    /// Takes each connection's waiting batch counts once new asks of the batch's kinds are listed for it (``LaterLink``), at
+    /// most one count per new ask; with no count waiting, counts taken before with no time-critical ask take one.
     private mutating func takeBatches(
         _ entries: [PendingApproval], now: Date, holding: (String) -> Bool, into t: inout Taken
     ) {
         var connections: [String] = []
-        for b in batches where !connections.contains(b.connectionID) { connections.append(b.connectionID) }
+        for b in batches + opened where !connections.contains(b.connectionID) { connections.append(b.connectionID) }
         for c in connections {
-            let changes = batches.filter { $0.connectionID == c }
-            let firsts = Set(changes.compactMap(\.first))
-            let since = (changes.map(\.at).min() ?? now).addingTimeInterval(-Self.batchSlack)
-            let fresh = entries.filter { e in
-                e.connectionID == c && Self.batchKinds.contains { e.key.hasPrefix($0) } && !shown.contains(e.key)
-                    && !firsts.contains(e.key) && e.receivedAt >= since
-            }
-            guard !fresh.isEmpty, let last = changes.last else { continue }
+            var changes = batches.filter { $0.connectionID == c }
+            let reopen = changes.isEmpty
+            if reopen { changes = opened.filter { $0.connectionID == c } }
+            let fresh = freshAsks(entries, of: c, for: changes, now: now, critical: reopen)
+            guard !fresh.isEmpty else { continue }
             let ask = Self.newestCritical(fresh)
-            if let ask, holding(ask.key) { continue }
-            batches.removeAll { $0.connectionID == c }
+            if let ask, holding(ask.key) {
+                for i in batches.indices where batches[i].connectionID == c { batches[i].held = true }
+                continue
+            }
+            let taken: [Batch]
+            if reopen {
+                opened.removeAll { $0.connectionID == c }
+                taken = changes
+            } else {
+                let split = Self.take(fresh.count, of: changes)
+                taken = split.taken
+                batches = batches.filter { $0.connectionID != c } + split.rest
+                if ask == nil { opened += taken }
+            }
             shown.formUnion(fresh.map(\.key))
-            // A first ask of these items not listed yet is not announced later beside the changes' own banner (chosen; not in
-            // the spec).
-            let items = Set(changes.map(\.itemID))
-            waiting.removeAll { items.contains($0.itemID) }
-            for b in changes {
+            // A first ask of these items not listed yet, and not held, is not announced later beside the counts' own banner
+            // (chosen; not in the spec).
+            let items = Set(taken.map(\.itemID))
+            waiting.removeAll { items.contains($0.itemID) && !$0.held }
+            for b in taken {
                 t.links.append(LaterLink(change: LaterChange(itemID: b.itemID, counts: b.from + 1...b.count), key: ask?.key))
             }
-            if let ask, let kind = Self.kind(of: ask) {
+            if let ask, let kind = Self.kind(of: ask), let last = taken.last {
                 t.arrivals.append(ApprovalArrival(key: ask.key, itemID: last.itemID, kind: kind, entry: ask, batchCount: last.count))
             }
             t.quiet += fresh.map(\.key).filter { $0 != ask?.key }
         }
+    }
+
+    /// The asks of [c] new with [changes]: of the batch's kinds, not shown, not a batch's first, received at most
+    /// ``batchSlack`` before them; with [critical], only those time-critical from arrival.
+    private func freshAsks(
+        _ entries: [PendingApproval], of c: String, for changes: [Batch], now: Date, critical: Bool
+    ) -> [PendingApproval] {
+        let firsts = Set(changes.compactMap(\.first))
+        let since = (changes.map(\.at).min() ?? now).addingTimeInterval(-Self.batchSlack)
+        return entries.filter { e in
+            e.connectionID == c && Self.batchKinds.contains { e.key.hasPrefix($0) } && !shown.contains(e.key)
+                && !firsts.contains(e.key) && e.receivedAt >= since && (!critical || Self.kind(of: e) != nil)
+        }
+    }
+
+    /// The oldest [n] counts of [changes], and the counts left.
+    private static func take(_ n: Int, of changes: [Batch]) -> (taken: [Batch], rest: [Batch]) {
+        var left = n
+        var taken: [Batch] = []
+        var rest: [Batch] = []
+        for b in changes {
+            guard left > 0 else {
+                rest.append(b)
+                continue
+            }
+            let k = min(left, b.counts)
+            var head = b
+            head.count = b.from + k
+            taken.append(head)
+            left -= k
+            if k < b.counts {
+                var tail = b
+                tail.from = b.from + k
+                rest.append(tail)
+            }
+        }
+        return (taken, rest)
     }
 
     /// The newest of [asks] that is time-critical from arrival (the later in the list of two received together), or nil.
@@ -277,6 +339,7 @@ public struct ApprovalArrivals: Equatable, Sendable {
     public mutating func reset() {
         waiting = []
         batches = []
+        opened = []
     }
 
     /// The feed was cleared (a lock, a hold, a wipe): the batch counts go, so that the next read sets them again without a change.

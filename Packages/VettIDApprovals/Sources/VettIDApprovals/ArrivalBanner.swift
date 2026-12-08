@@ -169,8 +169,13 @@ public final class ArrivalBanner {
             choices.choose(s.arrival.key, .system, listOnly: true)
             return dismiss()
         }
-        guard !blocked(), s.arrival.entry.exp.map({ $0 > now() }) ?? true else {
+        guard !blocked() else {
             choices.choose(s.arrival.key, .system)
+            return
+        }
+        // An expired request never gives a batch's update in place the system banner.
+        guard s.arrival.entry.exp.map({ $0 > now() }) ?? true else {
+            choices.choose(s.arrival.key, .system, listOnly: true)
             return
         }
         guard choices.choose(s.arrival.key, .inApp) == .inApp else { return }

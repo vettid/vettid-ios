@@ -37,7 +37,7 @@ import Testing
     }
 
     static func batch(_ count: Int?) -> [ArrivalFeedItem] {
-        [ArrivalFeedItem(itemID: "batch-1", kind: signin, connectionID: "c1", count: count)]
+        [ArrivalFeedItem(itemID: "batch-1", kind: signin, connectionID: "c1", count: count, ref: "a1")]
     }
 
     /// The later ask's notification before phase P: the batch item's, with the first ask's `ref` and the count it brought.
@@ -235,9 +235,10 @@ import Testing
         return b
     }
 
-    /// Two changes waiting, one new ask listed: which change brought it is not known, and nothing is guessed. The ask gets the
-    /// in-app banner by its own key, whose View opens it, and both changes' notifications are answered by that banner: the
-    /// list only for an update in place, the sound and the list only for a new one, with no wait.
+    /// Two counts waiting, one new ask listed: which count brought it is not known, and nothing is guessed. One count is
+    /// taken for the one ask, which gets the in-app banner by its own key, whose View opens it; that count's notification is
+    /// answered by the banner (the list only for an update in place, the sound and the list only for a new one, with no
+    /// wait). The other count waits for its own ask, which, listed next, gets a banner of its own.
     @Test func twoChangesWaitingWithOneNewAskGetItsBanner() async {
         let b = firstAskClosed()
         b.itemsChanged(Self.batch(2))
@@ -246,12 +247,32 @@ import Testing
         await settle()
         #expect(b.current?.arrival.key == "auth:a3")
         #expect(await answerNow(b, Self.later(2, update: true)) == .usual)
-        #expect(await answerNow(b, Self.later(3, update: true)) == .usual)
-        #expect(await answerNow(b, Self.later(3)) == .inApp)
+        #expect(await answerNow(b, Self.later(2)) == .inApp)
         #expect(clock.asked == [ArrivalBanner.shortDuration], "no wait")
         await arm(b, arms: 1)
         b.view()
         #expect(taps.approvalKey == "auth:a3", "View opens a real ask")
+        let next = Task { await answer(b, Self.later(3)) }
+        await clock.waitForAsks(2)
+        b.update(entries: [Self.a1, Self.a3, Self.a2], mayShow: true, text: { $0.key })
+        clock.pass(BannerChoices.wait)
+        #expect(await next.value == .inApp)
+        #expect(b.current?.arrival.key == "auth:a2")
+    }
+
+    /// Two counts waiting, a grant listed, then a sign-in: the grant takes one count with no time-critical ask, and the sign-in
+    /// takes the other, with its in-app banner.
+    @Test func twoChangesAGrantThenASignInGetsTheSignInsBanner() async {
+        let b = firstAskClosed()
+        b.itemsChanged(Self.batch(2))
+        b.itemsChanged(Self.batch(3))
+        b.update(entries: [Self.a1, Self.g2], mayShow: true, text: { $0.key })
+        await settle()
+        #expect(b.current == nil)
+        b.update(entries: [Self.a1, Self.g2, Self.a3], mayShow: true, text: { $0.key })
+        await settle()
+        #expect(b.current?.arrival.key == "auth:a3")
+        #expect(await answerNow(b, Self.later(3, update: true)) == .usual, "its banner shows: the list only")
     }
 
     /// A count that grew by two at once, one new ask listed: the same.
@@ -326,6 +347,52 @@ import Testing
         #expect(await answerNow(b, Self.later(2, update: true)) == .usual)
     }
 
+    /// The later ask had expired by the time its banner would show: it gets no in-app banner, and its update in place stays
+    /// list only, never the system banner.
+    @Test func anExpiredLaterAskNeverGivesTheSystemBanner() async {
+        let b = firstAskClosed()
+        let expired = PendingApproval.authentication(AuthenticationRequest(
+            requestID: "a2", connectionID: "c1", context: nil, receivedAt: Samples.t0, exp: Samples.t0.addingTimeInterval(-1),
+            purpose: .signin
+        ))
+        b.itemsChanged(Self.batch(2))
+        b.update(entries: [Self.a1, expired], mayShow: true, text: { $0.key })
+        await settle()
+        #expect(b.current == nil && b.choices.choices["auth:a2"] == .system)
+        #expect(await answerNow(b, Self.later(2, update: true)) == .usual)
+    }
+
+    /// Two connections' batches taken in one update: the newer one's ask gets the in-app banner, and the other's, with no
+    /// gate saying list only, gives its update in place the system banner.
+    @Test func ofTwoBatchesTakenTogetherTheOtherGetsTheSystemBanner() async {
+        let b = firstAskClosed()
+        let other = { (n: Int?) in
+            [ArrivalFeedItem(itemID: "batch-2", kind: Self.signin, connectionID: "c2", count: n, ref: "b1")]
+        }
+        b.itemsChanged(Self.batch(nil) + other(nil))
+        let b2 = Samples.auth("b2", conn: "c2", purpose: .signin)
+        b.itemsChanged(Self.batch(2) + other(nil))
+        b.itemsChanged(Self.batch(2) + other(2))
+        b.update(entries: [Self.a1, Self.a2, Self.b1, b2], mayShow: true, text: { $0.key })
+        await settle()
+        #expect(b.current?.arrival.key == "auth:b2")
+        #expect(await answerNow(b, Self.later(2, update: true)) == .alert)
+    }
+
+    /// The batch's first ask, held while the scene is only inactive, and a change of the same item taken with a grant: the first
+    /// ask is not dropped, and shows on return.
+    @Test func aHeldFirstAskIsNotDroppedByAGrantsChange() async {
+        let b = banner()
+        b.itemsChanged(Self.batch(nil))
+        b.arrived(kind: Self.signin, ref: "a1", itemID: "batch-1")
+        b.itemsChanged(Self.batch(2))
+        b.update(entries: [Self.a1, Self.g2], mayShow: false, onlyInactive: true, text: { $0.key })
+        #expect(b.choices.choices["auth:a1"] == nil)
+        b.update(entries: [Self.a1, Self.g2], mayShow: true, text: { $0.key })
+        await settle()
+        #expect(b.current?.arrival.key == "auth:a1")
+    }
+
     /// A notification waiting for its change, which is then taken with two new asks: answered by the banner, when it shows.
     @Test func aWaitingNotificationIsAnsweredByItsChangesBanner() async {
         let b = firstAskClosed()
@@ -338,10 +405,10 @@ import Testing
         #expect(b.current?.arrival.key == "auth:a3")
     }
 
-    /// A lone new ask that is not the change's own, listed before the real one (here a grant of the same connection): it is not
-    /// taken for the change's ask, and no time-critical ask is known, so the update in place stays list only; the real ask,
-    /// listed after, gets no in-app banner (its change was taken).
-    @Test func aLoneUnrelatedAskListedBeforeTheRealOneIsNotTakenForIt() async {
+    /// A lone new ask that is not the change's own, listed before the real one (here a grant of the same connection): no
+    /// time-critical ask is known, so the update in place stays list only, and the count stays open: the real ask, listed
+    /// after, still gets its in-app banner, whose View opens it.
+    @Test func aLoneUnrelatedAskListedBeforeTheRealOneLeavesItsBanner() async {
         let b = firstAskClosed()
         b.itemsChanged(Self.batch(2))
         b.update(entries: [Self.a1, Self.g2], mayShow: true, text: { $0.key })
@@ -349,7 +416,10 @@ import Testing
         #expect(await answerNow(b, Self.later(2, update: true)) == .usual)
         b.update(entries: [Self.a1, Self.g2, Self.a2], mayShow: true, text: { $0.key })
         await settle()
-        #expect(b.current == nil, "no second banner for the change")
+        #expect(b.current?.arrival.key == "auth:a2")
+        await arm(b, arms: 1)
+        b.view()
+        #expect(taps.approvalKey == "auth:a2")
     }
 
     /// The same when the unrelated ask is time-critical: its banner is its own, by its own key, and View opens it, a real ask.

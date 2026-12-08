@@ -46,9 +46,9 @@ public struct RequestMark: Equatable, Sendable {
     public var connectionID: String?
     public var replay = false
     /// A batch's later ask (VAULT-MESSAGING §10.4.1): the batch item's `count` that this arrival brought, 2 or more; nil for
-    /// a first ask. A later ask is judged by its own `ref` (IOS-PLAN 0.1.95 §4.12), which before phase P its batch's feed item
-    /// does not carry (the item keeps the first ask's): the app takes it from the ask kept into the batch's entry for this
-    /// count (chosen; not in the spec: how the later ask's `ref` is found before phase P).
+    /// a first ask. Before phase P the item names no later ask (it keeps the first ask's `ref`), so this count is never linked
+    /// to one ask: its notification is answered by the in-app banner its count got when it was taken with its connection's
+    /// new asks, one count per new ask (chosen; not in the spec: how a later ask's notification is judged before phase P).
     public var laterAsk: Int?
 
     public init(kind: String, ref: String, connectionID: String?, replay: Bool = false, laterAsk: Int? = nil) {

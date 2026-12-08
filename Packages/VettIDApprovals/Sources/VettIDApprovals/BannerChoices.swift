@@ -34,7 +34,8 @@ public final class BannerChoices {
 
     /// What a request's notification carries: the feed item's kind, `ref` and connection, the replay mark of IOS-PLAN §6.7
     /// (0.1.76), and whether it is passive (an update in place). [itemID] and [laterAsk]: a batch's later ask, by its feed item
-    /// and the item's `count` that brought it (its own `ref` is not on the item before phase P; ``laterTaken(_:banner:)``).
+    /// and the item's `count` that brought it. Before phase P the item names no later ask, so the count is never linked to one:
+    /// it is answered by the in-app banner it got when it was taken with its connection's new asks (``laterTaken(_:banner:)``).
     public struct Note: Equatable, Sendable {
         public var kind: String
         public var ref: String?
@@ -109,6 +110,12 @@ public final class BannerChoices {
     /// The batch changes dropped from ``pending`` or ``laters`` by their cap, oldest first: a notification of one is not taken
     /// for an item first seen at its count.
     private var dropped: [LaterChange] = []
+    /// By item, the highest count of a change seen, for ``laterLimit`` items (oldest dropped first): a count at or under it
+    /// was a change seen, even once ``dropped`` no longer holds it, so it is never taken for an item first seen at its count.
+    private var floors: [String: Int] = [:]
+    private var floorOrder: [String] = []
+    /// The keys whose system banner an update in place was given (``Answer/alert``): once per key.
+    private var alerted: Set<String> = []
     private let now: @MainActor () -> Date
     private let instant: @Sendable () -> ContinuousClock.Instant
     private let sleepUntil: @Sendable (ContinuousClock.Instant) async throws -> Void
@@ -143,7 +150,11 @@ public final class BannerChoices {
     /// [listOnly]: a system choice made because a gate of the banner said no.
     @discardableResult
     public func choose(_ key: String, _ choice: Choice, listOnly gated: Bool = false) -> Choice {
-        if let made = choices[key] { return made }
+        if let made = choices[key] {
+            // A gate that says no later still keeps an update in place list only.
+            if gated, made == .system { listOnly.insert(key) }
+            return made
+        }
         if let list = waiters[key] {
             let t = instant()
             for w in list where w.deadline <= t { w.end(.timedOut) }
@@ -165,6 +176,10 @@ public final class BannerChoices {
             return
         }
         pending.append(change)
+        if floors.updateValue(max(floors[change.itemID] ?? 0, change.counts.upperBound), forKey: change.itemID) == nil {
+            floorOrder.append(change.itemID)
+            if floorOrder.count > Self.laterLimit { floors[floorOrder.removeFirst()] = nil }
+        }
         let over = pending.count - Self.laterLimit
         guard over > 0 else { return }
         drop(pending.prefix(over))
@@ -176,16 +191,23 @@ public final class BannerChoices {
     /// waiting now waits for [key]'s choice, or, with none, gets the system banner. One whose wait already ran out with no
     /// ask got the system banner: [key] gets it too, and no in-app banner beside it.
     public func laterTaken(_ change: LaterChange, banner key: String?) {
+        // A wait of the change whose deadline has passed, its timer not run yet, ended first: it is decided against what was
+        // known before this take.
+        let t = instant()
+        for claim in waiters.keys.filter({ Self.claim($0, in: change) }) {
+            for w in waiters[claim] ?? [] where w.deadline <= t { w.end(.timedOut) }
+        }
         pending.removeAll { $0.overlaps(change) }
         dropped.removeAll { $0.overlaps(change) }
         laters.append(Later(change: change, key: key))
         trimLaters()
         let claims = choices.keys.filter { Self.claim($0, in: change) }
+        let gated = claims.contains { listOnly.contains($0) }
         for claim in claims {
             choices[claim] = nil
             chosen.removeAll { $0 == claim }
         }
-        if !claims.isEmpty, let key { choose(key, .system) }
+        if !claims.isEmpty, let key { choose(key, .system, listOnly: gated) }
         for claim in waiters.keys.filter({ Self.claim($0, in: change) }) {
             let moved = waiters.removeValue(forKey: claim) ?? []
             if let key, choices[key] == nil {
@@ -231,7 +253,7 @@ public final class BannerChoices {
     private func laterState(_ itemID: String, _ count: Int) -> LaterState? {
         if let l = laters.last(where: { $0.change.contains(itemID, count) }) { return .taken(l.key) }
         if pending.contains(where: { $0.contains(itemID, count) }) { return .pending }
-        if dropped.contains(where: { $0.contains(itemID, count) }) { return .dropped }
+        if dropped.contains(where: { $0.contains(itemID, count) }) || count <= (floors[itemID] ?? 0) { return .dropped }
         if choices[Self.claimKey(Self.laterID(itemID, count))] != nil { return .pending }
         return nil
     }
@@ -255,6 +277,9 @@ public final class BannerChoices {
         pending = []
         laters = []
         dropped = []
+        floors = [:]
+        floorOrder = []
+        alerted = []
         ended = []
         for k in choices.keys where k.hasPrefix("later:") { choices[k] = nil }
         chosen.removeAll { $0.hasPrefix("later:") }
@@ -276,6 +301,7 @@ public final class BannerChoices {
         chosen.removeAll { choices[$0] == nil }
         trimUnlisted()
         listOnly = listOnly.filter { choices[$0] != nil }
+        alerted = alerted.filter { choices[$0] != nil }
         trimLaters()
         exps = Dictionary(entries.compactMap { e in e.exp.map { (e.key, $0) } }, uniquingKeysWith: { a, _ in a })
         asks = Dictionary(entries.compactMap { e in
@@ -311,6 +337,32 @@ public final class BannerChoices {
     public func answer(
         _ note: Note, blocked: @escaping @MainActor () -> Bool, active: @escaping @MainActor () -> Bool,
         posted: @escaping @MainActor () -> Bool = { true }
+    ) async -> Answer {
+        let decided = await decide(note, blocked: blocked, active: active, posted: posted)
+        return handoff(decided, note, blocked: blocked, posted: posted)
+    }
+
+    /// The answer as it is handed to `willPresent`, read again in the same turn: a wait's answer was decided on an earlier
+    /// one, and the immediate answers read no posting. Blocked, ended or no longer posted: none, removed. A system banner
+    /// for an update in place goes once per key, and only while no gate says list only; else the list only. Nothing is
+    /// recorded here.
+    private func handoff(
+        _ a: Answer, _ note: Note, blocked: @MainActor () -> Bool, posted: @MainActor () -> Bool
+    ) -> Answer {
+        guard a != .remove, let key = note.key else { return a }
+        if blocked() || !posted() { return .remove }
+        if let item = note.itemID, let count = note.laterAsk, laterState(item, count) != nil {
+            if laterEnded(note, item, count) { return .remove }
+            guard a == .alert else { return a }
+            guard gatesOpen != false, let k = laterKey(item, count), alerted.insert(k).inserted else { return .usual }
+            return a
+        }
+        return ended(note, key) ? .remove : a
+    }
+
+    private func decide(
+        _ note: Note, blocked: @escaping @MainActor () -> Bool, active: @escaping @MainActor () -> Bool,
+        posted: @escaping @MainActor () -> Bool
     ) async -> Answer {
         guard let key = note.key else { return .usual }
         if let count = note.laterAsk, let item = note.itemID, laterState(item, count) != nil {

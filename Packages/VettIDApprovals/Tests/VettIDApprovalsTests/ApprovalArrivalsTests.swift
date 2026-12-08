@@ -15,6 +15,18 @@ import Testing
         #expect(ApprovalArrivals.kind(of: Samples.share()) == nil)
     }
 
+    /// An arrival left waiting because the scene was only inactive does not run out while held: on return, however long
+    /// after, it is taken.
+    @Test func aHeldArrivalDoesNotExpireWhileHeld() {
+        var a = ApprovalArrivals()
+        let t0 = Samples.t0
+        let entry = Samples.auth("a1", purpose: .signin)
+        a.arrived(kind: "connection.authenticate.requested", ref: "a1", itemID: "i1", at: t0)
+        #expect(a.takeAll([entry], now: t0.addingTimeInterval(1), holding: { _ in true }).arrivals.isEmpty)
+        let back = a.takeAll([entry], now: t0.addingTimeInterval(ApprovalArrivals.waitingLife * 4))
+        #expect(back.arrivals.map(\.key) == ["auth:a1"])
+    }
+
     @Test func eachEntryOnceInArrivalOrder() {
         var a = ApprovalArrivals()
         a.arrived(kind: "connection.authenticate.requested", ref: "a1", itemID: "i1")
