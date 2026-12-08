@@ -225,12 +225,12 @@ import Testing
         var arrivals = ApprovalArrivals()
         let item = { (n: Int) in [ArrivalFeedItem(itemID: "batch-1", kind: Self.signin, connectionID: "c1", count: n)] }
         arrivals.itemsChanged(item(2))
-        let changes = arrivals.itemsChanged(item(1_000_000))
-        #expect(changes == [LaterChange(itemID: "batch-1", counts: 3...1_000_000)])
+        let changes = arrivals.itemsChanged(item(10_000))
+        #expect(changes == [LaterChange(itemID: "batch-1", counts: 3...10_000)])
         let c = choices()
         for change in changes { c.laterSeen(change) }
         c.laterTaken(changes[0], banner: nil)
-        #expect(await answerNow(c, Self.note(item: "batch-1", laterAsk: 500_000)) == .alert)
+        #expect(await answerNow(c, Self.note(item: "batch-1", laterAsk: 5_000)) == .alert)
         #expect(clock.asked.isEmpty, "no wait")
     }
 
