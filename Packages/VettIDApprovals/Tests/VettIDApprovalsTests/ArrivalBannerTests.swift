@@ -50,12 +50,12 @@ import Testing
     /// The items an alerting system notification was presented for; a take forgets it, as the notifier's does.
     var alerting = OSAllocatedUnfairLock(initialState: Set<String>())
 
-    func banner(assistive: Bool = false, covered: @escaping @MainActor () -> Bool = { false }, now: Date = Date()) -> ArrivalBanner {
+    func banner(assistive: Bool = false, covered: @escaping @MainActor () -> Bool = { false }, blocked: @escaping @MainActor () -> Bool = { false }, now: Date = Date()) -> ArrivalBanner {
         let spoken = spoken
         let alerting = alerting
         return ArrivalBanner(
             taps: taps, assistive: { assistive }, announce: { t in spoken.withLock { $0.append(t) } },
-            alerted: { id in alerting.withLock { $0.remove(id) != nil } }, covered: covered, now: { now },
+            alerted: { id in alerting.withLock { $0.remove(id) != nil } }, covered: covered, blocked: blocked, now: { now },
             sleep: { try await clock.sleep($0) }
         )
     }
@@ -445,6 +445,37 @@ import Testing
         b.update(entries: [Self.auth, second], mayShow: true, text: Self.text)
         await settle()
         #expect(b.current == nil && spoken.withLock { $0 } == ["T:auth:a1"])
+    }
+
+    /// A newer request whose notification shows no banner replaces the one showing only if, when the notifier has answered, its
+    /// entry is still open and the vault is not locked, held or due: the ask is not instant.
+    @Test func theNewestReplacesOnlyIfStillOpenAndNotBlockedAfterTheAsk() async {
+        final class Flag { var on = false }
+        for change in ["answered", "blocked"] {
+            let blocked = Flag()
+            let gate = OSAllocatedUnfairLock(initialState: false)
+            let b = ArrivalBanner(
+                taps: taps, alerted: { _ in
+                    while !gate.withLock({ $0 }) { await Task.yield() }
+                    return false
+                }, blocked: { blocked.on }, sleep: { try await clock.sleep($0) }
+            )
+            Self.arrive(b)
+            b.update(entries: [Self.auth], mayShow: true, text: Self.text)
+            let second = Samples.auth("a2", conn: "c1", purpose: .approval)
+            Self.arrive(b, "a2", item: "item-2")
+            b.update(entries: [Self.auth, second], mayShow: true, text: Self.text)
+            await settle()
+            if change == "answered" {
+                b.update(entries: [Self.auth], mayShow: true, text: Self.text)
+            } else {
+                blocked.on = true
+            }
+            gate.withLock { $0 = true }
+            await settle()
+            #expect(b.current?.arrival.key == "auth:a1", "\(change)")
+            #expect(b.choices.choices["auth:a2"] != .inApp, "\(change)")
+        }
     }
 
     /// The gates saying no, or an entry that is not time-critical, choose the system banner as the entry is kept.

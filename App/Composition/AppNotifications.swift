@@ -28,7 +28,8 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         assistive: { UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning },
         announce: { Announcer.announce($0, .polite) },
         alerted: { [weak self] in await self?.notifier?.takeAlerted($0) ?? false },
-        covered: { [weak self] in self?.appCovered() ?? false }
+        covered: { [weak self] in self?.appCovered() ?? false },
+        blocked: { [weak self] in self?.requestBlocked() ?? true }
     )
     /// Whether the app lock covers the app now, read live (the shell's environment value can lag the lock by an update).
     var appCovered: @MainActor () -> Bool = { false }

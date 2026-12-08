@@ -106,6 +106,9 @@ public final class BannerChoices {
         }, uniquingKeysWith: { a, _ in a })
     }
 
+    /// Whether [key]'s entry is in the open list at its last listing.
+    public func isOpen(_ key: String) -> Bool { listed.contains(key) }
+
     /// The key types of a batch's asks (``FeedAsks/askKinds``).
     static let batchKinds = ["auth:", "grant:", "critical:"]
 

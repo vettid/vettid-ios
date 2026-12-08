@@ -38,6 +38,7 @@ public final class ArrivalBanner {
     @ObservationIgnored private var arming: Task<Void, Never>?
     @ObservationIgnored private let now: @MainActor () -> Date
     @ObservationIgnored private let covered: @MainActor () -> Bool
+    @ObservationIgnored private let blocked: @MainActor () -> Bool
     @ObservationIgnored private let taps: NotificationOpenInbox
     @ObservationIgnored private let assistive: @MainActor () -> Bool
     @ObservationIgnored private let announce: @MainActor (String) -> Void
@@ -47,7 +48,8 @@ public final class ArrivalBanner {
     /// [taps]: where View goes (the notification's inbox). [assistive]: VoiceOver or Switch Control is running. [announce]:
     /// speaks a text politely. [alerted]: whether the item's latest arrival got a notification that shows a banner (the
     /// notifier's `takeAlerted`), asked for a request arriving while another's banner shows. [covered]: the app lock covers the
-    /// app now, read live (the environment's value can lag the lock by an update). [sleep]: how time passes (a test's own).
+    /// app now, read live (the environment's value can lag the lock by an update). [blocked]: the vault locked, held or due, or
+    /// the app lock covering the app, read live, for a banner decided after a wait. [sleep]: how time passes (a test's own).
     /// [choices]: the choices, with their own wait (by default over [now]).
     public init(
         taps: NotificationOpenInbox,
@@ -55,6 +57,7 @@ public final class ArrivalBanner {
         announce: @escaping @MainActor (String) -> Void = { _ in },
         alerted: @escaping @MainActor (String) async -> Bool = { _ in false },
         covered: @escaping @MainActor () -> Bool = { false },
+        blocked: @escaping @MainActor () -> Bool = { false },
         now: @escaping @MainActor () -> Date = { Date() },
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         choices: BannerChoices? = nil
@@ -65,6 +68,7 @@ public final class ArrivalBanner {
         self.announce = announce
         self.alerted = alerted
         self.covered = covered
+        self.blocked = blocked
         self.now = now
         self.sleep = sleep
     }
@@ -115,8 +119,10 @@ public final class ArrivalBanner {
         let ask = alerted
         Task { [weak self] in
             let banners = await ask(last.itemID)
-            guard let self else { return }
-            if !banners, choices.gatesOpen == true { show(s) } else { choices.choose(last.key, .system) }
+            // The world may have changed during the ask: the entry answered, expired or dropped, or the vault locked, held or
+            // due. Only a request still open, with the gates still open and nothing blocking, takes the banner.
+            guard let self, choices.isOpen(last.key) else { return }
+            if !banners, choices.gatesOpen == true, !blocked() { show(s) } else { choices.choose(last.key, .system) }
         }
     }
 

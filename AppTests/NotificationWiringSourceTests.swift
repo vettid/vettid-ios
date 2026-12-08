@@ -98,6 +98,7 @@ struct NotificationWiringSourceTests {
             "let answer = await arrivals.choices.answer(",
             "note, blocked: requestBlocked, active: { UIApplication.shared.applicationState == .active }",
             "if answer == .remove { notifier?.remove(id) }",
+            "blocked: { [weak self] in self?.requestBlocked() ?? true }",
             "!Self.mayPost(covered: self?.appCovered() ?? true, shellOpen: Self.shellOpen(vault))",
         ])
         try pinned("Packages/VettIDShell/Sources/VettIDShellUI/AppShell+Arrivals.swift", [
