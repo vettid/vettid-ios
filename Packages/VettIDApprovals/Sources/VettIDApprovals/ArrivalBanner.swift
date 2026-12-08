@@ -72,6 +72,7 @@ public final class ArrivalBanner {
         choices: BannerChoices? = nil
     ) {
         self.choices = choices ?? BannerChoices(now: now)
+        self.choices.closedNow = { covered() || presented() }
         self.taps = taps
         self.assistive = assistive
         self.announce = announce

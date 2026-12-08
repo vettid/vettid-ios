@@ -275,7 +275,8 @@ import Testing
         #expect(await answerNow(b, Self.later(3, update: true)) == .usual, "its banner shows: the list only")
     }
 
-    /// A count that grew by two at once, one new ask listed: the same.
+    /// A count that grew by two at once, one new ask listed: that ask takes one count, and the other count's new notification
+    /// waits for its own ask, whose in-app banner answers it.
     @Test func aCountThatGrewByTwoWithOneNewAskGetsItsBanner() async {
         let b = firstAskClosed()
         b.itemsChanged(Self.batch(3))
@@ -283,8 +284,43 @@ import Testing
         await settle()
         #expect(b.current?.arrival.key == "auth:a2")
         #expect(await answerNow(b, Self.later(2, update: true)) == .usual)
-        #expect(await answerNow(b, Self.later(3, update: true)) == .usual)
         #expect(clock.asked == [ArrivalBanner.shortDuration], "no wait")
+        let next = Task { await answer(b, Self.later(3)) }
+        await clock.waitForAsks(2)
+        #expect(clock.asked.last == BannerChoices.wait, "count 3 waits for its ask")
+        b.update(entries: [Self.a1, Self.a2, Self.a3], mayShow: true, text: { $0.key })
+        clock.pass(BannerChoices.wait)
+        #expect(await next.value == .inApp)
+    }
+
+    /// A count that grew by two at once and a grant listed: the grant takes one count with no in-app banner; the other
+    /// count's new notification waits, and the sign-in listed next gets the in-app banner that answers it.
+    @Test func aCountThatGrewByTwoThenAGrantLeavesTheOtherCountWaiting() async {
+        let b = firstAskClosed()
+        b.itemsChanged(Self.batch(3))
+        b.update(entries: [Self.a1, Self.g2], mayShow: true, text: { $0.key })
+        await settle()
+        #expect(b.current == nil)
+        let next = Task { await answer(b, Self.later(3)) }
+        await clock.waitForAsks(1)
+        #expect(clock.asked == [BannerChoices.wait], "it waits")
+        b.update(entries: [Self.a1, Self.g2, Self.a3], mayShow: true, text: { $0.key })
+        clock.pass(BannerChoices.wait)
+        #expect(await next.value == .inApp)
+        #expect(b.current?.arrival.key == "auth:a3")
+    }
+
+    /// A count whose new notification already ran out (the system banner), taken by a grant, then reopened by a sign-in: the
+    /// sign-in gets no in-app banner beside that system banner.
+    @Test func aReopenedCountKeepsTheSystemBannerItHad() async {
+        let b = firstAskClosed()
+        b.itemsChanged(Self.batch(2))
+        #expect(await answerNow(b, Self.later(2)) == .usual)
+        b.update(entries: [Self.a1, Self.g2], mayShow: true, text: { $0.key })
+        await settle()
+        b.update(entries: [Self.a1, Self.g2, Self.a3], mayShow: true, text: { $0.key })
+        await settle()
+        #expect(b.current == nil && b.choices.choices["auth:a3"] == .system)
     }
 
     /// One change with two new asks of mixed kinds, a grant listed after the sign-in: the banner goes to the newest ask that is
@@ -456,8 +492,8 @@ import Testing
     }
 
     /// The batch's first ask, its arrival waiting for its entry when a change is taken with a new ask that gets no in-app banner:
-    /// the first ask, listed later, gets no in-app banner beside the change's notification.
-    @Test func aFirstAskListedAfterItsBatchsChangeWasTakenGetsNoBanner() async {
+    /// the first ask, listed later, still gets its own in-app banner.
+    @Test func aFirstAskListedAfterItsBatchsChangeWasTakenGetsItsBanner() async {
         let b = banner()
         b.itemsChanged(Self.batch(nil))
         b.arrived(kind: Self.signin, ref: "a1", itemID: "batch-1")
@@ -467,7 +503,7 @@ import Testing
         #expect(await answerNow(b, Self.later(2, update: true)) == .usual)
         b.update(entries: [Self.a1, Self.g2], mayShow: true, text: { $0.key })
         await settle()
-        #expect(b.current == nil)
+        #expect(b.current?.arrival.key == "auth:a1")
     }
 
     /// A batch that began with a grant just before: its first ask is never taken for the later one.

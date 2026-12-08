@@ -57,6 +57,19 @@ public struct LaterChange: Equatable, Hashable, Sendable {
     public var itemID: String
     public var counts: ClosedRange<Int>
 
+    /// The counts of this change outside [other]'s.
+    func outside(_ other: LaterChange) -> [LaterChange] {
+        guard other.itemID == itemID else { return [self] }
+        var parts: [LaterChange] = []
+        if counts.lowerBound < other.counts.lowerBound {
+            parts.append(LaterChange(itemID: itemID, counts: counts.lowerBound...other.counts.lowerBound - 1))
+        }
+        if counts.upperBound > other.counts.upperBound {
+            parts.append(LaterChange(itemID: itemID, counts: other.counts.upperBound + 1...counts.upperBound))
+        }
+        return parts
+    }
+
     public init(itemID: String, counts: ClosedRange<Int>) {
         self.itemID = itemID
         self.counts = counts
@@ -134,6 +147,9 @@ public struct ApprovalArrivals: Equatable, Sendable {
     private var opened: [Batch] = []
     private var counts: [String: Int] = [:]
     private var shown: Set<String> = []
+    /// When each key was first listed here: a list read stamps every open ask as received now, so this, kept across
+    /// ``reset()``, tells a new ask from an old one listed again (an unlock).
+    private var firstListed: [String: Date] = [:]
 
     public init() {}
 
@@ -216,11 +232,7 @@ public struct ApprovalArrivals: Equatable, Sendable {
     public mutating func takeAll(
         _ entries: [PendingApproval], now: Date = Date(), holding: (String) -> Bool = { _ in false }
     ) -> Taken {
-        waiting.removeAll { !$0.held && now.timeIntervalSince($0.at) > Self.waitingLife }
-        batches.removeAll { !$0.held && now.timeIntervalSince($0.at) > Self.waitingLife }
-        opened.removeAll { now.timeIntervalSince($0.at) > Self.waitingLife }
-        for i in waiting.indices { waiting[i].held = false }
-        for i in batches.indices { batches[i].held = false }
+        age(entries, now: now)
         guard isWaiting else { return Taken() }
         let byKey = Dictionary(entries.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
         var t = Taken()
@@ -241,6 +253,27 @@ public struct ApprovalArrivals: Equatable, Sendable {
         return t
     }
 
+    /// Notes when [entries] were first listed, and lets what waits, not held by the last take, run out.
+    private mutating func age(_ entries: [PendingApproval], now: Date) {
+        for e in entries where firstListed[e.key] == nil { firstListed[e.key] = now }
+        if firstListed.count > Self.shownLimit * 2 {
+            let keys = Set(entries.map(\.key))
+            firstListed = firstListed.filter { keys.contains($0.key) }
+        }
+        waiting.removeAll { !$0.held && now.timeIntervalSince($0.at) > Self.waitingLife }
+        batches.removeAll { !$0.held && now.timeIntervalSince($0.at) > Self.waitingLife }
+        opened.removeAll { !$0.held && now.timeIntervalSince($0.at) > Self.waitingLife }
+        for i in waiting.indices { waiting[i].held = false }
+        for i in batches.indices { batches[i].held = false }
+        for i in opened.indices { opened[i].held = false }
+    }
+
+    /// Holds [c]'s counts, waiting and reopened, while its ask is held.
+    private mutating func hold(_ c: String) {
+        for i in batches.indices where batches[i].connectionID == c { batches[i].held = true }
+        for i in opened.indices where opened[i].connectionID == c { opened[i].held = true }
+    }
+
     /// Takes each connection's waiting batch counts once new asks of the batch's kinds are listed for it (``LaterLink``), at
     /// most one count per new ask; with no count waiting, counts taken before with no time-critical ask take one.
     private mutating func takeBatches(
@@ -256,7 +289,7 @@ public struct ApprovalArrivals: Equatable, Sendable {
             guard !fresh.isEmpty else { continue }
             let ask = Self.newestCritical(fresh)
             if let ask, holding(ask.key) {
-                for i in batches.indices where batches[i].connectionID == c { batches[i].held = true }
+                hold(c)
                 continue
             }
             let taken: [Batch]
@@ -270,10 +303,6 @@ public struct ApprovalArrivals: Equatable, Sendable {
                 if ask == nil { opened += taken }
             }
             shown.formUnion(fresh.map(\.key))
-            // A first ask of these items not listed yet, and not held, is not announced later beside the counts' own banner
-            // (chosen; not in the spec).
-            let items = Set(taken.map(\.itemID))
-            waiting.removeAll { items.contains($0.itemID) && !$0.held }
             for b in taken {
                 t.links.append(LaterLink(change: LaterChange(itemID: b.itemID, counts: b.from + 1...b.count), key: ask?.key))
             }
@@ -284,16 +313,18 @@ public struct ApprovalArrivals: Equatable, Sendable {
         }
     }
 
-    /// The asks of [c] new with [changes]: of the batch's kinds, not shown, not a batch's first, received at most
-    /// ``batchSlack`` before them; with [critical], only those time-critical from arrival.
+    /// The asks of [c] new with [changes]: of the batch's kinds, not shown, not a batch's first, not one whose own arrival
+    /// waits, received and first listed here at most ``batchSlack`` before them; with [critical], only those time-critical
+    /// from arrival.
     private func freshAsks(
         _ entries: [PendingApproval], of c: String, for changes: [Batch], now: Date, critical: Bool
     ) -> [PendingApproval] {
-        let firsts = Set(changes.compactMap(\.first))
+        let firsts = Set(changes.compactMap(\.first)).union(waiting.map(\.key))
         let since = (changes.map(\.at).min() ?? now).addingTimeInterval(-Self.batchSlack)
         return entries.filter { e in
             e.connectionID == c && Self.batchKinds.contains { e.key.hasPrefix($0) } && !shown.contains(e.key)
-                && !firsts.contains(e.key) && e.receivedAt >= since && (!critical || Self.kind(of: e) != nil)
+                && !firsts.contains(e.key) && e.receivedAt >= since && (firstListed[e.key] ?? now) >= since
+                && (!critical || Self.kind(of: e) != nil)
         }
     }
 

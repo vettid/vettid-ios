@@ -27,6 +27,55 @@ import Testing
         #expect(back.arrivals.map(\.key) == ["auth:a1"])
     }
 
+    static func batch(_ count: Int?) -> [ArrivalFeedItem] {
+        [ArrivalFeedItem(itemID: "b1", kind: "connection.authenticate.requested", connectionID: "c1", count: count, ref: "a1")]
+    }
+
+    /// An old open ask listed again after an unlock, stamped as received now, is not a new ask of a count that grew then; an
+    /// ask first listed after the count grew is.
+    @Test func anAskListedBeforeIsNotNewThoughRestamped() {
+        var a = ApprovalArrivals()
+        let t0 = Samples.t0
+        _ = a.takeAll([Samples.auth("a1", purpose: .signin), Samples.auth("old", purpose: .signin)], now: t0)
+        a.reset()
+        let later = t0.addingTimeInterval(600)
+        a.itemsChanged(Self.batch(nil), at: later)
+        a.itemsChanged(Self.batch(2), at: later)
+        let relisted = [Samples.auth("a1", at: later, purpose: .signin), Samples.auth("old", at: later, purpose: .signin)]
+        #expect(a.takeAll(relisted, now: later).links.isEmpty)
+        let new = relisted + [Samples.auth("a2", at: later, purpose: .signin)]
+        #expect(a.takeAll(new, now: later).links.map(\.key) == ["auth:a2"])
+    }
+
+    /// An ask whose own arrival waits (held while the scene is only inactive) is not taken as a batch's new ask.
+    @Test func anAskWithItsOwnArrivalWaitingIsNotABatchsAsk() {
+        var a = ApprovalArrivals()
+        let t0 = Samples.t0
+        a.itemsChanged(Self.batch(nil), at: t0)
+        a.arrived(kind: "connection.authenticate.requested", ref: "x1", itemID: "i9", at: t0)
+        a.itemsChanged(Self.batch(2), at: t0)
+        let taken = a.takeAll(
+            [Samples.auth("a1", purpose: .signin), Samples.auth("x1", purpose: .signin), Samples.grant("g2")], now: t0,
+            holding: { $0 == "auth:x1" }
+        )
+        #expect(taken.links == [LaterLink(change: LaterChange(itemID: "b1", count: 2), key: nil)])
+    }
+
+    /// Counts reopened after a grant took them, their sign-in held while the scene is only inactive: they do not run out
+    /// while held, and on return the sign-in takes them.
+    @Test func reopenedCountsDoNotExpireWhileHeld() {
+        var a = ApprovalArrivals()
+        let t0 = Samples.t0
+        a.itemsChanged(Self.batch(nil), at: t0)
+        a.itemsChanged(Self.batch(2), at: t0)
+        let grant = [Samples.auth("a1", purpose: .signin), Samples.grant("g2")]
+        #expect(a.takeAll(grant, now: t0).links.map(\.key) == [nil])
+        let withSignIn = grant + [Samples.auth("a3", purpose: .signin)]
+        #expect(a.takeAll(withSignIn, now: t0.addingTimeInterval(1), holding: { _ in true }).links.isEmpty)
+        let back = a.takeAll(withSignIn, now: t0.addingTimeInterval(ApprovalArrivals.waitingLife * 4))
+        #expect(back.links.map(\.key) == ["auth:a3"])
+    }
+
     @Test func eachEntryOnceInArrivalOrder() {
         var a = ApprovalArrivals()
         a.arrived(kind: "connection.authenticate.requested", ref: "a1", itemID: "i1")

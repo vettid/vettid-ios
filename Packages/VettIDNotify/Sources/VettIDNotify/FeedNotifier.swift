@@ -48,6 +48,9 @@ public final class FeedNotifier {
     private let voteListWait: Duration
     /// The item notifications this process posted that may still show.
     private(set) var posted = Set<String>()
+    /// Each posted notification's posting, numbered in order: a notification replaced in place gets a new one.
+    private var postings: [String: Int] = [:]
+    private var postingCount = 0
     /// The items whose latest arrival got an alerting (not passive) notification, until the in-app banner asks
     /// (``takeAlerted(_:)``) or the item's next arrival: an update of a batch's notification does not alert, and nothing is
     /// posted while notifications are not allowed or the Notifications list is in front.
@@ -137,11 +140,23 @@ public final class FeedNotifier {
     /// wait (IOS-PLAN 0.1.95 §4.12).
     public func isPosted(_ id: String) -> Bool { posted.contains(id) }
 
+    /// The posting of this process's notification [id] while it may still show (``isPosted(_:)``): a notification replaced in
+    /// place since has another.
+    public func posting(_ id: String) -> Int? { posted.contains(id) ? postings[id] : nil }
+
     /// Removes the notification [id] (the app answered it with no presentation, IOS-PLAN 0.1.95 §4.12).
     public func remove(_ id: String) {
         posted.remove(id)
+        postings[id] = nil
         forget([id])
         poster.remove([id])
+    }
+
+    /// Removes the notification [id] only while it is still [posting]: an answer for a notification replaced in place since
+    /// leaves the new one.
+    public func remove(_ id: String, posting: Int) {
+        guard self.posting(id) == posting else { return }
+        remove(id)
     }
 
     /// Whether the latest arrival of [itemID] got an alerting notification (a banner and a sound while the app is open), and
@@ -229,6 +244,9 @@ public final class FeedNotifier {
         }
         n.update = posted.contains(item.itemID)
         posted.insert(item.itemID)
+        postingCount += 1
+        postings[item.itemID] = postingCount
+        if postings.count > posted.count * 2 + 64 { postings = postings.filter { posted.contains($0.key) } }
         // An update in place shows no banner (IOS-PLAN 0.1.95 §4.12): an earlier alerting add of the item still under way no
         // longer tells the in-app banner that its notification shows one.
         if n.update { forget([item.itemID]) } else { alerted.remove(item.itemID) }

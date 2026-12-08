@@ -70,4 +70,20 @@ import VettIDVault
         w.notifier.cleared()
         #expect(!w.notifier.isPosted("b1"), "cleared")
     }
+
+    /// A notification replaced in place while an answer for the one it replaced is outstanding: that answer's removal leaves
+    /// the new one posted; one for the current posting removes it.
+    @Test func aRemovalForAReplacedPostingLeavesTheNewOne() {
+        let ask = "connection.authenticate.requested"
+        let w = World()
+        w.arrive(item("b1", kind: ask, ref: "a1"))
+        let old = w.notifier.posting("b1")
+        w.arrive(item("b1", kind: ask, count: 2, ref: "a1"))
+        let new = w.notifier.posting("b1")
+        #expect(old != nil && new != nil && old != new)
+        w.notifier.remove("b1", posting: old ?? 0)
+        #expect(w.notifier.isPosted("b1") && w.poster.shown["b1"] != nil, "the new posting stays")
+        w.notifier.remove("b1", posting: new ?? 0)
+        #expect(!w.notifier.isPosted("b1"))
+    }
 }

@@ -54,9 +54,9 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// notifier's own rule for posting, IOS-PLAN §6.7 "When", read again when the notification is presented). Unwired it reads
     /// true.
     var requestBlocked: @MainActor () -> Bool = { true }
-    /// Whether this process's notification [id] is still posted (the notifier's, read when a request's notification is
-    /// answered). Unwired it reads false.
-    var isPosted: @MainActor (String) -> Bool = { _ in false }
+    /// The posting of this process's notification [id] while it is still posted (the notifier's, read when a request's
+    /// notification is answered); a notification replaced in place has another. Unwired: none, nothing is posted.
+    var posting: @MainActor (String) -> Int? = { _ in nil }
     private(set) var notifier: FeedNotifier?
     /// The member allowed notifications for VettID (read at launch, on each return to the foreground and after the ask).
     private var allowed = false
@@ -102,7 +102,7 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
             }
         )
         self.notifier = notifier
-        isPosted = { [weak notifier] in notifier?.isPosted($0) ?? false }
+        posting = { [weak notifier] in notifier?.posting($0) }
         previews.onSet = { [weak notifier] in notifier?.previewsChanged($0) }
         wireArrivals(vault.feed, notifier)
         vault.feed.onWaitingAsk = { [weak notifier] in notifier?.replayed($0) }
@@ -259,11 +259,13 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
             kind: mark.kind, ref: mark.ref, connectionID: mark.connectionID, replay: mark.replay, update: level == .passive,
             itemID: id, laterAsk: mark.laterAsk
         )
+        // The notification this answers: one replaced in place during the wait is no longer it, and is not removed for it.
+        let current = posting(id)
         let answer = await arrivals.choices.answer(
             note, blocked: requestBlocked, active: { UIApplication.shared.applicationState == .active },
-            posted: { [weak self] in self?.isPosted(id) ?? false }
+            posted: { [weak self] in current != nil && self?.posting(id) == current }
         )
-        if answer == .remove { notifier?.remove(id) }
+        if answer == .remove, let current { notifier?.remove(id, posting: current) }
         return Self.options(answer, level: level)
     }
 

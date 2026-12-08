@@ -24,9 +24,11 @@ public final class BannerChoices {
         case inApp
         /// The usual options (a banner with its sound; the list only for a passive one).
         case usual
-        /// A system banner with its sound, also for an update in place: a batch change's notification whose new asks include
-        /// a time-critical one that got no in-app banner, with no gate saying list only (IOS-PLAN 0.1.95 §4.12 gives a
-        /// time-critical later ask an alert of its own; chosen; not in the spec: which ask the change brought is not known).
+        /// The options of a system banner (`[.banner, .list, .sound]`), also for an update in place: a batch change's
+        /// notification whose new asks include a time-critical one that got no in-app banner, not expired, with no gate saying
+        /// list only, once per ask (IOS-PLAN 0.1.95 §4.12 gives a time-critical later ask an alert of its own; chosen; not in
+        /// the spec: which ask the change brought is not known). Whether iOS shows a banner, and plays a sound, for a passive
+        /// update with these options is checked on the iPhone.
         case alert
         /// Not presented, and removed by its identifier.
         case remove
@@ -85,6 +87,9 @@ public final class BannerChoices {
     /// reset): a notification is judged by it before its wait only when it is known, and otherwise waits for the choice made
     /// as its entry is kept (chosen; not in the spec).
     public var gatesOpen: Bool?
+    /// A gate read live that says no now (the app lock covering the app, a sheet presented over the shell), read as an answer
+    /// is handed over (``ArrivalBanner`` sets it).
+    public var closedNow: @MainActor () -> Bool = { false }
     /// The keys that left the open list while it stayed loaded: answered or expired, oldest first.
     private var ended: [String] = []
     private var listed: Set<String> = []
@@ -110,9 +115,10 @@ public final class BannerChoices {
     /// The batch changes dropped from ``pending`` or ``laters`` by their cap, oldest first: a notification of one is not taken
     /// for an item first seen at its count.
     private var dropped: [LaterChange] = []
-    /// By item, the highest count of a change seen, for ``laterLimit`` items (oldest dropped first): a count at or under it
-    /// was a change seen, even once ``dropped`` no longer holds it, so it is never taken for an item first seen at its count.
-    private var floors: [String: Int] = [:]
+    /// By item, the lowest and the highest count of a change seen, for ``laterLimit`` items (oldest dropped first): a count
+    /// between them was a change seen, even once ``dropped`` no longer holds it, so it is never taken for an item first seen
+    /// at its count; one under the lowest was not seen (the item was first seen at or above it).
+    private var floors: [String: ClosedRange<Int>] = [:]
     private var floorOrder: [String] = []
     /// The keys whose system banner an update in place was given (``Answer/alert``): once per key.
     private var alerted: Set<String> = []
@@ -176,7 +182,10 @@ public final class BannerChoices {
             return
         }
         pending.append(change)
-        if floors.updateValue(max(floors[change.itemID] ?? 0, change.counts.upperBound), forKey: change.itemID) == nil {
+        let seen = floors[change.itemID].map {
+            min($0.lowerBound, change.counts.lowerBound)...max($0.upperBound, change.counts.upperBound)
+        }
+        if floors.updateValue(seen ?? change.counts, forKey: change.itemID) == nil {
             floorOrder.append(change.itemID)
             if floorOrder.count > Self.laterLimit { floors[floorOrder.removeFirst()] = nil }
         }
@@ -197,11 +206,13 @@ public final class BannerChoices {
         for claim in waiters.keys.filter({ Self.claim($0, in: change) }) {
             for w in waiters[claim] ?? [] where w.deadline <= t { w.end(.timedOut) }
         }
-        pending.removeAll { $0.overlaps(change) }
-        dropped.removeAll { $0.overlaps(change) }
+        pending = pending.flatMap { $0.overlaps(change) ? $0.outside(change) : [$0] }
+        dropped = dropped.flatMap { $0.overlaps(change) ? $0.outside(change) : [$0] }
         laters.append(Later(change: change, key: key))
         trimLaters()
-        let claims = choices.keys.filter { Self.claim($0, in: change) }
+        // With no ask, a claim stays: should a time-critical ask take these counts later (reopened), it already had its
+        // system banner.
+        let claims = key == nil ? [] : choices.keys.filter { Self.claim($0, in: change) }
         let gated = claims.contains { listOnly.contains($0) }
         for claim in claims {
             choices[claim] = nil
@@ -253,7 +264,7 @@ public final class BannerChoices {
     private func laterState(_ itemID: String, _ count: Int) -> LaterState? {
         if let l = laters.last(where: { $0.change.contains(itemID, count) }) { return .taken(l.key) }
         if pending.contains(where: { $0.contains(itemID, count) }) { return .pending }
-        if dropped.contains(where: { $0.contains(itemID, count) }) || count <= (floors[itemID] ?? 0) { return .dropped }
+        if dropped.contains(where: { $0.contains(itemID, count) }) || floors[itemID]?.contains(count) == true { return .dropped }
         if choices[Self.claimKey(Self.laterID(itemID, count))] != nil { return .pending }
         return nil
     }
@@ -354,7 +365,9 @@ public final class BannerChoices {
         if let item = note.itemID, let count = note.laterAsk, laterState(item, count) != nil {
             if laterEnded(note, item, count) { return .remove }
             guard a == .alert else { return a }
-            guard gatesOpen != false, let k = laterKey(item, count), alerted.insert(k).inserted else { return .usual }
+            guard gatesOpen != false, !closedNow(), let k = laterKey(item, count), !known(k), alerted.insert(k).inserted else {
+                return .usual
+            }
             return a
         }
         return ended(note, key) ? .remove : a
@@ -365,6 +378,8 @@ public final class BannerChoices {
         posted: @escaping @MainActor () -> Bool
     ) async -> Answer {
         guard let key = note.key else { return .usual }
+        // Not posted any more: nothing is chosen for it.
+        if !posted() { return .remove }
         if let count = note.laterAsk, let item = note.itemID, laterState(item, count) != nil {
             return await answerLater(note, blocked: blocked, active: active, posted: posted)
         }

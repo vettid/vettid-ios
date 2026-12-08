@@ -35,15 +35,31 @@ struct NotificationsTests {
         let n = AppNotifications()
         n.requestBlocked = { false }
         n.presentedOver = { false }
-        n.isPosted = { _ in true }
+        n.posting = { _ in 1 }
         return n
+    }
+
+    @MainActor final class Posting { var value = 1 }
+
+    /// A request's notification replaced in place while its presentation waits: the old one's answer is none, and the
+    /// replacement is not removed for it.
+    @Test func aReplacementDuringTheWaitIsNotAnsweredForTheOldOne() async {
+        let n = Self.live()
+        let current = Posting()
+        n.posting = { _ in current.value }
+        let mark = RequestMark(kind: "connection.authenticate.requested", ref: "a1", connectionID: "c1")
+        let task = Task { await n.present(mark, id: "i1", level: .timeSensitive) }
+        for _ in 0..<200 { await Task.yield() }
+        current.value = 2
+        n.arrivals.choices.choose("auth:a1", .inApp)
+        #expect(await task.value == [])
     }
 
     /// A request's notification that is no longer posted as it is answered (its item read or the feed cleared), answered at
     /// once by a choice already made: none.
     @Test func aNotificationNoLongerPostedGetsNone() async {
         let n = Self.live()
-        n.isPosted = { _ in false }
+        n.posting = { _ in nil }
         n.arrivals.choices.choose("auth:a1", .inApp)
         let mark = RequestMark(kind: "connection.authenticate.requested", ref: "a1", connectionID: "c1")
         #expect(await n.present(mark, id: "i1", level: .timeSensitive) == [])

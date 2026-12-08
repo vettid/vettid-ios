@@ -112,6 +112,50 @@ import Testing
         #expect(await answerNow(c, Self.later(2, update: true)) == .usual)
     }
 
+    /// An ask known as expired by the time its update in place is answered: never the system banner.
+    @Test func anExpiredAsksUpdateGetsNoSystemBanner() async {
+        let c = choices()
+        let expired = PendingApproval.authentication(AuthenticationRequest(
+            requestID: "a2", connectionID: "c1", context: nil, receivedAt: BannerChoicesWaitTests.t,
+            exp: BannerChoicesWaitTests.t.addingTimeInterval(-1), purpose: .signin
+        ))
+        c.listed([BannerChoicesWaitTests.auth("a1"), expired], forgets: 0)
+        c.choose("auth:a2", .system)
+        c.laterTaken(Self.change(2...2), banner: "auth:a2")
+        #expect(await answerNow(c, Self.later(2, update: true)) == .usual)
+    }
+
+    /// A gate read live that says no as the answer is handed over (a sheet presented since the shell's last decision): the
+    /// list only.
+    @Test func aGateClosedNowKeepsTheUpdateListOnly() async {
+        let c = choices()
+        let sheet = Flag()
+        c.closedNow = { sheet.on }
+        c.choose("auth:a2", .system)
+        c.laterTaken(Self.change(2...2), banner: "auth:a2")
+        sheet.on = true
+        #expect(await answerNow(c, Self.later(2, update: true)) == .usual)
+        sheet.on = false
+        #expect(await answerNow(c, Self.later(2, update: true)) == .alert)
+    }
+
+    /// The banner reads its own gates live for the choices.
+    @Test func theBannerGivesItsLiveGatesToTheChoices() {
+        let sheet = Flag()
+        let b = ArrivalBanner(taps: NotificationOpenInbox(), presented: { sheet.on })
+        #expect(!b.choices.closedNow())
+        sheet.on = true
+        #expect(b.choices.closedNow())
+    }
+
+    /// Where the banner cannot show, a notification no longer posted is removed before anything is chosen for it.
+    @Test func aGatedNotificationNoLongerPostedChoosesNothing() async {
+        let c = choices()
+        c.gatesOpen = false
+        #expect(await answer(c, Self.note(), posted: { false }) == .remove)
+        #expect(c.choices["auth:a1"] == nil)
+    }
+
     // MARK: - The timeout against a take
 
     /// The wait of an update in place has passed its deadline, its timer not run yet, when its count is taken with an ask: it
@@ -141,6 +185,18 @@ import Testing
         for n in 2...(3 * BannerChoices.laterLimit) { c.laterSeen(LaterChange(itemID: "batch-1", count: n)) }
         let old = Note(kind: Self.signin, ref: "a1", connectionID: "c1", itemID: "batch-0", laterAsk: 2)
         #expect(await answerNow(c, old) == .usual)
+    }
+
+    /// An item first seen at count 2 (no change seen for it), then grown to 3: count 2's notification is judged by its own
+    /// key, the first ask's, and not as a count dropped.
+    @Test func aCountUnderTheLowestSeenIsJudgedByItsOwnKey() async {
+        let c = choices()
+        c.listed([BannerChoicesWaitTests.auth("a1")], forgets: 0)
+        c.choose("auth:a1", .inApp)
+        c.laterSeen(LaterChange(itemID: "batch-0", count: 3))
+        for n in 2...(2 * BannerChoices.laterLimit) { c.laterSeen(LaterChange(itemID: "batch-1", count: n)) }
+        let first = Note(kind: Self.signin, ref: "a1", connectionID: "c1", itemID: "batch-0", laterAsk: 2)
+        #expect(await answerNow(c, first) == .inApp)
     }
 
     // MARK: - The routes to the system banner

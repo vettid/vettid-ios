@@ -189,8 +189,11 @@ import Testing
         clock.pass(BannerChoices.wait)
         _ = await first.value
         #expect(c.waitingKeys == 0, "after a wait ran out")
-        let gone = Task { await answer(c, Self.note("a9"), posted: { false }) }
+        let posted = Flag()
+        posted.on = true
+        let gone = Task { await answer(c, Self.note("a9"), posted: { posted.on }) }
         await clock.waitForAsks(2)
+        posted.on = false
         clock.pass(BannerChoices.wait)
         #expect(await gone.value == .remove)
         #expect(c.waitingKeys == 0, "after a wait ran out with no choice made")
