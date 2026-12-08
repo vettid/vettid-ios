@@ -1,12 +1,14 @@
 import Foundation
 import VettIDData
 
-/// One banner per request (IOS-PLAN 0.1.94 §4.12, "One banner per request"): while the app is in front, a request gets at
+/// One banner per request (IOS-PLAN 0.1.95 §4.12, "One banner per request"): while the app is in front, a request gets at
 /// most one of the in-app banner (``ArrivalBanner``) and a system banner, and one the in-app banner is for keeps its
 /// notification's sound. The choice is made once per request, by its approval key (from the `ref` and kind its notification
-/// carries in `userInfo`), at the first of: its entry kept (``ArrivalBanner/update(entries:mayShow:forgets:text:)``), or the end
-/// of its notification's wait (``answer(_:blocked:active:)``). It is kept until the entry leaves the open list, or, for an entry
-/// that never comes, for the life of the process. In memory only.
+/// carries in `userInfo`), at the first of: its entry kept (``ArrivalBanner/update(entries:mayShow:forgets:text:)``; for a
+/// batch's later ask, the ask kept into its batch's entry), or the end of its notification's wait
+/// (``answer(_:blocked:active:)``). It is kept until the entry leaves the open list, or, for an entry that never comes, for
+/// the life of the process, at most ``unlistedLimit`` of those, the oldest dropped first. A batch's later ask is judged on its
+/// own, by its own key, whatever the batch's earlier choice was. In memory only.
 @MainActor
 public final class BannerChoices {
     /// Which of the two banners a request gets.
@@ -26,20 +28,28 @@ public final class BannerChoices {
     }
 
     /// What a request's notification carries: the feed item's kind, `ref` and connection, the replay mark of IOS-PLAN §6.7
-    /// (0.1.76), and whether it is passive (an update in place).
+    /// (0.1.76), and whether it is passive (an update in place). [itemID] and [laterAsk]: a batch's later ask, by its feed item
+    /// and the item's `count` that brought it (its own `ref` is not on the item before phase P; ``laterAsk(itemID:count:key:)``).
     public struct Note: Equatable, Sendable {
         public var kind: String
         public var ref: String?
         public var connectionID: String?
         public var replay: Bool
         public var update: Bool
+        public var itemID: String?
+        public var laterAsk: Int?
 
-        public init(kind: String, ref: String?, connectionID: String? = nil, replay: Bool = false, update: Bool = false) {
+        public init(
+            kind: String, ref: String?, connectionID: String? = nil, replay: Bool = false, update: Bool = false,
+            itemID: String? = nil, laterAsk: Int? = nil
+        ) {
             self.kind = kind
             self.ref = ref
             self.connectionID = connectionID
             self.replay = replay
             self.update = update
+            self.itemID = itemID
+            self.laterAsk = laterAsk
         }
 
         /// The Approvals entry's key; nil for a notification that is not a request's.
@@ -50,9 +60,11 @@ public final class BannerChoices {
     public nonisolated static let wait: Duration = .seconds(2)
     /// The most keys remembered as answered or expired (the oldest go first; chosen; not in the spec).
     static let endedLimit = 256
-    /// The most choices kept for keys not in the open list (a notification whose entry never came; the oldest go first;
-    /// chosen; not in the spec).
+    /// The most choices kept for keys not in the open list: a notification whose wait ran out with no entry (IOS-PLAN 0.1.95
+    /// §4.12: 256, the oldest dropped first; a choice whose entry has come is not counted).
     static let unlistedLimit = 256
+    /// The most batch changes whose later ask is remembered (the oldest go first; chosen; not in the spec).
+    static let laterLimit = 256
 
     public private(set) var choices: [String: Choice] = [:]
     /// Whether the in-app banner could show at the shell's last decision, nil when not known (the shell not mounted, or after a
@@ -70,6 +82,9 @@ public final class BannerChoices {
     /// The approvals' drop count at the last listing (a lock, a hold or a wipe drops them).
     private var forgets: Int?
     private var waiters: [String: [Waiter]] = [:]
+    /// A batch's later asks kept into its entry: by ``laterID(_:_:)`` of the item and its count, the ask's key; oldest first.
+    private var laters: [String: String] = [:]
+    private var laterOrder: [String] = []
     private let now: @MainActor () -> Date
     private let sleep: @Sendable (Duration) async throws -> Void
 
@@ -92,6 +107,35 @@ public final class BannerChoices {
         for w in waiters.removeValue(forKey: key) ?? [] { w.finish() }
         return choice
     }
+
+    /// A batch's later ask was kept into its entry: the change of [itemID] to [count] brought the ask [key] (the banner's
+    /// ``ApprovalArrival/batchCount``). A notification of that change waiting for it now waits for [key]'s choice; one whose
+    /// wait already ran out with no entry made the choice for it: the system banner.
+    public func laterAsk(itemID: String, count: Int, key: String) {
+        let id = Self.laterID(itemID, count)
+        if laters.updateValue(key, forKey: id) == nil { laterOrder.append(id) }
+        if laterOrder.count > Self.laterLimit {
+            for old in laterOrder.prefix(laterOrder.count - Self.laterLimit) { laters[old] = nil }
+            laterOrder.removeFirst(laterOrder.count - Self.laterLimit)
+        }
+        let claim = Self.claimKey(id)
+        if choices.removeValue(forKey: claim) != nil {
+            chosen.removeAll { $0 == claim }
+            choose(key, .system)
+        }
+        let moved = waiters.removeValue(forKey: claim) ?? []
+        if choices[key] != nil {
+            for w in moved { w.finish() }
+        } else {
+            waiters[key, default: []].append(contentsOf: moved)
+        }
+    }
+
+    /// The key of a batch change: its item and the count it brought.
+    private static func laterID(_ itemID: String, _ count: Int) -> String { "\(itemID)#\(count)" }
+
+    /// The key under which a later ask's choice is kept while its ask is not known: never an approval key.
+    private static func claimKey(_ laterID: String) -> String { "later:\(laterID)" }
 
     /// The open list now. An entry that left it while it stayed loaded ([forgets] unchanged) was answered or expired; one
     /// dropped with the list (a lock, a hold, a wipe) was not. Either way its choice goes.
@@ -138,6 +182,9 @@ public final class BannerChoices {
     /// banner later).
     public func answer(_ note: Note, blocked: () -> Bool, active: () -> Bool) async -> Answer {
         guard let key = note.key else { return .usual }
+        if let count = note.laterAsk, let item = note.itemID {
+            return await answerLater(note, id: Self.laterID(item, count), blocked: blocked, active: active)
+        }
         if blocked() || ended(note, key) { return .remove }
         if note.replay || note.update || !Self.critical(key) { return .usual }
         // A choice already made holds "however the banner closed"; only a request with none gets the system banner here.
@@ -148,6 +195,31 @@ public final class BannerChoices {
         await waitForChoice(key)
         if blocked() || ended(note, key) || !active() { return .remove }
         return Self.answer(choose(key, .system))
+    }
+
+    /// A batch's later ask, judged by its own key (IOS-PLAN 0.1.95 §4.12), which is known once the ask is kept into its batch's
+    /// entry ([id]). Blocked: removed; ended: when its ask is known as answered or expired and no other ask of the batch is
+    /// open. The replay and an update in place (the list only, no sound) are unchanged. Otherwise as a new request: a choice
+    /// made answers; where the banner cannot show, the system banner; else a wait of at most ``wait`` for the ask's choice,
+    /// and with none by then the usual options, kept for its ask (an ask not known by then is kept by the change [id]). A
+    /// wait that ends blocked, ended or inactive records nothing. Any kind of later ask waits, since before its entry the app
+    /// does not know it (chosen; not in the spec).
+    private func answerLater(_ note: Note, id: String, blocked: () -> Bool, active: () -> Bool) async -> Answer {
+        if blocked() || laterEnded(note, id) { return .remove }
+        if note.replay || note.update { return .usual }
+        let claim = Self.claimKey(id)
+        if let k = laters[id], let c = choices[k] { return Self.answer(c) }
+        if let c = choices[claim] { return Self.answer(c) }
+        if gatesOpen == false { return Self.answer(choose(laters[id] ?? claim, .system)) }
+        await waitForChoice(laters[id] ?? claim)
+        if blocked() || laterEnded(note, id) || !active() { return .remove }
+        return Self.answer(choose(laters[id] ?? claim, .system))
+    }
+
+    /// A later ask's notification ends with its ask when that ask is known as answered or expired, judged by its batch.
+    private func laterEnded(_ note: Note, _ id: String) -> Bool {
+        guard let k = laters[id] else { return false }
+        return ended(note, k)
     }
 
     /// Time-critical from arrival by its key (ANDROID-PLAN §4 "The approvals indicator" 5 (a)): a challenge, a session request
@@ -180,7 +252,8 @@ public final class BannerChoices {
             waiters[key, default: []].append(w)
             w.timer = Task { @MainActor [weak self] in
                 try? await sleep(Self.wait)
-                self?.waiters[key]?.removeAll { $0 === w }
+                // It may have moved to a later ask's key (``laterAsk(itemID:count:key:)``).
+                if let self { for k in waiters.keys { waiters[k]?.removeAll { $0 === w } } }
                 w.finish()
             }
         }

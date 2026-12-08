@@ -39,14 +39,15 @@ extension UNUserNotificationCenter: NotificationCenterOps {
 public final class SystemNotificationPoster: NotificationPoster {
     /// The `userInfo` key holding a feed item notification's `item_id`.
     public nonisolated static let itemKey = "vettid.feed_item"
-    /// The `userInfo` keys of a request's notification (IOS-PLAN 0.1.94 §4.12): its feed item's kind, `ref` and connection,
-    /// and the mark of §6.7's replay (0.1.76).
+    /// The `userInfo` keys of a request's notification (IOS-PLAN 0.1.95 §4.12): its feed item's kind, `ref` and connection,
+    /// the mark of §6.7's replay (0.1.76), and a batch's later ask's count (``RequestMark/laterAsk``).
     public nonisolated static let kindKey = "vettid.kind"
     public nonisolated static let refKey = "vettid.ref"
     /// The connection, so that a batch's notification is judged by its batch (VAULT-MESSAGING §10.4.1; chosen; not in the
     /// spec: §4.12 names only the `ref` in `userInfo`).
     public nonisolated static let connectionKey = "vettid.connection"
     public nonisolated static let replayKey = "vettid.replay"
+    public nonisolated static let laterAskKey = "vettid.later_ask"
 
     private struct Add {
         let token: Int
@@ -86,7 +87,8 @@ public final class SystemNotificationPoster: NotificationPoster {
     public nonisolated static func request(_ userInfo: [AnyHashable: Any]) -> RequestMark? {
         guard let kind = userInfo[kindKey] as? String, let ref = userInfo[refKey] as? String else { return nil }
         return RequestMark(
-            kind: kind, ref: ref, connectionID: userInfo[connectionKey] as? String, replay: userInfo[replayKey] as? Bool ?? false
+            kind: kind, ref: ref, connectionID: userInfo[connectionKey] as? String, replay: userInfo[replayKey] as? Bool ?? false,
+            laterAsk: userInfo[laterAskKey] as? Int
         )
     }
 
@@ -99,6 +101,7 @@ public final class SystemNotificationPoster: NotificationPoster {
             info[refKey] = r.ref
             if let c = r.connectionID { info[connectionKey] = c }
             if r.replay { info[replayKey] = true }
+            if let n = r.laterAsk { info[laterAskKey] = n }
         }
         return info
     }

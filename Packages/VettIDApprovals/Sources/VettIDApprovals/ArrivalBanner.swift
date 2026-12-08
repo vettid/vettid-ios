@@ -5,9 +5,11 @@ import VettIDData
 /// The in-app banner for a new time-critical request (IOS-PLAN §4.12 and §14; ANDROID-PLAN §4 "The approvals indicator" 7):
 /// at most one at a time, shown while the shell says it may, put away after its duration and by **View**, which opens the
 /// banner's own request as a notification's tap does (the same inbox, so the same guards). One banner per request (IOS-PLAN
-/// 0.1.94 §4.12, ``BannerChoices``): the request the banner is for gets its notification's sound and no system banner, so the
+/// 0.1.95 §4.12, ``BannerChoices``): the request the banner is for gets its notification's sound and no system banner, so the
 /// banner announces its text politely. There is no queue: a request arriving while another's banner shows gets its system
-/// banner, unless its notification will show none, and then its banner replaces the one showing.
+/// banner, unless its notification will show none, and then its banner replaces the one showing. A batch's later ask gets a
+/// banner of its own, judged by its own key, whose View opens that ask; its notification, when it updates one still posted,
+/// shows none, so its banner replaces one showing, its own batch's or another request's.
 @MainActor
 @Observable
 public final class ArrivalBanner {
@@ -18,7 +20,8 @@ public final class ArrivalBanner {
     }
 
     /// How long a banner shows: 10 s (IOS-PLAN §4.12); with VoiceOver or Switch Control running 20 s (chosen; not in the spec).
-    /// View is uncovered for all of it only for a request on its own: another request's system banner may cover it.
+    /// View is uncovered for all of it only for a single request with no other notification arriving during its banner
+    /// (IOS-PLAN 0.1.95 §4.12): another request's system banner may cover it.
     public nonisolated static let shortDuration: Duration = .seconds(10)
     public nonisolated static let assistiveDuration: Duration = .seconds(20)
     /// How long after it appears (or is swapped) the banner takes no tap (chosen; not in the spec: 1 s, as the request screens').
@@ -31,7 +34,7 @@ public final class ArrivalBanner {
     public private(set) var armed = false
     /// Counts the arrivals the feed has told of, so that the shell takes them up when one comes.
     public private(set) var revision = 0
-    /// Which banner each request gets (IOS-PLAN 0.1.94 §4.12), read by the notification center's delegate.
+    /// Which banner each request gets (IOS-PLAN 0.1.95 §4.12), read by the notification center's delegate.
     @ObservationIgnored public let choices: BannerChoices
 
     @ObservationIgnored private var arrivals = ApprovalArrivals()
@@ -101,6 +104,7 @@ public final class ArrivalBanner {
     public func update(entries: [PendingApproval], mayShow: Bool, forgets: Int = 0, text: (ApprovalArrival) -> String) {
         let taken = arrivals.takeAll(entries, now: now())
         choices.listed(entries, forgets: forgets)
+        laterAsksKept(taken.arrivals)
         let open = mayShow && !covered()
         choices.gatesOpen = open
         for k in taken.quiet { choices.choose(k, .system) }
@@ -125,6 +129,11 @@ public final class ArrivalBanner {
             guard let self, choices.isOpen(last.key) else { return }
             if !banners, choices.gatesOpen == true, !blocked() { show(s) } else { choices.choose(last.key, .system) }
         }
+    }
+
+    /// A batch's later ask kept into its entry: its notification is judged by this ask's key.
+    private func laterAsksKept(_ arrivals: [ApprovalArrival]) {
+        for a in arrivals { if let n = a.batchCount { choices.laterAsk(itemID: a.itemID, count: n, key: a.key) } }
     }
 
     private func show(_ s: Shown) {

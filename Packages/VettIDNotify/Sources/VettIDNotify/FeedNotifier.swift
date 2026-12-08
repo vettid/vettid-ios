@@ -132,7 +132,7 @@ public final class FeedNotifier {
         }
     }
 
-    /// Removes the notification [id] (the app answered it with no presentation, IOS-PLAN 0.1.94 §4.12).
+    /// Removes the notification [id] (the app answered it with no presentation, IOS-PLAN 0.1.95 §4.12).
     public func remove(_ id: String) {
         posted.remove(id)
         forget([id])
@@ -141,7 +141,8 @@ public final class FeedNotifier {
 
     /// Whether the latest arrival of [itemID] got an alerting notification (a banner and a sound while the app is open), and
     /// forgets it: asked by the in-app banner for a request arriving while another request's banner shows, which replaces that
-    /// banner only when its own notification shows none (IOS-PLAN 0.1.94 §4.12).
+    /// banner only when its own notification shows none (IOS-PLAN 0.1.95 §4.12; a batch's later ask updated in place shows
+    /// none).
     /// "Alerting" means the center took the notification and the iPhone's settings let it show a banner now (read here), not
     /// that it was asked for; an add still under way is waited for.
     public func takeAlerted(_ itemID: String) async -> Bool {
@@ -217,11 +218,15 @@ public final class FeedNotifier {
         if !votesFresh { names.votesGaveUp = [] }
         var n = NotificationContent.of(item, category: category, previews: p, names: names, messageText: text)
         if let ref = item.ref, FeedAsks.approvalKey(item.kind, ref: ref) != nil {
-            n.request = RequestMark(kind: item.kind, ref: ref, connectionID: item.connectionID, replay: replay)
+            // A batch's item whose count is 2 or more announces a later ask (VAULT-MESSAGING §10.4.1), judged by its own `ref`.
+            let later = FeedAsks.askKinds.contains(item.kind) ? item.count.flatMap { $0 >= 2 ? $0 : nil } : nil
+            n.request = RequestMark(kind: item.kind, ref: ref, connectionID: item.connectionID, replay: replay, laterAsk: later)
         }
         n.update = posted.contains(item.itemID)
         posted.insert(item.itemID)
-        alerted.remove(item.itemID)
+        // An update in place shows no banner (IOS-PLAN 0.1.95 §4.12): an earlier alerting add of the item still under way no
+        // longer tells the in-app banner that its notification shows one.
+        if n.update { forget([item.itemID]) } else { alerted.remove(item.itemID) }
         guard !n.update, category.level != .passive else { return poster.post(n) }
         let id = item.itemID
         adds += 1

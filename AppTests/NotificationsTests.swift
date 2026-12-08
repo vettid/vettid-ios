@@ -28,7 +28,7 @@ struct NotificationsTests {
         #expect(n.taps.itemID == nil && n.previews.previews == .names)
     }
 
-    /// One banner per request (IOS-PLAN 0.1.94 §4.12): the request the in-app banner is for gets its sound and the list only;
+    /// One banner per request (IOS-PLAN 0.1.95 §4.12): the request the in-app banner is for gets its sound and the list only;
     /// another gets its banner; one held back gets nothing.
     @Test func aRequestTheInAppBannerIsForGetsItsSoundAndTheListOnly() async {
         let n = AppNotifications()
@@ -50,6 +50,34 @@ struct NotificationsTests {
         #expect(await n.present(mark, id: "i1", level: .timeSensitive) == [.list, .sound])
         n.requestBlocked = { true }
         #expect(await n.present(mark, id: "i1", level: .timeSensitive) == [])
+    }
+
+    /// IOS-PLAN 0.1.95 §4.12: a batch's later ask is judged by its own ask, not by its batch item's `ref` (the first ask's,
+    /// which got the system banner here). New, it gets the sound and the list only, its in-app banner showing; updated in
+    /// place, the list only, with no sound.
+    @Test func aBatchsLaterAskIsJudgedByItsOwnAsk() async {
+        let n = AppNotifications()
+        n.requestBlocked = { false }
+        let kind = "connection.authenticate.requested"
+        let t = Date()
+        let ask = { (id: String) in
+            PendingApproval.authentication(AuthenticationRequest(
+                requestID: id, connectionID: "c1", context: nil, receivedAt: t, exp: nil, purpose: .signin
+            ))
+        }
+        let batch = { (count: Int?) in [ArrivalFeedItem(itemID: "batch-1", kind: kind, connectionID: "c1", count: count)] }
+        n.arrivals.itemsChanged(batch(nil))
+        n.arrivals.arrived(kind: kind, ref: "a1", itemID: "batch-1")
+        n.arrivals.update(entries: [ask("a1")], mayShow: false) { $0.key }
+        n.arrivals.update(entries: [ask("a1")], mayShow: true) { $0.key }
+        n.arrivals.itemsChanged(batch(2))
+        n.arrivals.update(entries: [ask("a1"), ask("a2")], mayShow: true) { $0.key }
+        #expect(n.arrivals.current?.arrival.key == "auth:a2")
+        let later = RequestMark(kind: kind, ref: "a1", connectionID: "c1", laterAsk: 2)
+        #expect(await n.present(later, id: "batch-1", level: .timeSensitive) == [.list, .sound])
+        #expect(await n.present(later, id: "batch-1", level: .passive) == [.list])
+        let first = RequestMark(kind: kind, ref: "a1", connectionID: "c1")
+        #expect(await n.present(first, id: "batch-1", level: .timeSensitive) == [.banner, .list, .sound])
     }
 
     @Test func eachAnswerHasItsOptions() {

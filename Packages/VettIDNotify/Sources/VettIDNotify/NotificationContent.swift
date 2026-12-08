@@ -15,7 +15,7 @@ public struct LocalNotification: Equatable, Sendable, CustomStringConvertible, C
     public var itemID: String?
     public var names = false
     public var update = false
-    /// A request's feed item: its kind, `ref` and connection, by which the app chooses its banner (IOS-PLAN 0.1.94 §4.12); nil
+    /// A request's feed item: its kind, `ref` and connection, by which the app chooses its banner (IOS-PLAN 0.1.95 §4.12); nil
     /// for any other item.
     public var request: RequestMark?
 
@@ -38,19 +38,25 @@ public struct LocalNotification: Equatable, Sendable, CustomStringConvertible, C
     public var customMirror: Mirror { Mirror(self, children: [:]) }
 }
 
-/// What a request's notification carries for the choice of its banner (IOS-PLAN 0.1.94 §4.12): the feed item's kind, `ref`
-/// and connection, and whether it is §6.7's replay of a waiting ask (0.1.76).
+/// What a request's notification carries for the choice of its banner (IOS-PLAN 0.1.95 §4.12): the feed item's kind, `ref`
+/// and connection, whether it is §6.7's replay of a waiting ask (0.1.76), and [laterAsk] for a batch's later ask.
 public struct RequestMark: Equatable, Sendable {
     public var kind: String
     public var ref: String
     public var connectionID: String?
     public var replay = false
+    /// A batch's later ask (VAULT-MESSAGING §10.4.1): the batch item's `count` that this arrival brought, 2 or more; nil for
+    /// a first ask. A later ask is judged by its own `ref` (IOS-PLAN 0.1.95 §4.12), which before phase P its batch's feed item
+    /// does not carry (the item keeps the first ask's): the app takes it from the ask kept into the batch's entry for this
+    /// count (chosen; not in the spec: how the later ask's `ref` is found before phase P).
+    public var laterAsk: Int?
 
-    public init(kind: String, ref: String, connectionID: String?, replay: Bool = false) {
+    public init(kind: String, ref: String, connectionID: String?, replay: Bool = false, laterAsk: Int? = nil) {
         self.kind = kind
         self.ref = ref
         self.connectionID = connectionID
         self.replay = replay
+        self.laterAsk = laterAsk
     }
 }
 

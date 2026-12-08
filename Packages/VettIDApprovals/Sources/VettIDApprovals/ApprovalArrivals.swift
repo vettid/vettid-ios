@@ -15,18 +15,21 @@ public enum ApprovalArrivalKind: Equatable, Sendable {
 }
 
 /// A new time-critical request to announce: its Approvals [entry] (its [key] is ``PendingApproval/key``), the feed item that
-/// announced it ([itemID], the item View marks read; View opens the entry by its [key]) and its [kind].
+/// announced it ([itemID], the item View marks read; View opens the entry by its [key]) and its [kind]. [batchCount]: for a
+/// batch's later ask, the batch item's `count` that the change brought; nil for a first ask.
 public struct ApprovalArrival: Equatable, Sendable {
     public var key: String
     public var itemID: String
     public var kind: ApprovalArrivalKind
     public var entry: PendingApproval
+    public var batchCount: Int?
 
-    public init(key: String, itemID: String, kind: ApprovalArrivalKind, entry: PendingApproval) {
+    public init(key: String, itemID: String, kind: ApprovalArrivalKind, entry: PendingApproval, batchCount: Int? = nil) {
         self.key = key
         self.itemID = itemID
         self.kind = kind
         self.entry = entry
+        self.batchCount = batchCount
     }
 }
 
@@ -67,7 +70,7 @@ public struct ApprovalArrivals: Equatable, Sendable {
     static let batchSlack: TimeInterval = 10
 
     private struct Waiting: Equatable, Sendable { var key: String; var itemID: String; var at: Date }
-    private struct Batch: Equatable, Sendable { var connectionID: String; var itemID: String; var at: Date }
+    private struct Batch: Equatable, Sendable { var connectionID: String; var itemID: String; var count: Int; var at: Date }
     private var waiting: [Waiting] = []
     private var batches: [Batch] = []
     private var counts: [String: Int] = [:]
@@ -112,7 +115,7 @@ public struct ApprovalArrivals: Equatable, Sendable {
         for i in items where FeedAsks.askKinds.contains(i.kind) {
             let count = i.count ?? 1
             if let before = counts[i.itemID], count > before, let c = i.connectionID {
-                batches.append(Batch(connectionID: c, itemID: i.itemID, at: at))
+                batches.append(Batch(connectionID: c, itemID: i.itemID, count: count, at: at))
             }
             counts[i.itemID] = count
         }
@@ -160,7 +163,7 @@ public struct ApprovalArrivals: Equatable, Sendable {
             guard let newest = fresh.max(by: { $0.receivedAt < $1.receivedAt }) else { return false }
             shown.formUnion(fresh.map(\.key))
             if let kind = Self.kind(of: newest) {
-                out.append(ApprovalArrival(key: newest.key, itemID: b.itemID, kind: kind, entry: newest))
+                out.append(ApprovalArrival(key: newest.key, itemID: b.itemID, kind: kind, entry: newest, batchCount: b.count))
             }
             return true
         }

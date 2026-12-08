@@ -22,8 +22,8 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// A tap waiting for the open app's shell.
     let taps = NotificationOpenInbox()
     /// The banner for a new time-critical request while the app is open (IOS-PLAN §4.12): shown for 10 s, 20 s with VoiceOver or
-    /// Switch Control running (View uncovered for all of it only for a request on its own); View goes through ``taps``, as a
-    /// notification's tap does.
+    /// Switch Control running (View uncovered for all of it only for a single request with no other notification arriving
+    /// during its banner); View goes through ``taps``, as a notification's tap does.
     private(set) lazy var arrivals = ArrivalBanner(
         taps: taps,
         assistive: { UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning },
@@ -219,8 +219,9 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// In the foreground: a banner (the notifier posts nothing about the screen in front); Vault activity and an update in
-    /// place go to the list only. A request's notification gets one banner (IOS-PLAN 0.1.94 §4.12): its sound and the list only
-    /// when the in-app banner is for it, and none at all, removed, when the vault or the app lock holds it back.
+    /// place go to the list only. A request's notification gets one banner (IOS-PLAN 0.1.95 §4.12): its sound and the list only
+    /// when the in-app banner is for it, and none at all, removed, when the vault or the app lock holds it back; a batch's later
+    /// ask is judged by its own ask, and its update in place is the list only, with no sound.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
@@ -235,7 +236,8 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// The presentation of the request [mark]'s notification [id], after its wait for the entry if it has one.
     func present(_ mark: RequestMark, id: String, level: UNNotificationInterruptionLevel) async -> UNNotificationPresentationOptions {
         let note = BannerChoices.Note(
-            kind: mark.kind, ref: mark.ref, connectionID: mark.connectionID, replay: mark.replay, update: level == .passive
+            kind: mark.kind, ref: mark.ref, connectionID: mark.connectionID, replay: mark.replay, update: level == .passive,
+            itemID: id, laterAsk: mark.laterAsk
         )
         let answer = await arrivals.choices.answer(
             note, blocked: requestBlocked, active: { UIApplication.shared.applicationState == .active }

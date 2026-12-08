@@ -28,10 +28,10 @@ import VettIDData
 }
 
 #if os(iOS)
-/// A request's notification in `userInfo` (IOS-PLAN 0.1.94 §4.12).
+/// A request's notification in `userInfo` (IOS-PLAN 0.1.95 §4.12).
 @Suite struct RequestUserInfoTests {
-    /// A request's `userInfo` round trip (IOS-PLAN 0.1.94 §4.12): the item, the kind, the `ref`, the connection and the replay
-    /// mark; a notification of no request reads as none.
+    /// A request's `userInfo` round trip (IOS-PLAN 0.1.95 §4.12): the item, the kind, the `ref`, the connection, the replay
+    /// mark and a batch's later ask's count; a notification of no request reads as none.
     @Test func aRequestsUserInfoReadsBack() {
         var n = LocalNotification(id: "f1", category: .requests, title: "t", publicTitle: "p", itemID: "f1")
         #expect(SystemNotificationPoster.request(SystemNotificationPoster.userInfo(n)) == nil)
@@ -41,6 +41,8 @@ import VettIDData
             #expect(SystemNotificationPoster.itemID(info) == "f1")
             #expect(SystemNotificationPoster.request(info) == n.request)
         }
+        n.request = RequestMark(kind: "connection.authenticate.requested", ref: "a1", connectionID: "c1", laterAsk: 3)
+        #expect(SystemNotificationPoster.request(SystemNotificationPoster.userInfo(n))?.laterAsk == 3)
     }
 }
 #endif

@@ -1,0 +1,52 @@
+import Foundation
+import Testing
+import VettIDData
+import VettIDVault
+@testable import VettIDNotify
+
+/// A batch's later ask (VAULT-MESSAGING §10.4.1) in its notification (IOS-PLAN 0.1.95 §4.12).
+@MainActor
+@Suite struct FeedNotifierLaterAskTests {
+    typealias World = FeedNotifierTests.World
+
+    private func item(_ id: String, kind: String, count: Int? = nil, ref: String) -> FeedItem {
+        var i = FeedItem(itemID: id, seq: 1, kind: kind, at: "2026-10-09T12:00:00Z", status: "active", connectionID: "c1", ref: ref)
+        i.count = count
+        return i
+    }
+
+    /// IOS-PLAN 0.1.95 §4.12: a batch's later ask is judged by its own ask, so its notification carries the count its change
+    /// brought; a first ask's carries none. Updated in place while the first ask's is posted; new once that went (the app
+    /// went to the background before phase P).
+    @Test func aBatchsLaterAsksNotificationCarriesItsCount() {
+        let ask = "connection.authenticate.requested"
+        let w = World()
+        w.arrive(item("b1", kind: ask, ref: "a1"))
+        #expect(w.poster.shown["b1"]?.request?.laterAsk == nil)
+        w.arrive(item("b1", kind: ask, count: 2, ref: "a1"))
+        #expect(w.poster.shown["b1"]?.update == true && w.poster.shown["b1"]?.request?.laterAsk == 2)
+        w.notifier.backgrounded()
+        w.arrive(item("b1", kind: ask, count: 3, ref: "a1"))
+        #expect(w.poster.shown["b1"]?.update == false && w.poster.shown["b1"]?.request?.laterAsk == 3)
+        w.arrive(item("g1", kind: "grant.request", count: 2, ref: "g1"))
+        #expect(w.poster.shown["g1"]?.request?.laterAsk == 2, "any kind of batch")
+        w.arrive(item("d1", kind: "approval.pending", count: 2, ref: "d1"))
+        #expect(w.poster.shown["d1"]?.request?.laterAsk == nil, "not a batch's kind")
+    }
+
+    /// A later ask's update in place shows no banner: the first ask's alerting add, still under way, no longer tells the
+    /// in-app banner that the item's notification shows one (IOS-PLAN 0.1.95 §4.12: the later ask's banner then replaces the
+    /// one showing).
+    @Test func anUpdateInPlaceIsNotAlertingThoughAnEarlierAddIsUnderWay() async {
+        let ask = "connection.authenticate.requested"
+        let w = World()
+        w.poster.held = true
+        w.arrive(item("b1", kind: ask, ref: "a1"))
+        w.arrive(item("b1", kind: ask, count: 2, ref: "a1"))
+        #expect(w.poster.shown["b1"]?.update == true)
+        async let answer = w.notifier.takeAlerted("b1")
+        for _ in 0..<20 { await Task.yield() }
+        w.poster.answers[0](true)
+        #expect(await answer == false)
+    }
+}
