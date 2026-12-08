@@ -186,8 +186,16 @@ public final class MemberApiClient: Sendable {
     private func redeemed(_ o: JsonObject?) throws -> Redeemed {
         let r = try required(o)
         return Redeemed(
-            vaultID: try r.string("vault_id"), userGuid: try r.string("user_guid"), emailHint: try r.optString("email_hint") ?? ""
+            vaultID: try r.string("vault_id"), userGuid: try Self.userGuid(r), emailHint: try r.optString("email_hint") ?? ""
         )
+    }
+
+    /// (§6.7.1) An answer's `user_guid`: one that fails ``UserGuids/valid(_:)`` makes the answer malformed, as a missing one
+    /// does, so nothing of it is stored or used.
+    static func userGuid(_ o: JsonObject) throws -> String {
+        let g = try o.string("user_guid")
+        guard UserGuids.valid(g) else { throw CryptoError.format("user_guid") }
+        return g
     }
 
     // MARK: - Vault (alternate channel)
@@ -267,20 +275,20 @@ public final class MemberApiClient: Sendable {
         }
     }
 
-    /// ``enclave(release:)``, waiting while the release starts (503 `release_starting`, §11.10.5), for at most
-    /// ``maxStartTotal`` in all; then the last `release_starting` is thrown. Any other error, `503 vault_unavailable`
-    /// included, is thrown at once. [onStarting] hears each `release_starting` (its `retry_after` in seconds).
+    /// ``enclave(release:)``, waiting while the release starts (503 `release_starting`, §11.10.5). It stops asking once
+    /// ``maxStartTotal`` has passed on the monotonic clock since the first request (the requests' own time counts, not only
+    /// the waits between them; a request sent before then is still answered), and the last `release_starting` is thrown. Any other error,
+    /// `503 vault_unavailable` included, is thrown at once. [onStarting] hears each `release_starting` (its `retry_after` in
+    /// seconds).
     public func enclaveWait(release: String? = nil, onStarting: (@Sendable (Int) -> Void)? = nil) async throws -> EnclaveInfo {
-        var waited: TimeInterval = 0
+        let began = uptime()
         while true {
             do {
                 return try await enclave(release: release)
             } catch let e as MemberApiError {
-                guard e.code == MemberApiError.releaseStarting, waited < Self.maxStartTotal else { throw e }
+                guard e.code == MemberApiError.releaseStarting, uptime() - began < Self.maxStartTotal else { throw e }
                 onStarting?(e.retryAfterSeconds)
-                let wait = min(Double(max(e.retryAfterSeconds, 1)), Self.maxStartWait)
-                try await sleep(wait)
-                waited += wait
+                try await sleep(min(Double(max(e.retryAfterSeconds, 1)), Self.maxStartWait))
             }
         }
     }
@@ -369,7 +377,7 @@ public final class MemberApiClient: Sendable {
         let body = JsonBuilder().string("vault_id", vaultID).string("recovery_id", recoveryID).base64("app_key", appKey).build()
         let o = try required(try await call("POST", Self.claimPath, body: body, vault: vaultID))
         return Claimed(
-            userGuid: try o.string("user_guid"), emailHint: try o.optString("email_hint") ?? "",
+            userGuid: try Self.userGuid(o), emailHint: try o.optString("email_hint") ?? "",
             vaultID: try o.optString("vault_id"), recoveryID: try o.optString("recovery_id")
         )
     }
@@ -381,7 +389,7 @@ public final class MemberApiClient: Sendable {
         let body = JsonBuilder().string("locator", locator).base64("app_key", appKey).build()
         let o = try required(try await call("POST", Self.claimPath, body: body, vault: ""))
         return Claimed(
-            userGuid: try o.string("user_guid"), emailHint: try o.optString("email_hint") ?? "",
+            userGuid: try Self.userGuid(o), emailHint: try o.optString("email_hint") ?? "",
             vaultID: try o.string("vault_id"), recoveryID: try o.string("recovery_id")
         )
     }

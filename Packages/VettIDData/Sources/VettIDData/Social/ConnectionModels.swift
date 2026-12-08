@@ -19,6 +19,49 @@ public enum ConnectionState: Equatable, Sendable {
     }
 }
 
+/// What this vault knows of a connection's member authentication (§10.4: `connection.authenticate.list` and
+/// `connection.authenticate.result`). Mirrors vettid-android `AuthenticationState` (without `waitingUntil`: the app has
+/// no screen that sends an authentication request yet).
+public struct AuthenticationState: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    public var connectionID: String
+    public var verifiedAt: Date?
+    /// `authenticated`, `denied`, `bad_signature` or `requested`, as the vault reported it.
+    public var lastResult: String?
+    public var lastAt: Date?
+    /// The vault's last successful verdict said the connection's credential key was not the pinned one and the pin did not
+    /// lead to it (§10.4 `key_changed`): apps MUST show it. Only a successful `connection.authenticate.result` decides it;
+    /// a list read carries it over (the list has no such member), and neither a failed verdict nor a
+    /// `connection.authenticate.key` clears it.
+    public var keyChanged = false
+    /// The credential key the vault has pinned for the connection: canonical standard base64 of 32 bytes (an Ed25519
+    /// public key), checked by ``ConnectionParser/credentialKey(_:)``; nil when the vault sent none or a malformed one. A
+    /// String, so the state stays a comparable value. Nothing shows it and the description leaves it out. The vault
+    /// follows rotation chains itself (§10.4 "Following a credential-key rotation"); the app only records what the vault
+    /// reports. It can be one read stale (a list read answered before a verdict may land after it): read the list again
+    /// before showing it.
+    public var key: String?
+
+    public init(
+        connectionID: String, verifiedAt: Date? = nil, lastResult: String? = nil, lastAt: Date? = nil, keyChanged: Bool = false,
+        key: String? = nil
+    ) {
+        self.connectionID = connectionID
+        self.verifiedAt = verifiedAt
+        self.lastResult = lastResult
+        self.lastAt = lastAt
+        self.keyChanged = keyChanged
+        self.key = key
+    }
+
+    /// Prints no connection id and no key.
+    public var description: String {
+        "AuthenticationState(verifiedAt: \(verifiedAt.map { "\($0)" } ?? "nil"), lastResult: \(lastResult ?? "nil"), "
+            + "keyChanged: \(keyChanged), hasKey: \(key != nil))"
+    }
+    public var debugDescription: String { description }
+    public var customMirror: Mirror { Mirror(self, children: [:]) }
+}
+
 /// A connection (§10.4). [firstName] and [lastName] are the names on the peer's VettID account, from the shared
 /// profile's core (VAULT-MESSAGING 0.18.0 §10.8; on the inviter's side, before the first `profile.update`, from the
 /// request): nil before they arrived, never verified. [name] (the display name), [photo] and [sharedItems] are the peer's
@@ -43,6 +86,9 @@ public struct ConnectionInfo: Equatable, Sendable, Identifiable {
     public var photo: String?
     /// The fingerprint of the peer vault's pinned identity key (§10.8: 8 groups of 4 hex digits).
     public var keyFingerprint: String?
+    /// (C2) The pinned identity key itself (32 bytes), the one ``keyFingerprint`` is of, from the same record: a form 2 call
+    /// names it (VAULT-MESSAGING 0.88.16 §10.10). Not a secret.
+    public var identityKey: [UInt8]?
     public var createdAt: Date?
     public var lastActiveAt: Date?
     /// Whether the connection's asks are muted or paused (`<connection>.asks`, 0.23.0 §10.4.1); nil from an older vault.
@@ -60,8 +106,10 @@ public struct ConnectionInfo: Equatable, Sendable, Identifiable {
     public var accountName: String? { AccountNames.full(firstName, lastName) }
 
     /// The title (§10.8): "First Last"; "" before the names arrived, for which the UI shows "Name not shared yet". Never
-    /// the display name alone, never an alias.
-    public var displayName: String { accountName ?? "" }
+    /// the display name alone for a person, never an alias. A service (`peer_kind`, VAULT-MESSAGING 0.69.0 §6.4) without
+    /// names falls back to its cleaned display name, as vettid-android's `displayName` does: every name of a service is
+    /// one the service gave.
+    public var displayName: String { accountName ?? (isService ? AccountNames.cleaned(name) ?? "" : "") }
 
     /// The peer's display name when it adds something to the title (non-empty and different), for secondary text.
     /// Cleaned of control and format characters, and compared cleaned (VAULT-MESSAGING §10.8; mirrors vettid-android #220);

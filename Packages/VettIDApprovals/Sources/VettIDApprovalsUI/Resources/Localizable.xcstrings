@@ -221,17 +221,6 @@
         }
       }
     },
-    "approvals_type_session": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Access session request"
-          }
-        }
-      }
-    },
     "approvals_name_not_shared": {
       "extractionState": "manual",
       "localizations": {
@@ -783,6 +772,17 @@
         }
       }
     },
+    "approvals_expires_in": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expires in %@"
+          }
+        }
+      }
+    },
     "approvals_auth_body": {
       "extractionState": "manual",
       "localizations": {
@@ -801,6 +801,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Authenticate"
+          }
+        }
+      }
+    },
+    "approvals_arrived_confirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ asks you to confirm it is you"
+          }
+        }
+      }
+    },
+    "approvals_arrived_view": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View"
           }
         }
       }
@@ -955,6 +977,83 @@
           "stringUnit": {
             "state": "translated",
             "value": "Denying refuses only the extra time. %1$@ keeps its current access until %2$@."
+          }
+        }
+      }
+    },
+    "approvals_session_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ asks for access"
+          }
+        }
+      }
+    },
+    "approvals_session_for": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · for %2$@"
+          }
+        }
+      }
+    },
+    "approvals_session_allow_for": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow %@ to act for you for:"
+          }
+        }
+      }
+    },
+    "approvals_session_agent_note": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It can use only the permissions you gave it."
+          }
+        }
+      }
+    },
+    "approvals_session_allow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow"
+          }
+        }
+      }
+    },
+    "approvals_session_allowed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Access allowed until %@"
+          }
+        }
+      }
+    },
+    "approvals_session_allowed_plain": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Access allowed"
           }
         }
       }
@@ -1774,17 +1873,6 @@
         }
       }
     },
-    "approvals_device_v1": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This version of the app does not pair desktops or agents, so it can only decline."
-          }
-        }
-      }
-    },
     "approvals_grant_their_words": {
       "extractionState": "manual",
       "localizations": {
@@ -1958,6 +2046,1709 @@
           "stringUnit": {
             "state": "translated",
             "value": "The item or field is no longer available to them. They were told."
+          }
+        }
+      }
+    },
+    "approvals_doc_asked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What is asked"
+          }
+        }
+      }
+    },
+    "approvals_doc_description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The service's description"
+          }
+        }
+      }
+    },
+    "approvals_doc_description_note": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What you approve is the request below"
+          }
+        }
+      }
+    },
+    "approvals_doc_summary": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The service's summary"
+          }
+        }
+      }
+    },
+    "approvals_doc_request": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The request"
+          }
+        }
+      }
+    },
+    "approvals_doc_details": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Request details"
+          }
+        }
+      }
+    },
+    "approvals_doc_title_proposal_create": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New vote"
+          }
+        }
+      }
+    },
+    "approvals_doc_title_vote_extend": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Extend a vote"
+          }
+        }
+      }
+    },
+    "approvals_doc_title_admin_set_add": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add an admin"
+          }
+        }
+      }
+    },
+    "approvals_doc_title_admin_set_remove": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove an admin"
+          }
+        }
+      }
+    },
+    "approvals_doc_title_admin_repin": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Re-pin an admin's key"
+          }
+        }
+      }
+    },
+    "approvals_doc_title_contract_template_change": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change the contract template"
+          }
+        }
+      }
+    },
+    "approvals_doc_title_assignment_push": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send an assignment"
+          }
+        }
+      }
+    },
+    "approvals_doc_cant_show": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This request can't be shown"
+          }
+        }
+      }
+    },
+    "approvals_doc_loading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Getting the request…"
+          }
+        }
+      }
+    },
+    "approvals_doc_retry": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try again"
+          }
+        }
+      }
+    },
+    "approvals_doc_read_to_end": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scroll to the end of the request to approve it."
+          }
+        }
+      }
+    },
+    "approvals_doc_field_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Title"
+          }
+        }
+      }
+    },
+    "approvals_doc_field_motion": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Motion"
+          }
+        }
+      }
+    },
+    "approvals_doc_none": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "None"
+          }
+        }
+      }
+    },
+    "approvals_doc_field_choices": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choices"
+          }
+        }
+      }
+    },
+    "approvals_doc_abstain": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abstain"
+          }
+        }
+      }
+    },
+    "approvals_doc_abstain_added": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "added by the service"
+          }
+        }
+      }
+    },
+    "approvals_doc_field_quorum": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quorum"
+          }
+        }
+      }
+    },
+    "approvals_doc_binding": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Binding"
+          }
+        }
+      }
+    },
+    "approvals_doc_advisory": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Advisory"
+          }
+        }
+      }
+    },
+    "approvals_doc_field_removed_may_vote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Members removed after the roster date may vote"
+          }
+        }
+      }
+    },
+    "approvals_doc_yes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yes"
+          }
+        }
+      }
+    },
+    "approvals_doc_no": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No"
+          }
+        }
+      }
+    },
+    "approvals_doc_field_opens": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opens"
+          }
+        }
+      }
+    },
+    "approvals_doc_field_closes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Closes"
+          }
+        }
+      }
+    },
+    "approvals_doc_field_outage_rule": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Outage rule"
+          }
+        }
+      }
+    },
+    "approvals_doc_field_vote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vote"
+          }
+        }
+      }
+    },
+    "approvals_doc_field_new_close": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New close"
+          }
+        }
+      }
+    },
+    "approvals_doc_field_outage_from": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Outage from"
+          }
+        }
+      }
+    },
+    "approvals_doc_field_outage_to": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Outage to"
+          }
+        }
+      }
+    },
+    "approvals_doc_field_reported_by": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reported by"
+          }
+        }
+      }
+    },
+    "approvals_doc_unknown_warning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ asks for something this app doesn't know. Read all of it before you approve."
+          }
+        }
+      }
+    },
+    "approvals_doc_ballots": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld ballot"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld ballots"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "approvals_doc_level_spoken": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "level %lld"
+          }
+        }
+      }
+    },
+    "approvals_doc_too_tall": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This request can't be shown at this text size"
+          }
+        }
+      }
+    },
+    "approvals_doc_too_tall_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a smaller text size in Settings, then open the request again. You can deny it now."
+          }
+        }
+      }
+    },
+    "approvals_held_use_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ wants to use %2$@ without seeing it"
+          }
+        }
+      }
+    },
+    "approvals_held_use_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Field: %@. Your vault uses the value for the agent and gives it only the result. For a short or guessable value, such as a PIN or a common password, the agent could work the value out from that result."
+          }
+        }
+      }
+    },
+    "approvals_held_use_data": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Data from the agent"
+          }
+        }
+      }
+    },
+    "approvals_held_use_data_hex": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not text, so shown as hexadecimal"
+          }
+        }
+      }
+    },
+    "approvals_held_get_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ wants to see %2$@"
+          }
+        }
+      }
+    },
+    "approvals_held_get_fields": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fields: %@"
+          }
+        }
+      }
+    },
+    "approvals_held_get_all": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All fields and notes"
+          }
+        }
+      }
+    },
+    "approvals_held_get_history": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent's app may keep the value in its history."
+          }
+        }
+      }
+    },
+    "approvals_held_catalog_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ wants to list the items it may use"
+          }
+        }
+      }
+    },
+    "approvals_held_catalog_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It sees their names and field labels, never their values."
+          }
+        }
+      }
+    },
+    "approvals_held_later_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ wants to use %2$@ in a way this version of VettID can't show"
+          }
+        }
+      }
+    },
+    "approvals_held_later_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update VettID to see the details. Until then you can only deny it."
+          }
+        }
+      }
+    },
+    "approvals_held_other_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ asks to approve a request"
+          }
+        }
+      }
+    },
+    "approvals_held_desktop_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desktop requests can't be shown in this version of VettID, so you can only deny them."
+          }
+        }
+      }
+    },
+    "approvals_desktop_block_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ wants to block %2$@"
+          }
+        }
+      }
+    },
+    "approvals_desktop_block_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blocking ends your connection with %@. They can't connect with you again until you unblock them."
+          }
+        }
+      }
+    },
+    "approvals_desktop_remove_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ wants to remove %2$@"
+          }
+        }
+      }
+    },
+    "approvals_desktop_remove_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removing ends your connection with %@."
+          }
+        }
+      }
+    },
+    "approvals_desktop_note_from": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Note from %@:"
+          }
+        }
+      }
+    },
+    "approvals_desktop_namesake": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (connected %2$@)"
+          }
+        }
+      }
+    },
+    "approvals_held_other_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This version of VettID can't show this request, so you can only deny it."
+          }
+        }
+      }
+    },
+    "approvals_held_no_item": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "an item you no longer have"
+          }
+        }
+      }
+    },
+    "approvals_held_no_item_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This phone can't find that item or field any more, so you can only deny the request."
+          }
+        }
+      }
+    },
+    "approvals_held_items_unread_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your items could not be read, so this phone can't say what the request is about. Until they are read, you can only deny it."
+          }
+        }
+      }
+    },
+    "approvals_held_approved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approved"
+          }
+        }
+      }
+    },
+    "approvals_held_denied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denied"
+          }
+        }
+      }
+    },
+    "approvals_held_forbidden": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approved, but %@ no longer has a permission that covers it, or is paused, so nothing was done."
+          }
+        }
+      }
+    },
+    "approvals_held_session_ended": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approved, but %@'s access ended first, so nothing was done."
+          }
+        }
+      }
+    },
+    "approvals_held_way_not_allowed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approved, but this item no longer allows that, so nothing was done."
+          }
+        }
+      }
+    },
+    "approvals_held_other_result": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approved, but your vault answered: %@."
+          }
+        }
+      }
+    },
+    "approvals_held_no_result": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your vault didn't say whether it was done."
+          }
+        }
+      }
+    },
+    "approvals_loading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading…"
+          }
+        }
+      }
+    },
+    "approvals_no_longer_waiting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This request is no longer waiting."
+          }
+        }
+      }
+    },
+    "approvals_approve": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approve"
+          }
+        }
+      }
+    },
+    "approvals_kind_agent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent"
+          }
+        }
+      }
+    },
+    "approvals_kind_desktop": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desktop"
+          }
+        }
+      }
+    },
+    "approvals_kind_device": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device"
+          }
+        }
+      }
+    },
+    "approvals_waiting_less": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for less than a minute"
+          }
+        }
+      }
+    },
+    "approvals_held_use_bytes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld byte"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld bytes"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "approvals_waiting_minutes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Waiting for %lld more minute"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Waiting for %lld more minutes"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "approvals_run_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ wants to run a program with %2$@"
+          }
+        }
+      }
+    },
+    "approvals_run_summary": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@, %2$@, %3$@ in all"
+          }
+        }
+      }
+    },
+    "approvals_way_field": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Field: %@"
+          }
+        }
+      }
+    },
+    "approvals_run_program": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Program"
+          }
+        }
+      }
+    },
+    "approvals_run_fingerprint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fingerprint: %@"
+          }
+        }
+      }
+    },
+    "approvals_run_asked_as": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Asked for as:"
+          }
+        }
+      }
+    },
+    "approvals_run_arguments": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arguments"
+          }
+        }
+      }
+    },
+    "approvals_run_no_arguments": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No arguments"
+          }
+        }
+      }
+    },
+    "approvals_run_secret_file": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(the secret file's path)"
+          }
+        }
+      }
+    },
+    "approvals_run_cwd_checking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking where this may run…"
+          }
+        }
+      }
+    },
+    "approvals_run_cwd_unchecked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This can't be shown yet. Try again."
+          }
+        }
+      }
+    },
+    "approvals_run_runs_in": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Runs in"
+          }
+        }
+      }
+    },
+    "approvals_run_new_folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A new, empty folder of its own"
+          }
+        }
+      }
+    },
+    "approvals_run_secret_given": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Secret given as"
+          }
+        }
+      }
+    },
+    "approvals_run_how_env": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "variable %@"
+          }
+        }
+      }
+    },
+    "approvals_run_how_stdin": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "standard input"
+          }
+        }
+      }
+    },
+    "approvals_run_how_file": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "a temporary file, its path in variable %@"
+          }
+        }
+      }
+    },
+    "approvals_run_other_variables": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Other variables"
+          }
+        }
+      }
+    },
+    "approvals_run_none": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "None"
+          }
+        }
+      }
+    },
+    "approvals_run_warn_shell": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This program can run other programs or code given to it, so the command can do anything with your secret. Read every argument."
+          }
+        }
+      }
+    },
+    "approvals_run_warn_inline_code": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This runs code given on the command line. It can do anything with your secret."
+          }
+        }
+      }
+    },
+    "approvals_run_warn_unbound": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Any program could be asked for. Approve only a command you recognize."
+          }
+        }
+      }
+    },
+    "approvals_run_warn_unrecorded": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "First run of this program with this item. Fingerprint: %@. If you approve, later runs of this exact file may run without asking, as this item's settings allow."
+          }
+        }
+      }
+    },
+    "approvals_run_warn_changed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This program has changed since you approved it. Before: %1$@. Now: %2$@. If you did not update it, deny. If you approve, this file's fingerprint replaces the recorded one, and later runs of it may run without asking, as this item's settings allow."
+          }
+        }
+      }
+    },
+    "approvals_run_warn_moved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This program moved to %1$@. It was approved at %2$@. Before: %3$@. Now: %4$@. If you did not move or update it, deny. If you approve, this file's fingerprint replaces the recorded one, and later runs of it may run without asking, as this item's settings allow."
+          }
+        }
+      }
+    },
+    "approvals_run_moved_to": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "moved to %@"
+          }
+        }
+      }
+    },
+    "approvals_way_kb": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ KB"
+          }
+        }
+      }
+    },
+    "approvals_way_mb": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ MB"
+          }
+        }
+      }
+    },
+    "approvals_run_approved_before": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approved before"
+          }
+        }
+      }
+    },
+    "approvals_run_now": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Now"
+          }
+        }
+      }
+    },
+    "approvals_run_batch_file": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This is a Windows batch file. Its fingerprint covers this file only, not the programs it starts (for an npm tool, node and its packages)."
+          }
+        }
+      }
+    },
+    "approvals_run_runs_commands": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This program can run other commands given in its arguments. Read every argument."
+          }
+        }
+      }
+    },
+    "approvals_run_folder_read_only": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder: %@ · Read only"
+          }
+        }
+      }
+    },
+    "approvals_run_folder_can_change": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder: %@ · Can change files"
+          }
+        }
+      }
+    },
+    "approvals_run_warn_member_folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This runs in a folder of yours. The agent can change what is in it, and the program runs what it finds there."
+          }
+        }
+      }
+    },
+    "approvals_run_copied_in": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copied in, read only:"
+          }
+        }
+      }
+    },
+    "approvals_run_input": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · %2$@"
+          }
+        }
+      }
+    },
+    "approvals_run_copied_back": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copied back to %@ when it ends:"
+          }
+        }
+      }
+    },
+    "approvals_run_warn_member_files": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files saved to %@ are new copies; nothing there is overwritten. A file that held the secret is changed before it is copied back."
+          }
+        }
+      }
+    },
+    "approvals_way_approved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approved."
+          }
+        }
+      }
+    },
+    "approvals_run_pin_recorded": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This program's fingerprint is now recorded for %@."
+          }
+        }
+      }
+    },
+    "approvals_proxy_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ wants to use %2$@ with %3$@ for %4$@."
+          }
+        }
+      }
+    },
+    "approvals_proxy_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent will not see it; the key is sent only to %@."
+          }
+        }
+      }
+    },
+    "approvals_proxy_sent_as": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sent as: %1$@: %2$@••••••••"
+          }
+        }
+      }
+    },
+    "approvals_proxy_ends_sooner": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It may end sooner, when %@'s access ends."
+          }
+        }
+      }
+    },
+    "approvals_way_scroll_hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scroll to the end to approve."
+          }
+        }
+      }
+    },
+    "approvals_way_referred": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not done yet: something changed while you were deciding, so you are asked again."
+          }
+        }
+      }
+    },
+    "approvals_run_asked_again": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Asked again. This item's settings or its recorded program changed while you were deciding. Check the details again."
+          }
+        }
+      }
+    },
+    "approvals_proxy_asked_again": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Asked again. This item's API settings changed while you were deciding. Check the details again."
+          }
+        }
+      }
+    },
+    "approvals_run_program_not_allowed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approved, but this item no longer allows that program, so nothing was done."
+          }
+        }
+      }
+    },
+    "approvals_run_env_not_allowed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approved, but this program may no longer receive those variables, so nothing was done."
+          }
+        }
+      }
+    },
+    "approvals_run_cwd_not_allowed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approved, but that folder or file is no longer allowed for this item, so nothing was done."
+          }
+        }
+      }
+    },
+    "approvals_run_not_found": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approved, but the item or its field is gone, so the program was not run."
+          }
+        }
+      }
+    },
+    "approvals_proxy_not_found": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approved, but the item or its field is gone, so the key was not sent."
+          }
+        }
+      }
+    },
+    "approvals_way_forbidden": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approved, but your vault refused it, so nothing was done. %@ may no longer have a permission that covers it, may be paused, or this request was asked again too many times."
+          }
+        }
+      }
+    },
+    "approvals_way_expired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This request expired, so nothing was done."
+          }
+        }
+      }
+    },
+    "approvals_run_arguments_count": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld argument"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld arguments"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "approvals_run_variables_count": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld variable"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld variables"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "approvals_way_bytes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld byte"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld bytes"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "approvals_way_seconds": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld second"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld seconds"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "approvals_duration_minutes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld minute"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld minutes"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "approvals_duration_hours": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld hour"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld hours"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "approvals_string_empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(empty)"
           }
         }
       }

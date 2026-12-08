@@ -43,7 +43,7 @@ import VettIDVault
         #expect(title(Self.item("recovery.counter_unavailable", nil, "urgent")) == "Your vault cannot check its recovery attempts")
         #expect(line(Self.item("recovery.counter_unavailable", nil, "urgent")) == nil)
         #expect(title(Self.item("identity.rotation_failed", "recovery", "high")) == "Your vault could not update its keys")
-        #expect(line(Self.item("identity.rotation_failed")) == "Your connections still know your old keys. VettID will offer the update again.")
+        #expect(line(Self.item("identity.rotation_failed")) == "Your vault couldn't finish updating its keys. It will try again the next time you unlock it.")
         #expect(title(Self.item("identity.rotate_conflict", nil, "high", connection: "c1")) == "\u{2068}Sam Lee\u{2069}: verify again")
         #expect(line(Self.item("identity.rotate_conflict", connection: "c1")) == "This connection's vault announced two different new keys. That can mean someone holds an old copy of their vault. Nothing is sent or received until you check.")
         // Without the connection any more: the name falls back, never "Removed connection: …" twice.
@@ -120,6 +120,10 @@ import VettIDVault
         let c = { (k: String) in title(Self.item(k, connection: "c1")) }
         #expect(c("connection.added") == "You are now connected with \u{2068}Sam Lee\u{2069}")
         #expect(c("connection.removed") == "\u{2068}Sam Lee\u{2069} was removed" && c("connection.stale") == "\u{2068}Sam Lee\u{2069} has not been reachable")
+        #expect(c("connection.active_again") == "Your connection with \u{2068}Sam Lee\u{2069} works again.")
+        #expect(title(Self.item("connection.active_again")) == "Your connection with Someone works again.")
+        #expect(title(Self.item("connection.active_again", connection: "c2")) == "Your connection with A connection works again.")
+        #expect(title(Self.item("connection.active_again", connection: "gone")) == "Your connection with Removed connection works again.")
         #expect(c("connection.request.peer_declined") == "\u{2068}Sam Lee\u{2069} did not accept your request")
         #expect(c("connection.asks_paused") == "\u{2068}Sam\u{2069}’s requests are paused")
         #expect(c("connection.authenticate.requested") == "\u{2068}Sam Lee\u{2069} asks you to confirm it is you")
@@ -150,6 +154,28 @@ import VettIDVault
         #expect(title(Self.item("item.revealed", "01ITEM"), details: false) == "A critical item was revealed")
     }
 
+    /// VAULT-MESSAGING 0.87.0 §6.3.1 "An app from before release 29": the device by its name in `device.list`, else the
+    /// wording that names none; it leads to Devices.
+    @Test func anotherDeviceNeedsAnUpdate() {
+        var i = Self.item("device.update_needed", nil, "high")
+        i.deviceID = "d1"
+        let named = FeedNames(devices: ["d1": "Al's iPad", "d2": ""])
+        #expect(FeedKinds.title(i, named) == "\u{2068}Al's iPad\u{2069} needs an update to keep working with your vault. Update the app.")
+        let any = "One of your devices needs an update to keep working with your vault. Update the app on it."
+        #expect(FeedKinds.title(i, FeedNames()) == any) // the list not read
+        i.deviceID = "d2"
+        #expect(FeedKinds.title(i, named) == any) // listed without a name
+        i.deviceID = "gone"
+        #expect(FeedKinds.title(i, named) == any)
+        i.deviceID = nil
+        #expect(FeedKinds.title(i, named) == any)
+        #expect(FeedKinds.isKnown("device.update_needed") && FeedKinds.classify("device.update_needed") == .shown)
+        // Without a device id the list; with one, its page (ANDROID-PLAN §4 Devices & agents).
+        #expect(FeedKinds.target(i) == .deviceList)
+        i.deviceID = "d1"
+        #expect(FeedKinds.target(i) == .device("d1"))
+    }
+
     @Test func devicesCredentialAndTheDailyCheck() {
         let t = { (k: String, ref: String?) in title(Self.item(k, ref)) }
         #expect(t("device.pair.pending", nil) == "A device asks to pair" && t("device.paired", nil) == "A device was paired")
@@ -163,7 +189,7 @@ import VettIDVault
         #expect(t("credential.alarm", nil) == "Your credential was used somewhere else")
         #expect(t("credential.password_failed", nil) == "Wrong credential password entered")
         #expect(t("credential.rotated", nil) == "Your credential was renewed" && t("credential.reset", nil) == "Your credential was reset")
-        #expect(t("owner_check.failed", "pin") == "A daily check failed: wrong PIN")
+        #expect(t("owner_check.failed", "pin") == "A PIN check failed: wrong PIN")
         #expect(t("owner_check.failed", "password") == "A daily check failed: wrong password")
         #expect(t("owner_check.failed", nil) == "A daily check failed" && t("owner_check.locked", nil) == "Your vault locked after 10 failed checks")
         #expect(t("owner_check.hold_changed", "on") == "Hold turned on" && t("owner_check.hold_changed", "off") == "Hold turned off")

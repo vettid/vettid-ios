@@ -12,6 +12,16 @@ public enum VettIDSymbol: String, CaseIterable, Sendable {
     case chevronForward = "chevron.forward" // KeyboardArrowRight
     case moreHoriz = "ellipsis" // MoreHoriz
 
+    // Calls (the call screen and a connection's Call button)
+    case call = "phone" // Call
+    case callEnd = "phone.down" // CallEnd
+    case callMade = "phone.arrow.up.right" // CallMade (a call line of a conversation: one you made)
+    case callReceived = "phone.arrow.down.left" // CallReceived (one you received)
+    case micOff = "mic.slash" // MicOff
+    case volumeUp = "speaker.wave.2" // VolumeUp
+    case video = "video" // Videocam (the Video call button; the Video button; the camera on)
+    case videoOff = "video.slash" // VideocamOff (the camera off)
+
     // Destinations
     case messages = "bubble.left" // ChatBubbleOutline
     case connections = "person.2" // People
@@ -67,6 +77,7 @@ public enum VettIDSymbol: String, CaseIterable, Sendable {
     case restore = "arrow.counterclockwise" // Restore
     case restartAlt = "arrow.counterclockwise.circle" // RestartAlt (a new credential)
     case devices = "laptopcomputer.and.iphone" // Devices
+    case phone = "iphone" // PhoneAndroid (this phone, in Devices & agents)
     case phonelinkSetup = "iphone.and.arrow.forward" // PhonelinkSetup (move to a new phone)
     case person = "person" // Person
     case badge = "person.text.rectangle" // Badge (the shared profile: an ID card)
@@ -115,6 +126,7 @@ public enum VettIDSymbol: String, CaseIterable, Sendable {
     case info = "info.circle" // Info
     case checkCircle = "checkmark.circle.fill" // CheckCircle
     case errorOutline = "exclamationmark.circle" // ErrorOutline
+    case cancel = "xmark.circle" // Cancel (a check that failed, Settings → Attestation)
     case warning = "exclamationmark.triangle" // WarningAmber
     case reportProblem = "exclamationmark.octagon" // ReportProblem
     case radioUnchecked = "circle" // RadioButtonUnchecked

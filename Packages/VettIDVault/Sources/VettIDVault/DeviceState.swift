@@ -26,6 +26,10 @@ final class DeviceState: Codable, @unchecked Sendable {
     var utks: [UtkRecord] = []
     var recovery: RecoveryRecord?
     var outbox: [OutboxEntry] = []
+    /// (VAULT-MESSAGING 0.88.8 §8.6, "A device") The tokens to the vault whose quota refused a deposit (`quota: token`), the
+    /// newest last, at most ``VaultDevice/maxSpentTokens``: no outbox entry is sent under one again, also once the entry it
+    /// refused has gone. Optional: older states have none.
+    var quotaSpentTokens: [String]?
     /// The vault has shown this app a signer on its own `device.list` entry (VAULT-MESSAGING 0.27.0 §11.7.1).
     var signerSeen = false
     /// (VAULT-MESSAGING 0.46.0 §11.14.9 step 1) This device's credential requests that may still reach the vault: inner
@@ -35,9 +39,22 @@ final class DeviceState: Codable, @unchecked Sendable {
     /// The member's `user_guid` from a transfer's `device.paired` (0.17.0, §6.7.1), kept until the move is completed: a start
     /// after the app was killed between `device.paired` and the take-over still has it. Optional: older states have none.
     var transferUserGuid: String?
+    /// (§6.7.1, 0.90.17) A transfer's `device.paired` came without `transfer: true` and a valid `user_guid`: malformed, and the
+    /// transfer was dropped (``VaultDevice/dropTransferWithoutUserGuid()``). Kept until the wait has said so, or a new transfer
+    /// starts. Optional: older states have none.
+    var transferNoUserGuid: Bool?
     /// (IOS-PLAN 0.1.39 §4.9) The `ctx` of the recovered phone's first handshake that the vault answered (`hs.resp`), kept after the
     /// recovery record goes: the vault's binding is the attested key of the registration it names. Optional: older states have none.
     var recoveryPairedCtx: String?
+    /// (RELAY-PROTOCOL §6.1) The mailbox's `visibility_timeout_seconds` as its last registration gave it: a transfer's
+    /// settlement window falls back on it when the relay cannot be asked (VAULT-MESSAGING §11.14.10 rule 5). Optional:
+    /// older states have none.
+    var relayVisibilitySeconds: UInt64?
+    /// (VAULT-MESSAGING 0.88.4 §11.14.10 rule 5, "A second scan of the same code") The comparison code of a transfer to
+    /// this phone, once the vault's `hs.resp` checked out; saved with the handshake's epoch, so that a scan of the same code
+    /// after a restart goes back to it. Not a secret: both phones show it. Gone with the handshake. Optional: older states
+    /// have none.
+    var transferSas: String?
 
     init(role: String, name: String, relayURL: String) {
         self.role = role
@@ -61,12 +78,23 @@ struct VaultRecord: Codable, Sendable {
     /// The vault's rekeys this device answered with `hs.resp` whose `hs.fin` has not arrived (§6.5): kept across a
     /// restart, so that the `hs.fin` still finds its handshake. Secret, like [sessions].
     var awaiting: [AwaitingRekey] = []
+    /// (0.87.0, VAULT-MESSAGING §6.3.1 "Responder") The device's confirmed epoch with its vault (the id, base64): the
+    /// newest in which the vault sent it anything but `hs.fin`. Nil: the current epoch. Optional, as a state written
+    /// before release 29 has none.
+    var confirmed: String?
+    /// When the device last queued `hs.confirm` (ms): it queues one again 12 days later while its current epoch is not
+    /// its confirmed one (0.88.1, "`hs.confirm` again").
+    var confirmAtMs: Int64?
 }
 
-/// A responder awaiting `hs.fin` (its export, base64) and when it began.
+/// A responder awaiting `hs.fin` (its export, base64) and when it began; the inner id of the `hs.init` it answers and the
+/// `hs.resp` it deposits (base64) while that may not have reached the relay, so that a redelivered `hs.init` gets the same
+/// bytes again (VAULT-MESSAGING §6.3: one `hs.resp` per `hs.init`). Both absent in a record written before.
 struct AwaitingRekey: Codable, Sendable {
     let createdMs: Int64
     let state: String
+    var initId: String?
+    var resp: String?
 }
 
 /// This app's copy of the Protean Credential (§3.5): the sealed blob, useless without the vault's CEK and the password.
@@ -143,15 +171,21 @@ struct OutboxEntry: Codable, Sendable, Equatable {
     let type: String
     let relayURL: String
     let mailbox: String
-    let token: String
+    /// The token it is deposited under: re-addressed to the vault's held token once the one it had is spent (§8.6).
+    var token: String
     let envelope: String
     var attempts = 0
+    /// (VAULT-MESSAGING 0.88.8 §8.6 `quota_exceeded`, "A device"; RELAY-PROTOCOL §7.1) The token whose quota refused this
+    /// entry (`quota: token`): it is never sent under it again, and waits for another standing token for the vault.
+    var quotaToken: String?
     /// A handshake's fin: the time (epoch ms) after which it is dropped, not sent again (nil for any other entry).
     var dropAfterMs: Int64?
     /// A handshake's fin: the ids (``Epoch/ctx``) of the epoch it was sealed under and of the epochs a rekey moved that
     /// handshake to, so that the `device.paired` that opened under any of them removes it and no other handshake's does (nil
     /// for any other entry).
     var epochIDs: [String]?
+    /// The vault request this entry answers (an answer to the vault's `relay.token.refresh`), nil for the device's own.
+    var re: String?
 }
 
 /// Where the device state is kept. [save] must be durable before it returns (ack after persist, §8.3).

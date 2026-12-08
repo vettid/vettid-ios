@@ -2,7 +2,7 @@ import Foundation
 import VettIDConnections
 
 /// The drawer's destinations (ANDROID-PLAN §4 "Drawer"; IOS-PLAN ID14), in drawer order and groups: Messages,
-/// Connections, Approvals, Votes | Vault, History | Settings, Help. The only top-level navigation: no tab bar. Mirrors
+/// Connections, Approvals, Votes | Vault, Devices & agents, History | Settings, Help. The only top-level navigation: no tab bar. Mirrors
 /// vettid-android `TopLevelDestination`.
 public enum TopLevelDestination: String, CaseIterable, Sendable {
     case messages, connections, approvals
@@ -11,6 +11,9 @@ public enum TopLevelDestination: String, CaseIterable, Sendable {
     case votes
     /// "Vault" in the UI; the code keeps the Items names (as vettid-android does).
     case items
+    /// "Devices & agents" (ANDROID-PLAN 0.1.53 AA1, decision 13): this phone, the paired agents and desktops. After Vault, before
+    /// History; no badge (what a device asks for waits in Approvals).
+    case devices
     /// The member's audit log (VAULT-MESSAGING §10.9).
     case history
     case settings, help
@@ -19,7 +22,7 @@ public enum TopLevelDestination: String, CaseIterable, Sendable {
     public var group: Int {
         switch self {
         case .messages, .connections, .approvals, .votes: 0
-        case .items, .history: 1
+        case .items, .devices, .history: 1
         case .settings, .help: 3
         }
     }
@@ -43,12 +46,31 @@ public enum TopLevelDestination: String, CaseIterable, Sendable {
     public var available: Bool { self == .settings || self == .help }
 }
 
+/// Which push put a request's route on the path: ``ShellModel/push(_:)`` numbers them. Every id is equal to every other and hashes
+/// alike, so that paths compare as they did before the ids (NavigationStack's diffing and the existing path comparisons are
+/// unchanged, and a tap on a request already open lower in the stack still pushes an equal copy); ``ShellModel/close(_:)`` reads
+/// ``value`` to tell the copies apart.
+public struct ShellPushID: Hashable, Sendable {
+    /// 0: not pushed (a route a test or a caller built).
+    let value: Int
+
+    init(_ value: Int) { self.value = value }
+
+    /// Not pushed through ``ShellModel/push(_:)``.
+    public static let none = ShellPushID(0)
+
+    public static func == (_: ShellPushID, _: ShellPushID) -> Bool { true }
+    public func hash(into hasher: inout Hasher) {}
+}
+
 /// The screens pushed over a top-level screen so far (vettid-android's routes of `feature/settings`,
 /// `feature/credential`, `feature/connections`, `feature/messages`, `feature/notifications`, `feature/approvals`,
 /// `feature/history` and `feature/items`).
 public enum ShellRoute: Hashable, Sendable {
     case vaultStatus
     case attestation
+    /// Settings → Security → Advanced security (ANDROID-PLAN 0.1.124 §4 "Advanced security").
+    case advancedSecurity
     /// The account's name change (VAULT-MESSAGING §10.8), from the avatar sheet or the shared profile.
     case changeName
     /// The shared profile and the profile photo (VAULT-MESSAGING §10.8), from Settings → Privacy or the avatar sheet.
@@ -76,6 +98,16 @@ public enum ShellRoute: Hashable, Sendable {
     case connect(ConnectDestination)
     /// A connection's detail (VAULT-MESSAGING §10.4), from the Connections list, the accept screen or a conversation.
     case connection(String)
+    /// A device's page in Devices & agents (ANDROID-PLAN 0.1.53 AA1), by its `device_id`: from the list or a feed item.
+    case device(String)
+    /// How an agent may use one item (ANDROID-PLAN 0.1.137 AA7), by the agent's `device_id` and the item's id, from the agent's page.
+    case itemWays(agentID: String, itemID: String)
+    /// History searched for a device's name (ANDROID-PLAN 0.1.53 AA1; the vault's search matches device names, §10.9), from the
+    /// device's page. [query] is the name as the device gave it; the search cuts it as it cuts every search.
+    case deviceHistory(query: String)
+    /// Pairing an agent, or [desktop] a desktop (ANDROID-PLAN 0.1.53 AA2; vettid-android #291), from the list's floating button;
+    /// [held]: from the feed item "A device asks to pair", showing what is held and never a new code.
+    case pair(held: Bool, desktop: Bool)
     /// A conversation with a connection (VAULT-MESSAGING §10.5), from Messages, the new-message picker, a connection's
     /// detail or the screens of connecting.
     case conversation(String)
@@ -91,7 +123,15 @@ public enum ShellRoute: Hashable, Sendable {
     /// The votes of one service connection ("Votes from <name>"), from its page.
     case connectionVotes(String)
     /// One approval by its key (VAULT-MESSAGING §10.4, §10.12, §10.13, §6.8), from Approvals or a feed item.
-    case approval(String)
+    /// [swapped]: opened from a notification or the feed over another request's screen. [afterCover]: opened by a tap that
+    /// waited for a cover (the app lock, the daily check, the vault unlock, a cold start, the release gate; see
+    /// ``ShellModel/openFeedTarget(_:settling:)``), or kept across the release gate (``ShellModel/markApprovalsCovered()``).
+    /// Either way its decisions wait a second after it comes to the front (vettid-android `ApprovalDetailRoute.swapped`). A
+    /// screen also settles when a cover comes up over it, whatever its marks (``DecisionSettle``). Every other opening (the
+    /// list, a direct open, a tap with nothing to wait for) is live at once. [push]: which push put this copy on the path
+    /// (``ShellModel/push(_:)`` sets it), so that ``ShellModel/close(_:)`` finds its own copy when the same request is on the path
+    /// twice; never part of what routes are compared or hashed by.
+    case approval(String, swapped: Bool = false, afterCover: Bool = false, push: ShellPushID = .none)
     /// One History entry by its `seq` (VAULT-MESSAGING §10.9), from History or a connection's History.
     case historyEntry(Int64)
     /// One item of the Vault (VAULT-MESSAGING §10.7), from the Vault, a History entry or a feed item.
@@ -129,5 +169,22 @@ public struct AppVersion: Equatable, Sendable {
             name: info["CFBundleShortVersionString"] as? String ?? "",
             build: (info["CFBundleVersion"] as? String).flatMap { Int($0) } ?? 0
         )
+    }
+}
+
+/// Where the approvals indicator is not shown (ANDROID-PLAN §4 "The approvals indicator" 2; IOS-PLAN §4.12; vettid-android
+/// `INDICATOR_HIDDEN_ON`): Approvals itself (``TopLevelDestination/approvals``), a request's screen, the accept and scan
+/// screens of the connect flow, pairing, the photo viewer and the move out. The invite screen keeps it, as on Android.
+public enum ShellIndicator {
+    public static func hidden(_ route: ShellRoute) -> Bool {
+        switch route {
+        case .approval, .pair, .photo, .transferOut: true
+        case .connect(let d):
+            switch d {
+            case .accept, .scan: true
+            case .invite: false
+            }
+        default: false
+        }
     }
 }

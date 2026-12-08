@@ -14,9 +14,15 @@ import VettIDVault
         var log: [String] = []
         var leftoverSweeps = 0
 
-        func post(_ n: LocalNotification) {
+        /// Whether the center takes each add, and the adds held back until a test lets them answer.
+        var takes = true
+        var held = false
+        var answers: [@MainActor (Bool) -> Void] = []
+
+        func post(_ n: LocalNotification, added: @escaping @MainActor (Bool) -> Void) {
             shown[n.id] = n
             log.append("post:\(n.id)")
+            if held { answers.append(added) } else { added(takes) }
         }
 
         func remove(_ ids: [String]) {
@@ -42,6 +48,12 @@ import VettIDVault
             return FeedNames(connections: ["c1": sam], items: ["i1": "Passport"])
         }()
         var text: String? = "See you at 6"
+        /// The votes list read before a `vote.result` is titled: how often, whether it went through, and how long it takes.
+        var votesRead = 0
+        var votesFresh = true
+        var votesSlow: Duration?
+        /// The settings' banners switch, read when the in-app banner asks.
+        var bannersOn = true
         lazy var notifier = FeedNotifier(
             poster: poster, previews: { [unowned self] in previews }, open: { [unowned self] in open },
             active: { [unowned self] in active }, visible: { [unowned self] in visible }, allowed: { [unowned self] in allowed },
@@ -49,8 +61,25 @@ import VettIDVault
                 namesRead += 1
                 return names
             },
-            messageText: { [unowned self] _, _ in text }
+            messageText: { [unowned self] _, _ in text },
+            refreshVotes: { [unowned self] in await refreshVotes() },
+            voteListWait: .milliseconds(150),
+            canAlert: { [unowned self] in bannersOn }
         )
+
+        func refreshVotes() async -> Bool {
+            votesRead += 1
+            // A read that ignores cancellation (queued behind earlier reads): only the race can hold the cap.
+            if let slow = votesSlow {
+                await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+                    Task {
+                        try? await Task.sleep(for: slow)
+                        c.resume()
+                    }
+                }
+            }
+            return votesFresh
+        }
         var items: [FeedItem] = []
 
         func arrive(_ i: FeedItem) {
@@ -82,6 +111,54 @@ import VettIDVault
         w.arrive(item("f2"))
         w.notifier.itemsChanged([])
         #expect(w.poster.shown.isEmpty)
+    }
+
+    /// The give-up item (VAULT-MESSAGING 0.83.6 §10.19.6 step 4, owner decision a): a `vote.result` is it only by its vote's
+    /// state in the list, read again first (at most 3 s; 150 ms here); a list that cannot be read in time, or under "Nothing",
+    /// reads as the generic "Vote results are out" (the review's M3).
+    @Test func aVoteResultIsTheGiveUpItemOnlyWhenTheListWasReadAgain() async {
+        func settled(_ w: World, _ id: String) async -> LocalNotification? {
+            for _ in 0..<100 where w.poster.shown[id] == nil { try? await Task.sleep(for: .milliseconds(10)) }
+            return w.poster.shown[id]
+        }
+        let result = item("v1", kind: "vote.result", ref: "p1")
+        // Fresh: the give-up title, the list read once.
+        let w = World()
+        w.names.votesGaveUp = ["c1/p1"]
+        w.arrive(result)
+        #expect(await settled(w, "v1")?.title == "Vote results not checked yet" && w.votesRead == 1)
+        // The read did not go through: the list may be older than the item, so the generic title.
+        let failed = World()
+        failed.names.votesGaveUp = ["c1/p1"]
+        failed.votesFresh = false
+        failed.arrive(result)
+        #expect(await settled(failed, "v1")?.title == "Vote results are out")
+        // Too slow: the same, within the wait.
+        let slow = World()
+        slow.names.votesGaveUp = ["c1/p1"]
+        slow.votesSlow = .seconds(5)
+        slow.arrive(result)
+        #expect(await settled(slow, "v1")?.title == "Vote results are out")
+        // A vote that is not `gave_up`, and "Nothing" (no names read, no list read).
+        let plain = World()
+        plain.arrive(result)
+        #expect(await settled(plain, "v1")?.title == "Vote results are out")
+        let hidden = World()
+        hidden.previews = .nothing
+        hidden.names.votesGaveUp = ["c1/p1"]
+        hidden.arrive(result)
+        #expect(hidden.poster.shown["v1"]?.title == "New activity in VettID" && hidden.votesRead == 0)
+        // Other kinds are posted at once and read nothing.
+        let other = World()
+        other.arrive(item("v2", kind: "vote.open", ref: "p1"))
+        #expect(other.poster.shown["v2"] != nil && other.votesRead == 0)
+        // Read meanwhile: not posted.
+        let read = World()
+        read.votesSlow = .milliseconds(50)
+        read.arrive(result)
+        read.notifier.cleared()
+        read.active = false
+        #expect(await settled(read, "v1") == nil)
     }
 
     @Test func aBatchIsOneNotificationUpdatedInPlaceWithoutAlertingAgain() {
@@ -217,6 +294,29 @@ import VettIDVault
         #expect(Set(w.poster.shown.keys) == ["f3", "v2"])
     }
 
+    /// ANDROID-PLAN 0.1.132 Notifications 7: a waiting ask replayed after a passed check is a new arrival (one still posted
+    /// under its `item_id` goes first, and the new one alerts), with the skips of every arrival.
+    @Test func aReplayedAskIsPostedAsANewArrival() {
+        let w = World()
+        let ask = item("a1", kind: "approval.pending", ref: "r1")
+        w.arrive(ask)
+        w.notifier.replayed(ask)
+        #expect(w.poster.log == ["post:a1", "remove:a1", "post:a1"])
+        #expect(w.poster.shown["a1"]?.update == false, "a fresh alert")
+        w.notifier.replayed(item("a2", kind: "device.session.pending", ref: "r2"))
+        #expect(w.poster.shown["a2"]?.update == false)
+        w.visible = .notifications
+        w.notifier.replayed(item("a3", kind: "approval.pending", ref: "r3"))
+        #expect(w.poster.shown["a3"] == nil, "not while the Notifications list is in front")
+        // One still posted stays as it is while it would not be posted again (the list, or its screen, in front).
+        let log = w.poster.log
+        w.notifier.replayed(ask)
+        #expect(w.poster.shown["a1"] != nil && w.poster.log == log)
+        w.visible = nil
+        w.notifier.replayed(ask)
+        #expect(Array(w.poster.log.suffix(2)) == ["remove:a1", "post:a1"])
+    }
+
     /// ANDROID-PLAN §4 Notification modes 8: a notification posted before the process ended does not outlive the open vault.
     @Test func atStartWithTheVaultNotOpenWhatAnEarlierProcessPostedGoes() {
         let w = World()
@@ -254,6 +354,120 @@ import VettIDVault
         let n = LocalNotification(id: "x", category: .messages, title: "New message from Sam", body: "secret", publicTitle: "p")
         #expect(!String(describing: n).contains("Sam") && !String(reflecting: n).contains("secret"))
     }
+
+    /// An earlier add that ends after a re-arrival started another one changes nothing: only the current add sets the mark.
+    @Test func aStaleAddCannotSetOrClearTheMarkOfALaterOne() async {
+        let ask = "connection.authenticate.requested"
+        // The first add (it will fail) is slow; the re-arrival's add succeeds first; then the stale failure comes.
+        let w = World()
+        w.poster.held = true
+        w.arrive(item("s1", kind: ask, ref: "a1"))
+        w.notifier.cleared()
+        w.arrive(item("s1", kind: ask, ref: "a1"))
+        #expect(w.poster.answers.count == 2)
+        let first = w.poster.answers[0]
+        let second = w.poster.answers[1]
+        second(true)
+        first(false)
+        #expect(await w.notifier.takeAlerted("s1"), "the stale failure did not clear the mark")
+        // The other way round: the stale success must not set a mark for a later add that failed.
+        let v = World()
+        v.poster.held = true
+        v.arrive(item("s2", kind: ask, ref: "a2"))
+        v.notifier.cleared()
+        v.arrive(item("s2", kind: ask, ref: "a2"))
+        let firstV = v.poster.answers[0]
+        let secondV = v.poster.answers[1]
+        secondV(false)
+        firstV(true)
+        #expect(await !v.notifier.takeAlerted("s2"), "the stale success did not set the mark")
+        // A stale answer while the later add is still under way leaves the ask waiting for the later one.
+        let u = World()
+        u.poster.held = true
+        u.arrive(item("s3", kind: ask, ref: "a3"))
+        u.notifier.cleared()
+        u.arrive(item("s3", kind: ask, ref: "a3"))
+        async let answer = u.notifier.takeAlerted("s3")
+        for _ in 0..<20 { await Task.yield() }
+        u.poster.answers[0](false)
+        for _ in 0..<20 { await Task.yield() }
+        u.poster.answers[1](true)
+        #expect(await answer == true)
+    }
+
+    /// The in-app banner speaks only when an alerting notification was presented for the arrival (asked once per arrival).
+    @Test func anAlertingNotificationIsRememberedOncePerArrivalForTheBanner() async {
+        let ask = "connection.authenticate.requested"
+        // A first ask alerts; asked once.
+        let w = World()
+        w.arrive(item("b1", kind: ask, ref: "a1"))
+        #expect(await w.notifier.takeAlerted("b1"))
+        #expect(await !w.notifier.takeAlerted("b1"))
+        // A later ask of the batch updates the notification in place without alerting.
+        w.arrive(item("b1", kind: ask, count: 2, ref: "a1"))
+        #expect(w.poster.shown["b1"]?.update == true)
+        #expect(await !w.notifier.takeAlerted("b1"))
+        // A mark not asked for does not outlive the next arrival, which did not alert.
+        let stale = World()
+        stale.arrive(item("b1", kind: ask, ref: "a1"))
+        stale.arrive(item("b1", kind: ask, count: 2, ref: "a1"))
+        #expect(await !stale.notifier.takeAlerted("b1"))
+        // Notifications not allowed, and the Notifications list in front: nothing is posted, nothing alerted.
+        let off = World()
+        off.allowed = false
+        off.arrive(item("b2", kind: ask, ref: "a2"))
+        #expect(off.poster.shown.isEmpty)
+        #expect(await !off.notifier.takeAlerted("b2"))
+        let listed = World()
+        listed.visible = .notifications
+        listed.arrive(item("b3", kind: ask, ref: "a3"))
+        #expect(listed.poster.shown.isEmpty)
+        #expect(await !listed.notifier.takeAlerted("b3"))
+        // The item read elsewhere, and a clear, forget the mark.
+        let read = World()
+        read.arrive(item("b4", kind: ask, ref: "a4"))
+        read.notifier.itemsChanged([item("b4", kind: ask, status: "read", ref: "a4")])
+        #expect(await !read.notifier.takeAlerted("b4"))
+        let cleared = World()
+        cleared.arrive(item("b5", kind: ask, ref: "a5"))
+        cleared.notifier.cleared()
+        #expect(await !cleared.notifier.takeAlerted("b5"))
+    }
+
+    /// "Presented", not "requested": the center must have taken the notification and the iPhone's settings must let it show a
+    /// banner when the banner asks.
+    @Test func aNotificationThatCouldNotAlertIsNotCountedForTheBanner() async {
+        let ask = "connection.authenticate.requested"
+        // The add failed.
+        let failed = World()
+        failed.poster.takes = false
+        failed.arrive(item("p1", kind: ask, ref: "a1"))
+        #expect(await !failed.notifier.takeAlerted("p1"))
+        // Banners off in the settings, read when asked.
+        let off = World()
+        off.arrive(item("p2", kind: ask, ref: "a2"))
+        off.bannersOn = false
+        #expect(await !off.notifier.takeAlerted("p2"))
+        // The same with banners on.
+        let on = World()
+        on.arrive(item("p3", kind: ask, ref: "a3"))
+        #expect(await on.notifier.takeAlerted("p3"))
+        // The add still under way: the ask waits for its answer, and a failure reads as not alerted.
+        let slow = World()
+        slow.poster.held = true
+        slow.arrive(item("p4", kind: ask, ref: "a4"))
+        async let answer = slow.notifier.takeAlerted("p4")
+        for _ in 0..<20 { await Task.yield() }
+        slow.poster.answers.removeFirst()(false)
+        #expect(await answer == false)
+        let slowOk = World()
+        slowOk.poster.held = true
+        slowOk.arrive(item("p5", kind: ask, ref: "a5"))
+        async let ok = slowOk.notifier.takeAlerted("p5")
+        for _ in 0..<20 { await Task.yield() }
+        slowOk.poster.answers.removeFirst()(true)
+        #expect(await ok == true)
+    }
 }
 
 #if os(iOS)
@@ -282,12 +496,12 @@ import UserNotifications
 @Suite struct SystemNotificationPosterOrderTests {
     @MainActor
     final class FakeCenter: NotificationCenterOps {
-        var landings: [(String, @Sendable () -> Void)] = []
+        var landings: [(String, @Sendable (Bool) -> Void)] = []
         var removedPending: [String] = []
         var removedDelivered: [String] = []
         var shown: [String] = []
 
-        func add(_ request: UNNotificationRequest, landed: @escaping @Sendable () -> Void) {
+        func add(_ request: UNNotificationRequest, landed: @escaping @Sendable (Bool) -> Void) {
             landings.append((request.identifier, landed))
         }
 
@@ -303,7 +517,7 @@ import UserNotifications
         func land() async {
             let (id, landed) = landings.removeFirst()
             shown.append(id)
-            landed()
+            landed(true)
             for _ in 0..<5 { await Task.yield() }
         }
     }

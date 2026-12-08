@@ -58,6 +58,15 @@ extension DataStrings {
         )
     }
 
+    /// VAULT-MESSAGING 0.88.7 §10.9 (owner-approved text): `connection.active_again`.
+    static func feedConnectionActiveAgain(_ value: String) -> String {
+        String(
+            localized: "data_feed_connection_active_again",
+            defaultValue: "Your connection with \(value) works again.",
+            bundle: .module
+        )
+    }
+
     static func feedAsksPaused(_ value: String) -> String {
         String(
             localized: "data_feed_asks_paused",
@@ -250,6 +259,24 @@ extension DataStrings {
         )
     }
 
+    /// (VAULT-MESSAGING 0.87.0 §6.3.1 "An app from before release 29"; wording approved by the owner 2026-11-06.)
+    static func feedDeviceUpdateNeeded(_ value: String) -> String {
+        String(
+            localized: "data_feed_device_update_needed",
+            defaultValue: "\(value) needs an update to keep working with your vault. Update the app.",
+            bundle: .module
+        )
+    }
+
+    /// The same notice when the device has no name this app knows (wording approved by the owner 2026-11-10, both apps).
+    static var feedDeviceUpdateNeededAny: String {
+        String(
+            localized: "data_feed_device_update_needed_any",
+            defaultValue: "One of your devices needs an update to keep working with your vault. Update the app on it.",
+            bundle: .module
+        )
+    }
+
     static var feedDeviceUnlinked: String {
         String(
             localized: "data_feed_device_unlinked",
@@ -378,7 +405,7 @@ extension DataStrings {
     static var feedCheckFailedPin: String {
         String(
             localized: "data_feed_check_failed_pin",
-            defaultValue: "A daily check failed: wrong PIN",
+            defaultValue: "A PIN check failed: wrong PIN",
             bundle: .module
         )
     }
@@ -500,6 +527,22 @@ extension DataStrings {
 
     static var feedVoteResult: String {
         String(localized: "data_feed_vote_result", defaultValue: "Vote results are out", bundle: .module)
+    }
+
+    // Owner-approved 2026-11-06 (decision a): the give-up `vote.result` item.
+    static var feedVoteResultGaveUp: String {
+        String(localized: "data_feed_vote_result_gave_up", defaultValue: "Vote results not checked yet", bundle: .module)
+    }
+
+    static var feedVoteResultGaveUpDetail: String {
+        String(
+            localized: "data_feed_vote_result_gave_up_detail",
+            defaultValue: """
+                VettID couldn't check the published results of this vote yet. It will check them again by itself when it can. \
+                You don't need to do anything.
+                """,
+            bundle: .module
+        )
     }
 
     static var feedVoteProblem: String {

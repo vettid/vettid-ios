@@ -1456,6 +1456,17 @@
         }
       }
     },
+    "history_kind_owner_check_failed_pin": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A PIN check failed: wrong PIN"
+          }
+        }
+      }
+    },
     "history_kind_owner_check_locked": {
       "extractionState": "manual",
       "localizations": {
@@ -1638,7 +1649,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Desktop session granted"
+            "value": "Access allowed"
           }
         }
       }
@@ -1649,7 +1660,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Desktop session ended"
+            "value": "Access ended"
           }
         }
       }
@@ -3216,6 +3227,30 @@
         }
       }
     },
+    "history_kind_connection_active_again": {
+      "comment": "VAULT-MESSAGING 0.88.7 §10.9 connection.active_again; title owner-approved 2026-11-10 (GC #7655).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection with %@ works again"
+          }
+        }
+      }
+    },
+    "history_kind_connection_active_again_any": {
+      "comment": "Without the name (the connection is gone or not known); owner-approved 2026-11-10 (GC #7655).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection works again"
+          }
+        }
+      }
+    },
     "history_kind_rotate_conflict": {
       "extractionState": "manual",
       "localizations": {
@@ -3838,7 +3873,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your connections still know your old keys. VettID will offer the update again."
+            "value": "Your vault couldn't finish updating its keys. It will try again the next time you unlock it."
           }
         }
       }

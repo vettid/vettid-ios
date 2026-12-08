@@ -46,6 +46,16 @@ public enum VaultFiles {
     /// The canary manifest installed out of band (``CanaryManifestManager``). Not one of ``all(in:)``: it holds nothing
     /// of a vault, so its presence alone does not refuse the first-run cleanup (chosen; not in the spec).
     public static let canary = "canary-manifest"
+    /// The last enclave verification's record (``EnclaveRecordStore``, IOS-PLAN §6.9): public material only. Not one of
+    /// ``all(in:)``, for the same reason as the canary's; a wipe erases it with the data directory.
+    public static let enclaveRecord = "enclave-record"
+    /// The last attempt at each vote's results (VAULT-MESSAGING 0.83.6 §10.19.6): times and hashes, never a choice, a row or
+    /// a proof (``ResultsAttempts``). Not one of ``all(in:)`` for the same reason as the canary's; a wipe erases it with the
+    /// data directory and ``VotesManager/forgetStored()`` empties it.
+    public static let voteAttempts = "vote-attempts"
+    /// When the recheck on open (or a results check) last downloaded `rows.json` per vote (vettid-android #321): a key and a
+    /// time, no choice and no verdict. Same standing as ``voteAttempts``.
+    public static let voteRechecks = "vote-rechecks"
     /// Retired: what only this phone learnt of connection requests (``ConnectionsManager``), written by earlier builds.
     /// The requests, their names and the declines now live in memory only; the file is deleted at the start.
     public static let connections = "connections"
@@ -86,6 +96,9 @@ public struct LockTiming: Sendable {
     public var backoff: @Sendable (Int) -> Duration
     /// How the lock waits (``realLockSleep`` in the app).
     public var sleep: LockSleep
+    /// TEST ONLY: when set, read at each relay `vault.lock` in place of ``relayAnswer`` (nil in the app). The tests wait
+    /// long for an answer their vault will give and short for one it will not.
+    package var relayAnswerOf: (@Sendable () -> TimeInterval)?
 
     public init(
         relayAnswer: TimeInterval = VaultApi.lockAnswer,
@@ -159,11 +172,20 @@ public struct VaultManagerConfig: Sendable {
     /// (iPhone) Told whether no vault made or being made here can hold an App Attest key of this phone, from the account
     /// record (``AttestStartOver``); nil where nothing listens.
     public var attestStartOver: AttestStartOver?
+    /// (ANDROID-PLAN 0.1.124, VAULT-RELEASES §5.2) The signed tag prefix of this build's channel, `release/prod/` or
+    /// `release/staging/`; nil where no tag names the vault's releases (the dev stack, the tests).
+    public var releaseTagPrefix: String?
+    /// TEST ONLY. Whether the device state's write fails now (a full or locked disk); false in the app.
+    public var deviceSaveFails: @Sendable () -> Bool = { false }
+    /// TEST ONLY. Whether the phone secrets' records write fails now (a full or locked disk); false in the app.
+    public var phoneSecretsWriteFails: @Sendable () -> Bool = { false }
     /// The release update's waits: for the member API to see the vault locked, and for the API to route an unlock to the
     /// release a vault just moved to (a virtual clock in the tests).
     public var releaseUpdateSleep: LockSleep = realLockSleep
     /// (IOS-PLAN §4.2) The waits between the re-reads of a vault being deleted (a virtual clock in the tests).
     public var deletionSleep: LockSleep = realLockSleep
+    /// How the one re-read of a refused relay waits (``VaultManager/relayRecheckSeconds``).
+    public var relaySleep: LockSleep = realLockSleep
     /// The pause before a change whose answer was lost is checked again (VAULT-MESSAGING §11.14.9 "A lost answer": 30 s,
     /// doubling up to 5 minutes), in seconds.
     public var changeCheckSleep: @Sendable (TimeInterval) async throws -> Void
@@ -175,8 +197,21 @@ public struct VaultManagerConfig: Sendable {
     public var transferSleep: LockSleep = realLockSleep
     /// The new phone's wait for the deadline of its transfer (VAULT-MESSAGING §11.14.10 rule 5; a pause the tests release).
     public var transferDeadlineSleep: LockSleep = realLockSleep
-    /// The bound of the one collect before the drop (30 s; a pause the tests release).
+    /// The bound of each collect before the drop (its `wait` + ``VaultManager/collectSlack``; a pause the tests release).
     public var transferCollectSleep: LockSleep = realLockSleep
+    /// The window of collects before the drop (``VaultManager/settleWindow(visibility:)``, 90 s for a relay's 60 s; a pause
+    /// the tests release).
+    public var transferWindowSleep: LockSleep = realLockSleep
+    /// The pauses between the collects of that window: after a failure (1 s, doubled, at most 8 s), between `wait=0`
+    /// collects while the collector long-polls (1 s), and while waiting for the collector's round at the end (50 ms).
+    public var transferRetrySleep: LockSleep = realLockSleep
+    /// The pause before a background wait for a transfer to this phone that failed before its deadline is started again
+    /// (``VaultManager/waitRetryPause``; a pause the tests release).
+    public var transferWaitRetrySleep: LockSleep = realLockSleep
+    /// The tick of a settlement window's heartbeat (1 s, ``VaultManager/freezeGap``).
+    public var transferHeartbeatSleep: LockSleep = realLockSleep
+    /// The pause between the collects of a settlement window kept alive in the background (15 s).
+    public var transferBackgroundSleep: LockSleep = realLockSleep
     /// The limit of the day-7 check's wait for `device.list` (``keptEndCheck``; a pause the tests release).
     public var keptEndSleep: LockSleep = realLockSleep
     /// The wait to the end of a kept transfer (``VaultManager/checkKeptTransfer()``; a pause the tests release).
@@ -195,6 +230,10 @@ public struct VaultManagerConfig: Sendable {
     /// The public votes site the app reads for the vault (IOS-PLAN §4.16 "The site"); nil where the build has none (the
     /// dev stack, the tests that do not set one): nothing is fetched or sent.
     public var votesSite: (any VoteSite)?
+    /// Whether the network is unmetered (``PathNetworkMeter`` on the iPhone): after 7 days a `gave_up` vote's `rows.json` is
+    /// downloaded on an unmetered network, and at most weekly on any other (owner decision a, 2026-11-06). The default
+    /// cannot tell, which counts as metered.
+    public var networkMeter: any NetworkMeter = UnknownNetworkMeter()
     /// The waits of the hourly work with the votes site (a sleep the tests release).
     public var votesSleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
 
@@ -283,9 +322,13 @@ struct StoredAppKeySigner: AppKeySigner {
 /// The device state in the encrypted file store (secret: it holds session keys).
 struct FileDeviceStateStore: DeviceStateStore {
     let file: EncryptedFileStore
+    var failing: @Sendable () -> Bool = { false }
 
     func load() throws -> [UInt8]? { try file.load() }
-    func save(_ state: [UInt8]) throws { try file.save(state) }
+    func save(_ state: [UInt8]) throws {
+        if failing() { throw KeysError.unavailable("device state write") }
+        try file.save(state)
+    }
     func clear() throws { try file.clear() }
 }
 

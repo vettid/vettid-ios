@@ -474,6 +474,17 @@
         }
       }
     },
+    "nav_devices": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Devices & agents"
+          }
+        }
+      }
+    },
     "nav_history": {
       "extractionState": "manual",
       "localizations": {
@@ -562,6 +573,17 @@
         }
       }
     },
+    "owner_check_notice_failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A daily check failed."
+          }
+        }
+      }
+    },
     "owner_check_notice_failed_password": {
       "extractionState": "manual",
       "localizations": {
@@ -579,7 +601,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "A daily check failed: wrong PIN."
+            "value": "A PIN check failed: wrong PIN."
           }
         }
       }
@@ -822,6 +844,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "Review"
+          }
+        }
+      }
+    },
+    "relay_refused_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your vault couldn't move to its new address"
+          }
+        }
+      }
+    },
+    "relay_refused_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your vault may not receive messages until its keys are replaced."
+          }
+        }
+      }
+    },
+    "relay_refused_action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replace your vault's keys"
           }
         }
       }

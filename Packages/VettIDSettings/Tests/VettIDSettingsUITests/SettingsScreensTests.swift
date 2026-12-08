@@ -21,7 +21,7 @@ import VettIDUI
             .appendingPathComponent("Sources/VettIDSettingsUI/Resources/Localizable.xcstrings")
         let doc = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         let keys = try #require((doc["strings"] as? [String: Any])?.keys)
-        #expect(keys.count == 459)
+        #expect(keys.count == 517)
         let missing = "\u{0}missing"
         for key in keys {
             let text = Bundle.module.localizedString(forKey: key, value: missing, table: nil)
@@ -101,6 +101,46 @@ import VettIDUI
         #expect(HelpStrings.keyboardsBody
             == "VettID uses only Apple's keyboard, so that other keyboards never see your PIN, password or codes.")
         #expect(height(HelpScreen {}) > 0)
+    }
+
+    /// "Delete your VettID account" (the account, not the vault) is hidden while the account site has no deletion page, and
+    /// shown once the one constant is set (chosen; not in the spec).
+    @Test func deleteYourAccountShowsOnceTheAccountSiteHasAPage() throws {
+        // The page is the environment's account site's: Release's and Staging's own.
+        #expect(AccountDeletion.url(origin: "https://account.vettid.org")?.absoluteString == "https://account.vettid.org/account/delete/")
+        #expect(AccountDeletion.url(origin: "https://account.staging.vettid.org")?.host == "account.staging.vettid.org")
+        #expect(EnvironmentValues().accountDeletionURL == nil)
+        #expect(!SettingsContent(state: SettingsState()).accountDeletionShown)
+        // Without a page the row is hidden; with one it is shown.
+        #expect(!SettingsContent(state: SettingsState(), accountDeletionURL: nil).accountDeletionShown)
+        let page = try #require(AccountDeletion.url(origin: "https://account.vettid.org"))
+        let shown = SettingsContent(state: SettingsState(), accountDeletionURL: page)
+        #expect(shown.accountDeletionShown && height(shown) > 0)
+        #expect(SecurityStrings.deleteAccount == "Delete your VettID account")
+        #expect(SecurityStrings.deleteAccountBody == "Your email and membership, on the account site")
+        #expect(SecurityStrings.deleteAccountExplain == """
+            Your vault and your VettID account are separate. Delete vault erases your vault and everything in it. Your VettID \
+            account, your email and membership, is deleted on the account site.
+            """)
+        #expect(SecurityStrings.deleteAccountOpen == "Open the account site")
+    }
+
+    /// Help's Legal section: the privacy policy opens the website's page (in Safari, like the other links), and Licenses is a
+    /// screen of the app's own license and the bundled components' (the iPhone's own texts; chosen; not in the spec).
+    @Test func helpHasThePrivacyPolicyAndTheLicenses() throws {
+        #expect(HelpStrings.sectionLegal == "Legal")
+        #expect(HelpScreen.legal.map(\.label) == ["Privacy policy"])
+        #expect(HelpScreen.legal.map(\.url) == ["https://vettid.org/privacy/"])
+        #expect(HelpScreen.legal.map(\.identifier) == ["help_privacy_policy"])
+        #expect(HelpStrings.licenses == "Licenses" && HelpStrings.licensesBody == "The software VettID is built with")
+        #expect(HelpStrings.licensesIntro
+            == "VettID is open-source software. It includes the components below, each used under its own license.")
+        let entries = Licences.all()
+        #expect(entries.first?.id == "vettid")
+        #expect(height(LicensesScreen(entries: entries) {}) > 0)
+        #expect(LicensesScreen.title(entries[0]) == "VettID")
+        let crypto = try #require(entries.first { $0.id == "swift-crypto" })
+        #expect(LicensesScreen.title(crypto).hasPrefix("swift-crypto 5."))
     }
 
     /// The canary manifest's texts are vettid-android's, word for word (VAULT-RELEASES §10.1 step 9).
@@ -196,6 +236,28 @@ import VettIDUI
         #expect(height(VaultStatusContent(state: LoadState(loading: false, value: v), installedFrom: .apple)) > 0)
     }
 
+    /// The Credential key row (ANDROID-PLAN 0.1.119 §4 "Owner check and status"): vettid-android's texts word for word,
+    /// every state rendered whatever the overview did, and the fingerprint's line for admins only with a fingerprint.
+    @Test func theCredentialKeyRow() {
+        #expect(SettingsStrings.statusCredentialKey == "Credential key")
+        #expect(SettingsStrings.statusCredentialKeyAdmins
+            == "If you are an admin of a service, the other admins may ask you to read this out when you become an admin, "
+            + "or after you reset your credential. It is not a secret.")
+        #expect(SettingsStrings.statusCredentialKeyUnknown == "Credential key: cannot be checked right now.")
+        #expect(SettingsStrings.statusCredentialKeyNone == "Credential key: none yet")
+        #expect(SettingsStrings.retry == "Try again" && TransferStrings.transferCopy == "Copy")
+        let loaded = LoadState(loading: false, value: overview)
+        // The screen fills the window, so its scroll content is what grows.
+        func h(_ ck: CredentialKeyRow?, _ s: LoadState<VaultOverview>? = nil) -> CGFloat {
+            contentHeight(VaultStatusContent(state: s ?? loaded, installedFrom: .apple, credentialKey: ck))
+        }
+        for ck in [CredentialKeyRow.loading, .unknown, .none, .shown("e939 754d 09aa a93a")] {
+            #expect(h(ck) > h(nil), "\(ck)")
+            #expect(h(ck, LoadState(loading: false, error: .network)) > h(nil, LoadState(loading: false, error: .network)), "\(ck)")
+        }
+        #expect(h(.shown("e939 754d 09aa a93a")) > h(.none) + 20, "the line for admins and Copy")
+    }
+
     /// vettid-android `AccountCard`: the address and the membership under the names; without a snapshot, the default.
     @Test func theAccountCard() {
         let member = AccountInfo(
@@ -277,8 +339,51 @@ import VettIDUI
         }
     }
 
+    /// ANDROID-PLAN 0.1.124 §4 "Advanced security": Security keeps Credential, the app lock, Check now, Move to a new phone
+    /// and "Advanced security", in that order; Check now only for a vault that has reported its owner check.
+    @Test func securityShowsItsRows() {
+        let check = OwnerCheckSettingsState(view: OwnerCheckView(state: .ok, deadline: now.addingTimeInterval(3_600)))
+        #expect(SecurityRow.rows(ownerCheck: check, transfer: true) == [.credential, .appLock, .checkNow, .transfer, .advanced])
+        #expect(SecurityRow.rows(ownerCheck: OwnerCheckSettingsState(), transfer: false) == [.credential, .appLock, .advanced])
+        #expect(SettingsStrings.securityAdvanced == "Advanced security")
+        #expect(SettingsStrings.securityAdvancedBody == "Check interval, idle lock, attestation and more")
+    }
+
+    /// Advanced security holds the moved rows in the plan's order, each only where it applies; every state renders, and
+    /// Allow screenshots' confirmation with it.
+    @Test func advancedSecurityHoldsTheMovedRows() {
+        let check = OwnerCheckSettingsState(
+            view: OwnerCheckView(state: .ok, deadline: now.addingTimeInterval(3_600)), idleLock: IdleLockSetting(seconds: 604_800)
+        )
+        let all = SettingsState(appLockOn: true, phoneSecret: true)
+        #expect(
+            AdvancedSecurityRow.rows(state: all, ownerCheck: check, screenshotsShown: true)
+                == [.ownerCheck, .appLockTimeout, .attestation, .newPhoneSecret, .screenshots]
+        )
+        #expect(AdvancedSecurityRow.rows(state: SettingsState(), ownerCheck: OwnerCheckSettingsState()) == [.attestation])
+        #expect(
+            AdvancedSecurityRow.rows(state: SettingsState(), ownerCheck: check) == [.ownerCheck, .attestation],
+            "Allow screenshots waits for the secure layer, as it did in App"
+        )
+        for (s, o) in [(all, check), (SettingsState(), OwnerCheckSettingsState()), (SettingsState(error: .network), check)] {
+            #expect(height(AdvancedSecurityContent(state: s, ownerCheck: o, now: now)) > 0)
+        }
+        #expect(height(AdvancedSecurityContent(state: all, now: now, askScreenshots: true)) > 0)
+    }
+
     static func release(_ n: UInt64, _ status: String = "active") -> ReleaseView {
         ReleaseView(number: n, pcr0: String(repeating: "a\(n)", count: 48), status: status, endsAt: nil, notes: "https://x/\(n)")
+    }
+
+    /// The content height of the first scroll view of [view], hosted in a phone-sized window (0 without one).
+    private func contentHeight(_ view: some View) -> CGFloat {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = UIHostingController(rootView: view.vettIDTheme(.light))
+        window.isHidden = false
+        window.layoutIfNeeded()
+        defer { window.isHidden = true }
+        func views(in v: UIView) -> [UIView] { [v] + v.subviews.flatMap { views(in: $0) } }
+        return views(in: window).compactMap { $0 as? UIScrollView }.first?.contentSize.height ?? 0
     }
 
     private func height(_ view: some View) -> CGFloat {

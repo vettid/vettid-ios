@@ -59,6 +59,21 @@ struct UnlockStepOutcome: Sendable {
 // check before the PIN (§11.10.6) and what the result says (§11.8 backoff, §11.10.4 release moves, §11.11.4 recovery,
 // §13.2 rollback). Mirrors vettid-android `VaultManager.preflight`, `unlockOnce`, `unlockStep` and `unlockWithSecret`.
 extension VaultManager {
+    /// This phone can open the vault: it holds the vault's `user_guid` (§6.7.1; §11.4 needs it). The unlock refuses without
+    /// it (`no_user_guid`), and so do the flows that lock first (Finish the move, the release update), before their lock:
+    /// they would lock a vault this phone cannot open again.
+    /// Never while a transfer to this phone is not completed (its start stored, not moved in): no `user_guid` of the record
+    /// is the transfer's then. The setup's completion clears the start (``finishSetupGated()``).
+    public var userGuidUsable: Bool {
+        let r = record.value
+        return UserGuids.valid(r.userGuid) && (r.transferStartedMs == nil || r.movedIn)
+    }
+
+    /// ``userGuidUsable``'s refusal, as the unlock answers it.
+    static let refusedWithoutUserGuid = UnlockAttempt.failed(.notSupported, code: UnlockAttempt.codeNoUserGuid)
+}
+
+extension VaultManager {
     nonisolated static let updateMoved = "moved"
     nonisolated static let updateAbandoned = "abandoned"
     nonisolated static let updateRefused = "refused"
@@ -67,10 +82,10 @@ extension VaultManager {
 
     /// The release check before the PIN (§11.10.6). IOS-PLAN ID8: an instance without `recovery_r` is refused here
     /// already ("This vault's release is too old for the iPhone app"), before any PIN is asked for.
-    public func preflight() async throws -> PreflightInfo {
+    public func preflight(onStarting: (@Sendable (Int) -> Void)?) async throws -> PreflightInfo {
         try await guarded {
             let s = try await openSession()
-            let p = try await s.alt.preflight(s.device.altState)
+            let p = try await s.alt.preflight(s.device.altState, onStarting: onStarting)
             try ReleasePath.requireR(p.capabilities)
             learnTimeScale(p.timeScale, since: record.generation)
             // IOS-PLAN §4.3 point 6: routed to the release an unconfirmed move left, not a rollback: the unlock waits for
@@ -162,8 +177,8 @@ extension VaultManager {
             let f = VaultFailures.map(error) as? VaultFailure
             return UnlockStepOutcome(.failed(f?.kind ?? .other, code: f?.code))
         }
-        // §6.7.1 (0.17.0): a phone a transfer set up from an older vault release has no user_guid (§11.4 needs it).
-        guard !record.value.userGuid.isEmpty else { return UnlockStepOutcome(.failed(.notSupported, code: UnlockAttempt.codeNoUserGuid)) }
+        // §6.7.1: no usable user_guid (§11.4 needs it): a damaged record, or a transfer not completed.
+        guard userGuidUsable else { return UnlockStepOutcome(.failed(.notSupported, code: UnlockAttempt.codeNoUserGuid)) }
         // §11.14.9 step 5: while a PIN change is unresolved, the previous PIN with the current record, then the new one.
         refreshPinStep()
         let step = route.path == .current && route.pinSteps ? unlockPinStep : .pin
@@ -219,9 +234,20 @@ extension VaultManager {
         return UnlockOpened(outcome: out, session: s, moved: moved)
     }
 
+    /// After an unlock's last steps: nothing overtook it (this phone's own lock, a reset, a lock pending), and no lock came
+    /// after the vault opened (``lockedAfterOpening(_:since:)``, which sets Locked).
+    private func mayOpen(locks: Int, rec: Int, openedAt: Date?, heard: LocksHeard) -> Bool {
+        guard locks == lockGeneration, rec == record.generation, !lockGuard.lockedWhatever(unlocked: true) else { return false }
+        return !lockedAfterOpening(openedAt, since: heard)
+    }
+
     /// The vault opened: the stale lock notices, the outbox, and the phase, unless a lock overtook this unlock.
     private func didOpen(_ r: UnlockResult, _ s: VaultSession, _ marks: OpenMarks, beforeOpen: @MainActor () async -> Void) async {
         let (locks, rec) = (marks.locks, marks.record)
+        // (Accepted gap) A probe that found the vault locked after the unlock's answer and before this point is not counted
+        // as a lock after the opening: it is taken among the locks heard before. Its own effect (Locked) still applies; a
+        // `vault.locking` in that window is judged by its time (``lockedAfterOpening(_:since:)``).
+        let heard = locksHeard
         // The vault is open as of the result's ts: a vault.locking from before it is stale, also after a restart.
         lockNotices.opened(at: r.at)
         if let at = r.at { try? record.opened(since: rec, atMs: Int64((at.timeIntervalSince1970 * 1000).rounded(.down))) }
@@ -241,7 +267,9 @@ extension VaultManager {
         Task {
             // No lock from before this unlock: none is ever left in the outbox (locks never go through it).
             _ = try? await s.device.dropFromOutbox(VaultManager.typeVaultLock)
-            // Nothing but the lock while one is pending: what the member wrote earlier waits for the next unlock.
+            // Nothing but the lock while one is pending: the outbox (tokens, handshake messages, features, a `call.end`) waits.
+            // The device's lock gate asks again before each entry (``setFlushGate``). Here `admits()` is the same as the gate's
+            // "no lock pending" or stricter: a phone still held in "opened again" is overtaken above.
             if !overtaken && guardRef.admits() { await s.device.flushOutbox() }
         }
         if overtaken {
@@ -254,10 +282,39 @@ extension VaultManager {
         // owner check) is sent (chosen; not in the spec).
         if rereads != marks.rereads { return await rereadPhase() }
         if !s.device.recovering { await beforeOpen() }
-        guard locks == lockGeneration, rec == record.generation, !lockGuard.lockedWhatever(unlocked: true) else { return }
+        guard mayOpen(locks: locks, rec: rec, openedAt: r.at, heard: heard) else { return }
         // The same for one that came during the steps before the open app.
         if rereads != marks.rereads { return await rereadPhase() }
         openApp(s)
+        confirmAfterUnlock(s, openedAt: r.at)
+    }
+
+    /// A provisional vault (a restart before its confirmation was answered, VAULT-MESSAGING §11.3) is confirmed once the
+    /// unlock opened it, as by a status read that finds it open: by the phone whose enrollment made it, with its credential,
+    /// outside a recovery. The unlock does not wait for it; "Finish" joins it while it is on its way, and after a failure
+    /// sends it again and says the failure (``finishSetup()``). Nothing is sent while a lock is pending (``openApi(_:)``), nor
+    /// after a lock since the opening at [openedAt] (``confirmAfterUnlockDue(locks:openedAt:heard:)``; the vault this unlock
+    /// opened is closed: the next unlock confirms it).
+    private func confirmAfterUnlock(_ s: VaultSession, openedAt: Date?) {
+        let local = record.value
+        guard !local.enrollConfirmed, local.enrolledHere, !s.device.recovering, s.device.credentialVersion != nil else { return }
+        let (locks, heard) = (lockGeneration, locksHeard)
+        #if DEBUG
+        lastConfirmOpenedAt = openedAt
+        #endif
+        Task {
+            guard confirmAfterUnlockDue(locks: locks, openedAt: openedAt, heard: heard) else { return }
+            _ = try? await confirmProvisional(s, backup: local.backupChoice, openedAt: openedAt)
+        }
+    }
+
+    /// Whether the confirmation after an unlock that opened the vault at [openedAt] is still sent when its task starts: no
+    /// lock asked for since [locks], and no lock since the opening, judged by its time as the opening itself judges it
+    /// (``lockHeardAfterOpening(_:since:)``). The `vault.locking` of the opening before, which the unlock of a running vault
+    /// makes, may be heard only now; it is older than the opening and does not stop it. With no opening moment, any lock
+    /// heard since [heard] does; a probe's counts from [heard] (taken after ``mayOpen``, which judged the earlier ones).
+    func confirmAfterUnlockDue(locks: Int, openedAt: Date?, heard: LocksHeard) -> Bool {
+        locks == lockGeneration && !lockHeardAfterOpening(openedAt, since: heard)
     }
 
     /// The phase of the opened vault. The check screen is shown only by the open app: a PIN kept for its retry does not wait

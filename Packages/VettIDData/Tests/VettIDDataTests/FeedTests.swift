@@ -9,7 +9,8 @@ import VettIDDataTesting
 // swiftlint:disable line_length
 
 /// TEST ONLY. The vault calls of ``FeedManager``: the feed in memory, as vettid-vault's `features/feed` keeps it.
-final class FakeFeedOps: FeedOps, @unchecked Sendable {
+@MainActor
+final class FakeFeedOps: FeedOps {
     var items: [FeedItem] = []
     var seq: Int64 = 0
     var retention: Int?
@@ -117,7 +118,8 @@ final class FakeFeedOps: FeedOps, @unchecked Sendable {
         let gate = TestDeferred<Void>()
         ops.listGate = gate
         let read = Task { try await f.refresh() }
-        try await Task.sleep(for: .milliseconds(50))
+        // The read has asked (and waits at the gate) when its list call is recorded.
+        #expect(await eventually { !ops.calls.isEmpty })
         let item = ops.add("message.received", at: now)
         f.onEvent(event(item))
         ops.listGate = nil
@@ -252,8 +254,13 @@ final class FakeFeedOps: FeedOps, @unchecked Sendable {
         #expect(FeedKinds.target(item("approval.pending", nil, "a1")) == .approval(key: "device:approval.pending:a1"))
         #expect(FeedKinds.target(item("connection.request.peer_declined", nil, "p1")) == .connections)
         #expect(FeedKinds.target(item("message.received", "c1", "m1")) == .conversation("c1"))
+        #expect(FeedKinds.isKnown("connection.active_again"))
+        #expect(FeedKinds.target(item("connection.active_again", "c1", "c1")) == .connection("c1"))
+        #expect(FeedKinds.target(item("connection.active_again", nil, "c1")) == .sheet)
         #expect(FeedKinds.target(item("share.rate_limited", "c1", "rule")) == .shareRule(connectionID: "c1", ruleID: "rule"))
         #expect(FeedKinds.target(item("item.revealed", nil, nil)) == .sheet && FeedKinds.target(item("owner_check.locked", nil, nil)) == .security)
+        #expect(FeedKinds.target(item("owner_check.failed", "password", nil)) == .advancedSecurity)
+        #expect(FeedKinds.target(item("owner_check.hold_changed", "off", nil)) == .advancedSecurity)
         #expect(FeedKinds.isAsk("critical-secret.use.request") && !FeedKinds.isAsk("message.received"))
         #expect(FeedAsks.of("device:device.session.pending:s1")?.kinds == ["device.session.pending"] && FeedAsks.of("device:device.session.pending:s1")?.ref == "s1")
         #expect(FeedAsks.of("outgoing:c1") == nil && FeedAsks.of("auth:r1")?.kinds == ["connection.authenticate.requested"])
@@ -262,6 +269,21 @@ final class FakeFeedOps: FeedOps, @unchecked Sendable {
         #expect(FeedKinds.signerChange("google_play:vettid")?.new == "vettid" && FeedKinds.signerChange("x") == nil)
         #expect(FeedKinds.classify("recovery.attempt") == .shown && FeedKinds.classify("recovery.generation_closed") == .shown)
         #expect(FeedKinds.target(item("recovery.attempt", nil, "2/3/not_success/counter")) == .sheet)
+    }
+
+    /// Devices & agents (ANDROID-PLAN 0.1.53 AA1): a paired device opens its page, or the list when the item names none; an
+    /// unlinked device opens the list, and (AA2) a pairing in wait the pairing screen; the transfer, replacement and signer notices stay in Settings.
+    @Test func deviceKindsOpenDevicesAndAgents() {
+        let item = { (kind: String, device: String?) in FeedItem(itemID: "i", seq: 1, kind: kind, at: "", status: "active", deviceID: device, ref: "r") }
+        #expect(FeedKinds.target(item("device.paired", "d1")) == .device("d1"))
+        #expect(FeedKinds.target(item("device.paired", nil)) == .deviceList)
+        #expect(FeedKinds.target(item("device.paired", "")) == .deviceList)
+        #expect(FeedKinds.target(item("device.unlinked", "d1")) == .deviceList)
+        // AA2: a pairing in wait opens the pairing screen (the comparison, or "can't be checked").
+        #expect(FeedKinds.target(item("device.pair.pending", nil)) == .pairing)
+        for kind in ["device.transferred", "device.replaced", "device.signer_changed"] {
+            #expect(FeedKinds.target(item(kind, "d1")) == .devices, "\(kind)")
+        }
     }
 }
 

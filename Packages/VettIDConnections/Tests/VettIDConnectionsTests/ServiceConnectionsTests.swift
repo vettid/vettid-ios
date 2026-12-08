@@ -85,7 +85,7 @@ import VettIDDataTesting
         m.create()
         await m.settle()
         fake.requests = [Samples.incoming()]
-        await m.settle()
+        #expect(await until { m.state.step == .request })
         fake.connections = [Self.service("conn-1", "Example")]
         #expect(await until { m.state.step == .connected && m.state.connectedService })
     }

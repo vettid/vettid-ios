@@ -13,7 +13,8 @@
 #                     testStagingConnectAccept, testStagingConnectApprove, testStagingMessageSend,
 #                     testStagingMessageReceive, testStagingPhotoSend, testStagingPhotoReceive, testStagingInvite,
 #                     testStagingApproveRequest, testStagingRotate, testStagingSendAll, testStagingWaitMessage,
-#                     testStagingTransferIn, testStagingTransferOut, testStagingSignIn, testStagingLook or testStagingCheck
+#                     testStagingTransferIn, testStagingTransferOut, testStagingSignIn, testStagingLook, testStagingCheck,
+#                     testStagingCallPlace or testStagingCallAnswer
 #   --inputs <file>   a private file outside the repository (chmod 600) with lines NAME=value for
 #                     VETTID_STAGING_EMAIL, VETTID_STAGING_CODE, VETTID_STAGING_PIN, VETTID_STAGING_PASSWORD and, for
 #                     the connect tests, VETTID_STAGING_LINK and VETTID_STAGING_SAFETY_CODE, and for the message
@@ -129,6 +130,11 @@
 #                                        request must still be listed (pending.list, §10.4.2); prints
 #                                        "SIGNIN_INDICATOR: shown|none", "SIGNIN_AFTER_LOCK: listed|missing" and
 #                                        "SIGNIN_STATE: approved|not_approved|not_opened|wrong_screen|missing".
+#   testStagingApprovalsArrival          unlocked, waits on Messages for a time-critical request (started by
+#                                        scripts/staging-arrival-test.sh after "ARRIVAL_READY: yes"): the in-app banner,
+#                                        View (VETTID_STAGING_ARRIVAL_VIEW=1), the approvals indicator, the Approvals row's
+#                                        countdown, and the indicator after the request expires (IOS-PLAN §4.12); prints
+#                                        "ARRIVAL_<NAME>: <state>" lines, state words and m:ss only.
 #
 # Inputs per test: testStagingEnroll needs all four of EMAIL, CODE, PIN and PASSWORD; every other test PIN and PASSWORD;
 # testStagingConnectAccept also VETTID_STAGING_LINK; VETTID_STAGING_SAFETY_CODE is optional (testStagingConnectApprove);
@@ -137,10 +143,18 @@
 # VETTID_STAGING_PEER_NAME, with VETTID_STAGING_PHOTO_EXISTING=1 optional (testStagingPhotoReceive takes the newest photo
 # already in the conversation and checks its viewer) and VETTID_STAGING_PHOTO_TIMEOUT optional (the seconds they wait for the delivery or the
 # arrival; 180 without it). testStagingInvite, testStagingRotate and testStagingLook need only PIN and PASSWORD;
-# testStagingApproveRequest also VETTID_STAGING_SAFETY_CODE; testStagingSendAll VETTID_STAGING_PEER_NAME,
+# testStagingApproveRequest also VETTID_STAGING_SAFETY_CODE; testStagingReleaseGate optionally VETTID_STAGING_PEER_NAME
+# and VETTID_STAGING_ITEM_NAME (after the update, Connections and Messages must still show that connection and Vault that
+# item); testStagingSendAll VETTID_STAGING_PEER_NAME,
 # VETTID_STAGING_MESSAGE and VETTID_STAGING_EXPECT; testStagingWaitMessage VETTID_STAGING_PEER_NAME and
 # VETTID_STAGING_EXPECT; testStagingSignIn VETTID_STAGING_MATCH_CODE, with VETTID_STAGING_SIGNIN_LOCK=1 optional;
-# testStagingCheck VETTID_STAGING_PEER_NAME. VETTID_STAGING_WAIT (seconds) is optional for
+# testStagingCheck, testStagingCallPlace and testStagingCallAnswer VETTID_STAGING_PEER_NAME (testStagingCallAnswer answers
+# only the app's own incoming call from that connection, nothing else); VETTID_STAGING_CALL_SECONDS (how long the active call
+# is held on both sides, 20 by default) and VETTID_STAGING_CALL_WAIT (how long testStagingCallAnswer waits for the call, 180
+# by default) are optional. The call tests leave the call screen and lock the vault whatever happens; if that cleanup fails
+# (the test stopped from outside), the vault may stay open: lock it with testStagingUnlockLock. Two-phone call: start testStagingCallAnswer on one phone, wait for its "CALL_STATE: waiting" line, then
+# start testStagingCallPlace (with --skip-build) on the other; each prints "CALL_STATE: <state>" lines (calling, ringing,
+# connecting, reconnecting, waiting, answered, microphone, microphone_blocked, active, held <s>, dropped <s>, ended, failed). VETTID_STAGING_WAIT (seconds) is optional for
 # testStagingWaitMessage (600), testStagingSendAll (300) and testStagingLook (10).
 #
 # Inputs of the transfer tests: testStagingTransferOut needs PIN and PASSWORD; testStagingTransferIn needs PIN and
@@ -156,7 +170,7 @@
 # them to the runner as <NAME>), never a command line or the build; xcodebuild's output is shown with them (the link
 # included, the connection's name, the message texts, and the keypad's digits) redacted, except the SAFETY_CODE,
 # CONNECT_STATE, MESSAGE_STATE, MESSAGE_RECEIVED, PHOTO_STATE, PHOTO_RECEIVED, PHOTO_VIEWER, INVITE_LINK,
-# TRANSFER_LINK (its value is then redacted from every later line), TRANSFER_STATE, TRANSFER_SIGNER, TRANSFER_AFTER, TRANSFER_OPERATOR, TRANSFER_SAS_UNCHECKED and ROTATE_STATE lines, which are printed with the code, the state or the answer alone; the result bundle is deleted, an interrupted run's too, unless --keep-result. The build
+# TRANSFER_LINK (its value is then redacted from every later line), TRANSFER_STATE, TRANSFER_SIGNER, TRANSFER_AFTER, TRANSFER_OPERATOR, TRANSFER_SAS_UNCHECKED, ROTATE_STATE and CALL_STATE lines, which are printed with the code, the state or the answer alone; the result bundle is deleted, an interrupted run's too, unless --keep-result. The build
 # and results live under ${XDG_CACHE_HOME:-~/Library/Caches}/vettid-ios/staging-ui-test (mode 700).
 #
 # Example (enrollment; the code was issued a minute ago and is in the private file):
@@ -180,7 +194,7 @@ NAMES=(VETTID_STAGING_EMAIL VETTID_STAGING_CODE VETTID_STAGING_PIN VETTID_STAGIN
 # The connect, message and photo tests' inputs: optional, never counted as missing for the others.
 OPTIONAL=(VETTID_STAGING_LINK VETTID_STAGING_TRANSFER_CODE VETTID_STAGING_TRANSFER_TIMEOUT VETTID_STAGING_SAFETY_CODE VETTID_STAGING_PEER_NAME VETTID_STAGING_MESSAGE VETTID_STAGING_EXPECT
   VETTID_STAGING_PHOTO_TIMEOUT VETTID_STAGING_PHOTO_EXISTING VETTID_STAGING_WAIT VETTID_STAGING_MATCH_CODE
-  VETTID_STAGING_SIGNIN_LOCK)
+  VETTID_STAGING_SIGNIN_LOCK VETTID_STAGING_CALL_SECONDS VETTID_STAGING_CALL_WAIT VETTID_STAGING_ITEM_NAME VETTID_STAGING_ARRIVAL_VIEW)
 ALL=("${NAMES[@]}" "${OPTIONAL[@]}")
 BUNDLE_ID=com.vettid.app.staging
 
@@ -206,14 +220,14 @@ case "${TEST}" in
   testStagingWrongPinInPasswordChange|testStagingConnectAccept|testStagingConnectApprove) ;;
   testStagingMessageSend|testStagingMessageReceive|testStagingPhotoSend|testStagingPhotoReceive) ;;
   testStagingInvite|testStagingApproveRequest|testStagingRotate|testStagingSendAll|testStagingWaitMessage) ;;
-  testStagingTransferIn|testStagingTransferOut|testStagingSignIn) ;;
-  testStagingLook|testStagingCheck) ;;
+  testStagingTransferIn|testStagingTransferOut|testStagingSignIn|testStagingApprovalsArrival) ;;
+  testStagingLook|testStagingCheck|testStagingCallPlace|testStagingCallAnswer|testStagingReleaseGate) ;;
   *) echo "--test must be testStagingEnroll, testStagingUnlockLock, testStagingApproveUpdate," \
        "testStagingApproveUpdateAtUnlock, testStagingCheckNow, testStagingWrongPinInPasswordChange," \
        "testStagingConnectAccept, testStagingConnectApprove, testStagingMessageSend, testStagingMessageReceive," \
        "testStagingPhotoSend, testStagingPhotoReceive, testStagingInvite, testStagingApproveRequest," \
        "testStagingRotate, testStagingSendAll, testStagingWaitMessage, testStagingTransferIn, testStagingTransferOut," \
-       "testStagingSignIn,"  \
+       "testStagingSignIn, testStagingApprovalsArrival, testStagingCallPlace, testStagingCallAnswer,"  \
        "testStagingLook or testStagingCheck" >&2
      usage ;;
 esac
@@ -242,7 +256,8 @@ case "${TEST}" in
     NEEDED=(VETTID_STAGING_PIN VETTID_STAGING_PASSWORD VETTID_STAGING_PEER_NAME VETTID_STAGING_MESSAGE VETTID_STAGING_EXPECT) ;;
   testStagingSignIn) NEEDED=(VETTID_STAGING_PIN VETTID_STAGING_PASSWORD VETTID_STAGING_MATCH_CODE) ;;
   testStagingTransferIn) NEEDED=(VETTID_STAGING_PIN VETTID_STAGING_TRANSFER_CODE) ;;
-  testStagingCheck) NEEDED=(VETTID_STAGING_PIN VETTID_STAGING_PASSWORD VETTID_STAGING_PEER_NAME) ;;
+  testStagingCheck|testStagingCallPlace|testStagingCallAnswer)
+    NEEDED=(VETTID_STAGING_PIN VETTID_STAGING_PASSWORD VETTID_STAGING_PEER_NAME) ;;
   testStagingPhotoSend|testStagingPhotoReceive)
     NEEDED=(VETTID_STAGING_PIN VETTID_STAGING_PASSWORD VETTID_STAGING_PEER_NAME) ;;
   *) NEEDED=(VETTID_STAGING_PIN VETTID_STAGING_PASSWORD) ;;
@@ -344,6 +359,16 @@ for n in "${ALL[@]}"; do
 done
 
 if [[ ${AUTO_MATCH} -eq 1 ]]; then export TEST_RUNNER_VETTID_STAGING_TRANSFER_AUTO_MATCH=1; fi
+if [[ "${TEST}" == testStagingReleaseGate ]]; then
+  unset_inputs=()
+  for n in VETTID_STAGING_PEER_NAME VETTID_STAGING_ITEM_NAME; do
+    v="TEST_RUNNER_${n}"
+    [[ -n "${!v:-}" ]] || unset_inputs+=("${n}")
+  done
+  if [[ ${#unset_inputs[@]} -gt 0 ]]; then
+    echo "note: not set: ${unset_inputs[*]} (state after the update not checked)"
+  fi
+fi
 RESULT="${CACHE}/results/${TEST}-$(date +%Y%m%d-%H%M%S).xcresult"
 if [[ ${KEEP} -eq 0 ]]; then
   # The bundle holds what was typed: it goes however the run ends.
@@ -365,7 +390,8 @@ xcodebuild test-without-building \
       @s = sort { length($b) <=> length($a) } grep { length }
         map { my $v = $ENV{"TEST_RUNNER_$_"} // ""; ($v, ($_ eq "VETTID_STAGING_PEER_NAME" ? map { my $n = (split /=/, $_, 2)[0]; $n =~ s/^\s+|\s+$//g; $n } split(/;/, $v) : ())) }
         qw(VETTID_STAGING_EMAIL VETTID_STAGING_CODE VETTID_STAGING_PIN VETTID_STAGING_PASSWORD VETTID_STAGING_LINK
-           VETTID_STAGING_TRANSFER_CODE VETTID_STAGING_PEER_NAME VETTID_STAGING_MESSAGE VETTID_STAGING_EXPECT)
+           VETTID_STAGING_TRANSFER_CODE VETTID_STAGING_PEER_NAME VETTID_STAGING_MESSAGE VETTID_STAGING_EXPECT
+           VETTID_STAGING_ITEM_NAME)
     }
     # The connect, message and photo tests report lines: the code, the state or the answer alone, never anything else of the
     # line.
@@ -390,7 +416,18 @@ xcodebuild test-without-building \
     if (/SIGNIN_INDICATOR: (shown|none)\s*$/) { $_ = "SIGNIN_INDICATOR: $1\n"; next }
     if (/SIGNIN_AFTER_LOCK: (listed|missing)\s*$/) { $_ = "SIGNIN_AFTER_LOCK: $1\n"; next }
     if (/SIGNIN_STATE: ([a-z_]+)\s*$/) { $_ = "SIGNIN_STATE: $1\n"; next }
+    if (/(ARRIVAL_(?:READY|BANNER|BANNER_TEXT|BANNER_VIEW|BANNER_AFTER_VIEW|BANNER_ON_APPROVALS|VIEW|INDICATOR_TAP|ROW_FIRST|ROW_EXPIRES_FROM|AFTER_EXPIRY|INDICATOR_BEFORE)): ([a-z_]+)\s*$/) {
+      $_ = "$1: $2\n"; next
+    }
+    if (/(ARRIVAL_(?:INDICATOR|INDICATOR_WITH_BANNER|INDICATOR_BACK|ROW_EXPIRES)): ((?:pill|pill_urgent|bell|none)(?::(?:[0-9]{1,2}:[0-9]{2}|nomatch))?|[0-9]{1,2}:[0-9]{2}|nomatch)\s*$/) {
+      $_ = "$1: $2\n"; next
+    }
+    if (/ARRIVAL_ROWS: ([0-9]{1,2})\s*$/) { $_ = "ARRIVAL_ROWS: $1\n"; next }
+    if (/ARRIVAL_BANNER_SECONDS: ([0-9]{1,3}|stayed)\s*$/) { $_ = "ARRIVAL_BANNER_SECONDS: $1\n"; next }
     if (/ROTATE_STATE: (done|failed|none)\s*$/) { $_ = "ROTATE_STATE: $1\n"; next }
+    if (/CALL_STATE: (waiting|answered|microphone|microphone_blocked|calling|ringing|connecting|reconnecting|active|ended|failed|(?:held|dropped) [0-9]+)\s*$/) {
+      $_ = "CALL_STATE: $1\n"; next
+    }
     if (/PHOTO_STATE: (none|sending|delivered|failed)\s*$/) { $_ = "PHOTO_STATE: $1\n"; next }
     if (/PHOTO_RECEIVED: (yes|no)\s*$/) { $_ = "PHOTO_RECEIVED: $1\n"; next }
     if (/PHOTO_VIEWER: (shown|failed|loading)\s*$/) { $_ = "PHOTO_VIEWER: $1\n"; next }

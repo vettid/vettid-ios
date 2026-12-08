@@ -1,4 +1,5 @@
 import Foundation
+import VettIDData
 
 /// The move to this phone: the transfer from the old phone and "Finish the move" (vettid-android `feature/onboarding`
 /// `strings.xml`, word for word). The key `onboarding_moved_recovered_body` comes with the recovery screens.
@@ -120,6 +121,30 @@ enum MoveStrings {
         String(localized: "transfer_in_cancel", defaultValue: "Cancel", bundle: .module)
     }
 
+    /// (ANDROID-PLAN 0.1.141) "Cancel the move?": Back or Cancel while the old phone may already have approved.
+    static var cancelMoveTitle: String {
+        String(localized: "transfer_in_cancel_title", defaultValue: "Cancel the move?", bundle: .module)
+    }
+
+    static var cancelMoveBody: String {
+        String(
+            localized: "transfer_in_cancel_body",
+            defaultValue: """
+                If you already approved the move on your old phone, don't cancel: your vault is moving to this phone, and \
+                canceling here loses it. Cancel only if you did not approve it.
+                """,
+            bundle: .module
+        )
+    }
+
+    static var cancelMoveKeep: String {
+        String(localized: "transfer_in_keep_waiting", defaultValue: "Keep waiting", bundle: .module)
+    }
+
+    static var cancelMoveConfirm: String {
+        String(localized: "transfer_in_cancel_confirm", defaultValue: "Cancel the move", bundle: .module)
+    }
+
     static var transferInRejectedTitle: String {
         String(localized: "transfer_in_rejected_title", defaultValue: "Rejected on your phone", bundle: .module)
     }
@@ -165,6 +190,102 @@ enum MoveStrings {
         String(localized: "transfer_in_again", defaultValue: "Try again", bundle: .module)
     }
 
+    /// (§11.14.10 rule 5) The welcome screen's notice of a move that was waited for in the background and ended without
+    /// completing.
+    static func transferEndTitle(_ end: TransferEnd) -> String {
+        switch end {
+        case .stopped: transferInStoppedTitle
+        case .timedOut:
+            String(localized: "transfer_in_background_timeout_title", defaultValue: "The move to this phone didn't finish", bundle: .module)
+        case .declined:
+            String(localized: "transfer_in_background_declined_title", defaultValue: "The move was declined", bundle: .module)
+        }
+    }
+
+    static func transferEndBody(_ end: TransferEnd) -> String {
+        switch end {
+        case .stopped: transferInStoppedBody
+        case .timedOut:
+            String(
+                localized: "transfer_in_background_timeout_body",
+                defaultValue: """
+                    Your old phone didn't approve the move in time, so nothing changed: your vault is still on your old \
+                    phone. To try again, show a new code on your old phone.
+                    """,
+                bundle: .module
+            )
+        case .declined:
+            String(
+                localized: "transfer_in_background_declined_body",
+                defaultValue: "The move was declined on your old phone. Nothing changed: your vault is still on your old phone.",
+                bundle: .module
+            )
+        }
+    }
+
+    /// The title of the screen after the deadline, while the vault is checked.
+    static var transferInCheckingTitle: String {
+        String(localized: "transfer_in_checking_title", defaultValue: "Checking with your vault", bundle: .module)
+    }
+
+    /// (§11.14.10 rule 5) The transfer's session ended during the window: this phone could not tell whether the old phone
+    /// approved.
+    static var transferInStoppedTitle: String {
+        String(localized: "transfer_in_stopped_title", defaultValue: "The move stopped on this phone", bundle: .module)
+    }
+
+    static var transferInStoppedBody: String {
+        String(
+            localized: "transfer_in_stopped_body",
+            defaultValue: """
+                This phone stopped before it could check whether your old phone approved. If you approved the move there, \
+                recover your vault on this phone. If not, show a new code on your old phone.
+                """,
+            bundle: .module
+        )
+    }
+
+    /// Back during the check (vettid-android `transfer_in_checking_leave`).
+    static var transferInCheckingLeave: String {
+        String(
+            localized: "transfer_in_checking_leave",
+            defaultValue: "You can leave the app. The check finishes in the background or the next time you open VettID.",
+            bundle: .module
+        )
+    }
+
+    /// Under the code while the relay holds this phone's pairing message for a quota (iOS only; VAULT-MESSAGING 0.88.8 §8.6).
+    static var transferInRelayBusy: String {
+        String(
+            localized: "ios_transfer_in_relay_busy",
+            defaultValue: "VettID's message relay is busy. This phone will finish pairing as soon as the relay takes its message.",
+            bundle: .module
+        )
+    }
+
+    /// On the comparison: the confirmed cancel was refused, from minute 10 on (iOS only; VAULT-MESSAGING §11.14.10 rule 5).
+    static var transferInCancelRefused: String {
+        String(
+            localized: "ios_transfer_in_cancel_refused",
+            defaultValue: "The move can't be stopped now; it ends in a few minutes.",
+            bundle: .module
+        )
+    }
+
+    /// On the comparison: the confirmed cancel did not reach the vault, or could not be read back.
+    static var transferInCancelNotReached: String {
+        String(
+            localized: "ios_transfer_in_cancel_not_reached",
+            defaultValue: "Couldn't cancel the move. Check your connection and try again.",
+            bundle: .module
+        )
+    }
+
+    /// After the deadline, while the vault is checked for an approval that came in time.
+    static var transferInChecking: String {
+        String(localized: "transfer_in_checking", defaultValue: "Checking whether your old phone approved in time…", bundle: .module)
+    }
+
     static var transferInNoAnswerTitle: String {
         String(localized: "transfer_in_no_answer_title", defaultValue: "No answer from your vault", bundle: .module)
     }
@@ -201,18 +322,6 @@ enum MoveStrings {
             defaultValue: """
                 Your vault now works with the credential on this phone. Your old phone erases VettID as soon as it \
                 hears from your vault. Unlock with the same PIN and credential password as before.
-                """,
-            bundle: .module
-        )
-    }
-
-    static var onboardingMovedTransferredNoGuidBody: String {
-        String(
-            localized: "onboarding_moved_transferred_no_guid_body",
-            defaultValue: """
-                Your vault now works with the credential on this phone. Your old phone erases VettID as soon as it \
-                hears from your vault. Your vault runs an older release, so this phone cannot unlock it after it \
-                locks until your vault is updated.
                 """,
             bundle: .module
         )

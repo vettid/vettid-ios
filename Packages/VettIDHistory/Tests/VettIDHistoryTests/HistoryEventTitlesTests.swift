@@ -24,7 +24,9 @@ import VettIDVault
             ("credential.holder_cleared", nil, "Credential holder cleared"),
             ("owner_check.passed", nil, "Daily check passed"),
             ("owner_check.held", nil, "Vault held for the daily check"),
-            ("owner_check.failed", "pin", "Daily check failed"),
+            ("owner_check.failed", "pin", "A PIN check failed: wrong PIN"),
+            ("owner_check.failed", "password", "Daily check failed"),
+            ("owner_check.failed", nil, "Daily check failed"),
             ("owner_check.locked", "10", "Vault locked after failed daily checks"),
             ("owner_check.hold_changed", "on", "Daily check hold changed"),
             ("recovery.attempt", "2/3/not_success/counter", "Recovery attempt 3 of 10"),
@@ -83,14 +85,20 @@ import VettIDVault
         // VAULT-MESSAGING 0.77.0 §6.8: a denied session request names the device.
         #expect(HistoryText.title("device.session.denied", "req1", names: n) == "Session request from \u{2068}Pixel 7\u{2069} denied")
         #expect(HistoryText.title("device.session.denied", "req1") == "Session request denied")
-        #expect(HistoryText.title("device.session.granted", "s1", names: n) == "Desktop session granted")
+        #expect(HistoryText.title("device.session.granted", "s1", names: n) == "Access allowed")
+        #expect(HistoryText.title("device.session.ended", "s1", names: n) == "Access ended")
         #expect(HistoryText.title("push.registered", "fcm", names: n) == "Notifications turned on for \u{2068}Pixel 7\u{2069}")
         #expect(HistoryText.title("push.unregistered", "app", names: n) == "Notifications turned off for \u{2068}Pixel 7\u{2069}")
         #expect(HistoryText.title("push.token_gone", "token_gone", names: n) == "Notifications stopped reaching \u{2068}Pixel 7\u{2069}")
         #expect(HistoryText.title("leash.item.run", "01ITEM", names: n) == "An agent used \u{2068}GitHub token\u{2069}")
         #expect(HistoryText.title("leash.item.proxy", "01ITEM", names: n) == "An agent used \u{2068}GitHub token\u{2069}")
         #expect(HistoryText.title("leash.item.changed", "01ITEM", names: n) == "You changed how an agent may use \u{2068}GitHub token\u{2069}")
+        // VAULT-MESSAGING 0.88.7 §10.9 (owner-approved 2026-11-10, GC #7655).
+        #expect(HistoryText.title("connection.active_again", "c1", names: n) == "Connection with \u{2068}Sam Lee\u{2069} works again")
+        #expect(HistoryText.title("connection.active_again", "c1", names: n, isolate: false) == "Connection with Sam Lee works again")
+        #expect(HistoryText.title("connection.active_again", "c1", names: EntryNames(connection: "\u{2069}\u{202E}")) == "Connection works again")
         // Without the name (gone or not known), the title drops it.
+        #expect(HistoryText.title("connection.active_again", "c1") == "Connection works again")
         #expect(HistoryText.title("identity.rotate_conflict") == "Connection paused")
         #expect(HistoryText.title("identity.rotate_resolved") == "Connection checked and resumed")
         #expect(HistoryText.title("call.permission_off") == "Calls turned off")
@@ -138,7 +146,7 @@ import VettIDVault
         // VAULT-MESSAGING 0.69.2 §11.14.10: the move's line only for a transfer's rotation.
         #expect(lines("identity.rotated", "t-1") == ["Replaced when you moved your vault to a new phone."])
         #expect(lines("identity.rotated", "recovery").isEmpty && lines("identity.rotated", nil).isEmpty && lines("identity.rotated", "").isEmpty)
-        #expect(lines("identity.rotation_failed", "recovery") == ["Your connections still know your old keys. VettID will offer the update again."])
+        #expect(lines("identity.rotation_failed", "recovery") == ["Your vault couldn't finish updating its keys. It will try again the next time you unlock it."])
         #expect(lines("identity.rotate_conflict", nil) == ["This connection's vault announced two different new keys. That can mean someone holds an old copy of their vault. Nothing is sent or received until you check."])
         #expect(lines("push.registered", "fcm") == ["Through Google."])
         #expect(lines("push.registered", "apns") == ["Through Apple."])

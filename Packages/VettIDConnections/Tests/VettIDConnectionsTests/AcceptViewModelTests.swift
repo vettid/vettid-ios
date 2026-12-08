@@ -96,13 +96,37 @@ import VettIDDataTesting
         #expect(!fake.calls.contains("refreshRequests"))
     }
 
+    /// `exists` for this member's own request that is not a connection yet (both approvals still to come): the request is
+    /// followed (the code, then the approvals), never shown as "already connected".
+    @Test func anExistingRequestIsFollowedNotSaidConnected() async {
+        fake.acceptResult = AcceptedConnection(connectionID: "conn-new", exists: true)
+        fake.requests = [Samples.outgoing(remote: true)]
+        let m = await model(input: Samples.link())
+        #expect(await until { m.state.step == .compare })
+        #expect(m.state.connectionID == "conn-new" && m.state.sas == "042817")
+        #expect(fake.calls.contains("refreshRequests"))
+        m.approve()
+        await m.settle()
+        #expect(m.state.step == .approved)
+    }
+
+    /// `exists` with no active connection and no request of this member's for that connection (another one's is held): still
+    /// "already connected", after the requests were read again; nothing is followed.
+    @Test func anExistsWithoutItsRequestIsStillSaid() async {
+        fake.acceptResult = AcceptedConnection(connectionID: "conn-other", exists: true)
+        fake.requests = [Samples.outgoing("conn-new")]
+        let m = await model(input: Samples.link())
+        #expect(m.state.step == .exists && m.state.connectionID == "conn-other")
+        #expect(fake.calls.contains("refreshRequests"))
+    }
+
     @Test func theSafetyCodeComesWithTheHandshakeThenBothApprove() async {
         let m = await waiting()
         fake.requests = [Samples.outgoing(sas: nil, state: .waiting)]
         #expect(await until { m.state.step == .waiting && m.state.sas == nil })
         fake.requests = [Samples.outgoing(remote: true)]
-        await m.settle()
-        #expect(m.state.step == .compare && m.state.sas == "042817" && m.state.remote)
+        #expect(await until { m.state.step == .compare })
+        #expect(m.state.sas == "042817" && m.state.remote)
         m.approve()
         await m.settle()
         #expect(fake.calls.contains("approveOutgoing") && m.state.step == .approved && !m.state.busy)
@@ -110,7 +134,7 @@ import VettIDDataTesting
         fake.requests = [Samples.outgoing(state: .pending)]
         #expect(await until { m.state.step == .approved })
         fake.connections = [Samples.active("conn-new")]
-        await m.settle()
+        #expect(await until { m.state.step == .connected })
         #expect(m.state.step == .connected && m.state.connectionName == "Ada Lovelace")
     }
 
@@ -129,7 +153,7 @@ import VettIDDataTesting
     @Test func aFailedApprovalSaysWhy() async {
         let m = await waiting()
         fake.requests = [Samples.outgoing()]
-        await m.settle()
+        #expect(await until { m.state.step == .compare })
         fake.fail["approveOutgoing"] = VaultFailure(.notFound)
         m.approve()
         await m.settle()
@@ -138,8 +162,9 @@ import VettIDDataTesting
 
     @Test func declineEndsTheRequest() async {
         let m = await waiting()
+        // The model follows the requests list asynchronously: wait for the step it leads to, not only for the model's work.
         fake.requests = [Samples.outgoing()]
-        await m.settle()
+        #expect(await until { m.state.step == .compare })
         fake.fail["declineOutgoing"] = VaultFailure(.network)
         m.decline()
         await m.settle()

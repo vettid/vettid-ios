@@ -14,7 +14,10 @@ extension VaultManager {
         return VotesManager(
             ops: { try await memberApi(ref) }, quietOps: { try quietApi(ref) },
             // §3.6.3: a held vault answers `owner_check_required`; nothing is read until the check.
-            gated: { ref.manager?.ownerChecks.ownerCheck?.gated(now()) ?? false },
+            gated: { ref.manager?.featuresGated() ?? false },
+            // While the vault's release is checked after an opening (owner decision 2026-11-17), no run with the public site
+            // starts: it may be behind. It starts when the check ends (``followBehind``).
+            siteHeld: { ref.manager?.releaseUpdate.checking ?? false },
             windowUntil: { ref.manager?.unlockWindow },
             openWindow: { password in try await ref.manager?.openUnlockWindow(password: password) },
             closeWindow: { try await ref.manager?.closeUnlockWindow() },
@@ -25,7 +28,12 @@ extension VaultManager {
             // A run nobody asked for never opens a session; the member's own (Check again, a vote's screen) may.
             siteOps: { quietly in quietly ? try quietApi(ref) : try await memberApi(ref) },
             sleep: manager.config.votesSleep,
-            backgroundTasks: manager.config.backgroundTasks
+            backgroundTasks: manager.config.backgroundTasks,
+            // (0.83.3) `other_rows` and `rows_unavailable` only to a vault that lists `vote_rows`.
+            voteRows: { ReleasePath.voteRows(ref.manager?.record.value.capabilities ?? []) },
+            attempts: FileResultsAttemptStore(file: manager.config.file(VaultFiles.voteAttempts)),
+            rechecks: FileRecheckStampStore(file: manager.config.file(VaultFiles.voteRechecks)),
+            unmetered: manager.config.networkMeter.unmetered
         )
     }
 

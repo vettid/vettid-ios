@@ -43,15 +43,31 @@ import Testing
         /// Runs right after such a report, while the unlock still waits.
         var whileStarting: () -> Void = {}
 
+        /// Waited for inside each read, before it answers (a read held in flight).
+        var duringRead: (() async -> Void)?
+        /// How many reads were asked.
+        var reads = 0
+
+        /// What a failed read throws.
+        var offerFailure = VaultFailure(.network)
+        /// The reads (counted from 1) that fail, whatever ``offerFailures`` says.
+        var failingReads: Set<Int> = []
+
         func offer() async throws -> ReleaseUpdateOffer? {
+            reads += 1
+            let read = reads
+            if let duringRead { await duringRead() }
+            if failingReads.contains(read) { throw offerFailure }
             if offerFailures > 0 {
                 offerFailures -= 1
-                throw VaultFailure(.network)
+                throw offerFailure
             }
             return offerValue
         }
 
         func ownerCheckDue() -> Bool { due }
+        var guidUsable = true
+        func userGuidUsable() -> Bool { guidUsable }
 
         func lock() async throws {
             log.append("lock")

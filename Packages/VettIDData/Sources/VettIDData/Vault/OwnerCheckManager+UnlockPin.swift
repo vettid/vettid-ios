@@ -21,7 +21,7 @@ extension OwnerCheckManager {
         endIdleLocked()
         let v = try? await readStatus().view
         guard unlock == unlockEpoch, let v, v.gated(now()) else { return }
-        let r = await checkOutcome(pin: pin, password: password, holdOff: nil)
+        let r = await checkOutcome(pin: pin, password: password, holdOff: nil, forUnlock: true)
         guard unlock == unlockEpoch else { return }
         unlockCheckOutcome = r
         if Self.keepsPin(r), kept == pinEpoch, left == leftFront, inFront, !lockedByOwnerCheck { unlockPin = pin }
@@ -50,7 +50,7 @@ extension OwnerCheckManager {
     }
 
     /// The app entered the foreground or left it (IOS-PLAN §6.6; ``VaultManager/onForeground()``,
-    /// ``VaultManager/onBackground(budget:)``): leaving drops the kept PIN, also while the unlock and its check are on
+    /// ``VaultManager/onBackground(budget:began:)``): leaving drops the kept PIN, also while the unlock and its check are on
     /// their way (§3.6.5: both are then asked for again).
     public func setForeground(_ front: Bool) {
         inFront = front
@@ -64,5 +64,18 @@ extension OwnerCheckManager {
     func forgetUnlockPin() {
         unlockPin = nil
         pinEpoch += 1
+    }
+
+    /// (Release R, ANDROID-PLAN "Other screens") Right after an unlock that cancelled a recovery: the owner check at once,
+    /// with the same entries, whatever the deadline, because it records that the member is present (§11.14.5). A check
+    /// that does not pass waits in ``unlockCheckOutcome``, and ``checkAfterCancel`` asks for the check screen.
+    func afterCancelledRecovery(pin: String, password: String) async {
+        markOpen()
+        forgetEstimate()
+        let r = await checkOutcome(pin: pin, password: password, holdOff: nil, forUnlock: true)
+        if r != .passed {
+            unlockCheckOutcome = r
+            checkAfterCancel = true
+        }
     }
 }

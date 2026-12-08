@@ -198,12 +198,15 @@ import VettIDVault
         m.openFeedTarget(.shareRule(connectionID: "c4", ruleID: "r"))
         m.openFeedTarget(.alarm)
         m.openFeedTarget(.credential)
+        // The transfer, replacement and signer notices stay in Settings → Vault; a paired device opens its page.
         m.openFeedTarget(.devices)
+        m.openFeedTarget(.device("d1"))
+        m.openFeedTarget(.device("d1"))
         m.openFeedTarget(.item("i"))
         m.openFeedTarget(.sheet)
         #expect(m.path == [
             .notifications(archived: false), .conversation("c1"), .connection("c2"), .sharedWithYou(connectionID: "c3", ask: false),
-            .ruleEdit(connectionID: "c4", ruleID: "r"), .alarm, .credential, .vaultStatus, .item("i"),
+            .ruleEdit(connectionID: "c4", ruleID: "r"), .alarm, .credential, .vaultStatus, .device("d1"), .item("i"),
         ])
         // An item once (a History entry's "Open the item" over the item it opened).
         m.openItem("i")
@@ -212,8 +215,19 @@ import VettIDVault
         #expect(m.destination == .connections && m.path.isEmpty)
         m.openFeedTarget(.history)
         #expect(m.destination == .history)
+        // The list of Devices & agents is a drawer destination, its pushed screens dropped.
+        m.push(.notifications(archived: false))
+        m.openFeedTarget(.deviceList)
+        #expect(m.destination == .devices && m.path.isEmpty)
         m.push(.notifications(archived: false))
         m.openFeedTarget(.security)
+        #expect(m.destination == .settings && m.path.isEmpty)
+        // (ANDROID-PLAN 0.1.124) The check and the hold: Advanced security over Settings, whose back returns to Settings.
+        m.navigate(.messages)
+        m.push(.notifications(archived: false))
+        m.openFeedTarget(.advancedSecurity)
+        #expect(m.destination == .settings && m.path == [.advancedSecurity])
+        m.pop()
         #expect(m.destination == .settings && m.path.isEmpty)
     }
 
@@ -229,6 +243,74 @@ import VettIDVault
         m.path = []
         m.openNotified(nil)
         #expect(m.path == [.notifications(archived: false)])
+    }
+
+    /// How an agent may use an item (AA7): the item's page opens over the agent's page, once.
+    @Test func anItemsWaysOpenOverTheAgentsPageOnce() {
+        let m = model
+        m.openDevice("a1")
+        m.openItemWays(agentID: "a1", itemID: "i1")
+        m.openItemWays(agentID: "a1", itemID: "i1")
+        #expect(m.path == [.device("a1"), .itemWays(agentID: "a1", itemID: "i1")])
+        m.openItemWays(agentID: "a1", itemID: "i2")
+        #expect(m.path.count == 3)
+    }
+
+    /// Devices & agents (ANDROID-PLAN 0.1.53 AA1): a feed item of a paired device opens its page over the screen in front, one
+    /// without a device the list; a device's page opens its History once, searched for its name.
+    @Test func devicesOpenTheirPageAndTheirHistoryOnce() {
+        let m = model
+        let at = "2026-10-09T12:00:00Z"
+        m.openNotified(FeedItem(itemID: "f1", seq: 1, kind: "device.paired", at: at, status: "active", deviceID: "d1"))
+        #expect(m.path == [.device("d1")])
+        m.openDeviceHistory("Claude")
+        m.openDeviceHistory("Claude")
+        #expect(m.path == [.device("d1"), .deviceHistory(query: "Claude")])
+        m.openDevice("d1")
+        #expect(m.path.count == 3)
+        m.openNotified(FeedItem(itemID: "f2", seq: 2, kind: "device.unlinked", at: at, status: "active", deviceID: "d1"))
+        #expect(m.destination == .devices && m.path.isEmpty)
+        m.openNotified(FeedItem(itemID: "f3", seq: 3, kind: "device.paired", at: at, status: "active"))
+        #expect(m.destination == .devices && m.path.isEmpty)
+    }
+
+    /// Pairing (ANDROID-PLAN 0.1.53 AA2; vettid-android #291): the list's button opens the agent's or the desktop's pairing once; a feed
+    /// item "A device asks to pair" opens the held one; the drawer drops it.
+    @Test func pairingOpensOnceAndTheDrawerDropsIt() {
+        let m = model
+        m.navigate(.devices)
+        m.openPair(desktop: false)
+        m.openPair(desktop: false)
+        #expect(m.path == [.pair(held: false, desktop: false)])
+        m.openPair(desktop: true)
+        #expect(m.path == [.pair(held: false, desktop: false)], "one pairing screen at a time")
+        m.navigate(.devices)
+        #expect(m.path.isEmpty && m.destination == .devices)
+        // The feed item of a pairing in wait: what is held, never a new code (once).
+        let at = "2026-10-09T12:00:00Z"
+        m.openNotified(FeedItem(itemID: "f1", seq: 1, kind: "device.pair.pending", at: at, status: "active", ref: "x"))
+        m.openNotified(FeedItem(itemID: "f1", seq: 1, kind: "device.pair.pending", at: at, status: "active", ref: "x"))
+        #expect(m.path == [.pair(held: true, desktop: false)])
+    }
+
+    /// One pairing screen at a time: the feed item "A device asks to pair" while the member is pairing goes back to that screen, and
+    /// never stacks a second view model on the one pairing.
+    @Test func aPairingInWaitNeverStacksOnARunningPairing() {
+        let m = model
+        let at = "2026-10-09T12:00:00Z"
+        let item = FeedItem(itemID: "f1", seq: 1, kind: "device.pair.pending", at: at, status: "active", ref: "x")
+        m.navigate(.devices)
+        m.openPair(desktop: true)
+        m.push(.device("d1"))
+        m.openNotified(item)
+        #expect(m.path == [.pair(held: false, desktop: true)])
+        m.openPair(desktop: false)
+        #expect(m.path == [.pair(held: false, desktop: true)])
+        // With none on the path it is pushed, once.
+        m.navigate(.devices)
+        m.openNotified(item)
+        m.openNotified(item)
+        #expect(m.path == [.pair(held: true, desktop: false)])
     }
 
     /// A notification's tap, the screen in front and the permission wait while the shell is not really in front: under the

@@ -15,6 +15,7 @@ extension VaultDevice {
         keyring = Keyring()
         for a in awaiting { a.resp.abort() }
         awaiting.removeAll()
+        unsavedResps.removeAll()
     }
 
     /// vault.enrolled (§11.3), sealed to this device's KEM key: pins the vault and gives this device its first token.
@@ -112,12 +113,17 @@ extension VaultDevice {
             // (IOS-PLAN 0.1.39 §4.9) The recovered phone's handshake the vault answered: its `ctx` names the registration whose
             // attested key the vault binds. Saved with the epoch.
             if let ctx = st.recovery?.pairing { st.recoveryPairedCtx = ctx }
+            keepTransferSas(res.sas)
             if let tok = res.resp.token, let exp = heldFromVault(tok) {
                 st.vault?.token = tok
                 st.vault?.tokenExpMs = Self.ms(exp)
             }
             if res.epoch.suite > st.vault?.suite ?? 0 { st.vault?.suite = res.epoch.suite }
-            keyring.activate(res.epoch, now: t)
+            // A new pairing (enrollment, transfer, recovery) starts with its own epoch confirmed (§6.3.1), as dropPairing.
+            st.vault?.confirmed = nil
+            st.vault?.confirmAtMs = nil
+            noteKeyTimeLocked(res.inner.ts) // its ts passed checkTime; the keys' clock only
+            keyring.activate(res.epoch, now: keyBaseLocked(t), pruneAt: pruneTimeLocked(t))
             return (res, try requireVault())
         }
         // The fin is kept in the outbox until the relay accepts it: a pairing or transfer code is spent by its handshake, and
@@ -133,19 +139,32 @@ extension VaultDevice {
         let mine = generation
         afterLock(keep: true) { [self] in
             do {
-                try await deliver(fin)
+                // Held by the lock gate, it waits in the outbox, as after a passing failure.
+                try await deliverQueued(fin)
             } catch let x as RelayError where Self.isTerminal(x) {
                 // Refused for good: when the flow was told (``deliver``: the fin's first attempt), it gets no code.
                 if mem.withLock({ finFailed }) { return }
             } catch {
                 // A passing failure: the fin stays owed, and the code is shown.
             }
-            // Only while this handshake is the current one: a new one bumps ``handshakeGeneration``, and its flow must not be
-            // handed the old code.
-            if let s = shown, mem.withLock({ guard handshakeGeneration == mine else { return false }; sas = s; return true }) {
-                sasBroadcast.emit(s)
-            }
+            if let s = shown { await show(s, generation: mine) }
         }
+    }
+
+    /// Shows the comparison code [s] of the handshake of [generation], only while it is the current one: a new one bumps
+    /// ``handshakeGeneration``, and its flow must not be handed the old code.
+    private func show(_ s: String, generation mine: UInt64) async {
+        guard mem.withLock({ guard handshakeGeneration == mine else { return false }; sas = s; return true }) else { return }
+        sasBroadcast.emit(s)
+    }
+
+    /// A transfer to this phone (unpaired, with the key its `hs.init` attested): its comparison code is saved with the
+    /// handshake's epoch, in the same write as the `hs.fin` it owes (``DeviceState/transferSas``); it is handed out once
+    /// shown, or after a restart (``transferSas``). Callers hold ``mem``.
+    private func keepTransferSas(_ sas: String?) {
+        guard st.deviceID == nil, alt().transferAttestKeyID != nil, let sas else { return }
+        st.transferSas = sas
+        sasRestored = false
     }
 
     /// Stores the `hs.fin` in the outbox, marked in flight until its deposit, and saves. Dropped when the token it is sent
@@ -265,13 +284,16 @@ extension VaultDevice {
         deviceAttest: DeviceAttest? = nil, id: String? = nil, apiKey: [UInt8]? = nil, unlockSecret: [UInt8]? = nil
     ) throws -> PreparedInit {
         let v = try mem.withLock { try requireVault() }
+        // (§6.7.1) A new handshake (a pairing, an enrollment, a recovery's, a transfer's): an earlier transfer's drop for
+        // want of a `user_guid` no longer ends its waits.
+        mem.withLock { st.transferNoUserGuid = nil }
         let tok = try mintForVault()
         let i = try Initiator.create(InitiatorConfig(
             purpose: purpose, ctx: ctx, identity: secrets.identity, staticKem: secrets.kem.publicKey, relay: relayAddr,
             token: tok, profile: profile, deviceAttest: deviceAttest, apiKey: apiKey, unlockSecret: unlockSecret,
             responderIk: try Base64s.decodeStd(v.ik),
             responderEk: try KemPublicKey.parse(try Base64s.decodeStd(v.kem)), responderRelayKey: try Base64s.decodeStd(v.relayPk),
-            policy: .vaultToDevice, id: id, now: at ?? now()
+            policy: .vaultToDevice, id: id, now: at ?? now(), features: DeviceFeatures.all
         ))
         try refuseSending()
         let claims = (try? Base64s.decodeStd(v.relayPk)).flatMap { try? DepositTokens.verify(depositToken, issuer: $0) }
@@ -286,7 +308,9 @@ extension VaultDevice {
             sas = nil // a code the old handshake's closure showed meanwhile is not the new flow's
             finFailed = false
             st.outbox.removeAll { $0.type == Self.typeHsFin }
+            pairingHeldFin = nil
         }
+        publishPairingHeld()
         return PreparedInit(
             initiator: i, vault: v, depositToken: depositToken, tokenExp: claims?.exp, tokenIsOpen: claims?.isOpen == true
         )
@@ -376,15 +400,10 @@ extension VaultDevice {
         }
     }
 
-    static let userGuidMax = 128
-
-    /// The member's `user_guid` from a transfer's `device.paired` (`transfer: true`, 0.17.0 §6.7.1): 1–128 printable
-    /// ASCII characters, so that it fits the unlock's signing string (§11.4). Nil for a plain pairing, or when it is
-    /// absent or fails the check.
+    /// The member's `user_guid` from a transfer's `device.paired` (`transfer: true`, §6.7.1): one that passes
+    /// ``UserGuids/valid(_:)``. Nil for a plain pairing, or when it is absent or fails the check.
     static func transferUserGuid(_ o: JsonObject) -> String? {
-        guard VaultJSON.bool(o, "transfer") == true, let g = VaultJSON.string(o, "user_guid") else { return nil }
-        let b = Array(g.utf8)
-        guard (1...userGuidMax).contains(b.count), b.allSatisfy({ (0x21...0x7E).contains($0) }) else { return nil }
+        guard VaultJSON.bool(o, "transfer") == true, let g = VaultJSON.string(o, "user_guid"), UserGuids.valid(g) else { return nil }
         return g
     }
 
@@ -415,7 +434,8 @@ extension VaultDevice {
         CredentialOps.codeStaleCredential, "credential_frozen",
     ]
 
-    /// Sends `credential.ack` for [version] once and, taken, settles it. Throws what the vault answers or the cancel.
+    /// Sends `credential.ack` for [version] once and, taken, settles it. Throws what the vault answers, the cancel, or
+    /// ``OutboxHeld`` when the lock gate holds it (it stays pending).
     func sendAck(_ version: Int64) async throws {
         let body = JsonBuilder().uint("version", UInt64(version)).bytes()
         do {
@@ -442,6 +462,8 @@ extension VaultDevice {
             try? await ackSettled(pending)
             return
         }
+        // Asked before the retry's time is taken: a held one does not count as tried (``requestMayGo(_:)``).
+        guard await requestMayGo("credential.ack") else { return }
         let go: Bool = mem.withLock {
             let t = cfg.uptime()
             if let last = lastAckTry, t - last < Self.ackRetryEvery { return false }
