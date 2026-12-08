@@ -12,6 +12,8 @@ public final class SingleFlight {
     private var current: Task<Void, Never>?
     private var again = false
     private var forcedAgain = false
+    /// How many asks have joined a run under way, ever. TEST ONLY: lets a test wait until an ask has joined.
+    private(set) var joined = 0
 
     public init() {}
 
@@ -29,6 +31,7 @@ public final class SingleFlight {
         if let current {
             again = true
             forcedAgain = forcedAgain || forced
+            joined += 1
             await current.value
             return false
         }

@@ -113,4 +113,26 @@ struct NotificationWiringSourceTests {
             "MoveHoldScope(vault: vault, phase: vault.phase, setupLinkIgnored: $setupLinkIgnored) {",
         ])
     }
+
+    /// A network that comes back asks the one phase reader (IOS-PLAN §6.6), never the vault directly: the only
+    /// `vault.refresh()` of the App's sources is the reader's own.
+    @Test(.enabled(if: NotificationWiringSourceTests.onSimulator, "the sources are not on a phone"))
+    func aNetworkThatComesBackAsksTheOneReader() throws {
+        try pinned("App/VettIDApp.swift", [
+            "networkRestores: composition.network?.restoreCount",
+            ".onChange(of: networkRestores) { Task { await reader.ask() } }",
+            "_reader = State(initialValue: PhaseReader(phase: { vault.phase }, refresh: { try? await vault.refresh() }))",
+        ])
+        var refreshes: [String] = []
+        let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("App")
+        let files = FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
+        for url in files where url.pathExtension == "swift" {
+            let code = try String(contentsOf: url, encoding: .utf8).split(separator: "\n")
+                .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.hasPrefix("//") }
+            refreshes += code.filter { $0.contains("vault.refresh()") || $0.contains("vault?.refresh()") }
+        }
+        #expect(refreshes == [
+            "_reader = State(initialValue: PhaseReader(phase: { vault.phase }, refresh: { try? await vault.refresh() }))",
+        ], "the phase is read only through the reader: \(refreshes)")
+    }
 }

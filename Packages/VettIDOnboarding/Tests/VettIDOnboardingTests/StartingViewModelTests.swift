@@ -72,12 +72,11 @@ import VettIDDataTesting
         let gate = TestDeferred<Void>()
         let reread: @MainActor () async -> Void = { await reads.run { try? await gate.value() } }
         let foreground = Task { await reread() }
-        await Task.yield()
+        #expect(await eventually { reads.running }, "the foreground read began")
         let vm = StartingViewModel(stuckAfter: .zero, sleep: { _ in }, reread: reread)
         await vm.watch()
         vm.retry()
-        await Task.yield()
-        await Task.yield()
+        #expect(await eventually { reads.joined == 1 }, "\"Try again\" joined the read under way")
         #expect(vm.retrying)
         gate.complete(())
         await foreground.value

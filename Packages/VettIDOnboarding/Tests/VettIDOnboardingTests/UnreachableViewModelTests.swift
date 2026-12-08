@@ -66,7 +66,7 @@ import VettIDDataTesting
             done.count += 1
             return result
         }
-        await settle()
+        #expect(await eventually { flight.joined == 1 }, "the second ask joined the run under way")
         #expect(done.count == 0 && ran.count == 1, "the second ask waits for the run under way")
         gate.complete(())
         #expect(await first.value)
@@ -89,7 +89,7 @@ import VettIDDataTesting
                 returned.count += 1
             }
         }
-        await settle()
+        #expect(await eventually { flight.joined == 5 })
         #expect(ran.count == 1 && returned.count == 0)
         gate.complete(())
         _ = await first.value

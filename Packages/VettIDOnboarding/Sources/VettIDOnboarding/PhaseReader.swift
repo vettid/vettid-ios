@@ -37,4 +37,7 @@ public final class PhaseReader {
 
     /// TEST ONLY: a read is under way.
     var running: Bool { flight.running }
+
+    /// TEST ONLY: how many asks have joined a read under way.
+    var joined: Int { flight.joined }
 }
