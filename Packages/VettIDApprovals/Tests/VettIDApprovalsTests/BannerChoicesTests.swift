@@ -237,6 +237,18 @@ import Testing
         #expect(c.choices["auth:a1"] == .inApp && clock.asked.isEmpty)
     }
 
+    /// Choices for keys whose entry never came are kept up to a limit, the oldest going first; a listed key's is not counted.
+    @Test func choicesForKeysNeverListedAreCappedOldestFirst() {
+        let c = choices()
+        c.listed([Self.auth("open")], forgets: 0)
+        c.choose("auth:open", .inApp)
+        let n = BannerChoices.unlistedLimit
+        for i in 0...n { c.choose("auth:x\(i)", .system) }
+        #expect(c.choices.count == n + 1)
+        #expect(c.choices["auth:x0"] == nil && c.choices["auth:x1"] == .system && c.choices["auth:x\(n)"] == .system)
+        #expect(c.choices["auth:open"] == .inApp)
+    }
+
     @Test func aNotificationOfNoRequestGetsTheUsualOptions() async {
         let c = choices()
         #expect(await answer(c, note("m1", kind: "message.received")) == .usual)

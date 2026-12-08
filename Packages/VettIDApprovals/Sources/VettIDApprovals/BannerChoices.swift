@@ -50,6 +50,9 @@ public final class BannerChoices {
     public nonisolated static let wait: Duration = .seconds(2)
     /// The most keys remembered as answered or expired (the oldest go first; chosen; not in the spec).
     static let endedLimit = 256
+    /// The most choices kept for keys not in the open list (a notification whose entry never came; the oldest go first;
+    /// chosen; not in the spec).
+    static let unlistedLimit = 256
 
     public private(set) var choices: [String: Choice] = [:]
     /// Whether the in-app banner could show at the shell's last decision, nil when not known (the shell not mounted, or after a
@@ -59,6 +62,8 @@ public final class BannerChoices {
     /// The keys that left the open list while it stayed loaded: answered or expired, oldest first.
     private var ended: [String] = []
     private var listed: Set<String> = []
+    /// The keys of ``choices``, in the order they were made.
+    private var chosen: [String] = []
     private var exps: [String: Date] = [:]
     /// The open asks of a batch's kinds (VAULT-MESSAGING §10.4.1), by key: their connection.
     private var asks: [String: String] = [:]
@@ -82,6 +87,8 @@ public final class BannerChoices {
     public func choose(_ key: String, _ choice: Choice) -> Choice {
         if let made = choices[key] { return made }
         choices[key] = choice
+        chosen.append(key)
+        trimUnlisted()
         for w in waiters.removeValue(forKey: key) ?? [] { w.finish() }
         return choice
     }
@@ -99,11 +106,22 @@ public final class BannerChoices {
         if ended.count > Self.endedLimit { ended.removeFirst(ended.count - Self.endedLimit) }
         listed = keys
         self.forgets = forgets
+        chosen.removeAll { choices[$0] == nil }
+        trimUnlisted()
         exps = Dictionary(entries.compactMap { e in e.exp.map { (e.key, $0) } }, uniquingKeysWith: { a, _ in a })
         asks = Dictionary(entries.compactMap { e in
             guard Self.batchKinds.contains(where: { e.key.hasPrefix($0) }), let c = e.connectionID else { return nil }
             return (e.key, c)
         }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// Drops the oldest choices for keys not in the open list beyond ``unlistedLimit``.
+    private func trimUnlisted() {
+        let unlisted = chosen.filter { !listed.contains($0) }
+        guard unlisted.count > Self.unlistedLimit else { return }
+        let drop = Set(unlisted.prefix(unlisted.count - Self.unlistedLimit))
+        for k in drop { choices[k] = nil }
+        chosen.removeAll { drop.contains($0) }
     }
 
     /// Whether [key]'s entry is in the open list at its last listing.
