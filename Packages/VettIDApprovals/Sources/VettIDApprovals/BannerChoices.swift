@@ -4,7 +4,7 @@ import VettIDData
 /// One banner per request (IOS-PLAN 0.1.95 §4.12, "One banner per request"): while the app is in front, a request gets at
 /// most one of the in-app banner (``ArrivalBanner``) and a system banner, and one the in-app banner is for keeps its
 /// notification's sound. The choice is made once per request, by its approval key (from the `ref` and kind its notification
-/// carries in `userInfo`), at the first of: its entry kept (``ArrivalBanner/update(entries:mayShow:forgets:text:)``; for a
+/// carries in `userInfo`), at the first of: its entry kept (``ArrivalBanner/update(entries:mayShow:onlyInactive:forgets:text:)``; for a
 /// batch's later ask, the ask kept into its batch's entry), or the end of its notification's wait
 /// (``answer(_:blocked:active:)``). It is kept until the entry leaves the open list, or, for an entry that never comes, for
 /// the life of the process, at most ``unlistedLimit`` of those, the oldest dropped first. A batch's later ask is judged on its

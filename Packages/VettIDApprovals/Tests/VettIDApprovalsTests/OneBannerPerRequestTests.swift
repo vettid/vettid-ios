@@ -152,6 +152,40 @@ import Testing
         #expect(await Self.answer(b, Self.note("a1", connection: "c1")) == .inApp)
     }
 
+    /// The wait ends in `[]` with the scene inactive, and the entry comes while it is still inactive, with no other gate
+    /// closed: the arrival is not used up, and its in-app banner shows when the scene is active again. Any other gate closed
+    /// uses it up, as before.
+    @Test func anEntryKeptWhileOnlyInactiveShowsOnReturn() async {
+        for other in [false, true] {
+            final class Flag: @unchecked Sendable { var on = true }
+            let active = Flag()
+            let b = banner()
+            b.update(entries: [], mayShow: true, text: { $0.key })
+            b.arrived(kind: Self.signin, ref: "a1", itemID: "item-a")
+            let task = Task { await Self.answer(b, Self.note("a1", connection: "c1"), active: { active.on }) }
+            await clock.waitForAsks(clock.asked.count + 1)
+            active.on = false
+            b.update(entries: [], mayShow: false, onlyInactive: !other, text: { $0.key })
+            clock.pass(BannerChoices.wait)
+            #expect(await task.value == .remove, "the spec's [] at the wait's end")
+            b.update(entries: [Self.a], mayShow: false, onlyInactive: !other, text: { $0.key })
+            #expect(b.choices.choices["auth:a1"] == (other ? .system : nil), "other gate: \(other)")
+            active.on = true
+            b.update(entries: [Self.a], mayShow: true, text: { $0.key })
+            #expect((b.current?.arrival.key == "auth:a1") == !other, "other gate: \(other)")
+        }
+    }
+
+    /// Only the scene not being active, of the shell's gates.
+    @Test func onlyInactiveIsTheSceneAlone() {
+        var g = ArrivalGates()
+        #expect(!g.onlyInactive)
+        g.active = false
+        #expect(g.onlyInactive)
+        g.sheet = true
+        #expect(!g.onlyInactive)
+    }
+
     // MARK: - A repeat, and the replay
 
     /// A repeat of the notification with no replay mark, for a `ref` the in-app banner was for: the sound and the list only.

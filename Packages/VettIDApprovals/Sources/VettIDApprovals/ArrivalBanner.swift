@@ -109,11 +109,19 @@ public final class ArrivalBanner {
     /// expired from one dropped with the list. [text]: the line for an arrival. The newest of several shows; each arrival taken
     /// gets its choice (``BannerChoices``), and one whose notification's wait already ended gets no banner. A sheet, a cover or
     /// an alert presented over the shell, read live here and again as a banner shows, counts as a gate that says no.
-    public func update(entries: [PendingApproval], mayShow: Bool, forgets: Int = 0, text: (ApprovalArrival) -> String) {
-        let taken = arrivals.takeAll(entries, now: now())
+    /// [onlyInactive]: the one gate that says no is the scene not being active. Then an arrival whose key has no choice is not
+    /// used up: it stays waiting, and shows when the scene is active again, within the time an arrival waits (chosen; not in
+    /// the spec: its notification's wait, ended with the scene inactive, was removed and recorded no choice).
+    public func update(
+        entries: [PendingApproval], mayShow: Bool, onlyInactive: Bool = false, forgets: Int = 0,
+        text: (ApprovalArrival) -> String
+    ) {
+        let open = mayShow && !covered() && !presented()
+        let hold = !open && onlyInactive && !covered() && !presented()
+        let choices = choices
+        let taken = arrivals.takeAll(entries, now: now(), holding: { hold && choices.choices[$0] == nil })
         choices.listed(entries, forgets: forgets)
         laterAsksTaken(taken)
-        let open = mayShow && !covered() && !presented()
         choices.gatesOpen = open
         for k in taken.quiet { choices.choose(k, .system) }
         guard open else {
@@ -234,4 +242,11 @@ public struct ArrivalGates: Equatable, Sendable {
     public init() {}
 
     public var mayShow: Bool { active && inFront && !held && !locked && !onApprovals && !requestOrFlow && !call && !sheet }
+
+    /// Whether the scene not being active is the only gate that says no.
+    public var onlyInactive: Bool {
+        var g = self
+        g.active = true
+        return !active && g.mayShow
+    }
 }
