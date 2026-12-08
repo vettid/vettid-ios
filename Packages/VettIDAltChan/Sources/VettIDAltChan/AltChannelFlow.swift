@@ -2,24 +2,6 @@ import Foundation
 import VettIDAttestation
 import VettIDCrypto
 
-/// What the app pins for the alternate channel (VAULT-MESSAGING §11.2, §11.10.1): the AWS Nitro root and the manifest
-/// keys. ``production`` is the Release build's; the Staging and Debug builds' (the staging manifest key) and the dev
-/// stack's TEST-ONLY anchors are made by the app target, never in this package. Mirrors vettid-android `AltTrust`.
-public struct AltTrust: Sendable {
-    public let nitroRoots: [[UInt8]]
-    public let manifestKeys: [ManifestKey]
-    /// The time scales this build accepts (STAGING-TIME-SCALE §4 item 4): production's (only 1) unless the build says.
-    public let timeScales: TimeScalePolicy
-
-    public init(nitroRoots: [[UInt8]], manifestKeys: [ManifestKey], timeScales: TimeScalePolicy = .production) {
-        self.nitroRoots = nitroRoots
-        self.manifestKeys = manifestKeys
-        self.timeScales = timeScales
-    }
-
-    public static var production: AltTrust { AltTrust(nitroRoots: [NitroRoot.der], manifestKeys: ManifestKeys.production) }
-}
-
 /// A canary manifest installed out of band (VAULT-RELEASES §10.1 step 9).
 public protocol CanaryManifestSource: Sendable {
     /// The installed served document's exact bytes, or nil when none is installed.
@@ -128,7 +110,7 @@ public struct AltChannelFlow: Sendable {
         records: EnclaveRecords? = nil
     ) {
         self.api = api
-        manifests = ManifestVerifier(pinned: trust.manifestKeys)
+        manifests = ManifestVerifier(pinned: trust.manifestKeys, releaseLog: trust.releaseLog)
         self.now = now
         self.canary = canary
         timeScales = trust.timeScales
@@ -145,15 +127,30 @@ public struct AltChannelFlow: Sendable {
     /// serial, the canary document is retired. Only a 404 falls back to the canary (§11.10.1). [record]: the flows that
     /// verify the vault's enclave record a list refused (line 1 failed, no enclave checked; ANDROID-PLAN 0.1.124), not the
     /// update check.
+    ///
+    /// Then the release log check of a build that pins it (VAULT-MESSAGING §11.10.1), of the published manifest and of the
+    /// canary one: a canary without a valid entry is retired and not used, and a published manifest without one is
+    /// refused (line 2 failed), whatever canary is installed. A refusal is handled as a manifest whose signature fails:
+    /// fetched once more, then thrown (``ReleaseLogFailure``), and nothing is sent.
     public func manifest(seen: UInt64, record: Bool = false) async throws -> ReleaseManifest {
+        do {
+            return try await fetchManifest(seen: seen, record: record)
+        } catch is ReleaseLogFailure {
+            return try await fetchManifest(seen: seen, record: record)
+        }
+    }
+
+    private func fetchManifest(seen: UInt64, record: Bool) async throws -> ReleaseManifest {
         let sink = record ? records : nil
         let canaryDoc = canary?.served()
         let c = canaryDoc.flatMap(canaryManifest)
         var published: ReleaseManifest?
+        var publishedDoc: [UInt8] = []
         do {
             let served = try await api.manifest()
             do {
                 published = try manifests.verify(served)
+                publishedDoc = served
             } catch {
                 sink?.record(.manifestFailed(at: now()))
                 throw error
@@ -169,13 +166,23 @@ public struct AltChannelFlow: Sendable {
             sink?.record(.manifestFailed(at: now()))
             throw AltRefused.manifestOlder
         }
-        return m
+        // Line 2, the release log check, of the published manifest, which a canary never masks.
+        if let p = published {
+            do {
+                published = try manifests.logged(p, served: publishedDoc)
+            } catch {
+                sink?.record(.logFailed(error, manifest: p, at: now()))
+                throw error
+            }
+        }
+        return CanaryManifests.choose(published: published, canary: c) ?? m
     }
 
-    /// The installed canary manifest, verified again; one that no longer verifies is retired and ignored.
+    /// The installed canary manifest, verified again with its release log entry; one that no longer verifies, or no longer
+    /// has a valid entry, is retired and ignored.
     private func canaryManifest(_ served: [UInt8]) -> ReleaseManifest? {
         do {
-            return try manifests.verify(served)
+            return try manifests.logged(try manifests.verify(served), served: served)
         } catch {
             canary?.retire(served)
             return nil

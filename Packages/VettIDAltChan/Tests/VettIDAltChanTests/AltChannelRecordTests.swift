@@ -24,7 +24,7 @@ extension FakeEnclave {
             r.releaseStatus = e.release.status
             return EnclaveVerification(e, record: r)
         } catch {
-            return EnclaveVerification(failure: error as? AttestationError ?? .chain, record: EnclaveRecord(at: Date(), passed: 1, failed: true))
+            return EnclaveVerification(failure: error as? AttestationError ?? .chain, record: EnclaveRecord(at: Date(), passed: 2, failed: true))
         }
     }
 }
