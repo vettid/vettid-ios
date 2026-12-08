@@ -106,7 +106,8 @@ struct NotificationWiringSourceTests {
             "!Self.mayPost(covered: self?.appCovered() ?? true, shellOpen: Self.shellOpen(vault))",
         ])
         try pinned("Packages/VettIDShell/Sources/VettIDShellUI/AppShell+Arrivals.swift", [
-            "entries: approvals?.approvals ?? [], mayShow: currentArrivalGates.mayShow, forgets: approvals?.forgetCount ?? -1",
+            "let gates = currentArrivalGates",
+            "entries: approvals?.approvals ?? [], mayShow: gates.mayShow, onlyInactive: gates.onlyInactive,",
         ])
     }
 
