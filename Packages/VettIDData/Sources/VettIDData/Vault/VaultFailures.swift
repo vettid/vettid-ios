@@ -46,6 +46,10 @@ enum VaultFailures {
         case let o as OpenTokenRefused:
             VaultFailure(o.relay.code == RelayError.tokenExpired ? .inviteExpired : .inviteUnavailable, code: o.relay.code, cause: o)
         case let r as RelayError: relay(r)
+        // An outbox entry held for a relay quota (VAULT-MESSAGING §8.6): kept, and sent once the quota allows.
+        case let q as QuotaWait: VaultFailure(.relayQuota, code: RelayError.quotaExceeded, cause: q)
+        // An outbox entry held by the lock gate (nothing but the lock while one is pending), or by a stop: kept, and sent later.
+        case let h as OutboxHeld: VaultFailure(.other, code: VaultManager.codeLockPending, cause: h)
         case let u as URLError: VaultFailure(u.code == .notConnectedToInternet ? .offline : .network, cause: u)
         case let k as KeysError: keys(k)
         case let a as AppAttestError: appAttest(a)
@@ -259,6 +263,12 @@ enum ReleasePath {
     static func requireR(_ capabilities: [String]) throws {
         guard capabilities.contains(Capabilities.recoveryR) else { throw VaultFailure(.releaseTooOld, code: codeReleaseTooOld) }
     }
+
+    /// (0.83.3) Whether the vault lists `vote_rows`: only then are `other_rows` and `rows_unavailable` sent (§10.19.6 step 3).
+    static func voteRows(_ capabilities: [String]) -> Bool { capabilities.contains(Capabilities.voteRows) }
+
+    /// Whether the vault lists `item_ways` (§11.10.9; ANDROID-PLAN decision 17): only then is anything of AA7 shown.
+    static func itemWays(_ capabilities: [String]) -> Bool { capabilities.contains(Capabilities.itemWays) }
 
     /// Whether recovery is offered: always for a release before R, else only with `recovery_offered`.
     static func recoveryOffered(_ capabilities: [String]) -> Bool {

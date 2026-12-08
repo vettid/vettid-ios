@@ -8,6 +8,11 @@ extension ConnectStrings {
         String(localized: "connections_detail_message", defaultValue: "Message \(name)", bundle: .module)
     }
 
+    /// The Call button of a connection's page (vettid-android `connections_detail_call`).
+    static var detailCall: String { String(localized: "connections_detail_call", defaultValue: "Call", bundle: .module) }
+    /// (C4) The Video call button beside Call (ANDROID-PLAN §4 "Video in calls (C4)", the NEW texts).
+    static var detailVideoCall: String { String(localized: "connections_detail_video_call", defaultValue: "Video call", bundle: .module) }
+
     static var detailHistory: String { String(localized: "connections_detail_history", defaultValue: "History", bundle: .module) }
 
     static var detailProfile: String {
@@ -65,6 +70,16 @@ extension ConnectStrings {
         String(
             localized: "connections_remove_body",
             defaultValue: "The connection with \(name) ends and they are told it was removed. Connecting again needs a new invitation.",
+            bundle: .module
+        )
+    }
+
+    /// The key-change warning (VAULT-MESSAGING §10.4 `key_changed`: apps MUST show it); the words of vettid-android's
+    /// `connections_auth_key_changed`. [name] is bidi-isolated.
+    static func authKeyChanged(_ name: String) -> String {
+        String(
+            localized: "connections_auth_key_changed",
+            defaultValue: "The credential key of \(name) changed since their last authentication. Check with them before you trust it.",
             bundle: .module
         )
     }

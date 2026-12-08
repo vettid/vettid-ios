@@ -399,6 +399,50 @@
             parallelizable = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
+               BlueprintIdentifier = "VettIDDevicesTests"
+               BuildableName = "VettIDDevicesTests"
+               BlueprintName = "VettIDDevicesTests"
+               ReferencedContainer = "container:Packages/VettIDDevices">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "VettIDDevicesUITests"
+               BuildableName = "VettIDDevicesUITests"
+               BlueprintName = "VettIDDevicesUITests"
+               ReferencedContainer = "container:Packages/VettIDDevices">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "VettIDCallsTests"
+               BuildableName = "VettIDCallsTests"
+               BlueprintName = "VettIDCallsTests"
+               ReferencedContainer = "container:Packages/VettIDCalls">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "VettIDCallsUITests"
+               BuildableName = "VettIDCallsUITests"
+               BlueprintName = "VettIDCallsUITests"
+               ReferencedContainer = "container:Packages/VettIDCalls">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
                BlueprintIdentifier = "VettIDTestingTests"
                BuildableName = "VettIDTestingTests"
                BlueprintName = "VettIDTestingTests"

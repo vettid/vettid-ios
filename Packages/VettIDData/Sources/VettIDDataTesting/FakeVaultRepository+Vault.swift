@@ -39,6 +39,11 @@ extension FakeVaultRepository: VaultRepository {
         if changeCheck?.undecided == false { changeCheck = nil }
     }
 
+    public func acknowledgeTransferEnd() {
+        calls.append("acknowledgeTransferEnd")
+        transferEnd = nil
+    }
+
     public func acknowledgeMovedAway() {
         calls.append("acknowledgeMovedAway")
         movedAway = false
@@ -87,8 +92,9 @@ extension FakeVaultRepository: VaultRepository {
         phase = .unlocked
     }
 
-    public func preflight() async throws -> PreflightInfo {
+    public func preflight(onStarting: (@Sendable (Int) -> Void)?) async throws -> PreflightInfo {
         try call("preflight")
+        try await preflightWait?(onStarting)
         return preflightInfo
     }
 
@@ -130,13 +136,14 @@ extension FakeVaultRepository: VaultRepository {
     }
 
     /// As the vault manager: held (the gate's text, nothing sent), else a PIN taken before a change is sent nothing, else
-    /// `vault.lock` and the unlock.
+    /// without a usable `user_guid` the unlock's refusal with nothing locked or sent, else `vault.lock` and the unlock.
     public func finishMove(pin: String, taken: Int?) async throws -> UnlockAttempt {
         if let finishMoveHold { throw VaultFailure(finishMoveHold, code: "change_checking") }
         finishMoveTaken.append(taken)
         if let taken, taken != pinGeneration {
             return .failed(.credentialUnsettled, code: "pin_taken_before_change")
         }
+        if !userGuidUsable { return .failed(.notSupported, code: UnlockAttempt.codeNoUserGuid) }
         try await lock()
         return try await unlock(pin: pin, approve: nil, cancelRecovery: false)
     }
@@ -145,6 +152,18 @@ extension FakeVaultRepository: VaultRepository {
         try call("lock")
         await onLock?()
         phase = .locked
+    }
+
+    public func credentialKey() async throws -> CredentialKeyAnswer {
+        try call("credentialKey")
+        let answer = credentialKeyAnswer
+        if let credentialKeyGate { try await credentialKeyGate.value() }
+        return answer
+    }
+
+    /// The vault answered a create, rotate or reset whose key has [fingerprint]; nil: it named no key.
+    public func answerWithKey(_ fingerprint: String?) {
+        credentialKeyChange = CredentialKeyChange(seq: (credentialKeyChange?.seq ?? 0) + 1, fingerprint: fingerprint)
     }
 
     public func overview() async throws -> VaultOverview {
@@ -291,6 +310,7 @@ extension FakeVaultRepository: MoveRepository {
     public func transferIn(code: String) async throws -> String {
         try call("transferIn")
         lastTransferCode = code
+        if let fresh = transferInStartsAt { transferStartedAt = fresh }
         if let hs = transferHsResp { return try await hs.value() }
         return transferSas
     }
@@ -299,10 +319,18 @@ extension FakeVaultRepository: MoveRepository {
         try call("awaitTransferIn")
         try await transferApproval.value()
         phase = .setup(.finishing)
-        return transferGaveUserGuid
+        return true
     }
 
-    public func abandonTransferIn() async throws { try call("abandonTransferIn") }
+    public func transferInRelayBusyUpdates() -> AsyncStream<Bool> { relayBusy.stream() }
+
+    public func abandonTransferIn() async throws {
+        try call("abandonTransferIn")
+        if let abandonGate { try await abandonGate.value() }
+        if let abandonEffect { abandonEffect() }
+    }
+
+    public func waitForTransferInBackground() { calls.append("waitForTransferInBackground") }
 
     public func transferCreate() async throws -> TransferOfferView {
         try call("transferCreate")

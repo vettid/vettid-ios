@@ -386,6 +386,7 @@ public struct FormScaffold<Header: View, Content: View, TopActions: View>: View 
     let busy: Bool
     let destructive: Bool
     let secondaryLabel: String?
+    let secondaryEnabled: Bool
     let onPrimary: @MainActor () -> Void
     let onSecondary: @MainActor () -> Void
     let onBack: (@MainActor () -> Void)?
@@ -402,6 +403,7 @@ public struct FormScaffold<Header: View, Content: View, TopActions: View>: View 
         busy: Bool = false,
         destructive: Bool = false,
         secondaryLabel: String? = nil,
+        secondaryEnabled: Bool = true,
         onPrimary: @escaping @MainActor () -> Void,
         onSecondary: @escaping @MainActor () -> Void = {},
         onBack: (@MainActor () -> Void)? = nil,
@@ -417,6 +419,7 @@ public struct FormScaffold<Header: View, Content: View, TopActions: View>: View 
         self.busy = busy
         self.destructive = destructive
         self.secondaryLabel = secondaryLabel
+        self.secondaryEnabled = secondaryEnabled
         self.onPrimary = onPrimary
         self.onSecondary = onSecondary
         self.onBack = onBack
@@ -466,7 +469,7 @@ public struct FormScaffold<Header: View, Content: View, TopActions: View>: View 
                             .frame(maxWidth: .infinity, minHeight: Spacing.touchTarget)
                     }
                     .buttonStyle(.plain)
-                    .disabled(busy)
+                    .disabled(busy || !secondaryEnabled)
                     .accessibilityIdentifier("form_secondary")
                 }
             }

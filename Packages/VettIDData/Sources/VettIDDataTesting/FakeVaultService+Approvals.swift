@@ -82,6 +82,12 @@ extension FakeVaultService {
             try sharingRequest(m, body)
         // vettid-vault lists the app itself with an empty name; another device of the owner here has one.
         case "device.list": try reply(m.type, #"{"devices":[{"id":"dev-1","kind":"app","state":"active","name":""},{"id":"dev-2","kind":"desktop","state":"active","name":"Work laptop"}]}"#, re: m.id)
+        // §10.3, §6.7.2: a code pairing's answer `{pairing_id, code, exp, r}`; any other form is not made here.
+        case "device.pair.create": try pairCreate(m, body)
+        // §10.3: End access and Remove, answered `{}` (the vault tells the member's other devices, not this one).
+        case "device.session.end", "device.unlink": try reply(m.type, "{}", re: m.id)
+        // §10.11, ANDROID-PLAN 0.1.137 AA7: how an agent may use an item.
+        case "leash.item.list", "leash.item.set": try itemWaysRequest(m, body)
         default: try reply(m.type, "{}", re: m.id, error: "unsupported_type")
         }
     }
@@ -244,14 +250,14 @@ extension FakeVaultService {
 
     /// The connection asks the member to prove presence (§10.4), with a `purpose` (0.65.0) when given. Returns the request id.
     @discardableResult
-    public func peerAsksAuthentication(_ connectionID: String, context: String = "Sign in", purpose: String? = nil) throws -> String {
+    public func peerAsksAuthentication(_ connectionID: String, context: String = "Sign in", purpose: String? = nil, expiresIn: TimeInterval = 600) throws -> String {
         try locked {
             let id = Ulid.new()
             activity.asks.challenges[id] = connectionID
             record("connection.authenticate.requested", connectionID: connectionID, ref: id, direction: "in")
             var body = JsonBuilder().string("request_id", id).string("connection_id", connectionID).string("context", context)
             if let purpose { body = body.string("purpose", purpose) }
-            let exp = Date().addingTimeInterval(600)
+            let exp = Date().addingTimeInterval(expiresIn)
             let json = body.string("exp", Timestamps.formatMillis(exp)).build()
             activity.asks.open.append(FakeAsks.Open(kind: "authenticate", id: id, exp: exp, body: json))
             try reply("connection.authenticate.pending", json)

@@ -13,7 +13,7 @@ extension VaultDevice {
         guard Self.outboxTypes.contains(type) else { throw VaultStateError(message: "\(type): not kept in the outbox") }
         let entry = try await lock.withLock { try enqueueLocked(id: id, type: type, body: body, re: nil, status: nil, exp: nil) }
         // The deposit is made outside the device lock: a slow relay holds up this caller only.
-        try await deliver(entry)
+        try await deliverInOrder(entry)
         return entry.id
     }
 
@@ -22,7 +22,9 @@ extension VaultDevice {
     /// `vault.lock`, call signalling). Returns the inner id.
     @discardableResult
     public func sendOnce(_ type: String, body: [UInt8] = VaultJSON.empty, exp: Date? = nil) async throws -> String {
-        try await sendOnceUnlocked(id: Ulid.new(now()), type: type, body: body, exp: exp)
+        // (ANDROID-PLAN "While pending") Held by the lock gate: nothing is sent (`call.answer`, `call.ringing`, `call.ice`).
+        guard await requestMayGo(type) else { throw OutboxHeld() }
+        return try await sendOnceUnlocked(id: Ulid.new(now()), type: type, body: body, exp: exp)
     }
 
     /// Seals and persists under the device lock, then deposits outside it: a deposit that stalls holds up its own caller
@@ -42,35 +44,10 @@ extension VaultDevice {
             let v = try requireVault()
             guard let ep = keyring.current() else { throw VaultStateError(message: "no session with the vault") }
             guard !v.token.isEmpty else { throw VaultStateError(message: "no token for the vault") }
-            return (v, try ep.seal(Inner(id: id, type: type, ts: now(), exp: exp, body: body)))
+            return (v, try ep.seal(Inner(id: id, type: type, ts: now(), exp: exp, features: DeviceFeatures.all, body: body)))
         }
         try save() // the epoch's send counter
         return (v, env)
-    }
-
-    /// A request deposited once (``sendOnce(_:body:exp:)``) and awaited for [timeout]: no second deposit, unlike
-    /// ``request(_:body:timeout:innerID:)``. [exp]: the vault drops the request after it (§5.3).
-    public func requestOnce(
-        _ type: String, body: [UInt8] = VaultJSON.empty, timeout: TimeInterval? = nil, exp: Date? = nil
-    ) async throws -> VaultMessage {
-        let id = Ulid.new(now())
-        let d = OneShot<Inner>()
-        mem.withLock { pending[id] = d }
-        defer { mem.withLock { _ = pending.removeValue(forKey: id) } }
-        _ = try await countingSend(type) { try await sendOnceUnlocked(id: id, type: type, body: body, exp: exp) }
-        guard let inner = await d.wait(timeout: timeout ?? cfg.requestTimeout(for: type)) else {
-            try Task.checkCancellation()
-            countingNoAnswer(type)
-            throw VaultStateError(message: "\(type): no response")
-        }
-        return VaultMessage(inner: countingAnswer(type, inner))
-    }
-
-    /// ``requestOnce(_:body:timeout:exp:)``, returning the body of an ok response or throwing ``VaultOpError``.
-    public func opOnce(
-        _ type: String, body: [UInt8] = VaultJSON.empty, timeout: TimeInterval? = nil, exp: Date? = nil
-    ) async throws -> [UInt8] {
-        try Self.okBody(type, try await requestOnce(type, body: body, timeout: timeout, exp: exp))
     }
 
     /// Seals a message into the outbox and saves; the caller delivers it (``deliver(_:)``). Callers hold ``lock``.
@@ -87,10 +64,13 @@ extension VaultDevice {
             guard !v.token.isEmpty else { throw VaultStateError(message: "no token for the vault") }
             let t = now()
             let iid = id ?? Ulid.new(t)
-            let env = try ep.seal(Inner(id: iid, type: type, ts: t, re: re, exp: exp, status: status, body: body))
-            let e = OutboxEntry(
+            let env = try ep.seal(
+                Inner(id: iid, type: type, ts: t, re: re, exp: exp, status: status, features: DeviceFeatures.all, body: body)
+            )
+            var e = OutboxEntry(
                 id: iid, type: type, relayURL: v.relayURL, mailbox: v.mailbox, token: v.token, envelope: Base64s.encodeStd(env)
             )
+            e.re = re
             st.outbox.append(e)
             outboxInFlight.insert(e.id)
             return e
@@ -113,35 +93,52 @@ extension VaultDevice {
     ///
     /// The entry is in flight meanwhile (``flushOutbox()`` leaves it alone). With [keepOnFailure] false a failure removes
     /// it, so that a request reported as failed is never deposited later.
-    func deliver(_ e: OutboxEntry, keepOnFailure: Bool = true) async throws {
+    func deliver(_ e: OutboxEntry, keepOnFailure: Bool = true, since asked: Int? = nil) async throws {
         mem.withLock { _ = outboxInFlight.insert(e.id) }
         defer { mem.withLock { _ = outboxInFlight.remove(e.id) } }
         // A handshake's fin is counted before it is sent: a deposit that is cancelled or killed in flight may have reached the vault,
         // and a refusal of the next copy is then no evidence that the vault never took the first (chosen; not in the spec; by
         // analogy with VAULT-MESSAGING §8.6, 0.83.0). [priorAttempts] is the count before this one.
         var priorAttempts = e.attempts
+        // As deposited: re-addressed when the token it had is spent (§8.6).
+        var sent = e
+        let mark = asked ?? stopMark // a stop since the caller asked for it wins
         do {
             try refuseSending()
+            sent = try await awaitQuota(e)
+            // The lock gate (``flushMayGo(_:since:)``), asked again here, after the waits above: before a fin is counted, so
+            // that a held one is not, and right before the deposit.
+            try await refuseWhileGated(e.type, since: mark)
             if e.type == Self.typeHsFin {
-                // Gone (a new handshake replaced it), or the count could not be saved: nothing is deposited, and a fin still
-                // owed waits for the next flush, so that "saved before sent" holds.
-                guard case .counted(let prior) = await countFinAttempt(e) else { return }
+                guard let prior = try await countGatedFin(e, since: mark) else { return }
                 priorAttempts = prior
             }
             #if DEBUG
             finSendHook?()
             #endif
-            _ = try await relayFor(e.relayURL).deposit(mailboxID: e.mailbox, token: e.token, payload: try Base64s.decodeStd(e.envelope))
-            // The deposit is made: a failure to save what follows it is not a failure of the deposit.
+            _ = try await relayFor(sent.relayURL).deposit(
+                mailboxID: sent.mailbox, token: sent.token, payload: try Base64s.decodeStd(sent.envelope)
+            )
+            quotaAccepted(sent.mailbox)
+            notePairingHold(e, nil)
+            // The deposit is made: a failure to save what follows it is not a failure of the deposit. The entry is out of memory
+            // at once and the next successful save drops it from the file; if the app ends before that, the file's copy is
+            // deposited once more. That is harmless: every outbox type is durable and means the same when it arrives again
+            // (``outboxTypes``: standing tokens, an `hs.fin`, `hs.confirm`, `device.features`), and the vault takes a repeated
+            // inner id once (VAULT-MESSAGING §8.2). The same holds for the removal after a refusal for good below. Known residual:
+            // the removals of `keepOnFailure: false` (a request reported as failed, such as a failed standing-token renewal that
+            // ``enqueueLocked`` had stored) are not so: if their save is swallowed and the app ends before another save, a flush
+            // after the restart deposits the entry that was meant never to go out.
             try? await withLockSaving { st.outbox.removeAll { $0.id == e.id && $0.envelope == e.envelope } }
         } catch let x as RelayError {
-            // §8.6: a quota the recipient's mailbox ran out of is not cured by a fresh token; the deposit waits in the
-            // outbox and goes out at a later flush (vettid-android drops it).
+            // §8.6 (0.88.8): never sent again unchanged; held for the mailbox's backoff, or until another standing token.
+            if x.code == RelayError.quotaExceeded { await quotaRefused(sent, x) }
+            notePairingHold(e, x)
             if keepOnFailure, !Self.isTerminal(x) {
                 await noteAttempt(e)
                 throw x
             }
-            countRefusal(x, mailbox: e.mailbox, token: e.token)
+            countRefusal(x, mailbox: sent.mailbox, token: sent.token)
             // Refused for good: the pairing cannot finish, and the flow that waits for it is told, but only for a fin that was
             // never sent before. A fin sent again may have reached the vault the first time, whose answer was lost: the refusal
             // is then silent, the entry is gone, and the deadline's collect decides.
@@ -157,6 +154,7 @@ extension VaultDevice {
             }
             throw u
         } catch {
+            notePairingHold(e, error)
             // Refused to send, cancelled, or an unreadable entry: a request reported as failed is not kept either.
             if !keepOnFailure { try? await withLockSaving { st.outbox.removeAll { $0.id == e.id } } }
             throw error
@@ -186,7 +184,7 @@ extension VaultDevice {
 
     /// Counts a deposit of an `hs.fin` before it is made, and saves the count. The entry is looked up under the device lock: a
     /// flush that chose it before a new handshake removed it finds it gone.
-    private func countFinAttempt(_ e: OutboxEntry) async -> FinCount {
+    func countFinAttempt(_ e: OutboxEntry) async -> FinCount {
         #if DEBUG
         finCountHook?()
         #endif
@@ -236,10 +234,13 @@ extension VaultDevice {
     }
 
     /// A deposit straight to the vault (handshake messages, outside the outbox), its refusal counted as deliver's.
-    func depositToVault(_ v: VaultRecord, _ payload: [UInt8]) async throws {
+    func depositToVault(_ v: VaultRecord, _ payload: [UInt8], resendAfterSent: Bool = true) async throws {
         try refuseSending()
         do {
-            _ = try await relayFor(v.relayURL).deposit(mailboxID: v.mailbox, token: v.token, payload: payload)
+            _ = try await relayFor(v.relayURL).deposit(
+                mailboxID: v.mailbox, token: v.token, payload: payload, resendAfterSent: resendAfterSent
+            )
+            quotaAccepted(v.mailbox) // the mailbox takes deposits again
         } catch let x as RelayError {
             countRefusal(x, mailbox: v.mailbox, token: v.token)
             throw x
@@ -265,32 +266,30 @@ extension VaultDevice {
     /// (§7.2), which mean the same when they arrive late, and the `hs.fin` of a handshake (§6.2), which is the same message
     /// whenever it arrives and is lost with its code if it does not (chosen; not in the spec: vettid-android's outbox types
     /// have no `hs.fin`). Anything else an earlier version left there is dropped at load.
-    static let outboxTypes: Set<String> = ["relay.token.issued", "relay.token.refresh", VaultDevice.typeHsFin]
+    /// (0.87.0) `hs.confirm` and `device.features` too: durable, never answered, and the same whenever they arrive
+    /// (VAULT-MESSAGING §6.3.1 "Responder": "queues `hs.confirm` … durable"; §10.2).
+    /// Calls C1: `call.end` too (as vettid-android's outbox types have it): a hang-up that could not be delivered at once
+    /// still reaches the vault and frees it (§10.10). A second `call.end` for the same call is harmless.
+    static let outboxTypes: Set<String> = [
+        "relay.token.issued", "relay.token.refresh", VaultDevice.typeHsFin, HsTypes.confirm, VaultDevice.typeDeviceFeatures,
+        VaultDevice.typeCallEnd,
+    ]
 
     /// Re-deposits what the outbox still holds (after a restart or a transport failure). The deposits are made outside the
-    /// device lock, one flush at a time: a slow relay holds up the flush and nothing else.
-    public func flushOutbox() async {
-        // One flush at a time. A caller that comes while one runs waits for it and then runs its own, so that it always sees a
-        // flush that began after it asked (the credential settle wait relies on it).
-        var entries: [OutboxEntry] = []
-        while true {
-            let (mine, running): (Bool, OneShot<Bool>?) = mem.withLock {
-                if flushing { return (false, flushEnded) }
-                flushing = true
-                flushEnded = OneShot<Bool>()
-                entries = st.outbox
-                return (true, nil)
-            }
-            if mine { break }
-            // Woken when the running flush ends; a cancelled waiter returns at once. The timeout only bounds one wait: the
-            // loop looks again.
-            _ = await running?.wait(timeout: 60)
-            if Task.isCancelled { return }
-        }
+    /// device lock, one flush at a time: a slow relay holds up the flush and nothing else. Each entry asks the lock gate
+    /// first (``flushMayGo(_:since:)``): while a lock is pending only a `call.end` goes, and nothing goes after a ``stop()``
+    /// that came since this flush was asked for, also when it waited for another flush to end.
+    public func flushOutbox() async { await flushOutbox(since: stopMark) }
+
+    /// ``flushOutbox()`` for a flush asked for at [mark] (``stopMark``): a stop since then ends it.
+    func flushOutbox(since mark: Int) async {
+        guard let entries = await takeFlushSlot() else { return }
         let nowMs = Self.ms(now())
+        var ended = false
         for e in entries {
             // Not one that is being deposited just now (a renewal reported as failed must not go out later).
-            let taken = mem.withLock { st.outbox.contains(e) && outboxInFlight.insert(e.id).inserted }
+            // By id: an entry re-addressed meanwhile (§8.6) is still the same entry.
+            let taken = mem.withLock { st.outbox.contains { $0.id == e.id } && outboxInFlight.insert(e.id).inserted }
             #if DEBUG
             flushSeen?(!taken)
             #endif
@@ -303,18 +302,50 @@ extension VaultDevice {
                 try? await withLockSaving { st.outbox.removeAll { $0.id == e.id } }
                 continue
             }
+            let go = await flushMayGo(e.type, since: mark)
+            if go == .hold { continue }
+            ended = go == .end
+            if ended { break }
+            if e.type == HsTypes.confirm {
+                await deliverConfirm(e, since: mark) // its time follows a refusal for good
+                continue
+            }
             do {
-                try await deliver(e)
+                try await deliver(e, since: mark)
             } catch {} // (a fin refused for good is told to the flow, or not, by ``deliver``)
         }
         // The flush is over before the ack is tried: a vault that does not answer holds up the ack, not every flush.
-        let ended: OneShot<Bool>? = mem.withLock {
+        let waiters: OneShot<Bool>? = mem.withLock {
             flushing = false
             defer { flushEnded = nil }
             return flushEnded
         }
-        ended?.complete(true)
-        await sendPendingAck()
+        waiters?.complete(true)
+        publishPairingHeld() // a fin past its time may have left the outbox
+        // The ack is a deposit to the vault too: it asks the gate as an entry does.
+        if !ended, await flushMayGo(nil, since: mark) == .go { await sendPendingAck() }
+    }
+
+    /// One flush at a time. A caller that comes while one runs waits for it and then runs its own, so that it always sees a
+    /// flush that began after it asked (the credential settle wait relies on it). The outbox as the slot was taken, or nil
+    /// when the waiter was cancelled.
+    private func takeFlushSlot() async -> [OutboxEntry]? {
+        while true {
+            let (entries, running): ([OutboxEntry]?, OneShot<Bool>?) = mem.withLock {
+                if flushing { return (nil, flushEnded) }
+                flushing = true
+                flushEnded = OneShot<Bool>()
+                return (st.outbox, nil)
+            }
+            if let entries { return entries }
+            // Woken when the running flush ends; a cancelled waiter returns at once. The timeout only bounds one wait: the
+            // loop looks again.
+            #if DEBUG
+            flushWaits?()
+            #endif
+            _ = await running?.wait(timeout: 60)
+            if Task.isCancelled { return nil }
+        }
     }
 
     /// Whether a terminal refusal of an `hs.fin` shows that the vault never took it: the fin had not been sent before
@@ -327,7 +358,8 @@ extension VaultDevice {
     /// through the outbox: a request whose deposit fails is reported as failed and is not sent later, nor after a restart.
     /// One that throws after a deposit may still have reached the vault: a caller that tries again does so with the same
     /// [innerID] (``newRequestID()``), never a fresh one, or the vault may act twice.
-    /// [exp]: the vault drops the request after it, unanswered (§5.3).
+    /// [exp]: the vault drops the request after it, unanswered (§5.3). While a lock is pending its first send is held
+    /// (``OutboxHeld``, nothing sent) and a re-send is not sent (``requestMayGo(_:)``).
     public func request(
         _ type: String, body: [UInt8] = VaultJSON.empty, timeout: TimeInterval? = nil, innerID: String? = nil, exp: Date? = nil
     ) async throws -> VaultMessage {
@@ -339,9 +371,21 @@ extension VaultDevice {
         _ type: String, body: [UInt8], timeout: TimeInterval?, innerID: String?, exp: Date?, retries: Int
     ) async throws -> VaultMessage {
         let id = innerID ?? Ulid.new(now())
+        // A request first made now (not one tried again under an id it already had) may give the opening its clock.
+        if innerID == nil { noteOpeningRequest(id) }
         let d = OneShot<Inner>()
         mem.withLock { pending[id] = d }
-        defer { mem.withLock { _ = pending.removeValue(forKey: id) } }
+        defer {
+            mem.withLock {
+                _ = pending.removeValue(forKey: id)
+                // Ended (answered, or its wait over): its id can no longer give the opening its clock, and goes, so the
+                // opening's bound of ids is never filled by requests that ended unanswered.
+                if var o = opening, o.requests.remove(id) != nil { opening = o }
+            }
+        }
+        // Its first send the lock gate holds: nothing is sent, nothing counted (``requestMayGo(_:)``; a client handed out
+        // before the lock began sends nothing new after it).
+        guard await requestMayGo(type) else { throw OutboxHeld() }
         _ = try await countingSend(type) { try await sendOnceUnlocked(id: id, type: type, body: body, exp: exp) }
         for attempt in 0...retries {
             if let inner = await d.wait(timeout: timeout ?? cfg.requestTimeout(for: type)) {
@@ -353,7 +397,9 @@ extension VaultDevice {
             try refuseSending()
             // No answer: the collection may have ended (the answer would then wait in the mailbox unread).
             ensureCollecting()
-            if attempt < retries {
+            // A re-send the lock gate holds is not sent: the request goes on waiting for the copy already out, as after a
+            // re-send the relay could not take (``requestMayGo(_:)``).
+            if attempt < retries, await requestMayGo(type) {
                 _ = try await countingSend(type) { try await sendOnceUnlocked(id: id, type: type, body: body, exp: exp) }
             }
         }
@@ -392,12 +438,16 @@ extension VaultDevice {
         of types: Set<String>, timeout: TimeInterval, match: @escaping @Sendable (VaultMessage) -> Bool = { _ in true }
     ) async throws -> VaultMessage {
         let deadline = Date().addingTimeInterval(timeout)
+        // While it waits, the events of these types are not held back (``holdsEvent(_:)``).
+        mem.withLock { for t in types { memory.awaited[t, default: 0] += 1 } }
+        defer { mem.withLock { for t in types { memory.awaited[t] = max(0, (memory.awaited[t] ?? 1) - 1) } } }
         while true {
             let (found, waiter): (VaultMessage?, OneShot<Bool>?) = try mem.withLock {
                 if halted { throw Self.haltedError }
                 if let i = inbox.firstIndex(where: { types.contains($0.type) && match($0) }) { return (inbox.remove(at: i), nil) }
                 // A pairing that waits for device.paired cannot finish: its fin did not reach the vault.
                 if types.contains("device.paired"), finFailed { throw PairingNotCompleted() }
+                if types.contains("device.paired"), st.transferNoUserGuid == true { throw TransferWithoutUserGuid() }
                 let w = OneShot<Bool>()
                 inboxWaiters.append(w)
                 return (nil, w)
@@ -528,11 +578,19 @@ final class AfterLockWork: @unchecked Sendable {
 
 /// What the device remembers of events and of a handling in hand, between calls; all under ``VaultDevice``'s `mem`.
 struct EventMemory {
+    /// Whether an event of a type is left unacked for now (``VaultDevice/holdEvents(_:)``).
+    var eventHold: (@Sendable (String) -> Bool)?
+    /// The events left unacked by the hold, by inner id; and the event types calls are waiting for, by how many.
+    var heldIDs: Set<String> = []
+    var awaited: [String: Int] = [:]
     /// Event types calls wait for (``VaultDevice/keepingEvents(_:_:)``), and the events a clear spared for them.
     var keptTypes: [String: Int] = [:]
     var sparedEvents: Set<String> = []
     /// Outbox entries a handling stored by a write of its own (an `hs.fin`): kept if it fails.
     var keptOnError: Set<String> = []
+    /// When `hs.confirm` was last queued again for a message under the confirmed epoch (VAULT-MESSAGING §6.3.1): at most
+    /// once a minute. Memory only, as vettid-vault's `client`.
+    var reconfirmedAt: Date?
     /// The ids of the events published (``VaultDevice/publishOnce(_:)``), in order and as a set.
     var publishedOrder: [String] = []
     var publishedIDs: Set<String> = []

@@ -12,19 +12,31 @@ public struct FeedNames: Equatable, Sendable {
     /// Vote titles from the Votes list in memory, by ``VoteTitles/key(_:_:)`` (cleaned, one line); the second line of a vote
     /// item. Never a choice.
     public var votes: [String: String]
+    /// The votes of the list in memory whose check is `gave_up`, by ``VoteTitles/key(_:_:)``: their `vote.result` item is the
+    /// give-up one (VAULT-MESSAGING 0.83.6 §10.19.6 step 4; the item itself carries no check state). A vote not in the list
+    /// reads as a result.
+    public var votesGaveUp: Set<String>
+    /// The vault's devices' names by device id (`device.list`, cleaned as History keeps them; "" for a device without one),
+    /// for `device.update_needed` (VAULT-MESSAGING 0.87.0 §10.9). Empty when the list was not read.
+    public var devices: [String: String]
 
     public init(
         connections: [String: ConnectionInfo] = [:], items: [String: String] = [:], approvals: [String: PendingApproval] = [:],
-        votes: [String: String] = [:]
+        votes: [String: String] = [:], votesGaveUp: Set<String> = [], devices: [String: String] = [:]
     ) {
         self.connections = connections
         self.items = items
         self.approvals = approvals
         self.votes = votes
+        self.votesGaveUp = votesGaveUp
+        self.devices = devices
     }
 
     /// From the lists the repositories hold.
-    public init(connections: [ConnectionInfo], items: [String: String] = [:], approvals: [PendingApproval], votes: [VoteSummary] = []) {
+    public init(
+        connections: [ConnectionInfo], items: [String: String] = [:], approvals: [PendingApproval], votes: [VoteSummary] = [],
+        devices: [String: String] = [:]
+    ) {
         self.init(
             connections: Dictionary(connections.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }),
             items: items,
@@ -32,8 +44,15 @@ public struct FeedNames: Equatable, Sendable {
             votes: Dictionary(
                 votes.compactMap { v in AccountNames.isolateOrNull(v.title).map { (VoteTitles.key(v.connectionID, v.proposalID), $0) } },
                 uniquingKeysWith: { a, _ in a }
-            )
+            ),
+            votesGaveUp: Self.votesGaveUp(votes),
+            devices: devices
         )
+    }
+
+    /// ``votesGaveUp`` from the Votes list in memory: the keys of the votes whose check is `gave_up`.
+    public static func votesGaveUp(_ list: [VoteSummary]) -> Set<String> {
+        Set(list.filter { $0.check?.state == .gaveUp }.map { VoteTitles.key($0.connectionID, $0.proposalID) })
     }
 }
 
@@ -88,7 +107,7 @@ public extension FeedKinds {
     /// The row's title. [details] false (a notification with names only, ANDROID-PLAN §4 Notification modes 8): the
     /// connection's or device's name and the kind only, no item names or tags.
     static func title(_ item: FeedItem, _ names: FeedNames, details: Bool = true) -> String {
-        if let t = connectionTitle(item, names) ?? askTitle(item, names, details: details) ?? deviceTitle(item)
+        if let t = connectionTitle(item, names) ?? askTitle(item, names, details: details) ?? deviceTitle(item, names)
             ?? checkTitle(item) ?? laterTitle(item, names) ?? eventTitle(item, names, details: details) {
             return t
         }
@@ -109,6 +128,17 @@ public extension FeedKinds {
         case "vote.open", "vote.closing", "vote.result": return voteLine(item, names)
         default: return eventLine(item) ?? itemName(item, names)
         }
+    }
+
+    /// A `vote.result` item whose vote the list in memory has with its check `gave_up` (§10.19.6 step 4).
+    private static func voteGaveUp(_ item: FeedItem, _ names: FeedNames) -> Bool {
+        item.kind == "vote.result" && names.votesGaveUp.contains(VoteTitles.key(item.connectionID, item.ref))
+    }
+
+    /// The detail sheet's own line under the second line: the give-up item asks nothing of the member (owner decision a,
+    /// 2026-11-06); nil for other items. Mirrors vettid-android `FeedKinds.sheetDetail`.
+    static func sheetDetail(_ item: FeedItem, _ names: FeedNames) -> String? {
+        voteGaveUp(item, names) ? DataStrings.feedVoteResultGaveUpDetail : nil
     }
 
     /// A vote item's second line (ANDROID-PLAN 0.1.102 "Votes"): "<service>: <proposal title>", the title from the Votes list in
@@ -168,6 +198,7 @@ public extension FeedKinds {
         case "connection.added": return DataStrings.feedConnectionAdded(who())
         case "connection.removed": return DataStrings.feedConnectionRemoved(who())
         case "connection.stale": return DataStrings.feedConnectionStale(who())
+        case "connection.active_again": return DataStrings.feedConnectionActiveAgain(who())
         case "connection.asks_paused": return DataStrings.feedAsksPaused(firstName(item, names))
         case "connection.authenticate.requested": return authenticationTitle(item, names)
         case "message.received": return DataStrings.feedMessage(who())
@@ -200,8 +231,18 @@ public extension FeedKinds {
         }
     }
 
-    private static func deviceTitle(_ item: FeedItem) -> String? {
+    /// (0.87.0 §6.3.1, the owner's wording of 2026-11-06) The device by its name in `device.list`; without one (not listed,
+    /// not read, or nameless) the wording that names no device.
+    private static func updateNeededTitle(_ item: FeedItem, _ names: FeedNames) -> String {
+        guard let name = AccountNames.isolateOrNull(item.deviceID.flatMap { names.devices[$0] }) else {
+            return DataStrings.feedDeviceUpdateNeededAny
+        }
+        return DataStrings.feedDeviceUpdateNeeded(name)
+    }
+
+    private static func deviceTitle(_ item: FeedItem, _ names: FeedNames) -> String? {
         switch item.kind {
+        case "device.update_needed": updateNeededTitle(item, names)
         case "device.pair.pending": DataStrings.feedDevicePairPending
         case "device.paired": DataStrings.feedDevicePaired
         case "device.unlinked": DataStrings.feedDeviceUnlinked
@@ -280,7 +321,7 @@ public extension FeedKinds {
         case "identity.rotate_conflict": return DataStrings.feedRotateConflict(connectionName(item, names))
         case "vote.open": return DataStrings.feedVoteOpen
         case "vote.closing": return DataStrings.feedVoteClosing
-        case "vote.result": return DataStrings.feedVoteResult
+        case "vote.result": return voteGaveUp(item, names) ? DataStrings.feedVoteResultGaveUp : DataStrings.feedVoteResult
         case "vote.problem": return DataStrings.feedVoteProblem
         case "leash.item.run", "leash.item.proxy":
             let thing = details ? itemName(item, names) : nil

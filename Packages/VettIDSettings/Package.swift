@@ -12,6 +12,8 @@ let package = Package(
         .library(name: "VettIDSettings", targets: ["VettIDSettings", "VettIDSettingsUI"]),
     ],
     dependencies: [
+        // The enclave verification's record (Settings → Attestation, ANDROID-PLAN 0.1.124).
+        .package(path: "../VettIDAttestation"),
         .package(path: "../VettIDData"),
         .package(path: "../VettIDKeys"),
         .package(path: "../VettIDUI"),
@@ -27,6 +29,7 @@ let package = Package(
         .target(
             name: "VettIDSettings",
             dependencies: [
+                .product(name: "VettIDAttestation", package: "VettIDAttestation"),
                 .product(name: "VettIDData", package: "VettIDData"),
                 .product(name: "VettIDKeys", package: "VettIDKeys"),
                 .product(name: "VettIDMedia", package: "VettIDMedia"),
@@ -37,18 +40,21 @@ let package = Package(
             name: "VettIDSettingsUI",
             dependencies: [
                 "VettIDSettings",
+                .product(name: "VettIDAttestation", package: "VettIDAttestation"),
                 .product(name: "VettIDData", package: "VettIDData"),
                 .product(name: "VettIDKeys", package: "VettIDKeys"),
                 .product(name: "VettIDMedia", package: "VettIDMedia"),
                 .product(name: "VettIDOnboarding", package: "VettIDOnboarding"),
                 .product(name: "VettIDUI", package: "VettIDUI", condition: .when(platforms: [.iOS])),
             ],
-            resources: [.process("Resources/Localizable.xcstrings")]
+            // The licenses of the bundled components (Help > Licenses), written by scripts/licences.sh.
+            resources: [.process("Resources/Localizable.xcstrings"), .copy("Resources/Licences.json")]
         ),
         .testTarget(
             name: "VettIDSettingsTests",
             dependencies: [
                 "VettIDSettings",
+                .product(name: "VettIDAttestation", package: "VettIDAttestation"),
                 .product(name: "VettIDData", package: "VettIDData"),
                 .product(name: "VettIDDataTesting", package: "VettIDData"),
                 .product(name: "VettIDKeys", package: "VettIDKeys"),
@@ -61,6 +67,7 @@ let package = Package(
             dependencies: [
                 "VettIDSettings",
                 "VettIDSettingsUI",
+                .product(name: "VettIDAttestation", package: "VettIDAttestation"),
                 .product(name: "VettIDData", package: "VettIDData"),
                 .product(name: "VettIDDataTesting", package: "VettIDData"),
                 .product(name: "VettIDMedia", package: "VettIDMedia"),

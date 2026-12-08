@@ -138,6 +138,18 @@ public final class Epoch: @unchecked Sendable, CustomStringConvertible {
         }
     }
 
+    /// Deletes only the send key: a responder's confirmed epoch keeps its rk and receive key while a newer epoch is
+    /// current (§6.3.1 "Responder").
+    func retireSendOnly() {
+        lock.withLock {
+            if var k = sendKey { Bytes.wipe(&k) }
+            sendKey = nil
+        }
+    }
+
+    /// Whether the epoch still holds its rk (a rekey under it can be opened, §6.2).
+    public var hasRK: Bool { lock.withLock { rk != nil } }
+
     public func destroy() {
         lock.withLock {
             if var k = sendKey { Bytes.wipe(&k) }
@@ -236,14 +248,55 @@ public final class Keyring: @unchecked Sendable {
     public init() {}
 
     /// Makes [e] current; the previous epoch's send key and rk are deleted at once.
-    public func activate(_ e: Epoch, now: Date) {
+    public func activate(_ e: Epoch, now: Date) { activate(e, now: now, pruneAt: now) }
+
+    /// ``activate(_:now:)`` with the retained epochs past their life destroyed as of [pruneAt] (nil: none now; a caller whose
+    /// wall clock may run ahead postpones it to a later activation or ``prune(now:)``).
+    public func activate(_ e: Epoch, now: Date, pruneAt: Date?) {
         lock.withLock {
             if let c = currentEpoch {
                 c.retireSend()
                 retired.append((c, now.addingTimeInterval(Epoch.receiveKeyRetention)))
             }
             currentEpoch = e
-            pruneLocked(now)
+            if let pruneAt { pruneLocked(pruneAt) }
+        }
+    }
+
+    /// Makes [e] current while the previous current epoch stays the responder's confirmed epoch (§6.3.1 "Responder"):
+    /// only its send key is deleted, and its rk and receive key are kept until [until]. Mirrors vettid-vault
+    /// `Keyring.ActivateKeeping(…, KeepRK)`.
+    public func activateKeeping(_ e: Epoch, now: Date, until: Date) { activateKeeping(e, now: now, until: until, pruneAt: now) }
+
+    /// ``activateKeeping(_:now:until:)`` with the retained epochs past their life destroyed as of [pruneAt] (nil: none now).
+    public func activateKeeping(_ e: Epoch, now: Date, until: Date, pruneAt: Date?) {
+        lock.withLock {
+            if let c = currentEpoch {
+                c.retireSendOnly()
+                retired.append((c, until))
+            }
+            currentEpoch = e
+            if let pruneAt { pruneLocked(pruneAt) }
+        }
+    }
+
+    /// Ends a retained epoch's extra life once it stops being the confirmed epoch (§6.3.1 table): its rk goes at once,
+    /// and its receive key is kept until [until] at most (never longer than it already was). Mirrors vettid-vault
+    /// `Keyring.Release`.
+    public func release(_ id: [UInt8], until: Date) {
+        lock.withLock {
+            for i in retired.indices where retired[i].epoch.id == id {
+                retired[i].epoch.retireSend()
+                if until < retired[i].until { retired[i].until = until }
+            }
+        }
+    }
+
+    /// The current or retained epoch with [id], while its receive key is kept.
+    public func find(_ id: [UInt8], now: Date) -> Epoch? {
+        lock.withLock {
+            if let c = currentEpoch, c.id == id { return c }
+            return retired.first { now <= $0.until && $0.epoch.id == id }?.epoch
         }
     }
 
@@ -272,6 +325,12 @@ public final class Keyring: @unchecked Sendable {
         }
         guard let e = found else { throw CryptoError.protocolViolation("kid") }
         return (try e.open(env), e)
+    }
+
+    /// Whether a retained epoch for [recipientKid] is still held but past its life as of [now] (hidden by ``open(_:now:)``,
+    /// not destroyed by ``prune(now:)`` yet).
+    public func hiddenAt(_ recipientKid: Kid, now: Date) -> Bool {
+        lock.withLock { retired.contains { now > $0.until && $0.epoch.recvKid == recipientKid } }
     }
 
     public func destroy() {

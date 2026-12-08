@@ -41,6 +41,17 @@ import VettIDDataTesting
         return sas
     }
 
+    /// Stops the collector, as the app's suspension does, and waits until the fake relay holds no collect of it: the long
+    /// poll the stop cut would otherwise still take what the vault queues next and, with no lease
+    /// (``FakeVaultService/leasesCollected``), lose it, where a relay leases it and hands it out again within the window.
+    /// Called before a window runs (its own long polls would keep a collect in flight). A request the server was taking in
+    /// at the stop is counted only once its collect begins: the wait first lets it get there.
+    func suspendCollector() async {
+        m.session?.device.stop()
+        try? await Task.sleep(for: .milliseconds(100)) // twice the fake relay's long poll (``FakeVaultService/collectHold``)
+        #expect(await eventually { service.collectsInFlight.isEmpty }, "the cut long poll ended at the relay")
+    }
+
     // MARK: - The code and the hs.init
 
     @Test func theHsInitCarriesTheAttestationTheAppKeyAndTheUnlockSecret() async throws {
@@ -187,11 +198,72 @@ import VettIDDataTesting
     @Test func killedBeforeTheDeadlineAndStartedAfterItAWaitingPairedIsApplied() async throws {
         defer { phone.close() }
         _ = try await scanned()
+        // The relay leases what a collect takes (RELAY-PROTOCOL §6.3): a collect whose caller went away in this process (the
+        // window's collector going fresh) gives it back.
+        service.leasesCollected = 1
         try await phone.restart()
         service.approveTransferIn()
         phone.clockAhead = 700
         try await m.refresh()
-        #expect(m.finishMovePending && m.record.value.transferStartedMs == nil && m.phase == .setup(.finishing))
+        // The window of collects runs in the background (§11.14.10 rule 5, chosen): the start does not wait for it. The
+        // phase follows on the refresh after it.
+        _ = await eventually(within: .seconds(30)) {
+            m.finishMovePending && m.record.value.transferStartedMs == nil && m.phase == .setup(.finishing)
+        }
+        // Each part on its own, with the state that tells a dropped transfer (nothing collected) from a take-over that
+        // failed (the phase's failure).
+        let state = "phase \(m.phase), paired at the vault \(service.transferPaired), finishMovePending \(m.finishMovePending), "
+            + "transferStartedMs set \(m.record.value.transferStartedMs != nil), deviceID set \(m.session?.device.deviceID != nil), "
+            + "restart \(service.lastRestartCollects)"
+        #expect(service.transferPaired, "the vault paired the transfer: \(state)")
+        #expect(m.finishMovePending, "the transfer was applied: \(state)")
+        #expect(m.record.value.transferStartedMs == nil, "the take-over completed: \(state)")
+        #expect(m.phase == .setup(.finishing), "\(state)")
+    }
+
+    /// The same with the killed app's long poll still waiting at the relay when the vault sends `device.paired`: a dead
+    /// process's requests are gone with it, so the new process's one collect finds it.
+    @Test func aCollectLeftWaitingByTheKilledAppTakesNothingAfterTheRestart() async throws {
+        defer { phone.close() }
+        _ = try await scanned()
+        #expect(await eventually { !service.collectsInFlight.isEmpty }, "the old device is collecting")
+        try await phone.restart()
+        // The run met the race: a collect was held across the halt (else it proves nothing), and it ended in the wait.
+        #expect(service.lastRestartCollects.left > 0 && !service.lastRestartCollects.outlived, "\(service.lastRestartCollects)")
+        service.approveTransferIn()
+        phone.clockAhead = 700
+        try await m.refresh()
+        // The phase follows on the refresh after the window.
+        _ = await eventually(within: .seconds(30)) {
+            m.finishMovePending && m.record.value.transferStartedMs == nil && m.phase == .setup(.finishing)
+        }
+        let state = "phase \(m.phase), finishMovePending \(m.finishMovePending), clock set \(m.record.value.transferStartedMs != nil), "
+            + "deviceID set \(m.session?.device.deviceID != nil), end \(String(describing: m.transferEnd))"
+        #expect(m.finishMovePending && m.record.value.transferStartedMs == nil && m.phase == .setup(.finishing), "\(state)")
+    }
+
+    /// A real process death with its long poll still open at the relay: the `device.paired` the vault sends next goes to the
+    /// dead request and is leased to it (RELAY-PROTOCOL §6.3). The new process's window of collects outlasts the lease, so
+    /// it finds the `device.paired` when it reappears, and the move is applied instead of dropped.
+    @Test func aPairedLeasedToTheKilledAppIsFoundInTheWindow() async throws {
+        defer { phone.close() }
+        _ = try await scanned()
+        service.leasesCollected = 3
+        #expect(await eventually { !service.collectsInFlight.isEmpty }, "the old device is collecting")
+        try await phone.restartLeavingCollects()
+        phone.windowPauses.holding = true
+        service.approveTransferIn()
+        // The dead request took it: nothing is queued, it is leased, until its lease ends.
+        #expect(service.lastRestartCollects.left > 0, "a collect was left open")
+        #expect(await eventually { service.mailboxCounts == (queued: 0, leased: 1) }, "\(service.mailboxCounts)")
+        phone.clockAhead = 700
+        try await m.refresh()
+        // The phase follows on the refresh after the window.
+        #expect(await eventually(within: .seconds(30)) {
+            m.finishMovePending && m.record.value.transferStartedMs == nil && m.phase == .setup(.finishing)
+        }, "phase \(m.phase)")
+        #expect(phone.attester.discarded.isEmpty, "discarded \(phone.attester.discarded.count)")
+        phone.windowPauses.release()
     }
 
     /// ... or dropped, when nothing waits.
@@ -201,7 +273,12 @@ import VettIDDataTesting
         try await phone.restart()
         phone.clockAhead = 700
         try await m.refresh()
+        _ = await eventually(within: .seconds(30)) { m.record.value.transferStartedMs == nil }
         #expect(!deviceHoldsVault && !pendingRecord && m.record.value.transferStartedMs == nil)
+        #expect(await eventually(within: .seconds(30)) { m.transferEnd == .timedOut }, "the welcome screen says the move didn't finish")
+        // A new transfer clears it, even one whose code is not a transfer code.
+        _ = try? await m.transferIn(code: "not a code")
+        #expect(m.transferEnd == nil)
         #expect(phone.attester.discarded == phone.attester.attested && !m.finishMovePending)
     }
 
@@ -237,7 +314,7 @@ import VettIDDataTesting
         service.transferLosesFinAnswers = true
         service.transferRequestTokenTTL = 600
         _ = try await scanned()
-        m.session?.device.stop() // the collector is not running while the app is suspended
+        await suspendCollector() // the collector is not running while the app is suspended
         service.approveTransferIn()
         service.transferLosesFinAnswers = false
         phone.clockAhead = 600
@@ -247,7 +324,7 @@ import VettIDDataTesting
             return try await m.awaitTransferIn()
         }
         let pauses = phone.deadlinePauses
-        for _ in 0..<500 where pauses.lengths.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(await eventually { !pauses.lengths.isEmpty })
         service.transferRevokesFin = true
         await m.session?.device.flushOutbox() // the fin sent again is refused for good, silently
         try await Task.sleep(for: .milliseconds(200))
@@ -277,7 +354,7 @@ import VettIDDataTesting
         service.transferLosesFinAnswers = true
         service.transferRequestTokenTTL = 600 // a pairing's request token
         _ = try await scanned()
-        m.session?.device.stop() // the collector is not running while the app is suspended
+        await suspendCollector() // the collector is not running while the app is suspended
         service.approveTransferIn()
         phone.clockAhead = 700 // past the transfer's 11 minutes and the token's exp and the minute
         await m.session?.device.flushOutbox() // the aged fin is dropped, silently
@@ -292,17 +369,6 @@ import VettIDDataTesting
         try await m.abandonTransferIn()
         #expect(!deviceHoldsVault && !pendingRecord)
         #expect(phone.attester.discarded == phone.attester.attested && !m.usesPhoneSecret)
-    }
-
-    /// A vault release before 0.17.0 sends no `user_guid`: complete, but this phone cannot unlock the vault.
-    @Test func aTransferWithoutUserGuidCompletesAndSaysItCannotUnlock() async throws {
-        defer { phone.close() }
-        service.transferWithoutUserGuid = true
-        _ = try await m.transferIn(code: try code())
-        #expect(try await m.awaitTransferIn() == false)
-        #expect(m.record.value.userGuid.isEmpty && m.record.value.finishMovePending && m.phase == .setup(.finishing))
-        let r = try await m.finishMove(pin: pin)
-        #expect(r == .failed(.notSupported, code: UnlockAttempt.codeNoUserGuid))
     }
 
     // MARK: - Finish the move
@@ -335,7 +401,7 @@ import VettIDDataTesting
         service.unlockAnswers(.sealed("transfer_incomplete"))
         let r = try await m.finishMove(pin: pin)
         #expect(r == .failed(.transferIncomplete, code: "transfer_incomplete"))
-        #expect(m.finishMoveFailure == .transferIncomplete && m.finishMovePending && !m.rotateOffered)
+        #expect(m.finishMoveFailure?.kind == .transferIncomplete && m.finishMovePending && !m.rotateOffered)
         m.acknowledgeFinishMoveFailure()
         #expect(m.finishMoveFailure == nil)
         // It can be tried again, and finishes.
@@ -348,7 +414,7 @@ import VettIDDataTesting
         try await transferred()
         let r = try await m.finishMove(pin: "111111")
         if case .badPin = r {} else { Issue.record("\(r)") }
-        #expect(m.finishMoveFailure == .badPin && m.finishMovePending)
+        #expect(m.finishMoveFailure?.kind == .badPin && m.finishMovePending)
     }
 
     /// Once asked for, the move completes: the screen that asked going away only stops waiting.

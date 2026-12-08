@@ -154,10 +154,9 @@ enum Samples {
         #expect(m.state.error == .noResponse && !m.state.loading)
     }
 
-    /// Yields until [condition] holds (at most a few thousand turns of the main actor).
+    /// Waits until [condition] holds (20 s at most; see `eventually`).
     private func waitFor(_ condition: () -> Bool) async {
-        for _ in 0..<5000 where !condition() { await Task.yield() }
-        #expect(condition())
+        #expect(await eventually { condition() })
     }
 
     @Test func aFailureIsShownAndRetried() async {

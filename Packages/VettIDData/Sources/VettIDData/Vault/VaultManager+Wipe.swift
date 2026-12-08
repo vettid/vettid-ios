@@ -53,6 +53,13 @@ extension VaultManager {
 
     /// The session, its observers and its collection stop; the device is kept for its forget.
     private func detachForWipe() async {
+        // A settlement window ends here, before anything is erased: a long poll that wakes after it writes nothing.
+        // The kept end and the held session are cleared here too, and not only by ``forgetEveryDevice()`` in the erase: the
+        // wipe runs this first, before the marker and its retries, and a marker that cannot be written never reaches the
+        // erase (which is where ``forgetEveryDevice()`` runs), so then this clear is the only one.
+        moveFlags.book.sessionEnds += 1
+        moveFlags.book.forgetWaits()
+        moveFlags.book.transferSession = nil
         // A session being opened is stopped and waited for: none outlives the wipe.
         _ = await cancelOpening()
         if let d = session?.device { wipeDevice = d }
@@ -81,13 +88,16 @@ extension VaultManager {
         ownerChecks.clear()
         clearLists()
         releaseUpdate.clear()
-        // The canary manifest's file is in the data directory the wipe erases.
+        // The canary manifest's file and the enclave record's are in the data directory the wipe erases.
         canary.forget()
+        enclaveRecords.forget()
         try? phoneSecrets.delete()
         usesPhoneSecret = false
         renewSecretSuggested = false
         refusedByVault = false
         alarm = nil
+        credentialKeyChange = nil
+        forgetRelay()
         unlockWindow = nil
         pinChangeOperation = nil
         renewOperation = nil
@@ -105,6 +115,9 @@ extension VaultManager {
     /// Forgets every device a session of this manager held that is still alive: each waits for what it is sending, and
     /// writes nothing to the store from then on.
     func forgetEveryDevice() async {
+        moveFlags.book.sessionEnds += 1
+        moveFlags.book.forgetWaits()
+        moveFlags.book.transferSession = nil
         // One registered while another is being forgotten is forgotten too: until none is left.
         while let d = devicesMade.alive.first {
             try? await d.forget()
@@ -121,6 +134,7 @@ extension VaultManager {
     package func halt() async {
         halted = true
         moveFlags.book.transferWaiter?.cancel()
+        cutSettleWindow()
         keptTimer?.cancel()
         keptTimer = nil
         changeGeneration += 1
@@ -155,6 +169,7 @@ extension VaultManager {
         openTransferID = nil
         moveFlags.book.transferWaiter?.cancel()
         moveFlags.book.transferWaiter = nil
+        moveFlags.book.forgetWaits()
         phase = p
         // A vault being deleted ends with the wipe (IOS-PLAN §4.2: the marker goes with the record).
         endDeletion()
@@ -172,6 +187,7 @@ extension VaultManager {
         clearLists()
         releaseUpdate.clear()
         canary.forget()
+        enclaveRecords.forget()
         record.endWipe(complete: true)
         wipeEnded(.signedOut)
         return true

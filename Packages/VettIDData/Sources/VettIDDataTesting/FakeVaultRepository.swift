@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import VettIDAltChan
+import VettIDAttestation
 import VettIDData
 
 /// TEST ONLY. An in-memory account, vault and credential for view-model tests: every call is recorded in ``calls``;
@@ -18,10 +19,15 @@ public final class FakeVaultRepository: CustomStringConvertible {
     public var calls: [String] = []
     /// A failure the next call of that name throws (once).
     public var fail: [String: VaultFailure] = [:]
+    /// The next call of a name throws this error, one that is no ``VaultFailure`` (a test's), once.
+    public var failOther: [String: any Error] = [:]
     /// What the unlocks answer, in order; an empty queue answers ``UnlockAttempt/success``.
     public var unlockResults: [UnlockAttempt] = []
     /// Awaited by an unlock before it answers (a long wait; a cancelled one throws).
     @ObservationIgnored public var unlockWait: (@Sendable () async throws -> Void)?
+    /// Awaited by the release check before it answers, given the check's `onStarting` (a release that starts; a long
+    /// wait; a cancelled one throws).
+    @ObservationIgnored public var preflightWait: (@Sendable ((@Sendable (Int) -> Void)?) async throws -> Void)?
     /// Awaited by an enrollment and by a recovery open before they answer (a long wait; a cancelled one throws).
     @ObservationIgnored public var enrollWait: (@Sendable () async throws -> Void)?
     @ObservationIgnored public var recoveryOpenWait: (@Sendable () async throws -> Void)?
@@ -65,6 +71,14 @@ public final class FakeVaultRepository: CustomStringConvertible {
     public var recoveryValue: RecoveryView?
     /// Set: ``overview()`` waits for it (a status read still under way).
     public var overviewGate: TestDeferred<Void>?
+    /// What the next ``credentialKey()`` answers (`credential.version`); a failure is `fail["credentialKey"]`. The answer
+    /// is the one set when asked, whatever is set before [credentialKeyGate] opens.
+    public var credentialKeyAnswer = CredentialKeyAnswer(exists: true, fingerprint: nil)
+    /// When set, ``credentialKey()`` waits for it (after recording the call), to hold an ask open.
+    public var credentialKeyGate: TestDeferred<Void>?
+    public var credentialKeyChange: CredentialKeyChange?
+    /// The record of the last enclave verification (``EnclaveRecordSource``).
+    public var enclaveRecord: EnclaveRecord?
     /// What ``attestationInfo()`` answers: an Android phone's, by default.
     public var attestationValue = AttestationInfo(
         environment: "test",
@@ -118,10 +132,58 @@ public final class FakeVaultRepository: CustomStringConvertible {
     public var finishingMove = false
     /// The end of a kept transfer is due and has no definite answer (``VaultRepository/keptCheckPending``).
     public var keptCheckPending = false
-    public var finishMoveFailure: FailureKind?
+    public var finishMoveFailure: MoveFailure?
+    /// This phone holds a `user_guid` it can unlock with (``VaultRepository/userGuidUsable``); a test clears it.
+    public var userGuidUsable = true
     public var movedBack = false
     public var rotateOffered = false
+    /// (0.84.0) The latest `vault.status` has `relay: "refused"`, set by a test.
+    public var relayRefused = false
     public var movedAway = false
+    public var transferEnd: TransferEnd?
+    /// The stored start of the transfer to this phone (``TransferInBackground/transferStartedAt``).
+    public var transferStartedAt: Date?
+    /// ``TransferInBackground/abandonClosed``.
+    public var abandonClosed = false
+    /// ``TransferInBackground/transferChecking``, when it differs from ``abandonClosed`` (an adopted start).
+    public var checksTransfer: Bool?
+    public var transferChecking: Bool { checksTransfer ?? abandonClosed }
+    /// The codes ``TransferInBackground/isOpenTransferCode(_:)`` says are the open transfer's.
+    public var openTransferCodes: Set<String> = []
+    /// When set, ``refresh()`` waits for it (a read of the phase still on its way).
+    public var refreshGate: TestDeferred<Void>?
+    /// A test's hook: what a ``refresh()`` finds (an approval that landed meanwhile).
+    public var refreshEffect: (@MainActor () -> Void)?
+    /// When set, ``abandonTransferIn()`` waits for it after it is called (an abandon still on its way).
+    public var abandonGate: TestDeferred<Void>?
+    /// What a completed ``abandonTransferIn()`` leaves behind (a test's: the transfer dropped, or an approval that landed).
+    public var abandonEffect: (@MainActor () -> Void)?
+    /// When set, ``transferIn(code:)`` starts a new transfer: the stored start becomes this.
+    public var transferInStartsAt: Date?
+    public func isOpenTransferCode(_ text: String) -> Bool { openTransferCodes.contains(text) }
+    /// What ``TransferInBackground/transferInWaiting()`` answers (a transfer not finished, as a restart finds it); a
+    /// ``TransferInWaiting/stopped`` is answered once.
+    public var waitingTransfer: TransferInWaiting?
+    /// Set: ``transferInWaiting()`` fails with it, once.
+    public var waitingTransferFailure: VaultFailure?
+    /// Set: ``transferInWaiting()`` answers only once it completes.
+    public var waitingTransferHold: TestDeferred<Void>?
+    public func transferPairedMeanwhile() async -> Bool {
+        do { try await refresh() } catch { return false }
+        return phase == .setup(.finishing)
+    }
+    public func transferInWaiting() async throws -> TransferInWaiting? {
+        // As the manager's: answered only while the phase says a transfer waits or a start is stored (a transfer started in this
+        // session leaves the phase as it was).
+        guard phase == .setup(.transferWaiting) || transferStartedAt != nil else { return nil }
+        if let hold = waitingTransferHold { try await hold.value() }
+        if let f = waitingTransferFailure {
+            waitingTransferFailure = nil
+            throw f
+        }
+        defer { if waitingTransfer == .stopped { waitingTransfer = nil } }
+        return waitingTransfer
+    }
     /// (VAULT-MESSAGING §11.14.9 "A lost answer") Where the decision of a lost change stands, set by a test.
     public var changeCheck: ChangeCheck?
     /// Which PIN the unlock asks for; ``UnlockAttempt/newPinNeeded`` moves it to ``UnlockPinStep/new``.
@@ -164,6 +226,8 @@ public final class FakeVaultRepository: CustomStringConvertible {
     public var checkResults: [OwnerCheckOutcome] = []
     public var lastHoldOff: HoldOff?
     public var lastInterval: Int64?
+    /// The wall clock a passed check's next deadline is counted from; a test on a virtual clock sets it to that clock.
+    @ObservationIgnored public var clock: @Sendable () -> Date = { Date() }
     /// What ``clearAppData()`` answers.
     public var clearAppDataResult = true
 
@@ -231,8 +295,8 @@ public final class FakeVaultRepository: CustomStringConvertible {
 
     // MoveRepository: transfer.
     public var transferSas = "042817"
-    /// What ``awaitTransferIn()`` answers: false as from a vault release that sends no `user_guid`.
-    public var transferGaveUserGuid = true
+    /// Drives ``transferInRelayBusyUpdates()``: yield to it.
+    public let relayBusy = RelayBusyFeed()
     /// When set, the new phone's wait for the vault's `hs.resp` (and so the SAS) lasts until it completes.
     public var transferHsResp: TestDeferred<String>?
     public var lastTransferCode: String?
@@ -273,6 +337,7 @@ public final class FakeVaultRepository: CustomStringConvertible {
     func call(_ name: String) throws {
         calls.append(name)
         if let f = fail.removeValue(forKey: name) { throw f }
+        if let e = failOther.removeValue(forKey: name) { throw e }
     }
 
     /// A release whose PCR0 is its number, two digits at least, repeated.
@@ -293,7 +358,11 @@ public final class FakeVaultRepository: CustomStringConvertible {
 }
 
 extension FakeVaultRepository: AccountRepository {
-    public func refresh() async throws { try call("refresh") }
+    public func refresh() async throws {
+        try call("refresh")
+        if let refreshGate { try await refreshGate.value() }
+        refreshEffect?()
+    }
 
     public func redeemSetupCode(_ code: SetupCodeInput) async throws -> String {
         try call("redeemSetupCode")
@@ -350,7 +419,7 @@ extension FakeVaultRepository: OwnerCheckRepository {
     private func passed() -> OwnerCheckOutcome {
         if var v = ownerCheck {
             v.state = .ok
-            v.deadline = Date().addingTimeInterval(86_400)
+            v.deadline = clock().addingTimeInterval(86_400)
             v.failures = 0
             v.waiting = nil
             ownerCheck = v
@@ -523,3 +592,5 @@ extension FakeVaultRepository: CredentialRepository {
         alarm?.state = CredentialAlarm.stateRotationRequired
     }
 }
+
+extension FakeVaultRepository: EnclaveRecordSource {}

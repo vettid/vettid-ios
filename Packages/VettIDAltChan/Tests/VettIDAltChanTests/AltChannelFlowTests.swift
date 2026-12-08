@@ -278,7 +278,7 @@ final class FakeAltAPI: @unchecked Sendable {
 /// The alternate-channel flows (VAULT-MESSAGING §11.3, §11.4, §11.9) against a fake member API and enclave. Mirrors the
 /// flow-level cases of vettid-android `MemberApiTest`.
 @Suite struct AltChannelFlowTests {
-    func setUp(_ enclaves: [FakeEnclave]? = nil, timeScales: TimeScalePolicy = .production) throws -> (FakeAltAPI, TestParty, AltChannelFlow) { // swiftlint:disable:this large_tuple
+    func setUp(_ enclaves: [FakeEnclave]? = nil, timeScales: TimeScalePolicy = .production, records: EnclaveRecords? = nil) throws -> (FakeAltAPI, TestParty, AltChannelFlow) { // swiftlint:disable:this large_tuple
         let api = FakeAltAPI(try enclaves ?? [FakeEnclave("inst-a")])
         let party = try TestParty()
         api.party = party
@@ -288,9 +288,11 @@ final class FakeAltAPI: @unchecked Sendable {
             transport: HTTPTransport(session: api.server.session, sleep: { _ in }), auth: .bearer("guid-1"), sleep: { _ in }
         )
         let flow = AltChannelFlow(api: client, trust: AltTrust(nitroRoots: [], manifestKeys: [try api.manifestKey], timeScales: timeScales), verifyEnclave: { d, _, m, _, _ in
-            guard let e = api.lock.withLock({ api.enclaves.first }), d == e.descriptor else { throw AttestationError.userData }
-            return try e.verified(m)
-        })
+            FakeEnclave.verification {
+                guard let e = api.lock.withLock({ api.enclaves.first }), d == e.descriptor else { throw AttestationError.userData }
+                return try e.verified(m)
+            }
+        }, records: records)
         return (api, party, flow)
     }
 
@@ -441,7 +443,7 @@ final class FakeAltAPI: @unchecked Sendable {
         api.party = p
         api.start()
         let client = MemberApiClient(apiBase: api.server.baseURL, manifestURL: api.server.baseURL + MemberApiClient.manifestPath, transport: HTTPTransport(session: api.server.session, sleep: { _ in }), auth: .bearer("guid-1"), sleep: { _ in })
-        let f = AltChannelFlow(api: client, trust: AltTrust(nitroRoots: [], manifestKeys: [try api.manifestKey]), verifyEnclave: { _, _, _, _, _ in throw AttestationError.chain })
+        let f = AltChannelFlow(api: client, trust: AltTrust(nitroRoots: [], manifestKeys: [try api.manifestKey]), verifyEnclave: { _, _, _, _, _ in FakeEnclave.verification { throw AttestationError.chain } })
         await #expect(throws: AttestationError.chain) { _ = try await f.enroll(party: p, vaultID: "v", userGuid: "guid-1", pin: "246802", attester: SoftAttester()) }
         #expect(!api.requests.contains { $0.path == "/api/vault/enroll" })
     }
@@ -451,7 +453,7 @@ final class FakeAltAPI: @unchecked Sendable {
         let (api, p, _) = try setUp()
         let client = MemberApiClient(apiBase: api.server.baseURL, manifestURL: api.server.baseURL + MemberApiClient.manifestPath, transport: HTTPTransport(session: api.server.session, sleep: { _ in }), auth: .bearer("guid-1"), sleep: { _ in })
         let other = try FakeEnclave("inst-z")
-        let f = AltChannelFlow(api: client, trust: AltTrust(nitroRoots: [], manifestKeys: [try api.manifestKey]), verifyEnclave: { _, _, m, _, _ in try other.verified(m) })
+        let f = AltChannelFlow(api: client, trust: AltTrust(nitroRoots: [], manifestKeys: [try api.manifestKey]), verifyEnclave: { _, _, m, _, _ in other.verification(m) })
         await #expect(throws: AltChannelFailure.self) { _ = try await f.enroll(party: p, vaultID: "v", userGuid: "guid-1", pin: "246802", attester: SoftAttester()) }
     }
 
@@ -479,6 +481,17 @@ final class FakeAltAPI: @unchecked Sendable {
         #expect(pre.routed.number == 3 && pre.offer == nil && !pre.rollback && !pre.softwareUpdated && pre.manifestSerial == 7)
         p.state.releaseNumber = 4
         #expect(try await f.preflight(p.state).rollback)
+    }
+
+    /// The routed release starts: the check hears each `release_starting` (its watchdog sees progress), then answers.
+    @Test func preflightHearsAReleaseThatStarts() async throws {
+        let (api, p, f) = try setUp()
+        // The manifest, then the routed release starting twice (§11.10.5), then the handler's descriptor.
+        let starting = FakeHTTPServer.Answer.json(503, #"{"error":"release_starting","retry_after":3}"#)
+        api.server.enqueue(.bytes(200, try api.served()), starting, starting)
+        let heard = Recorder<Int>()
+        let pre = try await f.preflight(p.state, onStarting: { heard.add($0) })
+        #expect(heard.all == [3, 3] && pre.routed.number == 3)
     }
 
     /// Never a PIN to an older release than the last one unlocked into (§11.10.6).

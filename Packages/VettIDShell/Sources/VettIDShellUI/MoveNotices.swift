@@ -9,19 +9,27 @@ import VettIDUI
 /// screen the unlock itself finishes it); the old phone that took the vault back ("The move didn't finish" succeeded, or the 7-day check found it still the
 /// vault's app) and the keys removed from the old phone are each told once, until "OK"; the waiting check (the vault has not
 /// confirmed the move) stays while it lasts. The
-/// sheet stays through the lock and unlock it sends (and cannot be dismissed while they run). Mirrors vettid-android
+/// sheet stays through the lock and unlock it sends (and cannot be dismissed while they run); without a usable `user_guid`
+/// (§6.7.1) it sends neither, the vault stays open, and the sheet shows the failure itself. Mirrors vettid-android
 /// `MoveNotices`. Drawn by the root above every phase, so that the notice of a wipe (``movedAway``) is seen on the welcome screen.
 public struct MoveNotices: View {
     @Environment(\.vettIDColors) private var colors
     @Environment(\.vettIDCovered) private var covered
     let vault: any VaultRepository
     let phase: AppPhase
-    @State private var finishMoveOpen = false
+    @State private var finishMoveOpen: Bool
+    /// Told whether the sheet is presented, for ``MoveHoldScope``.
+    private let sheetUp: Binding<Bool>?
 
-    public init(vault: any VaultRepository, phase: AppPhase) {
+    /// [sheetOpen]: the sheet starts open (the tests'). [sheetUp]: set to whether the sheet is presented.
+    public init(vault: any VaultRepository, phase: AppPhase, sheetOpen: Bool = false, sheetUp: Binding<Bool>? = nil) {
         self.vault = vault
         self.phase = phase
+        _finishMoveOpen = State(initialValue: sheetOpen)
+        self.sheetUp = sheetUp
     }
+
+    private var sheetPresented: Bool { finishMoveOpen && showsSheet && !covered }
 
     /// The sheet is offered while the vault is open, and kept through the lock and unlock it sends.
     static func showsSheet(pending: Bool, phase: AppPhase, finishingMove: Bool) -> Bool {
@@ -63,7 +71,8 @@ public struct MoveNotices: View {
                 .accessibilityIdentifier("moved_away_banner")
             }
         }
-        .sheet(isPresented: Binding(get: { finishMoveOpen && showsSheet && !covered }, set: { if !covered { finishMoveOpen = $0 } })) {
+        .onChange(of: sheetPresented, initial: true) { _, up in sheetUp?.wrappedValue = up }
+        .sheet(isPresented: Binding(get: { sheetPresented }, set: { if !covered { finishMoveOpen = $0 } })) {
             FinishMoveRoute(vault: vault) { if !vault.finishingMove { finishMoveOpen = false } }
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)

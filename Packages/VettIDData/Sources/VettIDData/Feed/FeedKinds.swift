@@ -11,16 +11,26 @@ public enum FeedTarget: Equatable, Sendable {
     case sharedWithYou(String)
     case shareRule(connectionID: String, ruleID: String)
     case item(String)
-    /// Settings → Vault (the devices).
+    /// Settings → Vault (the transfer and the signer's notices).
     case devices
+    /// Devices & agents (ANDROID-PLAN 0.1.53 AA1): the list.
+    case deviceList
+    /// A device's page in Devices & agents (`device.paired` with its `device_id`).
+    case device(String)
+    /// The pairing screen of what this phone holds (`device.pair.pending`, ANDROID-PLAN 0.1.53 AA2): the comparison, or, with
+    /// nothing held (the process ended since), that the pairing can't be checked on this phone any more.
+    case pairing
     /// The clone alarm's screen.
     case alarm
     /// History (its Security entries).
     case history
     /// Settings → Security → Credential.
     case credential
-    /// Settings → Security (the daily check and the hold).
+    /// Settings → Security (the vault locked by the checks).
     case security
+    /// (ANDROID-PLAN 0.1.124 §4 "Advanced security") Settings → Security → Advanced security: the check's interval and the
+    /// hold are there.
+    case advancedSecurity
     case sheet
     /// A vote's screen in Votes (ANDROID-PLAN 0.1.102): the pair names it, never the proposal id alone.
     case vote(connectionID: String, proposalID: String)
@@ -55,11 +65,15 @@ public enum FeedKinds {
     public static let known: Set<String> = [
         "connection.request", "connection.request.peer_declined", "connection.added", "connection.removed",
         "connection.stale", "connection.asks_paused", "connection.authenticate.requested",
+        // VAULT-MESSAGING 0.88.7 §10.9, §3.4.1 "Stale is not final": a stale connection the peer's rekey or reconnect made active.
+        "connection.active_again",
         "message.received", "call.missed", "message.attachment_failed", "message.attachment_refused",
         "grant.request", "grant.shared", "grant.revoked", "share.pending", "share.rate_limited",
         "critical-secret.use.request", "item.revealed",
         "device.pair.pending", "device.paired", "device.unlinked", "device.transferred", "device.replaced",
         "device.signer_changed", "device.session.pending", "approval.pending",
+        // VAULT-MESSAGING 0.87.0 §10.9, §6.3.1 "An app from before release 29": another device's app lacks `hs_confirm`.
+        "device.update_needed",
         "credential.alarm", "credential.password_failed", "credential.rotated", "credential.reset",
         "owner_check.failed", "owner_check.locked", "owner_check.hold_changed",
         "guide",
@@ -118,7 +132,8 @@ public enum FeedKinds {
         let ref = item.ref
         switch item.kind {
         case "connection.request.peer_declined": return c.map { .connection($0) } ?? .connections
-        case "connection.added", "connection.stale", "connection.asks_paused": return c.map { .connection($0) } ?? .sheet
+        case "connection.added", "connection.stale", "connection.active_again", "connection.asks_paused":
+            return c.map { .connection($0) } ?? .sheet
         case "message.received", "call.missed", "message.attachment_failed", "message.attachment_refused":
             return c.map { .conversation($0) } ?? .sheet
         case "grant.shared", "grant.revoked": return c.map { .sharedWithYou($0) } ?? .sheet
@@ -126,13 +141,18 @@ public enum FeedKinds {
             guard let c, let ref else { return .sheet }
             return .shareRule(connectionID: c, ruleID: ref)
         case "item.revealed": return ref.map { .item($0) } ?? .sheet
-        case "device.pair.pending", "device.paired", "device.unlinked", "device.transferred", "device.replaced",
-             "device.signer_changed":
-            return .devices
+        // 0.1.53: the device and the list are in Devices & agents; the transfer, the replacement and the signer's notices stay in
+        // Settings → Vault. (0.87.0) Another device that needs an update opens its page, as a paired one does.
+        case "device.paired", "device.update_needed": return item.deviceID.flatMap { $0.isEmpty ? nil : .device($0) } ?? .deviceList
+        case "device.unlinked": return .deviceList
+        case "device.pair.pending": return .pairing
+        case "device.transferred", "device.replaced", "device.signer_changed": return .devices
         case "credential.alarm": return .alarm
         case "credential.password_failed": return .history
         case "credential.rotated", "credential.reset": return .credential
-        case "owner_check.failed", "owner_check.locked", "owner_check.hold_changed": return .security
+        // ANDROID-PLAN 0.1.124: the check's and the hold's rows are in Advanced security; the lock is Security's.
+        case "owner_check.failed", "owner_check.hold_changed": return .advancedSecurity
+        case "owner_check.locked": return .security
         case "vote.open", "vote.closing", "vote.result", "vote.problem":
             guard let c, let ref, !ref.isEmpty else { return .voteList }
             return .vote(connectionID: c, proposalID: ref)

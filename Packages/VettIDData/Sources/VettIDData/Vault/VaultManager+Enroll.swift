@@ -45,9 +45,13 @@ extension VaultManager {
     /// A request whose answer was lost may have made the vault: `vault.enrolled` then pins it on this device, and no
     /// second request is sent; a retry that meets `vault_exists` first waits ``VaultManagerConfig/enrolledGrace`` for
     /// that `vault.enrolled` before it reports the vault as another phone's.
+    /// Refused while a transfer to this phone waits (``transferWaitingRefusal(_:)``): a setup code redeemed before it was
+    /// scanned would otherwise enroll another vault with that code's `user_guid` while the transfer's vault is pinned.
     public func enroll(pin: String, onStep: @MainActor (EnrollStep) -> Void) async throws {
         try await guarded {
             let s = try await openSession()
+            // After the session is opened, so the record is read (prepared); checked again before every post (``markPosting``).
+            if let refusal = transferWaitingRefusal(s.device) { throw refusal }
             let local = record.value
             onStep(.enroll)
             // An earlier request of this enrollment got no answer: its vault.enrolled may still be on its way, and a new
@@ -86,7 +90,7 @@ extension VaultManager {
                 path.set(epoch.id, capabilities)
                 return epoch.secret
             } onPosting: { [weak self] in
-                try await self?.markPosting()
+                try await self?.markPosting(s.device)
                 posted.posted()
             } onUnprocessed: {
                 posted.unprocessed()
@@ -122,10 +126,37 @@ extension VaultManager {
         try await s.device.awaitEnrolled()
     }
 
-    /// A request is about to be posted: from now its outcome is unknown until its answer.
-    private func markPosting() throws {
+    /// A request is about to be posted: from now its outcome is unknown until its answer. Refused when a transfer started
+    /// meanwhile, a scan during the enrollment's manifest, enclave and attestation awaits (nothing is posted; only a
+    /// pinned transfer's missing start is written).
+    private func markPosting(_ d: VaultDevice) throws {
+        if let refusal = transferWaitingRefusal(d) { throw refusal }
         let nowMs = Int64(config.now().timeIntervalSince1970 * 1000)
         try record.update(since: record.generation) { if $0.enrollStartedMs == nil { $0.enrollStartedMs = nowMs } }
+    }
+
+    /// Why no enrollment may go out now, if a transfer to this phone waits: its start stored, or the device pinned to a
+    /// vault whose id it doesn't know yet (a transfer's; a redeem racing a scan can wipe the stored start). A stored start
+    /// is also waited for in the background, as a refused code's is: one that nothing pinned is cleared at its end, so it
+    /// refuses no longer than that.
+    func transferWaitingRefusal(_ d: VaultDevice) -> VaultFailure? {
+        // [d], or the current session's device when a scan replaced the session meanwhile.
+        let pinned = [d, session?.device].contains { $0.map { $0.deviceID == nil && $0.hasVault && $0.vaultID == nil } ?? false }
+        let started = record.value.transferStartedMs != nil
+        guard pinned || started else { return nil }
+        // Not while a scan is writing its own start (``transferIn(code:)``): it waits for its transfer itself.
+        if moveFlags.book.startingIn == 0 {
+            // Pinned with no start stored (an older race wiped it): adopted as the phase adopts it (an unknown start: no
+            // abandon, the full deadline and the window; dropped at once when its handshake was never answered).
+            // (Its code isn't known, so a re-scan of it counts as a new code.)
+            if pinned, !started, let held = [session?.device, d].compactMap({ $0 }).first(where: transferWaitsHere) {
+                Task { @MainActor [weak self] in await self?.adoptPinWithoutStart(held) }
+            } else {
+                // A leftover start that nothing pinned: the member already left it, so its end says nothing ("timed out").
+                waitForTransferInBackground(quiet: !pinned)
+            }
+        }
+        return VaultFailure(.enrollmentStarted, code: Self.codeTransferWaiting)
     }
 
     /// An enrollment that made no vault: its nonces are dropped (a later `vault.enrolled` for it is not accepted), its
@@ -187,20 +218,95 @@ extension VaultManager {
             // Kept first, so that a restart before the confirmation still sends the member's choice.
             try record.update(since: record.generation) { $0.backupChoice = backup }
             if s.device.credentialVersion == nil { try await createOrFetch(s, password: password, pin: pin) }
-            try await confirmEnrollment(s, backup: backup, onStep: onStep)
+            try await confirmProvisional(s, backup: backup, onStep: onStep)
             // A lock asked for meanwhile wins: the phone stays locked.
             if locks == lockGeneration, !lockGuard.holdsPhone { phase = .setup(.finishing) }
         }
     }
 
     /// The backup setting, when the member chose, and `vault.enroll.confirm` (§3.5.7, §11.3): the vault stops being
-    /// provisional; recorded once answered.
-    func confirmEnrollment(_ s: VaultSession, backup: Bool?, onStep: @MainActor (EnrollStep) -> Void) async throws {
+    /// provisional; recorded once answered. After a restart between the credential and the answer, a status read that
+    /// publishes the vault open sends both first (``refresh()``), and so does ``finishSetup()`` when none did, by the phone
+    /// whose enrollment made the vault only.
+    /// [since]: the record's generation when it began (a confirmation answered after a reset or a lock is not recorded in
+    /// the record that came after).
+    func confirmEnrollment(_ s: VaultSession, backup: Bool?, since: Int, onStep: @MainActor (EnrollStep) -> Void) async throws {
         onStep(.backup)
         if let backup { try await setSetting(s, Self.keyBackup, backup ? "true" : "false") }
         onStep(.confirm)
         try await openApi(s).enrollConfirm()
-        try record.update(since: record.generation) { $0.enrollConfirmed = true }
+        try record.update(since: since) { $0.enrollConfirmed = true }
+    }
+
+    /// ``confirmEnrollment(_:backup:since:onStep:)``, one at a time: the credential's step, a status read, an unlock and
+    /// "Finish" that find the vault unconfirmed together share the confirmation on its way in the same session, its answer
+    /// or its failure (each says it as it says its own), so the backup setting and `vault.enroll.confirm` are sent once.
+    /// The first sends it, with its [onStep]; one that comes after the answer sends nothing. One on a session dropped since
+    /// (a background, a lock, a reset) is not joined: its answer may never be collected, and this caller's session sends
+    /// its own.
+    /// [s] must be the live session: one dropped since its caller got it (a read that began before a background) sends
+    /// nothing and is refused as such.
+    /// [openedAt]: the opening an unlock's confirmation began under (its result's time), which the join judges by; others
+    /// take the last opening this phone recorded (``LockNotices/openedAt``), which never moves back. So if the enclave clock
+    /// stepped back between two openings, the recorded opening is the earlier one's later time: an unnamed lock timed
+    /// between the two is missed, and a join is accepted and waits one request timeout. A release-L notice naming the
+    /// current opening still counts (``lockHeardAfterOpening(_:since:)``).
+    func confirmProvisional(_ s: VaultSession, backup: Bool?, openedAt: Date? = nil,
+                            onStep: @MainActor (EnrollStep) -> Void = { _ in }) async throws {
+        guard s.device === session?.device else { throw VaultFailure(.other, code: "session_dropped") }
+        // Joined only in its own session and before any lock since it began: a vault that locked meanwhile keeps the
+        // request in its mailbox, so its answer may come only after its timeout. A caller that joins waits for it as its
+        // sender does, request timeout included (``lockedSinceConfirming(_:)``).
+        if let c = confirming, c.session == sessionGeneration, c.locks == lockGeneration, !lockedSinceConfirming(c) {
+            confirmationsJoined += 1
+            do {
+                return try await c.done.value
+            } catch is CancellationError where !Task.isCancelled {
+                // Its sender was cancelled (a screen's task), not this caller: this one goes on, and sends it if still due.
+                // (A cancelled request ends in a `CancellationError`; any other failure is said as the sender's.)
+                return try await confirmProvisional(s, backup: backup, openedAt: openedAt, onStep: onStep)
+            }
+        }
+        guard !record.value.enrollConfirmed else { return }
+        let (results, report) = AsyncStream.makeStream(of: Result<Void, any Error>.self)
+        let done = Task<Void, any Error> {
+            for await r in results { return try r.get() }
+            throw CancellationError()
+        }
+        confirming = Confirming(done: done, session: sessionGeneration, locks: lockGeneration, start: readStart(),
+                                openedAt: openedAt ?? lockNotices.openedAt)
+        defer {
+            report.finish()
+            if confirming?.done == done { confirming = nil }
+        }
+        do {
+            try await confirmEnrollment(s, backup: backup, since: record.generation, onStep: onStep)
+            report.yield(.success(()))
+        } catch {
+            report.yield(.failure(error))
+            throw error
+        }
+    }
+
+    /// A lock that closed the vault [c] went to: a probe's since it began, or a `vault.locking` timed after the opening it
+    /// began under, heard before or after it began (``lockHeardAfterOpening(_:since:)``, as the opening itself judges
+    /// it). The one of the opening before, heard late, does not count. With that opening's moment unknown (a status read
+    /// at a cold start), any lock heard since it began does: a second confirmation is harmless, a join of one the vault
+    /// never answers is not. (The opening is the last one this phone recorded. An unlock whose answer was lost, or came
+    /// without a time, leaves an older one recorded: a lock heard after that one then refuses the join, which costs only
+    /// a second confirmation.)
+    func lockedSinceConfirming(_ c: Confirming) -> Bool {
+        lockHeardAfterOpening(c.openedAt, since: c.start.heard)
+    }
+
+    /// A confirmation on its way: its outcome, and the session and the locks it began under.
+    struct Confirming {
+        let done: Task<Void, any Error>
+        let session: Int
+        let locks: Int
+        let start: ReadStart
+        /// The opening it began under, on the vault's clock (``LockNotices/openedAt``), when known.
+        let openedAt: Date?
     }
 
     /// `credential.create`. A vault that answers `exists` already holds this phone's credential (a create whose answer
@@ -224,7 +330,20 @@ extension VaultManager {
     /// Leaves onboarding for the open app: only from ``SetupStage/finishing`` (``FinishSetupGate``), never while a lock is
     /// pending, and never before `vault.enroll.confirm` was answered. "Finish the move", which also holds it, comes with
     /// I3.3.
+    /// A provisional vault not confirmed yet (a restart before the answer, and no status read published it open since: one
+    /// overtaken by a lock, or the vault locked and then unlocked) is confirmed first, by the paired phone whose enrollment
+    /// made it, and only when the gate would let the setup end.
     public func finishSetup() async throws {
+        let local = record.value
+        let gateOpen = FinishSetupGate.allows(phase, lockPending: lockGuard.holdsPhone, finishingMove: finishMoveRunner.finishing)
+        if gateOpen, !local.enrollConfirmed, local.enrolledHere {
+            // The session as it is now (opened again after a background, say): a failure is said, as any.
+            try await guarded {
+                let s = try await openSession()
+                if s.device.deviceID != nil { try await confirmProvisional(s, backup: local.backupChoice) }
+            }
+        }
+        // A gate that refuses now (a lock asked for meanwhile) leaves the phase as it is, and says nothing more.
         _ = try finishSetupGated()
     }
 
@@ -236,7 +355,17 @@ extension VaultManager {
         let allowed = FinishSetupGate.allows(phase, lockPending: lockGuard.holdsPhone, finishingMove: finishMoveRunner.finishing)
         guard allowed else { return false }
         guard record.value.enrollConfirmed else { throw VaultFailure(.other, code: Self.codeEnrollUnconfirmed) }
-        try guardedSync { try record.update(since: rec) { $0.setupComplete = true; $0.movedIn = false } }
+        // A transfer's leftovers go with it (a take-over whose own clear could not be written): the setup is complete.
+        try guardedSync {
+            try record.update(since: rec) {
+                $0.setupComplete = true
+                $0.movedIn = false
+                $0.transferStartedMs = nil
+                $0.transferStartAdoptedMs = nil
+                $0.transferEpochID = nil
+                $0.transferCode = nil
+            }
+        }
         phase = .unlocked
         return true
     }

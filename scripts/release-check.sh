@@ -46,11 +46,12 @@ SELF_TEST=0
 TEST_MARKERS=("VettIDTesting" "VettIDDataTesting" "VettIDKeysTesting" "VettIDAltChanTesting" "TESTTEAM00" "VETTID TEST ONLY"
   "DevStackWiring" "VETTID_DEVSTACK" "TestIOSAttester" "SoftwareAppKeyStore" "SoftwarePhoneSecretSource")
 # "Scan: another environment", "Keys gone, earlier keys to try", "Held: messages and a call waiting", "Drawer open" and
-# "Sharing: rules and grants" are titles of the onboarding, unlock, owner-check, shell and Vault sharing screen catalogs (App/Debug, debug builds only); "Xcode
+# "Sharing: rules and grants" and "Control: an ordinary password field" are titles of the onboarding, unlock, owner-check,
+# shell, Vault sharing and secret-field screen catalogs (App/Debug, debug builds only); "Xcode
 # (development)" is the development builds' "Installed from" line (IOS-PLAN ID15, App/InstalledFromBuild.swift).
 DEV_ONLY=("127.0.0.1" "relay.vettid.test" "vettid.start" "vettid.theme" "Component gallery" "Screen catalog"
   "Scan: another environment" "Keys gone, earlier keys to try" "Held: messages and a call waiting" "Drawer open"
-  "Sharing: rules and grants"
+  "Sharing: rules and grants" "Control: an ordinary password field"
   "Xcode (development)")
 
 # The public votes site is part of each environment's hosts (IOS-PLAN §4.16): Release requires votes.vettid.org and Staging
@@ -81,17 +82,30 @@ archive() {
 
 # Everything readable in an app bundle: printable strings of each Mach-O
 # file, property lists as XML, and every other file as is.
+# Every status is checked by hand: callers run this on the left of `&&` or inside `if`, where errexit is off, so a failing
+# strings, file or cat must be returned, not ignored.
 bundle_text() {
-  local app=$1
-  find "${app}" -type f -print0 | while IFS= read -r -d '' f; do
-    if file -b "${f}" | grep -q 'Mach-O'; then
-      strings -a "${f}"
+  local app=$1 f out list rc=0
+  # The file list first, so that a find that fails is a failure, not a shorter list. One way out, so the list always goes.
+  list=$(mktemp) || return 1
+  find "${app}" -type f -print0 >"${list}" || { echo "${app}: find failed" >&2; rm -f "${list}"; return 1; }
+  while IFS= read -r -d '' f; do
+    if [[ "${f}" == "${app}"/Frameworks/WebRTC.framework/WebRTC ]]; then
+      # The vendor's media stack (webrtc-sdk, checksum-pinned) holds the loopback address 127.0.0.1 in its strings, a line of its
+      # own: that one line is set aside, and everything else it holds is scanned like the rest of the bundle (so a dev host or
+      # a TEST marker added to it is refused).
+      out=$(strings -a "${f}") || { echo "${app}: strings failed on ${f#"${app}"/}" >&2; rc=1; break; }
+      { grep -vxF '127.0.0.1' <<<"${out}" || [[ $? -eq 1 ]]; } || { rc=1; break; }
+    elif file -b "${f}" | grep -q 'Mach-O'; then
+      strings -a "${f}" || { echo "${app}: strings failed on ${f#"${app}"/}" >&2; rc=1; break; }
     elif [[ "${f}" == *.plist ]]; then
-      plutil -convert xml1 -o - "${f}" 2>/dev/null || cat "${f}"
+      plutil -convert xml1 -o - "${f}" 2>/dev/null || cat "${f}" || { rc=1; break; }
     else
-      cat "${f}"
+      cat "${f}" || { echo "${app}: cannot read ${f#"${app}"/}" >&2; rc=1; break; }
     fi
-  done
+  done <"${list}"
+  rm -f "${list}"
+  return "${rc}"
 }
 
 # check_app <app> <expected bundle id> <required...> -- <forbidden...>
@@ -107,7 +121,7 @@ check_app() {
   text=$(mktemp)
   # ALLOWED_TEXTS (newline-separated, set by the caller): exact sentences of the owner-approved texts that name a host for the
   # member; each is removed, whole, before the strings are looked for. Nothing else is: a host anywhere else still counts.
-  bundle_text "${app}" >"${text}"
+  bundle_text "${app}" >"${text}" || { rm -f "${text}"; return 1; }
   if [[ -n "${ALLOWED_TEXTS:-}" ]]; then
     local sentence
     while IFS= read -r sentence; do
@@ -196,10 +210,10 @@ check_store_files() {
     for pair in NSPrivacyAccessedAPICategoryUserDefaults=CA92.1 NSPrivacyAccessedAPICategoryFileTimestamp=C617.1; do
       grep -q "^${pair%%=*}=Array{.*${pair#*=}.*}$" <<<"${pairs}" || problems+=("privacy manifest without ${pair%%=*} reason ${pair#*=}")
     done
-    # The data the member API can read (email, account ids, the app key), declared as the App Privacy answers say.
+    # The data the member API can read (email, name, account ids, the app key), declared as the App Privacy answers say.
     local collected
     collected=$(plutil -extract NSPrivacyCollectedDataTypes xml1 -o - "${manifest}" 2>/dev/null || true)
-    for t in EmailAddress UserID DeviceID; do
+    for t in EmailAddress Name UserID DeviceID; do
       grep -qF "<string>NSPrivacyCollectedDataType${t}</string>" <<<"${collected}" ||
         problems+=("privacy manifest does not declare NSPrivacyCollectedDataType${t}")
     done
@@ -222,6 +236,67 @@ check_store_files() {
   echo "${app}: icon ${icon} and the privacy manifest present"
 }
 
+# The document types the shipping Info.plist declares, whole (normalised JSON), and the exported types it declares (none):
+# one place for both. A canary manifest is opened with VettID as JSON, at rank Alternate, a viewer (VAULT-RELEASES §10.1
+# step 9); narrowing it to a type of VettID's own waits for the release tooling to write one. A second entry, a
+# wider type, another rank or an exported type of the app's own (one claiming the json extension, say) is refused.
+EXPECTED_DOCUMENT_TYPES='[{"CFBundleTypeName":"VettID release manifest","CFBundleTypeRole":"Viewer","LSHandlerRank":"Alternate","LSItemContentTypes":["public.json"]}]'
+EXPECTED_EXPORTED_TYPES='none'
+
+# The Xcode run destinations of Mac, Mac Catalyst and Apple Vision Pro are off in <config>'s build settings (<settings> is
+# `xcodebuild -showBuildSettings`). These settings do not set the store's availability: that is opted out in App Store Connect
+# (Pricing and Availability, for Mac and for Apple Vision Pro separately), a step of the owner's release checklist.
+check_run_destinations() {
+  local settings=$1 config=$2 k problems=0
+  for k in SUPPORTS_MACCATALYST SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD; do
+    grep -qE "^ *${k} = NO\$" <<<"${settings}" || { echo "${k} is not NO in ${config}" >&2; problems=1; }
+  done
+  return ${problems}
+}
+
+# The shipping Info.plist and binary (App Store readiness): the export compliance answer (the app implements its own
+# end-to-end encryption and qualifies for the mass-market exemption, Category 5 Part 2 note 3, so
+# ITSAppUsesNonExemptEncryption is false, the owner's decision), an iPhone-only app (the device family, the iOS platform of the executable, no Mac key; this does not
+# show the store's Mac and Vision Pro availability, which is set in App Store Connect), the privacy manifest, the document
+# types as declared above, and the configuration's Xcode run destinations.
+check_shipping_plist() {
+  local app=$1 config=$2 problems=() v settings exe
+  local info="${app}/Info.plist"
+  v=$(/usr/libexec/PlistBuddy -c 'Print :ITSAppUsesNonExemptEncryption' "${info}" 2>/dev/null || true)
+  [[ "${v}" == "false" ]] || problems+=("ITSAppUsesNonExemptEncryption '${v}', expected false (mass-market exempt)")
+  v=$(plutil -extract UIDeviceFamily json -o - "${info}" 2>/dev/null | tr -d ' ' || true)
+  [[ "${v}" == "[1]" ]] || problems+=("UIDeviceFamily ${v}, expected [1] (iPhone)")
+  for key in LSMinimumSystemVersion LSMinimumSystemVersionByArchitecture; do
+    [[ -z "$(/usr/libexec/PlistBuddy -c "Print :${key}" "${info}" 2>/dev/null || true)" ]] || problems+=("Info.plist has ${key} (a Mac key)")
+  done
+  v=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms' "${info}" 2>/dev/null | tr -d ' \n' || true)
+  [[ "${v}" == "Array{iPhoneOS}" ]] || problems+=("CFBundleSupportedPlatforms ${v}, expected iPhoneOS alone")
+  [[ -f "${app}/PrivacyInfo.xcprivacy" ]] || problems+=("no PrivacyInfo.xcprivacy")
+  # The executable is built for iOS alone (no Mac Catalyst or visionOS slice).
+  exe="${app}/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${info}" 2>/dev/null || true)"
+  if [[ -f "${exe}" ]]; then
+    v=$(xcrun vtool -show-build "${exe}" 2>/dev/null | sed -n 's/^ *platform //p' | sort -u | tr '\n' ' ')
+    [[ "${v}" == "IOS " ]] || problems+=("the executable's platforms '${v}', expected IOS alone")
+  else
+    problems+=("no executable")
+  fi
+  # The document types and the exported types, whole.
+  v=$(plutil -extract CFBundleDocumentTypes json -o - "${info}" 2>/dev/null | jq -S -c . 2>/dev/null || true)
+  [[ "${v}" == "$(jq -S -c . <<<"${EXPECTED_DOCUMENT_TYPES}")" ]] || problems+=("CFBundleDocumentTypes ${v}, expected ${EXPECTED_DOCUMENT_TYPES}")
+  v=$(plutil -extract UTExportedTypeDeclarations json -o - "${info}" 2>/dev/null | jq -S -c . 2>/dev/null || echo none)
+  [[ "${v}" == "${EXPECTED_EXPORTED_TYPES}" ]] || problems+=("UTExportedTypeDeclarations ${v}, expected ${EXPECTED_EXPORTED_TYPES}")
+  # The configuration's own Xcode run destinations.
+  if [[ -n "${config}" ]]; then
+    settings=$(xcodebuild -showBuildSettings -project VettID.xcodeproj -target VettID -configuration "${config}" 2>/dev/null)
+    check_run_destinations "${settings}" "${config}" 2>/dev/null || problems+=("a Mac, Mac Catalyst or Vision Pro run destination is on in ${config}")
+  fi
+  if [[ ${#problems[@]} -gt 0 ]]; then
+    for p in "${problems[@]}"; do echo "${app}: ${p}" >&2; done
+    return 1
+  fi
+  echo "${app}: export compliance declared, iPhone only (the store's Mac and Vision Pro availability is set in App Store Connect), privacy manifest present, document types as expected"
+}
+
 # An archive holds the VettID app alone: never the VettIDDevStack app (SKIP_INSTALL, and not in the VettID scheme).
 check_archive_products() {
   local config=$1 products
@@ -233,7 +308,7 @@ check_archive_products() {
 # The package products the VettID app links: exactly these (one per shipping package of project.yml).
 APP_PRODUCTS="VettIDCrypto VettIDAttestation VettIDRelay VettIDAltChan VettIDVault VettIDKeys VettIDData VettIDMedia
 VettIDNotify VettIDUI VettIDOnboarding VettIDSettings VettIDShell VettIDConnections VettIDMessages VettIDApprovals
-VettIDNotifications VettIDHistory VettIDItems VettIDVotes"
+VettIDNotifications VettIDHistory VettIDItems VettIDVotes VettIDDevices VettIDCalls VettIDCallsUI VettIDCallsWebRTC"
 
 # The VettID app target (whatever the scheme) links exactly APP_PRODUCTS (each product id resolved to its productName)
 # and compiles no file of AppDevStack/, read from the project file: its package products and its Sources phase.
@@ -272,6 +347,101 @@ print(f"VettID target: the {len(products)} allowed package products, {len(source
 PY
 }
 
+# The media stack's ways to log, trace and record (VAULT-MESSAGING §10.10, CALL-MEDIA §7.1; MediaLogGuard.forbidden in
+# VettIDCallsWebRTC). Its debug-output setter switches the stack's INFO output on at any level, and the event log and the
+# echo-canceller dump write a call's metadata or its raw audio. Images read: the app executable and every Mach-O file of the
+# bundle (each embedded framework) EXCEPT Frameworks/WebRTC.framework, which defines them. In each image:
+#   - symbols, defined or undefined (nm -a): the C functions and the _OBJC_CLASS_$_ references (class imports);
+#   - Objective-C selectors: the method names (__objc_methname) and the selector references (__objc_selrefs).
+# Limits: a symbol looked up by a name built at run time (dlsym with a name assembled from pieces) is in no image, and the
+# source scan (MediaLogGuardTests) cannot see it either. The calls link the media stack in every configuration, so this runs on the real bundle (WebRTC.framework excepted).
+# (The RTCLog* macros other than RTCLogEx compile to calls of RTCLogEx: they have no symbol of their own.)
+STACK_LOGGING_SYMBOLS=(_RTCSetMinDebugLogLevel _RTCLogEx _RTCSetupInternalTracer _RTCStartInternalCapture
+  _RTCStopInternalCapture _RTCShutdownInternalTracer _RTCEnableMetrics _RTCGetAndResetMetrics
+  '_OBJC_CLASS_$_RTCCallbackLogger' '_OBJC_CLASS_$_RTCFileLogger')
+# Raw audio: the protocols a tap or a custom audio device adopts. An adopting class does not import the protocol's symbol
+# (each image keeps a hidden copy, which stripping removes), but its protocol list keeps the name in __objc_classname
+# (probed: a class adopting RTCAudioRenderer and one adopting RTCAudioDevice, compiled and stripped, leave exactly these).
+# `addRenderer:` is not a selector to look for: RTCVideoTrack has it too (it draws the call's video, which the app does), so the
+# binary cannot tell a video renderer from a raw-audio tap by it. A tap on audio needs a class that adopts RTCAudioRenderer, which
+# the protocol check below catches, and the source scan (MediaLogGuard.forbidden) forbids the name in every source file
+# (chosen; not in the spec).
+STACK_RAW_AUDIO_PROTOCOLS=(RTCAudioRenderer RTCAudioCustomProcessingDelegate RTCAudioDevice)
+STACK_LOGGING_SELECTORS=(startRtcEventLogWithFilePath: startAecDumpWithFilePath: renderPCMBuffer: audioProcessingProcess: audioProcessingInitializeWithSampleRate:channels: TurnLoggingId turnLoggingId)
+# Fails closed: a tool that fails on an image is a failure, not "nothing found".
+check_no_stack_logging() {
+  local app=$1 f symbol selector section names checked=0
+  while IFS= read -r -d '' f; do
+    [[ "${f}" == "${app}"/Frameworks/WebRTC.framework/* ]] && continue
+    file -b "${f}" | grep -q 'Mach-O' || continue
+    checked=$((checked + 1))
+    names=$(nm -a "${f}" 2>&1) || { echo "${app}: nm failed on ${f#"${app}"/}" >&2; return 1; }
+    for symbol in "${STACK_LOGGING_SYMBOLS[@]}"; do
+      if awk -v s="${symbol}" '$NF == s { found = 1 } END { exit !found }' <<<"${names}"; then
+        echo "${app}: ${f#"${app}"/} names the media stack's logging symbol ${symbol}" >&2
+        return 1
+      fi
+    done
+    names=$(otool -v -s __TEXT __objc_classname "${f}" 2>&1) || { echo "${app}: otool failed on ${f#"${app}"/}" >&2; return 1; }
+    for symbol in "${STACK_RAW_AUDIO_PROTOCOLS[@]}"; do
+      if awk -v s="${symbol}" '$NF == s { found = 1 } END { exit !found }' <<<"${names}"; then
+        echo "${app}: ${f#"${app}"/} adopts the media stack's raw-audio protocol ${symbol}" >&2
+        return 1
+      fi
+    done
+    for section in "__TEXT __objc_methname" "__DATA __objc_selrefs" "__DATA_CONST __objc_selrefs"; do
+      # shellcheck disable=SC2086
+      names=$(otool -v -s ${section} "${f}" 2>&1) || { echo "${app}: otool failed on ${f#"${app}"/}" >&2; return 1; }
+      for selector in "${STACK_LOGGING_SELECTORS[@]}"; do
+        if grep -qF -- "${selector}" <<<"${names}"; then
+          echo "${app}: ${f#"${app}"/} names the media stack's logging or raw-audio method ${selector} (${section#* })" >&2
+          return 1
+        fi
+      done
+    done
+  done < <(find "${app}" -type f -print0)
+  [[ ${checked} -gt 0 ]] || { echo "${app}: no Mach-O file to check for the media stack's logging" >&2; return 1; }
+  echo "${app}: ${checked} Mach-O files (WebRTC.framework excepted), none names the media stack's logging, tracing, recording or raw-audio taps"
+}
+
+# The calls are in every build, Release included (the owner's decision, replacing the Debug-and-Staging-only one): the app embeds
+# the media stack (Frameworks/WebRTC.framework, with its executable) and links the call code, and its Info.plist carries the
+# microphone text for calls. Required, so that a build that silently drops the calls (a lost dependency, a lost key) fails.
+MICROPHONE_TEXT="VettID uses the microphone only during calls, so the person you're talking to can hear you."
+check_calls() {
+  local app=$1 problems=() text exe names modes
+  [[ -x "${app}/Frameworks/WebRTC.framework/WebRTC" ]] || problems+=("no Frameworks/WebRTC.framework/WebRTC (the media stack is not embedded)")
+  text=$(/usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "${app}/Info.plist" 2>/dev/null || true)
+  [[ "${text}" == "${MICROPHONE_TEXT}" ]] || problems+=("NSMicrophoneUsageDescription '${text}', expected '${MICROPHONE_TEXT}'")
+  # Calls (owner decisions): audio, so that a live call keeps going when the app leaves the foreground, and voip, without
+  # which CallKit refuses the app's provider; nothing else (no fetch, processing or location).
+  modes=$(plutil -extract UIBackgroundModes json -o - "${app}/Info.plist" 2>/dev/null | tr -d ' ' || true)
+  [[ "${modes}" == '["audio","voip"]' ]] || problems+=("UIBackgroundModes ${modes:-none}, expected [\"audio\",\"voip\"] alone")
+  exe="${app}/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${app}/Info.plist" 2>/dev/null || true)"
+  if [[ -f "${exe}" ]]; then
+    # The calls' code is linked into the executable (the archives are stripped, but the names of the types the app uses stay in
+    # the Swift metadata) and the executable loads the media stack.
+    local exe_strings hook
+    exe_strings=$(strings -a "${exe}")
+    grep -qF 'WebRtcMediaEngineFactory' <<<"${exe_strings}" || problems+=("no WebRtcMediaEngineFactory in the executable (the calls are not linked)")
+    names=$(otool -L "${exe}")
+    grep -qF '@rpath/WebRTC.framework/WebRTC' <<<"${names}" || problems+=("the executable does not load WebRTC.framework")
+    # The test hooks of the media engine (VettIDCallsWebRTC's testAudioDevice and testFactoryOptions, under #if DEBUG) are what
+    # call the stack's factory with a custom audio device: that selector (the stack defines it, so only a caller names it) is in
+    # no app but a Debug one.
+    for hook in 'initWithEncoderFactory:decoderFactory:audioDevice:'; do
+      grep -qF -- "${hook}" <<<"${exe_strings}" && problems+=("the executable calls the media stack's test audio device hook (${hook})")
+    done
+  else
+    problems+=("no executable")
+  fi
+  if [[ ${#problems[@]} -gt 0 ]]; then
+    printf '%s: %s\n' "${app}" "${problems[@]}" >&2
+    return 1
+  fi
+  echo "${app}: the calls are linked (WebRTC.framework embedded, the microphone text present, the audio and voip background modes alone)"
+}
+
 # The VettIDDevStack app and its UI tests are built for the simulator only: never an iPhone, a Mac or a headset.
 check_devstack_platforms() {
   local target settings
@@ -300,6 +470,8 @@ check_schemes() {
   echo "schemes ${SHIPPING_SCHEMES[*]}: no VettIDDevStack target"
 }
 
+EXPECTED_ENTITLEMENTS='{"com.apple.developer.associated-domains":["applinks:relay.vettid.org"],"com.apple.developer.devicecheck.appattest-environment":"production"}'
+
 # The archives are unsigned, so their entitlements are checked at the source: Release and Staging sign with the
 # production App Attest environment (IOS-PLAN §6.2; the vault accepts only it).
 check_entitlements_file() {
@@ -307,7 +479,14 @@ check_entitlements_file() {
   [[ -n "${file}" && -f "${file}" ]] || { echo "${what}: no entitlements file" >&2; return 1; }
   env=$(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.devicecheck.appattest-environment' "${file}" 2>/dev/null || true)
   [[ "${env}" == "production" ]] || { echo "${what}: App Attest environment '${env}', expected production" >&2; return 1; }
-  echo "${what}: App Attest environment production (${file})"
+  # Exactly the expected set, nothing added (a keychain group, a capability): App Attest's production environment and the
+  # Universal Link domain of invitations. The keychain access group is not an entitlement of this file: it is the signing
+  # team's (the app's own, with no shared group), added when Xcode signs (IOS-PLAN §6.1: nothing is shared or synchronizable).
+  local actual
+  actual=$(plutil -convert json -o - "${file}" 2>/dev/null | jq -S -c . 2>/dev/null || true)
+  [[ "${actual}" == "${EXPECTED_ENTITLEMENTS}" ]] ||
+    { echo "${what}: entitlements ${actual}, expected exactly ${EXPECTED_ENTITLEMENTS}" >&2; return 1; }
+  echo "${what}: App Attest environment production, the entitlements are exactly the expected set (${file})"
 }
 
 check_entitlements() {
@@ -369,6 +548,17 @@ check_release "$(app_of Release)"
 check_staging "$(app_of Staging)"
 check_store_files "$(app_of Release)" AppIcon
 check_store_files "$(app_of Staging)" AppIcon-NonProduction
+check_shipping_plist "$(app_of Release)" Release
+check_shipping_plist "$(app_of Staging)" Staging
+check_no_stack_logging "$(app_of Release)"
+check_no_stack_logging "$(app_of Staging)"
+check_calls "$(app_of Release)"
+check_calls "$(app_of Staging)"
+# The components of the media stack's binary are the ones the licence list names (a WebRTC upgrade that adds one fails here).
+webrtc_xcframework=$(find "${OUT}/DerivedData/SourcePackages/artifacts" -type d -name WebRTC.xcframework -print -quit)
+[[ -n "${webrtc_xcframework}" ]] || { echo "no WebRTC.xcframework under ${OUT}/DerivedData" >&2; exit 1; }
+scripts/webrtc-components.sh --check "${webrtc_xcframework}"
+scripts/licences.sh --verify
 
 # Every object file the two archives compiled (the app's and every package's, before the linker strips unused code)
 # is free of the TEST markers too.
@@ -496,6 +686,7 @@ if [[ ${SELF_TEST} -eq 1 ]]; then
   # A VettID target that links a product off the allowlist (a TEST one), or compiles the dev stack wiring, must be refused.
   planted_pbx="${OUT}/planted/project.pbxproj"
   for swap in "s|productName = VettIDKeys;|productName = VettIDKeysTesting;|" \
+    "s|productName = VettIDDevices;|productName = VettIDCalls;|" \
     "s|/\* AppDelegate.swift in Sources \*/|/* DevStackWiring.swift in Sources */|"; do
     sed "${swap}" VettID.xcodeproj/project.pbxproj >"${planted_pbx}"
     if cmp -s "${planted_pbx}" VettID.xcodeproj/project.pbxproj; then
@@ -507,7 +698,7 @@ if [[ ${SELF_TEST} -eq 1 ]]; then
       exit 1
     fi
   done
-  echo "self-test: the target check refuses a VettID target with a TEST product or the dev stack wiring"
+  echo "self-test: the target check refuses a VettID target with a TEST product, the call code or the dev stack wiring"
   # A required string removed (renamed in place, same length) from a copy of each app must fail the check.
   unplant() {
     local config=$1 checker=$2 required=$3
@@ -548,9 +739,285 @@ if [[ ${SELF_TEST} -eq 1 ]]; then
     unstore "${config}" "${icon}" "without Assets.car" "rm Assets.car"
     unstore "${config}" "${icon}" "without the collected email address" \
       "plutil -remove NSPrivacyCollectedDataTypes.0 PrivacyInfo.xcprivacy"
+    unstore "${config}" "${icon}" "without the collected name" \
+      "plutil -remove NSPrivacyCollectedDataTypes.3 PrivacyInfo.xcprivacy"
     unstore "${config}" "${icon}" "with a collected type used for tracking" \
       "plutil -replace NSPrivacyCollectedDataTypes.1.NSPrivacyCollectedDataTypeTracking -bool true PrivacyInfo.xcprivacy"
   done
+  # The media stack's logging: a copy of each app with a dylib that carries one of the names must fail
+  # check_no_stack_logging, one case for each kind of reference; and the same names in Frameworks/WebRTC.framework must pass.
+  plant_logging() {
+    local config=$1 what=$2 source=$3 where=${4:-Frameworks/Planted.framework} language=${5:-c}
+    local dir="${OUT}/planted/${config}-logging"
+    rm -rf "${dir}"
+    mkdir -p "${dir}/VettID.app/${where}"
+    cp -R "$(app_of "${config}")/." "${dir}/VettID.app/"
+    printf '%s\n' "${source}" > "${dir}/planted.${language}"
+    if [[ "${language}" == m ]]; then
+      xcrun clang -fobjc-arc -dynamiclib -framework Foundation -undefined dynamic_lookup -o "${dir}/VettID.app/${where}/Planted" \
+        "${dir}/planted.m"
+      strip -x "${dir}/VettID.app/${where}/Planted"
+    elif [[ "${language}" == swift ]]; then
+      xcrun swiftc -emit-library -module-cache-path "${dir}/module-cache" -o "${dir}/VettID.app/${where}/Planted" "${dir}/planted.swift"
+      strip -x "${dir}/VettID.app/${where}/Planted"
+    else
+      xcrun clang -dynamiclib -undefined dynamic_lookup -o "${dir}/VettID.app/${where}/Planted" "${dir}/planted.c"
+    fi
+    if [[ "${where}" == Frameworks/WebRTC.framework ]]; then
+      check_no_stack_logging "${dir}/VettID.app" >/dev/null 2>&1 || { echo "self-test FAILED: WebRTC.framework is not excepted" >&2; exit 1; }
+      echo "self-test: the stack logging check excepts ${what} in WebRTC.framework"
+      return
+    fi
+    if check_no_stack_logging "${dir}/VettID.app" 2>/dev/null; then
+      echo "self-test FAILED: the stack logging check accepted ${what}" >&2
+      exit 1
+    fi
+    echo "self-test: the stack logging check refuses an app with ${what}"
+  }
+  for config in Release Staging; do
+    plant_logging "${config}" "a defined RTCSetMinDebugLogLevel" 'void RTCSetMinDebugLogLevel(long v) { (void)v; }'
+    plant_logging "${config}" "an undefined RTCSetupInternalTracer import" \
+      'extern void RTCSetupInternalTracer(void); void f(void) { RTCSetupInternalTracer(); }'
+    plant_logging "${config}" "an RTCFileLogger class import" \
+      'extern char OBJC_CLASS_$_RTCFileLogger; void *f(void) { return &OBJC_CLASS_$_RTCFileLogger; }'
+    plant_logging "${config}" "the startAecDumpWithFilePath: method name" \
+      '__attribute__((section("__TEXT,__objc_methname,cstring_literals"))) const char n[] = "startAecDumpWithFilePath:maxSizeInBytes:";'
+    plant_logging "${config}" "a startRtcEventLogWithFilePath: selector reference" \
+      '__attribute__((section("__DATA,__objc_selrefs,literal_pointers,no_dead_strip"))) const char *s = "startRtcEventLogWithFilePath:";'
+    # A real adoption of each protocol, compiled and stripped (the protocol declared in the planted file, with the name and the
+    # method the framework's header gives it: the artefacts of an adopting class are the same).
+    plant_logging "${config}" "a class adopting RTCAudioRenderer" \
+      '#import <Foundation/Foundation.h>
+@protocol RTCAudioRenderer <NSObject>
+- (void)renderPCMBuffer:(id)buffer;
+@end
+@interface Tap : NSObject <RTCAudioRenderer>
+@end
+@implementation Tap
+- (void)renderPCMBuffer:(id)buffer { (void)buffer; }
+@end' Frameworks/Planted.framework m
+    # The same adoption by a Swift class (as the app's code would write one): its protocol list keeps the name too.
+    plant_logging "${config}" "a Swift class adopting RTCAudioRenderer" \
+      'import Foundation
+@objc(RTCAudioRenderer) protocol RTCAudioRenderer: NSObjectProtocol {
+    func renderPCMBuffer(_ buffer: Any)
+}
+final class Tap: NSObject, RTCAudioRenderer {
+    func renderPCMBuffer(_ buffer: Any) { _ = buffer }
+}' Frameworks/Planted.framework swift
+    # A tap that implements the method without declaring the protocol (Objective-C does not check conformance at run time,
+    # so the stack would call it all the same): no protocol name is left, only the method's selector.
+    plant_logging "${config}" "a class implementing renderPCMBuffer: without adopting RTCAudioRenderer" \
+      '#import <Foundation/Foundation.h>
+@interface Tap : NSObject
+- (void)renderPCMBuffer:(id)buffer;
+@end
+@implementation Tap
+- (void)renderPCMBuffer:(id)buffer { (void)buffer; }
+@end' Frameworks/Planted.framework m
+    plant_logging "${config}" "a class implementing audioProcessingProcess: without adopting the processing delegate" \
+      '#import <Foundation/Foundation.h>
+@interface Proc : NSObject
+- (void)audioProcessingProcess:(id)buffer;
+@end
+@implementation Proc
+- (void)audioProcessingProcess:(id)buffer { (void)buffer; }
+@end' Frameworks/Planted.framework m
+    plant_logging "${config}" "a class adopting RTCAudioDevice (a custom audio device)" \
+      '#import <Foundation/Foundation.h>
+@protocol RTCAudioDevice <NSObject>
+- (BOOL)startPlayout;
+@end
+@interface Dev : NSObject <RTCAudioDevice>
+@end
+@implementation Dev
+- (BOOL)startPlayout { return NO; }
+@end' Frameworks/Planted.framework m
+    plant_logging "${config}" "a class adopting RTCAudioCustomProcessingDelegate" \
+      '#import <Foundation/Foundation.h>
+@protocol RTCAudioCustomProcessingDelegate <NSObject>
+- (void)audioProcessingRelease;
+@end
+@interface Proc : NSObject <RTCAudioCustomProcessingDelegate>
+@end
+@implementation Proc
+- (void)audioProcessingRelease {}
+@end' Frameworks/Planted.framework m
+    plant_logging "${config}" "a setTurnLoggingId: selector reference" \
+      '__attribute__((section("__DATA,__objc_selrefs,literal_pointers,no_dead_strip"))) const char *s = "setTurnLoggingId:";'
+    plant_logging "${config}" "RTCSetMinDebugLogLevel" 'void RTCSetMinDebugLogLevel(long v) { (void)v; }' Frameworks/WebRTC.framework
+  done
+  # Overwrites the start of the first long C string past the Mach-O header with <string> (strings reads the loaded sections, not bytes
+  # appended to the file), and fails when strings does not then find it: a plant that missed the scanned sections proves nothing.
+  plant_string() {
+    python3 - "$1" "$2" <<'PY'
+import re, sys
+path, planted = sys.argv[1], sys.argv[2].encode()
+data = bytearray(open(path, "rb").read())
+m = next((x for x in re.finditer(rb"[ -~]{40,}\x00", bytes(data)) if x.start() > 1000000), None)
+if not m:
+    sys.exit("no long C string to overwrite")
+data[m.start():m.start() + len(planted)] = planted
+data[m.start() + len(planted)] = 0
+open(path, "wb").write(data)
+PY
+    local found
+    found=$(strings -a "$1")
+    grep -qF -- "$2" <<<"${found}" || { echo "self-test FAILED: the plant missed the scanned sections ($2)" >&2; exit 1; }
+  }
+  # The media stack's binary is scanned: a TEST marker or a dev-stack host appended to it must fail both checks.
+  for config in Release Staging; do
+    for planted in VettIDTesting relay.vettid.test; do
+      dir="${OUT}/planted/${config}-stack"
+      rm -rf "${dir}"
+      mkdir -p "${dir}"
+      cp -R "$(app_of "${config}")" "${dir}/VettID.app"
+      plant_string "${dir}/VettID.app/Frameworks/WebRTC.framework/WebRTC" "${planted}"
+      if [[ "${config}" == Release ]]; then check=check_release; else check=check_staging; fi
+      # The plant must be where the scan reads (the loaded sections), or the case would prove nothing.
+      names=$(strings -a "${dir}/VettID.app/Frameworks/WebRTC.framework/WebRTC")
+      grep -qF -- "${planted}" <<<"${names}" || { echo "self-test FAILED: the plant missed the scanned sections (${planted})" >&2; exit 1; }
+      if errors=$("${check}" "${dir}/VettID.app" 2>&1 >/dev/null); then
+        echo "self-test FAILED: ${config} accepted '${planted}' in WebRTC.framework" >&2
+        exit 1
+      fi
+      grep -qF -- "forbidden '${planted}'" <<<"${errors}" || { echo "self-test FAILED: ${config} refused '${planted}' for another reason: ${errors}" >&2; exit 1; }
+      echo "self-test: ${config} refuses '${planted}' in the media stack's binary"
+    done
+  done
+  # The calls must not silently drop out: a copy of each app without the media stack, without the microphone text, with another
+  # text, or without the calls' code, must fail check_calls (and the unchanged one passes).
+  uncall() {
+    local config=$1 what=$2 command=$3 expected=$4 errors
+    local copy="${OUT}/planted/${config}-calls/VettID.app"
+    rm -rf "${OUT}/planted/${config}-calls"
+    mkdir -p "$(dirname "${copy}")"
+    cp -R "$(app_of "${config}")" "${copy}"
+    (cd "${copy}" && eval "${command}")
+    if errors=$(check_calls "${copy}" 2>&1 >/dev/null); then
+      echo "self-test FAILED: ${config} accepted an app ${what}" >&2
+      exit 1
+    fi
+    grep -qF -- "${expected}" <<<"${errors}" || { echo "self-test FAILED: ${config} refused an app ${what} for another reason: ${errors}" >&2; exit 1; }
+    echo "self-test: ${config} refuses an app ${what}"
+  }
+  for config in Release Staging; do
+    check_calls "$(app_of "${config}")" >/dev/null || { echo "self-test FAILED: ${config} does not pass the calls check" >&2; exit 1; }
+    uncall "${config}" "without WebRTC.framework" "rm -rf Frameworks/WebRTC.framework" "no Frameworks/WebRTC.framework/WebRTC"
+    uncall "${config}" "without the microphone text" "plutil -remove NSMicrophoneUsageDescription Info.plist" "NSMicrophoneUsageDescription ''"
+    uncall "${config}" "whose executable does not load WebRTC.framework" \
+      "install_name_tool -change @rpath/WebRTC.framework/WebRTC @rpath/Other.framework/Other \"\$(plutil -extract CFBundleExecutable raw Info.plist)\"" \
+      "the executable does not load WebRTC.framework"
+    uncall "${config}" "whose executable names no calls code" \
+      "cp /usr/bin/true \"\$(plutil -extract CFBundleExecutable raw Info.plist)\"" \
+      "no WebRtcMediaEngineFactory in the executable"
+    uncall "${config}" "without any background mode" "plutil -remove UIBackgroundModes Info.plist" "UIBackgroundModes none"
+    uncall "${config}" "with only the audio background mode" "plutil -replace UIBackgroundModes -json '[\"audio\"]' Info.plist" "UIBackgroundModes [\"audio\"]"
+    uncall "${config}" "with only the voip background mode" "plutil -replace UIBackgroundModes -json '[\"voip\"]' Info.plist" "UIBackgroundModes [\"voip\"]"
+    uncall "${config}" "with the fetch background mode too" "plutil -replace UIBackgroundModes -json '[\"audio\",\"voip\",\"fetch\"]' Info.plist" "UIBackgroundModes [\"audio\",\"voip\",\"fetch\"]"
+    uncall "${config}" "with another microphone text" "plutil -replace NSMicrophoneUsageDescription -string 'VettID listens.' Info.plist" "NSMicrophoneUsageDescription 'VettID listens.'"
+  done
+  # The media engine's test hook: the selector that makes the stack's factory with a custom audio device, named in an executable.
+  hookdir="${OUT}/planted/Release-hook"
+  rm -rf "${hookdir}"
+  mkdir -p "${hookdir}"
+  cp -R "$(app_of Release)" "${hookdir}/VettID.app"
+  plant_string "${hookdir}/VettID.app/$(plutil -extract CFBundleExecutable raw "${hookdir}/VettID.app/Info.plist")" \
+    'initWithEncoderFactory:decoderFactory:audioDevice:'
+  if errors=$(check_calls "${hookdir}/VettID.app" 2>&1 >/dev/null); then
+    echo "self-test FAILED: an executable naming the test audio device hook was accepted" >&2
+    exit 1
+  fi
+  grep -qF 'test audio device hook' <<<"${errors}" || { echo "self-test FAILED: the hook was refused for another reason: ${errors}" >&2; exit 1; }
+  echo "self-test: the calls check refuses an executable that names the test audio device hook"
+  # A strings that fails must fail the check (errexit is off in the checks, so each status is checked by hand).
+  shim="${OUT}/planted/strings-shim"
+  rm -rf "${shim}"
+  mkdir -p "${shim}"
+  printf '#!/bin/sh\nexit 1\n' > "${shim}/strings"
+  chmod +x "${shim}/strings"
+  for config in Release Staging; do
+    if [[ "${config}" == Release ]]; then check=check_release; else check=check_staging; fi
+    if errors=$(PATH="${shim}:${PATH}" "${check}" "$(app_of "${config}")" 2>&1 >/dev/null); then
+      echo "self-test FAILED: ${config} accepted an app whose strings failed" >&2
+      exit 1
+    fi
+    grep -qF 'strings failed' <<<"${errors}" || { echo "self-test FAILED: ${config} refused for another reason: ${errors}" >&2; exit 1; }
+    echo "self-test: ${config} refuses an app when strings fails"
+  done
+  # A component the licence list lacks (a WebRTC upgrade that adds one) must fail the components check.
+  grep -v '^perfetto ' Packages/VettIDCallsWebRTC/Licences/components.list > "${OUT}/planted/components.list"
+  if errors=$(COMPONENTS_LIST="${OUT}/planted/components.list" scripts/webrtc-components.sh --check "${webrtc_xcframework}" 2>&1 >/dev/null); then
+    echo "self-test FAILED: the components check accepted a list without perfetto" >&2
+    exit 1
+  fi
+  grep -qF 'perfetto' <<<"${errors}" || { echo "self-test FAILED: the components check refused for another reason: ${errors}" >&2; exit 1; }
+  echo "self-test: the components check refuses a list that lacks a component"
+  # The shipping Info.plist: each change below must fail check_shipping_plist (a copy of each app, changed by <command>).
+  unship() {
+    local config=$1 what=$2 command=$3
+    local copy="${OUT}/planted/${config}-ship/VettID.app"
+    rm -rf "${OUT}/planted/${config}-ship"
+    mkdir -p "$(dirname "${copy}")"
+    cp -R "$(app_of "${config}")" "${copy}"
+    (cd "${copy}" && eval "${command}")
+    if check_shipping_plist "${copy}" "" 2>/dev/null; then
+      echo "self-test FAILED: ${config} accepted an app ${what}" >&2
+      exit 1
+    fi
+    echo "self-test: ${config} refuses an app ${what}"
+  }
+  for config in Release Staging; do
+    unship "${config}" "with ITSAppUsesNonExemptEncryption true" "plutil -replace ITSAppUsesNonExemptEncryption -bool true Info.plist"
+    unship "${config}" "without ITSAppUsesNonExemptEncryption" "plutil -remove ITSAppUsesNonExemptEncryption Info.plist"
+    unship "${config}" "that also runs on an iPad" "plutil -replace UIDeviceFamily -json '[1,2]' Info.plist"
+    unship "${config}" "with a Mac key" "plutil -insert LSMinimumSystemVersion -string 14.0 Info.plist"
+    unship "${config}" "with a second document type for JSON" \
+      "plutil -insert CFBundleDocumentTypes.1 -json '{\"CFBundleTypeName\":\"JSON\",\"CFBundleTypeRole\":\"Viewer\",\"LSHandlerRank\":\"Alternate\",\"LSItemContentTypes\":[\"public.json\"]}' Info.plist"
+    unship "${config}" "with a wider document type" \
+      "plutil -replace CFBundleDocumentTypes.0.LSItemContentTypes -json '[\"public.json\",\"public.data\"]' Info.plist"
+    unship "${config}" "that is the default app for JSON" "plutil -replace CFBundleDocumentTypes.0.LSHandlerRank -string Owner Info.plist"
+    unship "${config}" "with an exported type claiming the json extension" \
+      "plutil -insert UTExportedTypeDeclarations -json '[{\"UTTypeIdentifier\":\"org.vettid.any\",\"UTTypeConformsTo\":[\"public.json\"],\"UTTypeTagSpecification\":{\"public.filename-extension\":[\"json\"]}}]' Info.plist"
+    unship "${config}" "without its privacy manifest" "rm PrivacyInfo.xcprivacy"
+  done
+  # Mac, Mac Catalyst and Vision Pro run destinations on must be refused (the settings text of a configuration).
+  for k in SUPPORTS_MACCATALYST SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD; do
+    on=$(xcodebuild -showBuildSettings -project VettID.xcodeproj -target VettID -configuration Release 2>/dev/null | sed "s/^ *${k} = NO\$/    ${k} = YES/")
+    if check_run_destinations "${on}" Release >/dev/null 2>&1; then
+      echo "self-test FAILED: the run destination check accepted ${k} = YES" >&2
+      exit 1
+    fi
+  done
+  echo "self-test: the run destination check refuses each of the three on"
+  # An entitlements file with another capability, or without the associated domain, must be refused.
+  extra="${OUT}/planted/extra.entitlements"
+  cp Config/VettID-production.entitlements "${extra}"
+  /usr/libexec/PlistBuddy -c 'Add :com.apple.security.application-groups array' -c 'Add :com.apple.security.application-groups:0 string group.org.vettid.shared' "${extra}"
+  nodomain="${OUT}/planted/nodomain.entitlements"
+  cp Config/VettID-production.entitlements "${nodomain}"
+  /usr/libexec/PlistBuddy -c 'Delete :com.apple.developer.associated-domains' "${nodomain}"
+  for f in "${extra}" "${nodomain}"; do
+    if check_entitlements_file planted "${f}" >/dev/null 2>&1; then
+      echo "self-test FAILED: the entitlement check accepted ${f}" >&2
+      exit 1
+    fi
+  done
+  echo "self-test: the entitlement check refuses an added capability and a missing associated domain"
+  # The licenses list must name every dependency: a resource without one is refused.
+  cp Packages/VettIDSettings/Sources/VettIDSettingsUI/Resources/Licences.json "${OUT}/planted/Licences.json"
+  jq 'map(select(.id != "swift-sodium"))' "${OUT}/planted/Licences.json" >"${OUT}/planted/Licences-without.json"
+  if LICENCES_RESOURCE="${OUT}/planted/Licences-without.json" scripts/licences.sh --verify >/dev/null 2>&1; then
+    echo "self-test FAILED: the licenses check accepted a list without swift-sodium" >&2
+    exit 1
+  fi
+  echo "self-test: the licenses check refuses a list that lacks a dependency"
+  jq 'map(if .id == "swift-crypto" then .version = "0.0.0" else . end)' "${OUT}/planted/Licences.json" >"${OUT}/planted/Licences-version.json"
+  if LICENCES_RESOURCE="${OUT}/planted/Licences-version.json" scripts/licences.sh --verify >/dev/null 2>&1; then
+    echo "self-test FAILED: the licenses check accepted a list naming another version of swift-crypto" >&2
+    exit 1
+  fi
+  echo "self-test: the licenses check refuses a list naming another version"
   unstore Release AppIcon "with the non-production icon name" \
     "plutil -replace CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName -string AppIcon-NonProduction Info.plist"
   unstore Staging AppIcon-NonProduction "with the production icon name" \

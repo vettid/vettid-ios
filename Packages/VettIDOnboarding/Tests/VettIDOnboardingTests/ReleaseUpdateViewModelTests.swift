@@ -293,6 +293,90 @@ import VettIDDataTesting
         #expect(locked.lastApproved == rel(5))
     }
 
+    /// (RELEASE-UPDATES §2 step 2) The approval is not gated on the notes: with the notes still loading or unavailable,
+    /// ticking it sends the same approval with the unlock as ever.
+    @Test func theApprovalDoesNotWaitForTheNotes() async {
+        for notes in [nil, FakeReleaseNotes(.unavailable)] {
+            let locked = FakeVaultRepository(.locked)
+            locked.preflightInfo = PreflightInfo(routed: rel(4), lastNumber: 4, softwareUpdated: false, rollback: false, offer: rel(5))
+            let vm = UnlockViewModel(vault: locked, account: locked, releaseNotes: notes)
+            await vm.settle()
+            #expect(!vm.state.updateHeld)
+            vm.setApproveOffer(true)
+            vm.setPin("40281795")
+            vm.submit()
+            await vm.settle()
+            #expect(locked.lastApproved == rel(5))
+        }
+        // A repository that never answers leaves the notes loading, and the approval still goes.
+        let locked = FakeVaultRepository(.locked)
+        locked.preflightInfo = PreflightInfo(routed: rel(4), lastNumber: 4, softwareUpdated: false, rollback: false, offer: rel(5))
+        let vm = UnlockViewModel(vault: locked, account: locked)
+        await vm.settle()
+        #expect(vm.state.notes == nil)
+        vm.setApproveOffer(true)
+        #expect(vm.state.approveOffer)
+    }
+
+    /// A tick belongs to the offer it was given on: a new check (a retry) clears it, so it never carries to another
+    /// release or PCR0, and nothing is approved with the next unlock unless it is ticked again.
+    @Test func theTickDoesNotCarryToAnotherOffer() async {
+        let locked = FakeVaultRepository(.locked)
+        locked.preflightInfo = PreflightInfo(routed: rel(4), lastNumber: 4, softwareUpdated: false, rollback: false, offer: rel(5))
+        let vm = UnlockViewModel(vault: locked, account: locked)
+        await vm.settle()
+        vm.setApproveOffer(true)
+        locked.preflightInfo = PreflightInfo(routed: rel(4), lastNumber: 4, softwareUpdated: false, rollback: false, offer: rel(6))
+        vm.retryPreflight()
+        await vm.settle()
+        #expect(vm.state.preflight?.offer == rel(6) && !vm.state.approveOffer)
+        vm.setPin("40281795")
+        vm.submit()
+        await vm.settle()
+        #expect(locked.lastApproved == nil)
+        // The same offer read again keeps its tick.
+        vm.setApproveOffer(true)
+        vm.retryPreflight()
+        await vm.settle()
+        #expect(vm.state.approveOffer)
+        // The same release with another PCR0 does not.
+        var other = rel(6)
+        other.pcr0 = String(repeating: "cd", count: 48)
+        locked.preflightInfo = PreflightInfo(routed: rel(4), lastNumber: 4, softwareUpdated: false, rollback: false, offer: other)
+        vm.retryPreflight()
+        await vm.settle()
+        #expect(vm.state.preflight?.offer == other && !vm.state.approveOffer)
+    }
+
+    /// The tick is also cleared by a failed check, a rollback and an offer that is gone after a new check.
+    @Test func theTickIsClearedByAFailedCheckARollbackAndNoOffer() async {
+        func ticked() async -> (FakeVaultRepository, UnlockViewModel) {
+            let locked = FakeVaultRepository(.locked)
+            locked.preflightInfo = PreflightInfo(routed: rel(4), lastNumber: 4, softwareUpdated: false, rollback: false, offer: rel(5))
+            let vm = UnlockViewModel(vault: locked, account: locked)
+            await vm.settle()
+            vm.setApproveOffer(true)
+            return (locked, vm)
+        }
+        let (failing, a) = await ticked()
+        failing.fail["preflight"] = FakeVaultRepository.failure(.enclave, code: "enclave")
+        a.retryPreflight()
+        await a.settle()
+        #expect(a.state.preflightError == .enclave && !a.state.approveOffer)
+
+        let (older, b) = await ticked()
+        older.preflightInfo = PreflightInfo(routed: rel(2), lastNumber: 4, softwareUpdated: false, rollback: true, offer: rel(5))
+        b.retryPreflight()
+        await b.settle()
+        #expect(b.state.preflight?.rollback == true && !b.state.approveOffer)
+
+        let (gone, c) = await ticked()
+        gone.preflightInfo = PreflightInfo(routed: rel(5), lastNumber: 5, softwareUpdated: false, rollback: false, offer: nil)
+        c.retryPreflight()
+        await c.settle()
+        #expect(c.state.preflight?.offer == nil && !c.state.approveOffer)
+    }
+
     @Test func whatsNewIsLookedUpForTheUnlockOfferOnly() async {
         let notes = FakeReleaseNotes(.unavailable)
         let locked = FakeVaultRepository(.locked)
@@ -312,6 +396,45 @@ import VettIDDataTesting
         await rollback.settle()
         #expect(notes.asked == [6])
     }
+
+    /// (§6.7.1) A step that failed for want of a usable `user_guid`, with the vault open: no PIN and no "Try again", which
+    /// could never work (vettid-android #14199). Another `notSupported`, or the code alone, still allows them.
+    @Test func noTryAgainOnAPhoneWithoutAUserGuid() async {
+        let updates = FakeReleaseUpdates(offer: offer)
+        let vm = ReleaseUpdateFlowViewModel(updates: updates)
+        var p = UpdateProgress(step: .failed, from: rel(4), to: rel(5), failure: .notSupported, waitSeconds: 0)
+        p.failureCode = UnlockAttempt.codeNoUserGuid
+        p.vaultOpen = true
+        updates.progress = p
+        await vm.settle()
+        #expect(p.noUserGuid && !vm.state.pinAllowed && !vm.state.retryAllowed(pinTyped: 6))
+        #expect(!vm.retry(pin: "246802") && updates.calls.isEmpty)
+
+        for (kind, code) in [(FailureKind.notSupported, "other"), (.other, UnlockAttempt.codeNoUserGuid)] {
+            p.failure = kind
+            p.failureCode = code
+            updates.progress = p
+            await vm.settle()
+            #expect(!p.noUserGuid && vm.state.retryAllowed(pinTyped: 6), "\(kind) \(code)")
+        }
+    }
+
+    /// (§6.7.1) On a phone without a usable `user_guid`, no update could reopen the vault: no PIN is asked on the offer,
+    /// nothing is approved, and the update's own screens open no keypad (the way back and a retry after the move included).
+    @Test func noPinIsAskedOnAPhoneWithoutAUserGuid() async {
+        let updates = FakeReleaseUpdates(offer: offer)
+        updates.userGuidUsable = false
+        let vm = ReleaseUpdateViewModel(updates: updates, ownerCheck: vault, notes: FakeReleaseNotes())
+        await vm.settle()
+        #expect(vm.state.noUserGuid && !vm.state.pinAllowed && !vm.state.submitAllowed(pinTyped: 6))
+        #expect(!vm.approve(pin: "246802") && updates.calls.isEmpty)
+
+        let flow = ReleaseUpdateFlowViewModel(updates: updates)
+        updates.progress = UpdateProgress(step: .newReleaseFailed, from: rel(4), to: rel(5), failure: .network, canAbandon: true)
+        await flow.settle()
+        #expect(flow.state.noUserGuid && !flow.state.pinAllowed && !flow.retry(pin: "246802"))
+        #expect(updates.calls.isEmpty)
+    }
 }
 
 /// One second of a countdown at a time, moved on only by the test.
@@ -319,8 +442,10 @@ import VettIDDataTesting
 final class StepTicker {
     private var waiters: [CheckedContinuation<Void, any Error>] = []
 
+    /// Isolated to the main actor, as the view model's countdowns are: a countdown's waiter is added before it suspends, with
+    /// no hop off the main actor between, so a second the test gives right after is never one it was not yet waiting for.
     var tick: @Sendable () async throws -> Void {
-        { [weak self] in try await self?.wait() }
+        { @MainActor [weak self] in try await self?.wait() }
     }
 
     private func wait() async throws {

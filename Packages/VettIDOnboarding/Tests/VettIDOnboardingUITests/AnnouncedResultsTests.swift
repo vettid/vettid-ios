@@ -64,6 +64,38 @@ import VettIDOnboarding
         #expect(await spoken(UnlockScreen(state: s, actions: NoUnlockActions()), text, .assertive))
     }
 
+    /// (§6.7.1) On a phone with no usable `user_guid` (no PIN block), a failed erase is shown and spoken on the screen.
+    @Test func aFailedEraseWithoutAUserGuidIsSpoken() async {
+        var s = UnlockState(loading: false)
+        s.noUserGuid = true
+        s.keysGone = true
+        let release = ReleaseView(number: 3, pcr0: String(repeating: "03", count: 48), status: "active", endsAt: nil, notes: "")
+        s.preflight = PreflightInfo(routed: release, lastNumber: 3, softwareUpdated: false, rollback: false, offer: nil)
+        s.message = .failed(.other, code: nil)
+        let text = "\(OnboardingStrings.unlockTitle). \(FailureKind.other.message(timeScale: 1))"
+        #expect(await spoken(UnlockScreen(state: s, actions: NoUnlockActions()), text, .assertive))
+    }
+
+    /// A recovery pending (no PIN block): a failure is shown and spoken above the way forward, also on a phone with a
+    /// user_guid.
+    @Test func aFailureWhileARecoveryIsPendingIsSpoken() async {
+        var s = unlock
+        s.recoveryPending = true
+        s.message = .failed(.network, code: nil)
+        let text = "\(OnboardingStrings.unlockTitle). \(FailureKind.network.message(timeScale: 1))"
+        #expect(await spoken(UnlockScreen(state: s, actions: NoUnlockActions()), text, .assertive))
+    }
+
+    /// A wrong PIN when cancelling a recovery and unlocking (no PIN block): said and spoken.
+    @Test func aWrongPinWhileARecoveryIsPendingIsSpoken() async {
+        var s = unlock
+        s.recoveryPending = true
+        s.pin = "40281795" // kept from the `recovery_pending` answer: no PIN block
+        s.message = .badPin
+        let text = "\(OnboardingStrings.unlockTitle). \(OnboardingStrings.unlockBadPin)"
+        #expect(await spoken(UnlockScreen(state: s, actions: NoUnlockActions()), text, .assertive))
+    }
+
     @Test func theOwnerCheckResultsAreSpokenAtOnce() async {
         var wrong = check
         wrong.pinKept = true

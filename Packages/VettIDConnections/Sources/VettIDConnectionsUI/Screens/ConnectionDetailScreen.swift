@@ -10,6 +10,10 @@ import VettIDUI
 public struct DetailActions {
     public var onBack: @MainActor () -> Void = {}
     public var onMessage: (@MainActor () -> Void)?
+    /// Calls the connection; nil (the button hidden) unless the vault has said it has calls (owner decision) and no call is going on.
+    public var onCall: (@MainActor () -> Void)?
+    /// (C4) Video calls the connection: shown on exactly the terms of ``onCall``, beside it.
+    public var onVideoCall: (@MainActor () -> Void)?
     /// The connection's History (ANDROID-PLAN §4 History).
     public var onHistory: (@MainActor () -> Void)?
     public var onFavorite: @MainActor () -> Void = {}
@@ -48,7 +52,7 @@ public struct DetailActions {
 }
 
 /// A connection (ANDROID-PLAN §4, 0.1.10): titled "First Last" from the names on the peer's VettID account, the display
-/// name secondary; its asks (muted or paused first); the profile shared with you (the names labelled as the account's,
+/// name secondary; its asks (muted or paused first); the profile shared with you (the names labeled as the account's,
 /// never verified; the extras as self-asserted); sharing both ways, "You share with <First>" and "<First> shares with you"
 /// (two cards, active connections only); when it connected and was last active; and the vault key fingerprint,
 /// the lasting identity check. The safety code belongs to the moment of connecting and is not shown here; nor are the
@@ -66,7 +70,7 @@ public struct ConnectionDetailScreen: View {
         self.actions = actions
     }
 
-    private var title: String {
+    var title: String {
         AccountNames.cleaned(state.connection?.displayName) ?? ConnectStrings.nameNotShared
     }
 
@@ -122,6 +126,13 @@ public struct ConnectionDetailScreen: View {
         if let onMessage = actions.onMessage, c.state == .active, !c.isService {
             list.append(PillAction(.messages, label: ConnectStrings.detailMessage(named), action: onMessage))
         }
+        // A service can't call (ANDROID-PLAN 0.1.90): the button is simply absent, as for the vaults without calls.
+        if let onCall = actions.onCall, c.state == .active, !c.isService {
+            list.append(PillAction(.call, label: ConnectStrings.detailCall, action: onCall))
+            if let onVideoCall = actions.onVideoCall {
+                list.append(PillAction(.video, label: ConnectStrings.detailVideoCall, action: onVideoCall))
+            }
+        }
         list.append(PillAction(c.favorite ? .star : .starOutline, label: ConnectionRow.favoriteLabel(named, favorite: c.favorite),
                                action: actions.onFavorite))
         if let onHistory = actions.onHistory { list.append(PillAction(.history, label: ConnectStrings.detailHistory, action: onHistory)) }
@@ -151,6 +162,8 @@ struct DetailContent: View {
                     ConnectionsError(kind: error, actionLabel: ConnectStrings.ok, action: actions.onDismissNotice)
                         .padding(.horizontal, Spacing.s)
                 }
+                // A key change must be shown (VAULT-MESSAGING §10.4 `key_changed`).
+                if state.keyChanged { keyChangedCard }
                 if let asks, asks.prominent { asksCard(asks, asksName) }
                 // A person connection that VettID's service list names as a service (made before it said so): it can't take part
                 // in votes, and the app changes nothing about it on its own (screen 8).
@@ -173,6 +186,13 @@ struct DetailContent: View {
             }
             .padding(.bottom, 104)
         }
+    }
+
+    /// "The credential key of <name> changed since their last authentication. Check with them before you trust it."
+    private var keyChangedCard: some View {
+        NoticeCard(.warning, title: ConnectStrings.authKeyChanged(sharedName), announce: .polite)
+            .padding(.horizontal, Spacing.s)
+            .accessibilityIdentifier("auth_key_changed")
     }
 
     private var sharedName: String { AccountNames.isolateOrNull(connection.displayName) ?? ConnectStrings.nameNotShared }
@@ -283,7 +303,7 @@ struct InfoLine: View {
 }
 
 /// The profile shared with the member (VAULT-MESSAGING §10.8): the names on the peer's account (never verified), then
-/// the self-asserted extras (display name, shared items), each labelled so.
+/// the self-asserted extras (display name, shared items), each labeled so.
 struct ProfileCard: View {
     @Environment(\.vettIDColors) private var colors
     let connection: ConnectionInfo
@@ -294,7 +314,7 @@ struct ProfileCard: View {
         let hasName = profileName != nil
         DetailCard {
             CardTitle(text: ConnectStrings.detailProfile)
-            if c.accountName == nil && !hasName && c.sharedItems.isEmpty {
+            if Self.showsNone(c) {
                 Text(ConnectStrings.detailProfileNone).foregroundStyle(colors.onSurfaceVariant)
             }
             if let account = AccountNames.cleaned(c.accountName) {
@@ -303,7 +323,7 @@ struct ProfileCard: View {
                 if !c.isService { note(ConnectStrings.namesNote).padding(.bottom, Spacing.s) }
             }
             if hasName || !c.sharedItems.isEmpty {
-                if let profileName { InfoLine(label: ConnectStrings.detailProfileName, value: profileName) }
+                if let profileName { InfoLine(label: Self.profileNameLabel(c), value: profileName) }
                 if !c.sharedItems.isEmpty {
                     Text(ConnectStrings.detailSharedItems).vettIDFont(.labelLarge).padding(.top, Spacing.s)
                     ForEach(c.sharedItems, id: \.itemID) { item in
@@ -335,6 +355,17 @@ struct ProfileCard: View {
     /// The names' label: "VettID account name", or for a service "Name given by the service".
     static func accountNameLabel(_ c: ConnectionInfo) -> String {
         c.isService ? ServiceTexts.nameLabel : ConnectStrings.detailAccountName
+    }
+
+    /// "No profile shared": nothing visible in the account names or the display name, and no shared items.
+    static func showsNone(_ c: ConnectionInfo) -> Bool {
+        AccountNames.cleaned(c.accountName) == nil && AccountNames.cleaned(c.name) == nil && c.sharedItems.isEmpty
+    }
+
+    /// The display name's label: "Name given by the service" for a service without First Last, whose only name it is (the
+    /// service's label stands once, on the names row, as on vettid-android); "Display name" otherwise.
+    static func profileNameLabel(_ c: ConnectionInfo) -> String {
+        c.isService && AccountNames.cleaned(c.accountName) == nil ? ServiceTexts.nameLabel : ConnectStrings.detailProfileName
     }
 }
 

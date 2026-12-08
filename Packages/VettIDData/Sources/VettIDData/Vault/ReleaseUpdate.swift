@@ -93,6 +93,10 @@ public protocol ReleaseUpdateOps: AnyObject {
     /// The owner check is due or held (§3.6.5): the check comes first, the update never bypasses it.
     func ownerCheckDue() -> Bool
 
+    /// This phone holds the vault's `user_guid` (§6.7.1): without it the unlock refuses (`no_user_guid`), so the update
+    /// does not lock the vault first.
+    func userGuidUsable() -> Bool
+
     /// Locks the vault and waits (bounded) until the member API no longer sees it unlocked.
     func lock() async throws
 
@@ -243,6 +247,10 @@ public struct UpdateProgress: Equatable, Sendable {
 
     /// A step that waits for the member (a PIN, a choice, or "Continue").
     public var waiting: Bool { !step.running }
+
+    /// The step failed for want of a usable `user_guid` on this phone (``UnlockAttempt/isNoUserGuid(_:_:)``): no PIN and no
+    /// "Try again" can work, so neither is offered.
+    public var noUserGuid: Bool { UnlockAttempt.isNoUserGuid(failure, failureCode) }
 }
 
 /// The proactive release update: the offer the shell and Settings show, and the one-step update. Mirrors vettid-android
@@ -250,6 +258,9 @@ public struct UpdateProgress: Equatable, Sendable {
 @MainActor
 public protocol ReleaseUpdateRepository: AnyObject, Observable, Sendable {
     var offer: ReleaseUpdateOffer? { get }
+
+    /// The open vault must first move to the current release (``ReleaseUpdateManager/required``): the update has no "Not now".
+    var required: Bool { get }
 
     /// ``offer`` has been read from the manifest at least once in this process (before that, nil means "not known").
     var offerKnown: Bool { get }
@@ -272,6 +283,10 @@ public protocol ReleaseUpdateRepository: AnyObject, Observable, Sendable {
 
     /// Whether the owner check must come first (§3.6.5).
     func ownerCheckDue() -> Bool
+
+    /// This phone holds a `user_guid` it can unlock with (§6.7.1): without one, no update can reopen the vault, and no PIN
+    /// is asked for one.
+    var userGuidUsable: Bool { get }
 
     /// (VAULT-MESSAGING §11.14.9 step 2) Which PIN the vault expects, as a generation (``PhoneSecrets/pinGeneration``):
     /// a screen reads it when its keypad becomes usable and hands it over with the PIN; an unlock sends nothing once it
@@ -301,6 +316,8 @@ public protocol ReleaseUpdateRepository: AnyObject, Observable, Sendable {
 
 public extension ReleaseUpdateRepository {
     var pinGeneration: Int { 0 }
+
+    var required: Bool { false }
 
     func returnToPrevious(pin: String, generation: Int?) -> Bool { false }
 

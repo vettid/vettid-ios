@@ -6,7 +6,11 @@ import VettIDVault
 /// The vault calls behind ``ApprovalsManager`` (VAULT-MESSAGING §10.4, §10.12, §10.13, §6.8), one per type, as
 /// ``VaultApi`` has them; a test passes its own.
 public protocol ApprovalOps: Sendable {
-    func authenticateApprove(_ requestID: String) async throws
+    /// [documentSha256]: the hash of the document this device fetched and showed (0.89.0 §10.4 "Approval documents").
+    func authenticateApprove(_ requestID: String, documentSha256: String?) async throws
+    /// `connection.authenticate.document` (0.89.0): the challenge's document, standard base64; nil when the answer has no
+    /// `document` string.
+    func authenticateDocument(_ requestID: String) async throws -> String?
     func authenticateDeny(_ requestID: String) async throws
     func grantList() async throws -> JsonObject
     func grantDecide(_ requestID: String, approve: Bool, choice: GrantChoice) async throws -> JsonObject
@@ -17,6 +21,8 @@ public protocol ApprovalOps: Sendable {
     func shareDecide(_ ruleID: String, include: [String], decline: [String]) async throws -> JsonObject
     func shareDecide(_ ruleID: String, items: [String], approve: Bool) async throws -> JsonObject
     func sessionDeny(_ requestID: String) async throws
+    /// `device.session.approve{request_id, seconds}` (§6.8): the answer's `expires_at` (RFC 3339), or nil when it has none.
+    func sessionApprove(_ requestID: String, seconds: Int?) async throws -> String?
     /// Ends a desktop's or an agent's access session (`device.session.end`, §6.8).
     func sessionEnd(deviceID: String) async throws
     /// `device.list` (§10.3): the member's devices, with each access session's end.
@@ -74,8 +80,22 @@ public protocol ApprovalsRepository: ConnectionRequestsRepository {
     /// and the approval offered, only if it matches the hash (``CriticalUse/payloadVerified``).
     func loadCriticalUse(_ requestID: String) async throws
 
-    /// Opens the credential's unlock window with [password] and signs the challenge (§10.4).
+    /// Opens the credential's unlock window with [password] and signs the challenge (§10.4) in the purpose form. Refused
+    /// (``FailureKind/other``, nothing sent) for a challenge held with a document (0.89.0 "Approval documents"): that one
+    /// is approved only over its document, from the screen that showed it.
     func approveAuthentication(_ requestID: String, password: String) async throws
+
+    /// Fetches the document of [request], a challenge that carries one, and checks it against what the vault said of it
+    /// (0.89.0 §10.4 "Approval documents"): a ``ApprovalDocument/Failure`` means it cannot be shown, and the request can
+    /// only be denied. A vault failure (`not_found`: the ask ended) is thrown.
+    func authenticationDocument(_ request: AuthenticationRequest) async throws -> Result<ApprovalDocument, ApprovalDocument.Failure>
+
+    /// Opens the credential's unlock window with [password] and signs the challenge in the document form over [document],
+    /// the document the screen showed whole. When the vault answers `document_not_fetched`, the document is fetched again:
+    /// the same bytes are approved again once; anything else comes back as ``DocumentApproval/changed(_:)``, nothing
+    /// approved and the request still open.
+    func approveAuthentication(_ request: AuthenticationRequest, password: String, document: ApprovalDocument) async throws
+        -> DocumentApproval
 
     func denyAuthentication(_ requestID: String) async throws
 
@@ -98,6 +118,35 @@ public protocol ApprovalsRepository: ConnectionRequestsRepository {
 
     /// Declines a desktop's or agent's request (§6.8), by its ``PendingApproval/key``.
     func declineDeviceRequest(_ key: String) async throws
+    /// Approves the request [shown] an agent holds for approval (`approval.decide{approve: true}`, §6.8): only if the request
+    /// listed now is that one, byte for byte (its time of arrival aside), the approvals were not dropped since [generation] (the
+    /// ``forgetCount`` when the screen showed it), and [stillShown] says the screen still shows what it showed; judged again just
+    /// before the send. Only what the app shows in full (AA5, AA8), and a run with a `cwd` only when the item's settings, read
+    /// once the session is open, allow it. Nothing is sent otherwise: ``FailureKind/requestChanged`` for a request, or an item
+    /// list, that changed since it was shown; ``FailureKind/notSupported`` for what this version does not approve (an op it
+    /// cannot show, a run whose `cwd` the settings do not allow); ``FailureKind/notFound`` for one that is gone. The vault's
+    /// `result` is the answer; a request referred again (`referred`) leaves, the new one comes as a new approval.
+    ///
+    /// [target]: for a desktop's held block or removal, its connection as the screen named it (ANDROID-PLAN 0.1.145, 0.1.146):
+    /// approved only while the connection list names it the same way, judged here as well as by [stillShown].
+    func approveDeviceRequest(
+        _ shown: DeviceRequest, generation: Int, target: DesktopTargets.Shown?, stillShown: @escaping @MainActor () -> Bool
+    ) async throws -> DeviceDecision
+    /// Approves an access-session request (`device.session.approve{request_id, seconds}`, VAULT-MESSAGING §6.8) for [seconds]
+    /// (60 to 86,400): only the request [shown], as the list holds it now (byte for byte, its time of arrival aside), the
+    /// approvals not dropped since [generation] (the ``forgetCount`` when the screen showed it), and [stillShown] says the
+    /// screen still shows what it showed. Nothing is sent otherwise: ``FailureKind/requestChanged`` for a request that changed,
+    /// ``FailureKind/notSupported`` for anything but a session request or a length out of range, ``FailureKind/notFound`` for one
+    /// that is gone. The answer's `expires_at` is ``DeviceDecision/expiresAt``.
+    func approveSessionRequest(
+        _ shown: DeviceRequest, seconds: Int, generation: Int, stillShown: @escaping @MainActor () -> Bool
+    ) async throws -> DeviceDecision
+    /// AA8 "Fail closed": whether a run of [itemID] with a `cwd` and no `member_folder` may be approved for [agentID], from the
+    /// item's settings read now: only when they carry `run` without `folders`. nil: the read failed (a retry may answer).
+    func runCwdRule(agentID: String, itemID: String) async -> Bool?
+    /// AA8 "Approving and the pin": whether the item's settings, read now, record [program] at that path with that fingerprint.
+    /// False for a read that fails.
+    func programRecorded(agentID: String, itemID: String, program: String, sha256: String) async -> Bool
     /// When each desktop's or agent's access session ends, by device, as the vault last said (VAULT-MESSAGING 0.78.0 §6.8
     /// step 3: a renewal request is one from a device whose session has not expired).
     var deviceSessions: [String: Date] { get }
@@ -116,4 +165,13 @@ public protocol ApprovalsRepository: ConnectionRequestsRepository {
     func askDeviceSessions() -> DeviceSessionsAsk
     /// "Deny and end access now": `device.session.end{device_id}` alone; the device's asks leave with it.
     func endDeviceAccess(_ deviceID: String) async throws
+}
+
+extension ApprovalsRepository {
+    /// ``approveDeviceRequest(_:generation:target:stillShown:)`` for a request that names no connection.
+    public func approveDeviceRequest(
+        _ shown: DeviceRequest, generation: Int, stillShown: @escaping @MainActor () -> Bool
+    ) async throws -> DeviceDecision {
+        try await approveDeviceRequest(shown, generation: generation, target: nil, stillShown: stillShown)
+    }
 }
