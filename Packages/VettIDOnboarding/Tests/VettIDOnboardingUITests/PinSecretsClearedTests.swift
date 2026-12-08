@@ -235,6 +235,7 @@ final class SecretActions: UnlockActions, OwnerCheckActions {
     func setHoldOff(_ choice: HoldOffChoice) {}
     func lockVault() {}
     func acknowledgePresence() {}
+    func tickShown() {}
     func checkAgain() {}
 }
 #endif
