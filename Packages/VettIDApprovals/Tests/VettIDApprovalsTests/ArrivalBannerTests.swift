@@ -34,12 +34,19 @@ import Testing
         /// The time runs out for every sleep of [d] under way.
         func pass(_ d: Duration = .seconds(10)) { state.withLock { $0.passes[d, default: 0] += 1 } }
 
+        /// Waits until [n] sleeps were asked, for up to 10 s of real time (a count of yields runs out under a loaded run, and a
+        /// ``pass(_:)`` before its sleep began would then leave that sleep waiting for ever).
         func waitForAsks(_ n: Int) async {
-            for _ in 0..<2_000 where asked.count < n { await Task.yield() }
+            await waitUntil { self.asked.count >= n }
         }
 
         func waitForArms(_ n: Int) async {
-            for _ in 0..<2_000 where armsAsked < n { await Task.yield() }
+            await waitUntil { self.armsAsked >= n }
+        }
+
+        private func waitUntil(_ done: () -> Bool) async {
+            let end = ContinuousClock.now + .seconds(10)
+            while !done(), ContinuousClock.now < end { await Task.yield() }
         }
     }
 
