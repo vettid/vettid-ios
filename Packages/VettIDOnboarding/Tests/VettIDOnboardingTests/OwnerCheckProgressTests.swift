@@ -249,19 +249,84 @@ import VettIDDataTesting
         #expect(!vm.state.passed, "the hold's end closes nothing")
     }
 
-    /// A Lock vault that failed, then the dropped check's answer: a pass. The vault recorded it and is open, so the screen
-    /// closes, without the tick, rather than keep asking for the PIN and the password.
-    @Test func aDroppedPassAfterAFailedLockCloses() async {
+    /// A Lock vault that failed, then the dropped check's answer: a pass. The vault recorded it and is open: the screen no
+    /// longer asks for the PIN and the password, and keeps the lock's failure in view (never silent), with Lock vault again
+    /// and Continue, which closes it; no tick.
+    @Test func aDroppedPassAfterAFailedLockHoldsTheFailure() async {
         vault.fail["lock"] = FakeVaultRepository.failure(.network)
         let vm = await vm()
         await sendHeld(vm)
         vm.lockVault()
         for _ in 0..<200 where vm.state.locking { await Task.yield() }
-        #expect(vm.state.awaitingDropped && !vm.state.passed)
+        #expect(vm.state.awaitingDropped && !vm.state.passedLockFailed)
         answer.complete(())
         await vm.settle()
-        #expect(vm.state.passed && !vm.state.passedTick, "closed, no tick")
-        #expect(!vm.state.awaitingDropped)
+        expectHeldFailure(vm)
+        vm.acknowledgePresence()
+        #expect(vm.state.passed && !vm.state.passedTick, "Continue closes it, no tick")
+    }
+
+    /// The other order: the lock is on its way when the dropped check passes, and fails after. The same held failure.
+    @Test func aLockThatFailsAfterTheDroppedPassHoldsTheFailure() async {
+        let lockGate = TestDeferred<Void>()
+        vault.onLock = { try? await lockGate.value() }
+        vault.lockFailsAfterHook = FakeVaultRepository.failure(.network)
+        let vm = await vm()
+        await sendHeld(vm)
+        vm.lockVault()
+        for _ in 0..<200 where !vault.calls.contains("lock") { await Task.yield() }
+        answer.complete(())
+        for _ in 0..<200 where vm.checksOut > 0 { await Task.yield() }
+        #expect(vm.checksOut == 0 && vm.state.locking && !vm.state.passedLockFailed, "the lock still on its way")
+        lockGate.complete(())
+        await vm.settle()
+        expectHeldFailure(vm)
+    }
+
+    /// Lock vault again from the held failure: a second failure is shown in its place; a lock that goes through needs nothing
+    /// more of the screen.
+    @Test func lockVaultAgainFromTheHeldFailure() async {
+        vault.fail["lock"] = FakeVaultRepository.failure(.network)
+        let vm = await vm()
+        await sendHeld(vm)
+        vm.lockVault()
+        for _ in 0..<200 where vm.state.locking { await Task.yield() }
+        answer.complete(())
+        await vm.settle()
+        vault.fail["lock"] = FakeVaultRepository.failure(.vaultUnavailable)
+        vm.lockVault()
+        await vm.settle()
+        expectHeldFailure(vm, .vaultUnavailable)
+    }
+
+    /// The held failure: the lock's notice, Lock vault and Continue, no entries, nothing closed by itself.
+    private func expectHeldFailure(_ vm: OwnerCheckViewModel, _ kind: FailureKind = .network) {
+        let s = vm.state
+        #expect(s.passedLockFailed && !s.passed && !s.passedTick, "held, not closed")
+        if case .failed(kind, _)? = s.message {} else { Issue.record("the lock's failure: \(String(describing: s.message))") }
+        #expect(!s.entriesAllowed && !s.checking && !s.awaitingDropped)
+    }
+
+    /// A pass dropped by an earlier Lock vault does not hold a later lock's failure: the pass is tied to its own lock.
+    @Test func aPassDroppedByAnotherLockHoldsNothing() async {
+        let lockGate = TestDeferred<Void>()
+        vault.onLock = { try? await lockGate.value() }
+        let vm = await vm()
+        await sendHeld(vm)
+        vm.lockVault()
+        for _ in 0..<200 where !vault.calls.contains("lock") { await Task.yield() }
+        // The first lock goes through late; the member left and came back meanwhile, and locks again.
+        vm.cancel()
+        answer.complete(())
+        for _ in 0..<200 where vm.checksOut > 0 { await Task.yield() }
+        vault.onLock = nil
+        vault.fail["lock"] = FakeVaultRepository.failure(.network)
+        vm.lockVault()
+        for _ in 0..<200 where vm.state.locking { await Task.yield() }
+        #expect(!vm.state.locking)
+        #expect(!vm.state.passedLockFailed, "a pass dropped when the screen left is not this lock's")
+        lockGate.complete(())
+        await vm.settle()
     }
 
     /// Any other dropped answer after a failed lock leaves the screen asking, as before.
@@ -284,7 +349,7 @@ import VettIDDataTesting
         vm.lockVault()
         answer.complete(())
         await vm.settle()
-        #expect(!vm.state.passed && !vm.state.passedTick)
+        #expect(!vm.state.passed && !vm.state.passedTick && !vm.state.passedLockFailed)
     }
 
     /// A check sent before the screen started again (the same model shown for another check) is not this one's: its
@@ -357,6 +422,25 @@ import VettIDDataTesting
         vm.setPassword("pw")
         #expect(!vm.state.submitAllowed, "Check stays off until the vault's moment")
         vm.cancel()
+    }
+
+    /// The vault locks while the presence notice is shown: the notice goes with the lock, and Continue closes nothing.
+    @Test func aLockDuringThePresenceNoticeClosesNothing() async {
+        vault.presenceUnrecorded = true
+        let vm = await vm(.voluntary)
+        await sendHeld(vm)
+        answer.complete(())
+        await vm.settle()
+        #expect(vm.state.passedUnrecorded)
+        vault.lockedByOwnerCheck = true
+        for _ in 0..<200 where !vm.state.locked { await Task.yield() }
+        #expect(vm.state.locked && !vm.state.passedUnrecorded, "the locked view, not the notice")
+        vm.acknowledgePresence()
+        #expect(!vm.state.passed)
+        // Continue pressed in the same moment the lock lands: still nothing.
+        vm.state.passedUnrecorded = true
+        vm.acknowledgePresence()
+        #expect(!vm.state.passed, "never once locked")
     }
 
     @Test func theTickIsHeldOneSecondOrThreeWithVoiceOver() {

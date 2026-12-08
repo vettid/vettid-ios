@@ -110,6 +110,18 @@ public struct OwnerCheckScreen: View {
     public var body: some View {
         if state.passedTick {
             PassedTick(title: title)
+        } else if state.passedLockFailed {
+            // A dropped pass, then the Lock vault that dropped it failed: the lock's failure stays in view (never silent),
+            // with Lock vault again; Continue goes on, the vault being open and its check passed. Existing texts only.
+            FormScaffold(
+                title: title, primaryLabel: OnboardingStrings.continueLabel, busy: state.locking,
+                secondaryLabel: OnboardingStrings.ownerCheckLock,
+                onPrimary: { actions.acknowledgePresence() }, onSecondary: { actions.lockVault() }
+            ) {
+                OwnerCheckMessageView(state: state, title: title)
+            }
+            .blocksBackGesture(true)
+            .accessibilityIdentifier("owner_check_lock_failed_after_pass")
         } else if state.passedUnrecorded {
             FormScaffold(title: title, primaryLabel: OnboardingStrings.continueLabel, onPrimary: { actions.acknowledgePresence() }) {
                 PresenceNotice(scaledQuiet: state.scaledQuietText)

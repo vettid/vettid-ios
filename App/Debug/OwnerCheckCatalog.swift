@@ -92,6 +92,10 @@ enum OwnerCheckCatalog {
             s.awaitingDropped = true
             s.message = .failed(.network, code: nil)
         }
+        add("lock_failed_after_pass", "Lock vault failed after a dropped pass") { s in
+            s.passedLockFailed = true
+            s.message = .failed(.network, code: nil)
+        }
         add("passed", "Check passed") { $0.passedTick = true }
         add("presence", "Presence not recorded") { $0.presenceUnrecorded = true }
         add("passed_unrecorded", "Passed, presence not recorded") { $0.passedUnrecorded = true }

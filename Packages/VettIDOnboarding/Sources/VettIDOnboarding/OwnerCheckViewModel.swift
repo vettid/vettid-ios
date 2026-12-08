@@ -108,6 +108,9 @@ public struct OwnerCheckScreenState: Equatable, Sendable, CustomStringConvertibl
     /// the green tick and "Check passed" are held (``passedTickHold(voiceOver:)``), then ``OwnerCheckActions/tickShown()``
     /// closes the screen.
     public var passedTick = false
+    /// A check that passed had its answer dropped for the member's Lock vault, and that lock failed: the lock's failure stays
+    /// in view with Lock vault and Continue (``OwnerCheckViewModel/acknowledgePresence()``), no entries.
+    public var passedLockFailed = false
     /// (ANDROID-PLAN 0.1.124) The member's Lock vault failed while a check whose answer is dropped was still out: no second
     /// check goes alongside it until that one has returned.
     public var awaitingDropped = false
@@ -155,6 +158,7 @@ public struct OwnerCheckScreenState: Equatable, Sendable, CustomStringConvertibl
     /// Whether the check may be sent now (the PIN's length is the keypad's, checked by the screen).
     public var entriesAllowed: Bool {
         !busy && !locking && !locked && watch == .none && waitSeconds == 0 && !passedTick && !awaitingDropped
+            && !passedLockFailed
     }
 
     /// (ANDROID-PLAN 0.1.124) A check is with the vault: "Checking with your vault…" in place of the entries, no Check and no
@@ -274,10 +278,14 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
     /// How many checks were sent and have not returned (their answers used or dropped): more than one once a check whose
     /// answer is dropped is still out when the screen sends another (after leaving and coming back, say).
     @ObservationIgnored var checksOut = 0
-    /// A check whose answer was dropped for the member's Lock vault passed: the vault recorded it.
-    @ObservationIgnored var passDropped = false
-    /// The member's last Lock vault failed (the vault is still open).
-    @ObservationIgnored var lockFailed = false
+    /// Counts the member's presses of Lock vault: each lock's number ties a pass it dropped to that lock's failure.
+    @ObservationIgnored var lockSeq = 0
+    /// The lock whose press drops the answers coming now (nil once the screen left or started again).
+    @ObservationIgnored var droppingLock: Int?
+    /// The lock that dropped a check which passed: the vault recorded the pass.
+    @ObservationIgnored var passDroppedBy: Int?
+    /// The lock that failed last (the vault is still open).
+    @ObservationIgnored var failedLock: Int?
     /// Counts the trigger reads started (``readNowIfWatching()``).
     @ObservationIgnored var triggers = 0
     /// The reconnects seen (``OwnerCheckRepository/relayReconnects``).
@@ -335,6 +343,9 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
         stopReads()
         state.watch = .none
         state.locked = true
+        // Nothing passed is left to go on from: the presence notice and a held pass go with the lock.
+        state.passedUnrecorded = false
+        state.passedLockFailed = false
         // A pass whose tick was showing is not a success any more: the tick goes (the flow's timer, keyed on it, ends with
         // it), and its end closes nothing (``tickShown()``).
         state.passedTick = false
@@ -390,8 +401,9 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
     public func start(_ mode: OwnerCheckMode, carried: OwnerCheckMessage? = nil, wait: Int64 = 0) {
         // A check sent before this start is not this screen's any more: its answer is dropped.
         checkSeq += 1
-        passDropped = false
-        lockFailed = false
+        droppingLock = nil
+        passDroppedBy = nil
+        failedLock = nil
         ticker?.cancel()
         stopReads()
         let after = repo.unlockCheckOutcome
@@ -429,8 +441,9 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
     public func cancel() {
         // A check still out keeps ``checkOut`` until it returns: a lock that fails meanwhile still waits for it.
         checkSeq += 1
-        passDropped = false
-        lockFailed = false
+        droppingLock = nil
+        passDroppedBy = nil
+        failedLock = nil
         ticker?.cancel()
         stopReads()
         let s = state
@@ -438,8 +451,12 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
         state.presenceUnrecorded = s.presenceUnrecorded
     }
 
+    /// The member goes on from a pass that is not closed by itself: the presence notice, or a failed Lock vault after a
+    /// dropped pass (``OwnerCheckScreenState/passedLockFailed``). Never once the vault locked: there is no pass to go on
+    /// from.
     public func acknowledgePresence() {
-        if state.passedUnrecorded { state.passed = true }
+        guard !state.locked else { return }
+        if state.passedUnrecorded || state.passedLockFailed { state.passed = true }
     }
 
     public func tickShown() {
@@ -486,9 +503,9 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
             // watch included: the member chose to lock, or left, and a check after it reads the vault's state afresh.
             guard seq == checkSeq else {
                 if checksOut == 0 { state.awaitingDropped = false }
-                if r == .passed {
-                    passDropped = true
-                    closeAfterDroppedPass()
+                if r == .passed, let lock = droppingLock {
+                    passDroppedBy = lock
+                    holdAfterDroppedPass()
                 }
                 return
             }
@@ -506,7 +523,9 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
         // The check no longer counts as with the vault: the lock is what the screen waits for now (as vettid-android).
         state.busy = false
         state.locking = true
-        lockFailed = false
+        lockSeq += 1
+        let lock = lockSeq
+        droppingLock = lock
         // The kept PIN goes with the lock; a lock that fails leaves the screen asking for both again.
         dropKeptPin()
         // The member's lock ends the reads: a result that came after it must not say the vault locked for another reason.
@@ -528,23 +547,28 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
                 // A check still out (its answer dropped) holds back a second one until it returns.
                 s.awaitingDropped = checksOut > 0
                 state = s
-                lockFailed = true
-                closeAfterDroppedPass()
+                failedLock = lock
+                holdAfterDroppedPass()
                 // Still probably locked: the reads go on.
-                if watching, !state.locked, !state.passed { runReads() }
+                if watching, !state.locked, !state.passedLockFailed { runReads() }
             }
         }
     }
 
-    /// A check that passed had its answer dropped for the member's Lock vault, and that lock failed: the vault recorded the
-    /// pass and is open, so the screen closes, without the tick (the member asked to lock, not to be told the check passed),
-    /// rather than ask for the PIN and the password the vault no longer needs. (chosen; not in the spec)
-    private func closeAfterDroppedPass() {
-        guard passDropped, lockFailed, !state.locking, !state.locked else { return }
-        passDropped = false
+    /// A check that passed had its answer dropped for the member's Lock vault, and that same lock failed (in either order):
+    /// the vault recorded the pass and is open. The screen no longer asks for the PIN and the password the vault does not
+    /// need, and keeps the lock's failure in view, with Lock vault again and Continue to go on; never closed by itself, so
+    /// the failure is never silent. No tick: the member asked to lock, not to be told the check passed. (chosen; not in the
+    /// spec)
+    private func holdAfterDroppedPass() {
+        guard let lock = passDroppedBy, lock == failedLock, !state.locking, !state.locked else { return }
+        passDroppedBy = nil
         stopReads()
-        state.awaitingDropped = false
-        state.passed = true
+        var s = state
+        s.awaitingDropped = false
+        s.watch = .none
+        s.passedLockFailed = true
+        state = s
     }
 
     func startBackoff(_ seconds: Int64) {
