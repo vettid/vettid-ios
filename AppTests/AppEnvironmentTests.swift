@@ -94,9 +94,11 @@ struct AppEnvironmentTests {
             var info = Self.production
             info["VettIDEnvironment"] = kind
             let env = try #require(AppEnvironment(infoDictionary: info))
-            #expect(env.releaseLog == nil && (try env.trust()).releaseLog == nil, "\(kind)")
+            let trust = try env.trust()
+            #expect(env.releaseLog == nil && trust.releaseLog == nil, "\(kind)")
         }
         #expect(AltTrust.production.releaseLog == nil && ReleaseLogPinned.production == nil && ReleaseLogPinned.staging == nil)
-        #expect((try AppEnvironment.current.trust()).releaseLog == nil)
+        let current = try AppEnvironment.current.trust()
+        #expect(current.releaseLog == nil)
     }
 }
