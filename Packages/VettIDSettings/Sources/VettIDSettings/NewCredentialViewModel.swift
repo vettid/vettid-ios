@@ -104,9 +104,9 @@ public final class NewCredentialViewModel {
         case .notApplied, .ended, .notHolder:
             state = NewCredentialState()
             state.check = c.status
-        case .refused(let kind, _):
+        case .refused(let kind, let code, let wait):
             state.check = nil
-            refused(VaultFailure(kind))
+            refused(VaultFailure(kind, code: code, retryAfterSeconds: wait))
         }
         vault.waitForChangeCheck(nil)
         vault.acknowledgeChangeCheck()

@@ -268,7 +268,7 @@ import VettIDVault
         #expect(f?.kind == .changeUnresolved)
         service.loseAnswers([])
         await m.checkUnresolvedChange()
-        guard case .refused(let shown, _)? = m.changeCheck?.status else {
+        guard case .refused(let shown, _, _)? = m.changeCheck?.status else {
             Issue.record("not refused: \(String(describing: m.changeCheck))")
             return
         }

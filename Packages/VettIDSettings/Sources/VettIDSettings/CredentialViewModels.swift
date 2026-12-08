@@ -290,9 +290,9 @@ public final class ChangePasswordViewModel {
             state.done = true
         case .notApplied:
             state.check = .notApplied
-        case .refused(let kind, _):
+        case .refused(let kind, let code, let wait):
             state.check = nil
-            refused(VaultFailure(kind))
+            refused(VaultFailure(kind, code: code, retryAfterSeconds: wait))
         case .ended, .notHolder:
             // 0.45.0 step 3: either password may be the current one; no retry that sends them again. (VAULT-MESSAGING
             // 0.51.1; IOS-PLAN 0.1.13) Another phone is the holder: nothing kept either.

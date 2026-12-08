@@ -289,6 +289,20 @@ import VettIDDataTesting
         #expect(m.state.check == nil && !m.state.done)
     }
 
+    /// A refusal of the reset decided later with a wait (`retry_after`) counts it down, as the request's own does.
+    @Test func aLaterRefusalOfTheResetWithAWaitCountsItDown() async {
+        repo.fail["newCredential"] = FakeVaultRepository.failure(.changeUnresolved, code: VaultManager.codeChangeUnresolved)
+        repo.changeCheck = ChangeCheck(.reset, .checking)
+        let m = NewCredentialViewModel(repo: repo, vault: repo)
+        filled(m)
+        m.submit()
+        m.confirm()
+        await m.settle()
+        repo.changeCheck = ChangeCheck(.reset, .refused(.backoff, code: "backoff", retryAfterSeconds: 30))
+        #expect(await until { m.state.error == .backoff })
+        #expect(m.state.errorRetryAt?.isRunning() == true)
+    }
+
     /// VAULT-MESSAGING 0.51.1; IOS-PLAN 0.1.13: another phone became the holder while the reset was decided: the form
     /// says so, with nothing kept.
     @Test func anotherHolderEndsTheWait() async {

@@ -10,7 +10,7 @@ public enum ChangeCheckNotice {
     public static func text(_ c: ChangeCheck, timeScale: UInt64) -> String? {
         switch c.status {
         case .checking, .unreachable: nil
-        case .refused(let kind, _): kind.message(timeScale: timeScale)
+        case .refused(let kind, _, _): kind.message(timeScale: timeScale)
         case .applied, .notApplied, .ended: decided(c.type, c.status)
         case .notHolder: ChangeNoticeTexts.holderMoved
         }

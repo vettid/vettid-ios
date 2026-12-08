@@ -92,7 +92,7 @@ extension VaultManager {
         switch changeCheck?.status {
         case .applied?: return
         case .notApplied?: throw VaultFailure(.other, code: Self.codeChangeNotApplied)
-        case .refused(let kind, let code)?: throw VaultFailure(kind, code: code)
+        case .refused(let kind, let code, let wait)?: throw VaultFailure(kind, code: code, retryAfterSeconds: wait)
         case .ended?: throw VaultFailure(.other)
         case .notHolder?: throw VaultFailure(.notHolder, code: Self.codeNotHolder)
         case .checking?, .unreachable?, nil: throw VaultFailure(.changeUnresolved, code: Self.codeChangeUnresolved)
@@ -420,7 +420,7 @@ extension VaultManager {
         if marker.type == .reset, e.code == OwnerCheckManager.codeBadPin || e.code == OwnerCheckManager.codeBadPassword {
             ownerChecks.onOpened()
         }
-        changeCheck = ChangeCheck(marker.type, .refused(f.kind, code: f.code))
+        changeCheck = ChangeCheck(marker.type, .refused(f.kind, code: f.code, retryAfterSeconds: f.retryAfterSeconds))
         refreshPinStep()
     }
 

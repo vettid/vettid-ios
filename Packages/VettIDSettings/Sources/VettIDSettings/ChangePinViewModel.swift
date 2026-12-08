@@ -110,9 +110,11 @@ public final class ChangePinViewModel {
             state.done = true
         case .notApplied:
             state.check = .notApplied
-        case .refused(let kind, _):
+        case .refused(let kind, let code, let wait):
             state.check = nil
-            failed(kind, kept: state)
+            // The wait it asked for is kept and counted down, as the request's own refusal's is.
+            let refusal = VaultFailure(kind, code: code, retryAfterSeconds: wait)
+            failed(kind, kept: state, retryAt: waits.record(.changePin, error: refusal))
         case .ended, .notHolder:
             // 0.45.0 step 3: no retry that sends the PIN again; the entries go, and the PIN is uncertain. (VAULT-MESSAGING
             // 0.51.1; IOS-PLAN 0.1.13) Another phone is the holder: the entries go too, with no "Try again".
