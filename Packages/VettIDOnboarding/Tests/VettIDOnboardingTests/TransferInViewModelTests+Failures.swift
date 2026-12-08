@@ -42,5 +42,9 @@ extension TransferInViewModelTests {
         vm.scanned(code)
         await clock.runCurrent()
         #expect(vault.calls.filter { $0 == "transferIn" }.count == 2)
+        // A cancel forgets the code last read too.
+        #expect(vm.lastScan == code)
+        vm.cancel()
+        #expect(vm.lastScan == nil)
     }
 }

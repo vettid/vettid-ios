@@ -29,7 +29,7 @@ public final class TransferInViewModel: TransferInActions {
     @ObservationIgnored var ticker: Task<Void, Never>?
     /// The scanned text last tried (chosen; not in the spec): the camera keeps reading a QR left in front of it, so a
     /// refused or failed code is not sent again until the member opens the scan screen anew.
-    @ObservationIgnored private var lastScan: String?
+    @ObservationIgnored var lastScan: String?
     /// The take-up of a transfer not finished as the screen opens (``resume()``).
     @ObservationIgnored private var resumer: Task<Void, Never>?
     /// Follows the end of a transfer waited for in the background (``TransferEndNotice/transferEnd``), from after the start.
