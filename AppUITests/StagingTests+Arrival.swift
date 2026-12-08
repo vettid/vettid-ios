@@ -83,21 +83,26 @@ extension StagingTests {
     /// SpringBoard's notification banner: its short look's identifiers, or, as a fallback, a label naming the app ("VettID
     /// Staging") at the top of the screen.
     private static let bannerIDs = ["NotificationShortLookView", "BannerNotification"]
-    private static var systemBannerMatch: NSPredicate {
-        NSPredicate(format: "identifier IN %@ OR label CONTAINS %@", bannerIDs, "VettID")
-    }
+    /// The most elements naming the app that the fallback looks at (SpringBoard may name it elsewhere, as an icon's label).
+    private static let namedLimit = 4
 
-    /// Whether the system shows a notification banner now: one query of SpringBoard's `other` elements and one snapshot of
-    /// the first match, never a walk of its whole tree.
+    /// Whether the system shows a notification banner now: a query of SpringBoard's `other` elements by the banner's
+    /// identifiers; with none, the elements whose label names the app, each judged by its place (never only the first of
+    /// them, which may be another element naming the app), never a walk of its whole tree.
     @MainActor
     func systemBannerShown(_ app: XCUIApplication) -> Bool {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let first = springboard.otherElements.matching(Self.systemBannerMatch).firstMatch
-        guard let found = try? first.snapshot() else { return false }
-        if Self.bannerIDs.contains(found.identifier) { return true }
+        if springboard.otherElements.matching(NSPredicate(format: "identifier IN %@", Self.bannerIDs)).firstMatch.exists {
+            return true
+        }
+        let named = springboard.otherElements.matching(NSPredicate(format: "label CONTAINS %@", "VettID"))
         // A label naming the app: a banner only in the top quarter of the screen, and not a full-screen element.
         let height = app.frame.height > 0 ? app.frame.height : 800
-        return found.frame.minY < height / 4 && found.frame.height < height / 4
+        for i in 0..<min(named.count, Self.namedLimit) {
+            guard let found = try? named.element(boundBy: i).snapshot() else { continue }
+            if found.frame.minY < height / 4 && found.frame.height < height / 4 { return true }
+        }
+        return false
     }
 
     /// The looks at SpringBoard for a system notification banner while the in-app banner shows, and what is expected of them.
@@ -105,6 +110,8 @@ extension StagingTests {
     final class SystemBannerLooks {
         /// A look before View's tap only when one costs at most this (measured before the request came).
         static let cheap: TimeInterval = 0.5
+        /// A system banner shows for about 5 s: a run must have looked before then, or it saw nothing it could have seen.
+        static let lookBy: TimeInterval = 5
         let app: XCUIApplication
         let cost: TimeInterval
         /// `VETTID_STAGING_ARRIVAL_EXPECT_SYSTEM_BANNER=1`: one must show.
@@ -120,20 +127,27 @@ extension StagingTests {
 
         var isCheap: Bool { cost <= Self.cheap }
 
+        /// Whether a look at [mark] s still leaves View's tap at [tapAt] s on time.
+        func fits(at mark: TimeInterval, before tapAt: TimeInterval) -> Bool { mark + cost + 0.5 <= tapAt }
+
         /// One look now, its time after [shownAt] noted.
         func look(_ test: StagingTests, since shownAt: Date) {
             marks.append(Date().timeIntervalSince(shownAt))
             if test.systemBannerShown(app) { seen = true }
         }
 
-        /// Prints the looks taken and what they saw, and fails when none was taken, or when a system banner was seen (or, with
-        /// [expected], when none was).
+        /// Prints the looks taken and what they saw, and fails when none was taken before ``lookBy`` (a slow iPhone, where a
+        /// look costs too much to come before a late tap), or when a system banner was seen (or, with [expected], when none
+        /// was).
         func report(_ test: StagingTests) {
             let times = marks.map { String(format: "%.1f", $0) }
             print("ARRIVAL_SYSTEM_BANNER_LOOKS: \(times.count)")
             print("ARRIVAL_SYSTEM_BANNER_MARKS: \(times.isEmpty ? "none" : times.joined(separator: ","))")
             print("ARRIVAL_SYSTEM_BANNER: \(seen ? "shown" : "none")")
             if times.isEmpty { test.fail(app, "SpringBoard was not looked at for a system notification banner.") }
+            if !times.isEmpty, !marks.contains(where: { $0 < Self.lookBy }) {
+                test.fail(app, "SpringBoard was not looked at within \(Int(Self.lookBy)) s of the banner, while a system banner shows.")
+            }
             if expected, !seen { test.fail(app, "No system notification banner was seen, though one was expected.") }
             if !expected, seen { test.fail(app, "A system notification banner showed with the in-app banner.") }
         }
@@ -150,8 +164,9 @@ extension StagingTests {
 
     /// The banner: its text and View, the indicator beside it, then View tapped (`viewMode`) or the banner waited out,
     /// with SpringBoard looked at for a system notification banner meanwhile ([looks]): with View, before the tap only once,
-    /// at about 0.5 s (early) or 2 s (late) and only when a look is cheap, and right after the tap; waited out, at about 2, 5
-    /// and 8 s. False when no banner came (the rest is skipped; the expiry is still waited for).
+    /// at about 0.5 s (early, only when a look is cheap) or 2 s (late, when the look still leaves the tap on time), and right
+    /// after the tap; waited out, at about 2, 5 and 8 s. A run with no look before 5 s fails (``SystemBannerLooks/lookBy``).
+    /// False when no banner came (the rest is skipped; the expiry is still waited for).
     @MainActor
     private func arrivalBanner(_ app: XCUIApplication, banner: XCUIElement, viewMode: ArrivalView, looks: SystemBannerLooks) -> Bool {
         let appeared = banner.waitForExistence(timeout: 180)
@@ -172,7 +187,11 @@ extension StagingTests {
         let viewNode = all.first { $0.elementType == .button && $0.label == "View" }
         let hasView = viewNode != nil
         if let tapAt = viewMode.tapAt {
-            if looks.isCheap { looks.look(self, at: viewMode == .early ? 0.5 : 2, since: shownAt) }
+            if viewMode == .early, looks.isCheap {
+                looks.look(self, at: 0.5, since: shownAt)
+            } else if viewMode == .late, looks.fits(at: 2, before: tapAt) {
+                looks.look(self, at: 2, since: shownAt)
+            }
             tapView(app, frame: viewNode?.frame, at: tapAt, since: shownAt)
             looks.look(self, since: shownAt)
         } else {

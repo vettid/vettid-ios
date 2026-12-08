@@ -5,7 +5,9 @@
 # reports the banner, View (with --view or --view-late), that no system notification banner shows with it
 # ("ARRIVAL_SYSTEM_BANNER: none|shown", with the looks taken: "ARRIVAL_SYSTEM_BANNER_LOOKS: <n>", their times
 # "ARRIVAL_SYSTEM_BANNER_MARKS: <s>,<s>…" and one look's cost "ARRIVAL_SYSTEM_BANNER_COST: <s>"), the indicator, the
-# Approvals row's countdown and the indicator after the request expires undecided. The test member must already be connected to the member service.
+# Approvals row's countdown and the indicator after the request expires undecided. A run whose looks took none within 5 s
+# of the banner (a system banner shows about 5 s; on a slow iPhone a look may cost too much to come before --view-late's
+# tap) fails: it could not have seen one. The test member must already be connected to the member service.
 #
 #   scripts/staging-arrival-test.sh --device <id> --inputs <file> [--email-from <file>] [--view | --view-late]
 #                                   [--expect-system-banner] [--build] [--skip-build] [--keep-result]
@@ -109,9 +111,10 @@ mkfifo "${WORK}/lines"
 trap '' INT HUP
 scripts/staging-ui-test.sh "${args[@]}" >"${WORK}/lines" 2>&1 &
 pid=$!
-started=0 start_code=none
+started=0 start_code=none marks=""
 while IFS= read -r line; do
   printf '%s\n' "${line}"
+  if [[ "${line}" == ARRIVAL_SYSTEM_BANNER_MARKS:* ]]; then marks=${line#ARRIVAL_SYSTEM_BANNER_MARKS: }; fi
   if [[ ${started} -eq 0 && "${line}" == "ARRIVAL_READY: yes" ]]; then
     started=1
     start_code=$(curl -sS --max-time 30 -c "${WORK}/jar" -X POST -H 'Content-Type: application/json' \
@@ -125,4 +128,8 @@ status=$?
 set -e
 if [[ ${started} -eq 0 ]]; then echo "the test never got ready; no sign-in was started" >&2; exit 1; fi
 if [[ "${start_code}" != 202 ]]; then echo "the sign-in start answered ${start_code:-nothing}, not 202" >&2; exit 1; fi
+# A banner that came was looked for within 5 s (the test fails on it too; this keeps the script's own exit honest).
+if [[ -n "${marks}" ]] && ! awk -v m="${marks}" 'BEGIN { n = split(m, a, ","); for (i = 1; i <= n; i++) if (a[i] ~ /^[0-9.]+$/ && a[i] + 0 < 5) exit 0; exit 1 }'; then
+  echo "no look for a system banner within 5 s of the in-app banner (marks: ${marks})" >&2; exit 1
+fi
 exit "${status}"
