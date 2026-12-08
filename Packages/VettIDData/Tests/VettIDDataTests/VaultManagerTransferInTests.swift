@@ -324,7 +324,7 @@ import VettIDDataTesting
             return try await m.awaitTransferIn()
         }
         let pauses = phone.deadlinePauses
-        for _ in 0..<500 where pauses.lengths.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(await eventually { !pauses.lengths.isEmpty })
         service.transferRevokesFin = true
         await m.session?.device.flushOutbox() // the fin sent again is refused for good, silently
         try await Task.sleep(for: .milliseconds(200))
@@ -371,17 +371,6 @@ import VettIDDataTesting
         #expect(phone.attester.discarded == phone.attester.attested && !m.usesPhoneSecret)
     }
 
-    /// A vault release before 0.17.0 sends no `user_guid`: complete, but this phone cannot unlock the vault.
-    @Test func aTransferWithoutUserGuidCompletesAndSaysItCannotUnlock() async throws {
-        defer { phone.close() }
-        service.transferWithoutUserGuid = true
-        _ = try await m.transferIn(code: try code())
-        #expect(try await m.awaitTransferIn() == false)
-        #expect(m.record.value.userGuid.isEmpty && m.record.value.finishMovePending && m.phase == .setup(.finishing))
-        let r = try await m.finishMove(pin: pin)
-        #expect(r == .failed(.notSupported, code: UnlockAttempt.codeNoUserGuid))
-    }
-
     // MARK: - Finish the move
 
     func transferred() async throws {
@@ -412,7 +401,7 @@ import VettIDDataTesting
         service.unlockAnswers(.sealed("transfer_incomplete"))
         let r = try await m.finishMove(pin: pin)
         #expect(r == .failed(.transferIncomplete, code: "transfer_incomplete"))
-        #expect(m.finishMoveFailure == .transferIncomplete && m.finishMovePending && !m.rotateOffered)
+        #expect(m.finishMoveFailure?.kind == .transferIncomplete && m.finishMovePending && !m.rotateOffered)
         m.acknowledgeFinishMoveFailure()
         #expect(m.finishMoveFailure == nil)
         // It can be tried again, and finishes.
@@ -425,7 +414,7 @@ import VettIDDataTesting
         try await transferred()
         let r = try await m.finishMove(pin: "111111")
         if case .badPin = r {} else { Issue.record("\(r)") }
-        #expect(m.finishMoveFailure == .badPin && m.finishMovePending)
+        #expect(m.finishMoveFailure?.kind == .badPin && m.finishMovePending)
     }
 
     /// Once asked for, the move completes: the screen that asked going away only stops waiting.

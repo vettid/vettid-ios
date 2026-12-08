@@ -24,33 +24,6 @@ import VettIDUI
 import VettIDVotes
 import VettIDVotesUI
 
-/// What the shell asks of the calls (the app's `CallsHost`): whether a connection's page or a conversation shows a Call button
-/// now, a tap on it, and a conversation's call history.
-public struct ShellCalls {
-    public var canCall: @MainActor () -> Bool
-    public var call: @MainActor (String) -> Void
-    /// The calls' availability for a conversation: ready, going on, or not (the default follows [canCall]).
-    public var availability: @MainActor () -> ConversationCallAvailability
-    /// The calls with a connection (the default has none); nil when they could not be read.
-    public var history: @MainActor (String) async -> ConversationCallHistory?
-
-    public init(
-        canCall: @escaping @MainActor () -> Bool, call: @escaping @MainActor (String) -> Void,
-        availability: (@MainActor () -> ConversationCallAvailability)? = nil,
-        history: @escaping @MainActor (String) async -> ConversationCallHistory? = { _ in ConversationCallHistory() }
-    ) {
-        self.canCall = canCall
-        self.call = call
-        self.availability = availability ?? { canCall() ? .ready : .unavailable }
-        self.history = history
-    }
-
-    /// The calls as a conversation uses them.
-    var conversation: ConversationCalls {
-        ConversationCalls(availability: availability, history: history, call: call)
-    }
-}
-
 /// The open app (IOS-PLAN ID14): the slide-in drawer, the only top-level navigation (no tab bar), with its destinations in
 /// vettid-android's order; the owner check's banners above every screen; a navigation stack per destination for the
 /// screens pushed over it, with the system back gesture; the avatar sheet; and the owner check the member asks for
@@ -65,19 +38,19 @@ public struct AppShell: View {
     private let profiles: any ProfileRepository
     private let appLock: any AppLockSettings
     @Bindable var model: ShellModel
-    private let gate: OwnerCheckGate
+    let gate: OwnerCheckGate
     private let now: Date
     private let version: AppVersion
     private let installedFrom: InstalledFrom
     private let promptReason: String
     private let canary: (any CanaryManifestRepository)?
     private let canaryInbox: CanaryManifestInbox?
-    private let releaseUpdates: (any ReleaseUpdateRepository)?
+    let releaseUpdates: (any ReleaseUpdateRepository)?
     private let releaseNotes: (any ReleaseNotesRepository)?
-    private let releaseInbox: ReleaseUpdateInbox?
+    let releaseInbox: ReleaseUpdateInbox?
     let connections: (any ConnectionsRepository)?
-    private let connectionRequests: (any ConnectionRequestsRepository)?
-    private let inviteInbox: InviteLinkInbox?
+    let connectionRequests: (any ConnectionRequestsRepository)?
+    let inviteInbox: InviteLinkInbox?
     let messages: (any MessagesRepository)?
     private let attachments: (any AttachmentsRepository)?
     let feed: (any FeedRepository)?
@@ -88,16 +61,25 @@ public struct AppShell: View {
     let sharing: (any SharingRepository)?
     let votes: (any VotesRepository)?
     let devices: (any DevicesRepository)?
+    let itemWays: (any ItemWaysRepository)?
     let pairing: (any PairingRepository)?
     private let move: (any MoveRepository)?
     let calls: ShellCalls?
+    /// The banner for a new time-critical request (IOS-PLAN §4.12), fed by the app's notifications; nil without notifications.
+    let arrivals: ArrivalBanner?
     private let onOpenPortal: @MainActor () -> Void
     /// The member's own profile photo (VAULT-MESSAGING §10.8), decoded once per photo, for the top bar's avatar, the avatar
     /// sheet and the account card (vettid-android `rememberProfilePhoto(ownPhoto)`).
     @State private var ownPhoto: UIImage?
+    /// "Lock and unlock now" was refused, with nothing locked (no usable `user_guid`, §6.7.1), until "OK".
+    @State private var lockRefused = false
     /// The tags' colours while the vault is open (owner decision 2026-10-09): made with the shell, so nothing runs while
     /// the vault is locked.
     @State var tagColors: TagColorsKeeper?
+    /// The time the open approvals are judged at (``ApprovalsClock``).
+    @State var approvalsNow = Date()
+    @Environment(\.vettIDLocked) var appLocked
+    @Environment(\.scenePhase) var scenePhase
 
     /// [model]: where the member is, owned above the owner check's gate. [gate]: the owner check at [now] (the root re-reads
     /// it as time passes). [promptReason]: what the Face ID, Touch ID or passcode prompt says when the app lock is turned on.
@@ -141,9 +123,11 @@ public struct AppShell: View {
         sharing: (any SharingRepository)? = nil,
         votes: (any VotesRepository)? = nil,
         devices: (any DevicesRepository)? = nil,
+        itemWays: (any ItemWaysRepository)? = nil,
         pairing: (any PairingRepository)? = nil,
         move: (any MoveRepository)? = nil,
         calls: ShellCalls? = nil,
+        arrivals: ArrivalBanner? = nil,
         onOpenPortal: @escaping @MainActor () -> Void
     ) {
         self.account = account
@@ -158,6 +142,7 @@ public struct AppShell: View {
         self.version = version
         self.installedFrom = installedFrom
         self.promptReason = promptReason
+        self.arrivals = arrivals
         self.canary = canary
         self.canaryInbox = canaryInbox
         self.releaseUpdates = releaseUpdates
@@ -176,6 +161,7 @@ public struct AppShell: View {
         self.sharing = sharing
         self.votes = votes
         self.devices = devices
+        self.itemWays = itemWays
         self.pairing = pairing
         self.move = move
         self.calls = calls
@@ -184,16 +170,18 @@ public struct AppShell: View {
 
     /// A lost answer's decision reached while its screen was closed (VAULT-MESSAGING §11.14.9): once, until "OK".
     @ViewBuilder private var changeCheckNotice: some View {
+        if lockRefused {
+            // "Lock and unlock now" refused on a phone without a usable user_guid: the unlock screen's recover-or-erase words.
+            LockRefusedBanner(onOk: { lockRefused = false })
+        }
         // A change screen waiting for it shows the decision itself.
         if let check = vault.changeCheck, let text = ChangeCheckNotice.text(check, timeScale: vault.timeScale), !vault.changeCheckAwaited {
             if ChangeCheckNotice.offersLockAndUnlock(check) {
                 // The PIN is uncertain: the unlock's two prompts settle it at no cost (§11.14.9 step 3).
                 UrgentBanner(
                     text, actionLabel: ChangeCheckNotice.lockAndUnlock, onDismiss: { vault.acknowledgeChangeCheck() },
-                    action: {
-                        vault.acknowledgeChangeCheck()
-                        Task { try? await vault.lock() }
-                    }
+                    // §6.7.1: without a usable user_guid nothing is locked or sent; this phone could never unlock again.
+                    action: { if !vault.lockAndUnlockForChange() { lockRefused = true } }
                 )
                 .accessibilityIdentifier("change_check_notice")
             } else if ChangeCheckNotice.urgent(check) {
@@ -251,6 +239,7 @@ public struct AppShell: View {
                 VStack(spacing: 0) {
                     // Up to eight banners: a third of the screen at most, scrolling beyond that.
                     BannerArea {
+                        arrivalBanner
                         alarmBanner
                         RelayRefusedBanner(vault: vault, model: model)
                         OwnerCheckBanners(gate: gate, now: now, onCheckNow: { model.ownerCheck(holdOff: false) },
@@ -264,10 +253,13 @@ public struct AppShell: View {
                     }
                     NavigationStack(path: $model.path) {
                         root
+                            .environment(\.vettIDApprovalsIndicator, rootIndicator(indicator))
                             .toolbar(.hidden, for: .navigationBar)
                             .systemBackGesture()
                             .navigationDestination(for: ShellRoute.self) { route in
-                                detail(route).toolbar(.hidden, for: .navigationBar)
+                                detail(route)
+                                    .environment(\.vettIDApprovalsIndicator, detailIndicator(route, indicator))
+                                    .toolbar(.hidden, for: .navigationBar)
                             }
                     }
                 }
@@ -303,25 +295,22 @@ public struct AppShell: View {
             )
         }
         .environment(\.vettIDTagColors, tagColors?.colors ?? [:])
+        .environment(\.vettIDCallScreenShown, calls?.screenShown() ?? false)
+        // The member-asked check and the account sheet are presented over the shell without an `onDisappear`; the root's own
+        // presentations (the move's sheet, the canary alert) are not observable here, so a second counts through them.
+        .environment(\.vettIDOverlaid, model.asked != nil || model.showAccount)
+        .environment(\.vettIDOwnerCheckAsked, model.asked != nil)
         .onAppear { startTagColors() }
+        .modifier(ApprovalsClock(points: approvalsChangeAt, now: $approvalsNow))
+        .onChange(of: arrivalTrigger) { _, _ in updateArrivals() }
+        .onDisappear { arrivals?.reset() }
+        .modifier(ExpiryWatch(shell: self))
         .task(id: profiles.profile?.photo) {
             let decoded = await ProfilePhotos.decoded(profiles.profile?.photo)
             // A decode that began before the photo changed or was cleared does not show it after (IOS-PLAN §4.7).
             guard !Task.isCancelled else { return }
             ownPhoto = decoded
         }
-    }
-
-    private func openRequestedUpdate() {
-        guard let inbox = releaseInbox, inbox.pending else { return }
-        inbox.consume()
-        if releaseUpdates != nil, model.path.last != .releaseUpdate { model.push(.releaseUpdate) }
-    }
-
-    private func openInvite() {
-        guard let inbox = inviteInbox, let link = inbox.link else { return }
-        inbox.consume()
-        if connections != nil, connectionRequests != nil { model.openInvite(link) }
     }
 
     var chrome: ShellChrome {
@@ -355,7 +344,8 @@ public struct AppShell: View {
         case .approvals:
             if let approvals, let connections {
                 ApprovalsRoute(
-                    approvals: approvals, connections: connections, ownerChecks: ownerChecks, chrome: chrome, host: approvalsHost
+                    approvals: approvals, connections: connections, ownerChecks: ownerChecks, items: items, chrome: chrome,
+                    host: approvalsHost
                 )
             } else {
                 ComingLaterScreen(destination: model.destination, chrome: chrome)
@@ -421,7 +411,7 @@ public struct AppShell: View {
             itemsDetail(route)
         case .vote, .connectionVotes:
             votesDetail(route)
-        case .device, .deviceHistory, .pair: devicesDetail(route)
+        case .device, .itemWays, .deviceHistory, .pair: devicesDetail(route)
         }
     }
 

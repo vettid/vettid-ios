@@ -47,6 +47,16 @@ import VettIDDataTesting
         return condition()
     }
 
+    /// Waits until the message [id] was collected and acked. Counting the leased messages instead is no wait while the message is
+    /// still queued (leased is 0 then too), and it counts others: the replies to the reads the vault's opening still makes, which
+    /// a loaded machine has in flight when an event arrives, and which stay leased for their minute. The bound is long because
+    /// the collect, the handling (with its saves) and the ack are real requests to the fake relay, which a loaded machine delays
+    /// by seconds; it only delays a failure.
+    func waitUntilAcked(_ id: String?) async -> Bool {
+        guard let id else { return false }
+        return await waitFor(seconds: 30) { service.hasLeftMailbox(id) }
+    }
+
     @Test func withNoCallLeavingTheForegroundStopsTheCollectionAsBefore() async throws {
         defer { phone.close() }
         try await openVault()
@@ -306,10 +316,10 @@ import VettIDDataTesting
         let device = try #require(m.session).device
         let waiting = Task { try await device.awaitEvent("grant.value", timeout: 10) }
         try await Task.sleep(for: .milliseconds(200))
-        service.sendEvent("grant.value", "{}")
+        let id = service.sendEvent("grant.value", "{}")
         let got = try await waiting.value
         #expect(got.type == "grant.value")
-        #expect(await waitFor { service.mailboxCounts.leased == 0 }, "acked: not held")
+        #expect(await waitUntilAcked(id), "acked: not held: \(service.mailboxCounts)")
     }
 
     // MARK: the cap
@@ -458,13 +468,17 @@ import VettIDDataTesting
 
     // MARK: what is handled while held
 
-    /// What ends the session is not held: `device.unlinked` is acked and reaches the manager at once, not kept for the foreground.
+    /// What ends the session is not held: `device.unlinked` reaches the manager at once, not kept for the foreground.
     @Test func deviceUnlinkedIsHandledWhileHeld() async throws {
         defer { phone.close() }
         service.leasesCollected = 60
         try await heldBackground()
         service.unlinkThisPhone(reason: "transferred")
-        #expect(await waitFor { service.mailboxCounts.leased == 0 }, "acked, not left for the foreground")
+        // Handled at once, not kept for the foreground: the phone is erased and signed out. (The ack is not asserted: the
+        // erasure stops the collection, and under load it can cancel the collector before the ack of this very message goes
+        // out, leaving the message leased on a phone that no longer exists. Counting the mailbox's leased messages instead
+        // also counted the replies to the vault's own reads that were still in flight.)
+        #expect(await waitFor(seconds: 30) { m.phase == .signedOut }, "the unlinking is handled at once: \(m.phase)")
         #expect(m.heldEvents.isEmpty && !m.eventsMissedWhileHeld, "and not kept in memory either")
     }
 
@@ -472,8 +486,8 @@ import VettIDDataTesting
         defer { phone.close() }
         service.leasesCollected = 60
         try await heldBackground()
-        service.sendEvent("vault.held", "{}")
-        #expect(await waitFor { service.mailboxCounts.leased == 0 }, "not left unacked")
+        let id = service.sendEvent("vault.held", "{}")
+        #expect(await waitUntilAcked(id), "not left unacked: \(service.mailboxCounts)")
     }
 
     /// `sync.event` is held outside the cap: with the cap of others full, it is still left unacked.

@@ -21,7 +21,7 @@ import VettIDCrypto
     /// The call's diagnostics tick once a second; over twelve virtual hours that is 43 200 turns of the clock, so here it is slow.
     static let timings = CallTimings(diagnosticsEvery: .seconds(7200))
 
-    func controller(_ mic: FakeMicrophone, answering: (@MainActor () -> Void)? = nil) -> CallsController {
+    func controller(_ mic: FakeMicrophone, answering: (@MainActor (_ video: Bool) -> Void)? = nil) -> CallsController {
         let c = CallsController(vault: vault, engines: engines, microphone: mic, clock: clock, timings: Self.timings, answering: answering)
         controllers.append(c)
         return c
@@ -44,9 +44,9 @@ import VettIDCrypto
         )
     }
 
-    func incoming(_ connectionId: String = "conn-1", callId id: String = callId) throws -> IncomingCall {
+    func incoming(_ connectionId: String = "conn-1", callId id: String = callId, media: String = "audio") throws -> IncomingCall {
         IncomingCall(
-            callId: id, connectionId: connectionId, media: "audio", sdp: "v=0\r\n", exp: at(45_000), ringFor: 45,
+            callId: id, connectionId: connectionId, media: media, sdp: "v=0\r\n", exp: at(45_000), ringFor: 45,
             ice: CallWire.IceConfig(callId: id, exp: at(600_000), servers: []),
             negotiated: try CallMedia.Negotiated(chosen: .aes128Gcm, offered: [1]), ek: [UInt8](repeating: 0, count: 1216)
         )
@@ -61,7 +61,8 @@ import VettIDCrypto
     func activeCall(_ c: CallsController) async throws {
         vault.gatewayFake.startResult = { _, _ in try self.outgoing() }
         vault.gatewayFake.acceptResult = { _ in
-            let keys = CallKeys(suite: .aes128Gcm, send: filled(32, 5), receive: filled(32, 6))
+            let keys = CallKeys(suite: .aes128Gcm, send: filled(32, 5), receive: filled(32, 6),
+            sendVideo: filled(32, 7), receiveVideo: filled(32, 8))
             return AcceptedCall(callId: callId, sdp: "v=0\r\ns=answer\r\n", keys: keys)
         }
         let before = engines.created.count
@@ -458,6 +459,36 @@ import VettIDCrypto
         vault.updateShowing = true
         vault.gatewayFake.send(offerEvent())
         await settle()
+        #expect(c.state == .idle)
+    }
+
+    /// Owner decision 2026-11-18: while the daily owner check is due or held (or its screen covers the app), no call rings on
+    /// this phone, though the probe said the vault has calls; another device may still answer. Once it is done, one rings.
+    @Test func noOfferRingsWhileTheOwnerCheckIsDue() async {
+        vault.gatewayFake.incomingResult = { _ in try self.incoming() }
+        let c = controller(FakeMicrophone(.granted))
+        await unlock()
+        vault.ownerCheckShowing = true
+        vault.gatewayFake.send(offerEvent())
+        await settle()
+        #expect(c.state == .idle)
+        vault.ownerCheckShowing = false
+        vault.gatewayFake.send(offerEvent())
+        await settle()
+        #expect(c.state != .idle, "rings once the check is done")
+    }
+
+    /// An offer that waits for an unlock still in progress: the unlock completes with the daily check due, and it does not
+    /// ring (looked at again after the wait).
+    @Test func anOfferWaitingForTheUnlockDoesNotRingWhenTheCheckIsDue() async {
+        vault.gatewayFake.incomingResult = { _ in try self.incoming() }
+        let c = controller(FakeMicrophone(.granted))
+        await settle()
+        vault.gatewayFake.send(offerEvent())
+        await clock.advance(by: 500)
+        vault.ownerCheckShowing = true
+        await unlock()
+        await clock.advance(by: 3000)
         #expect(c.state == .idle)
     }
 }

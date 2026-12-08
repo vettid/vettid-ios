@@ -4,6 +4,7 @@ import UIKit
 import VettIDAltChan
 import VettIDCalls
 import VettIDCallsUI
+import VettIDCallsWebRTC
 import VettIDData
 import VettIDOnboarding
 import VettIDOnboardingUI
@@ -75,6 +76,7 @@ struct RootView: View {
     let composition: AppComposition
     @Binding var themeMode: ThemeMode
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(ScreenshotAllowance.self) private var screenshots
 
     var body: some View {
         AppLockGate(lock: composition.appLock, themeMode: themeMode) {
@@ -87,7 +89,8 @@ struct RootView: View {
         // The calls' own window: the call screen and the microphone dialogs over everything but the app lock (IOS-PLAN §6.6).
         .callsWindow(
             composition.calls, themeMode: themeMode,
-            hiddenFromAccessibility: composition.appLock.state == .locked || composition.appLock.state == .pending
+            hiddenFromAccessibility: composition.appLock.state == .locked || composition.appLock.state == .pending,
+            videoView: { CallVideoView.make() }, screenshots: screenshots
         )
         // The app lock's settings could not be read at launch (the iPhone not unlocked since it started): read again.
         .onChange(of: scenePhase) { _, now in if now == .active { composition.startAppLock() } }
@@ -163,8 +166,7 @@ struct AppRoot: View {
             // IOS-PLAN §4.4 (1): the vault does not count this phone as its credential's holder; over whatever sent the
             // request, which stays. Nothing is erased.
             // The notices of a move are the root's, above every phase (vettid-android `VettIdApp`).
-            VStack(spacing: 0) {
-                MoveNotices(vault: vault, phase: vault.phase)
+            MoveHoldScope(vault: vault, phase: vault.phase) {
                 content.credentialRequiredCover(
                     vault.credentialRequired, onRetry: { vault.credentialRequiredTryAgain() },
                     onLock: { Task { try? await vault.lock() } }
@@ -201,15 +203,13 @@ struct AppRoot: View {
             }
             // A lock (or anything that leaves the open app) starts the next open afresh, as vettid-android's new shell does.
             .onChange(of: vault.phase) { _, now in
-                // "Finish the move" locks and unlocks the vault under the screen that asked: the root stays as it was until
-                // the outcome (vettid-android `holdsRoot`).
+                // "Finish the move" locks and unlocks the vault under the screen that asked: the root stays as it was until the
+                // outcome (vettid-android `holdsRoot`).
                 if !vault.finishingMove { held = now }
                 closeIfNotOpen()
             }
             .onChange(of: vault.finishingMove) { _, finishing in
-                guard !finishing else { return }
-                held = vault.phase
-                closeIfNotOpen()
+                if !finishing { held = vault.phase; closeIfNotOpen() }
             }
             // SwiftUI hands Universal Links (`applinks:`) here too, as well as the `vettid` scheme and opened files.
             .onOpenURL { url in
@@ -268,19 +268,23 @@ struct AppRoot: View {
 
     /// IOS-PLAN §6.6: what is in flight (a lock's first attempt, the outbox, a vote window's lock) is finished in a
     /// background task, within the time iOS gives it, then the collection stops (not when the app came back meanwhile). At the task's expiration the
-    /// work is cancelled and the task ended. Nothing assumes it ran longer.
+    /// collection stops at once, the work is cancelled and the task ended. Nothing assumes it ran longer.
     private func leaveForeground() {
         let app = UIApplication.shared
         let background = BackgroundTask()
         let remaining = app.backgroundTimeRemaining
         // A margin before iOS's own end, and never more than half a minute (chosen; not in the spec).
         let seconds = remaining.isFinite ? min(max(remaining - 5, 1), 25) : 25
+        // This leaving, by the returns counted so far: a later leaving's expiration is its own.
+        let began = vault.foregroundReturns
         let work = Task { @MainActor in
-            await vault.onBackground(budget: .seconds(seconds))
+            await vault.onBackground(budget: .seconds(seconds), began: began)
             background.end(app)
         }
         background.id = app.beginBackgroundTask(withName: "vault-background") {
             MainActor.assumeIsolated {
+                // The collection stops before the app is suspended, not in the cancelled work's own time.
+                vault.backgroundExpired(began: began)
                 work.cancel()
                 background.end(app)
             }
@@ -332,24 +336,54 @@ struct AppRoot: View {
             OwnerCheckGateView(
                 vault: vault, path: shell.path, onGated: { shell.shown() }, onCovered: { shell.checkCovers = $0 }
             ) { gate, now in
-                AppShell(
-                    account: vault, vault: vault, ownerChecks: vault.ownerChecks, credential: vault, profiles: vault.profiles,
-                    appLock: appLock, model: shell, gate: gate, now: now,
-                    version: .of(Bundle.main.infoDictionary ?? [:]), installedFrom: InstalledFromBuild.current,
-                    promptReason: AppLockTexts.reason, canary: vault.canary, canaryInbox: canaryInbox,
-                    releaseUpdates: vault.releaseUpdate, releaseNotes: releaseNotes, releaseInbox: releaseInbox,
-                    connections: vault.connections, connectionRequests: vault.connections, inviteInbox: inviteInbox,
-                    messages: vault.messages, attachments: vault.attachments, feed: vault.feed, approvals: vault.approvals,
-                    history: vault.history, historyExport: vault.historyExport, items: vault.items, sharing: vault.sharing,
-                    votes: vault.votes, devices: vault.devices, pairing: vault.pairing, move: move,
-                    calls: calls.map { ShellCalls($0) }
-                ) { openPortal() }
-                .environment(\.accountDeletionURL, AccountDeletion.url(origin: environment.apiOrigin))
-                .modifier(OptionalNotificationsHook(
-                    notifications: notifications, model: shell, feed: vault.feed, checks: vault.ownerChecks
-                ))
+                let screen = OpenAppScreen.of(behind: vault.releaseUpdate.behind, checking: vault.releaseUpdate.checking)
+                switch screen {
+                case .releaseGate, .releaseCheck:
+                    // Until the vault is on the current release (owner decision 2026-11-17), only its update and the ways to
+                    // leave it. Inside the owner check's gate: the update asks for the check first when it is due. What the
+                    // notifications said is taken away, as when the app is covered.
+                    ReleaseRequiredGate(
+                        updates: vault.releaseUpdate, ownerCheck: vault.ownerChecks, notes: releaseNotes, vault: vault,
+                        account: vault, credential: vault, checking: screen == .releaseCheck,
+                        checkFailure: vault.releaseUpdate.checkFailure,
+                        onTryAgain: { Task { await vault.releaseUpdate.refreshOffer() } }
+                    ) { openPortal() }
+                    .environment(\.accountDeletionURL, AccountDeletion.url(origin: environment.apiOrigin))
+                    .modifier(GateCoversShell(notifications: notifications) { shell.markApprovalsCovered() })
+                case .shell:
+                    AppShell(
+                        account: vault, vault: vault, ownerChecks: vault.ownerChecks, credential: vault, profiles: vault.profiles,
+                        appLock: appLock, model: shell, gate: gate, now: now,
+                        version: .of(Bundle.main.infoDictionary ?? [:]), installedFrom: InstalledFromBuild.current,
+                        promptReason: AppLockTexts.reason, canary: vault.canary, canaryInbox: canaryInbox,
+                        releaseUpdates: vault.releaseUpdate, releaseNotes: releaseNotes, releaseInbox: releaseInbox,
+                        connections: vault.connections, connectionRequests: vault.connections, inviteInbox: inviteInbox,
+                        messages: vault.messages, attachments: vault.attachments, feed: vault.feed, approvals: vault.approvals,
+                        history: vault.history, historyExport: vault.historyExport, items: vault.items, sharing: vault.sharing,
+                        votes: vault.votes, devices: vault.devices, itemWays: vault.itemWays, pairing: vault.pairing, move: move,
+                        calls: calls.map { ShellCalls($0) }, arrivals: notifications?.arrivals
+                    ) { openPortal() }
+                    .environment(\.accountDeletionURL, AccountDeletion.url(origin: environment.apiOrigin))
+                    .modifier(OptionalNotificationsHook(
+                        notifications: notifications, model: shell, feed: vault.feed, checks: vault.ownerChecks
+                    ))
+                }
             }
         }
+    }
+}
+
+/// What the open vault shows (owner decision 2026-11-17): the release gate with the update while the vault is behind its
+/// release, with "Checking your vault's software" while its release is read (again, until that succeeds), and the shell
+/// otherwise.
+enum OpenAppScreen: Equatable {
+    case releaseGate
+    case releaseCheck
+    case shell
+
+    static func of(behind: Bool, checking: Bool) -> OpenAppScreen {
+        if behind { return .releaseGate }
+        return checking ? .releaseCheck : .shell
     }
 }
 

@@ -12,6 +12,7 @@ final class FakeAppVault: CallsAppVault {
 
     var gateway: any CallGateway { inner.gateway }
     var updateShowing: Bool { inner.updateShowing }
+    var ownerCheckShowing: Bool { inner.ownerCheckShowing }
     var isOpen: Bool { inner.unlocked }
     func unlockedChanges() -> AsyncStream<Bool> { inner.unlockedChanges() }
     func rechecks() -> AsyncStream<Void> { inner.rechecks() }
@@ -69,6 +70,65 @@ final class FakeAppVault: CallsAppVault {
         #expect(h.availability == .unknown && !h.canCall && !h.screenShown)
     }
 
+    /// (C4) The foreground state told while no vault was open is applied to the runtime built later, and each later value follows.
+    @Test func theAppBeingInTheBackgroundIsKeptForTheRuntimeBuiltLater() async throws {
+        let h = host()
+        h.start()
+        h.setAppActive(false)
+        vault.inner.setUnlocked(true)
+        await settle()
+        let machine = try #require(h.runtime?.controller.machine)
+        #expect(machine.appActive == false, "a vault opened in the background starts with the camera stopped")
+        h.setAppActive(true)
+        await settle()
+        #expect(machine.appActive)
+    }
+
+    /// (C4) The screen before the system's camera prompt is the host's while it is up, and a refusal ends it.
+    @Test func theCameraRationaleIsUpWhileTheExplainerAsksAndAnswersTheMember() async {
+        let explainer = CameraExplainer()
+        let h = CallsHost(
+            vault: vault,
+            parts: { [self] in
+                CallsParts(
+                    engines: engines, audio: audio, kit: kit, attach: { [kit] in kit.delegate = $0 }, tones: tones, microphone: mic,
+                    clock: clock, cameraExplainer: explainer
+                )
+            }
+        )
+        hosts.append(h)
+        h.start()
+        vault.inner.setUnlocked(true)
+        await settle()
+        #expect(!h.cameraPrompt)
+        let first = Task { await explainer.explain() }
+        await Task.yield()
+        #expect(h.cameraPrompt && h.screenShown, "the dialog is on the calls' window")
+        h.allowCamera()
+        #expect(await first.value && !h.cameraPrompt)
+        let second = Task { await explainer.explain() }
+        await Task.yield()
+        h.refuseCamera()
+        #expect(await second.value == false && !h.cameraPrompt)
+    }
+
+    /// (C4) The host says which cameras the phone has, to the screens and to the shell's Video call button; none by default.
+    @Test func theHostSaysWhichCamerasThePhoneHas() async {
+        #expect(host().cameras == .noCamera)
+        let h = CallsHost(
+            vault: vault,
+            parts: { [self] in
+                CallsParts(
+                    engines: engines, audio: audio, kit: kit, attach: { [kit] in kit.delegate = $0 }, tones: tones, microphone: mic,
+                    clock: clock
+                )
+            },
+            cameras: { CameraAvailability(positions: [.front]) }
+        )
+        hosts.append(h)
+        #expect(h.cameras.hasCamera && !h.cameras.canSwitch)
+    }
+
     @Test func theLockHookIsRegisteredOnceAtStart() async {
         let h = host()
         #expect(vault.hooks.isEmpty)
@@ -100,6 +160,27 @@ final class FakeAppVault: CallsAppVault {
         await settle()
         // A new opening builds the call logic again, over the same engine, CallKit and audio session.
         #expect(h.runtime != nil && h.runtime !== first && h.started == 2 && partsMade == 1)
+    }
+
+    /// The calls known to have ended (``CallMachine/endedWinners``, ``CallMachine/endedOthers``) are the machine's, and each
+    /// opening has a machine of its own: none of them reaches the next opening, whichever vault it opens (a sign-out to another
+    /// vault closes this one's opening like a lock).
+    @Test func theEndedCallListsDoNotReachTheNextOpening() async {
+        let h = host()
+        h.start()
+        vault.inner.setUnlocked(true)
+        await settle()
+        let first = h.runtime?.controller.machine
+        first?.rememberEndedOther(otherId)
+        first?.rememberEnded(glareId)
+        #expect(first?.hasEnded(otherId) == true && first?.hasEnded(glareId) == true)
+        vault.inner.setUnlocked(false)
+        await settle()
+        vault.inner.setUnlocked(true)
+        await settle()
+        let next = h.runtime?.controller.machine
+        #expect(next != nil && next !== first)
+        #expect(next?.endedOthers.isEmpty == true && next?.endedWinners.isEmpty == true)
     }
 
     @Test func aLockDropsTheCallLogicAfterACallWasTried() async throws {
@@ -154,7 +235,8 @@ final class FakeAppVault: CallsAppVault {
             )
         }
         gateway.acceptResult = { _ in
-            let keys = CallKeys(suite: .aes128Gcm, send: filled(32, 5), receive: filled(32, 6))
+            let keys = CallKeys(suite: .aes128Gcm, send: filled(32, 5), receive: filled(32, 6),
+            sendVideo: filled(32, 7), receiveVideo: filled(32, 8))
             return AcceptedCall(callId: callId, sdp: "v=0\r\ns=answer\r\n", keys: keys)
         }
         let before = engines.created.count

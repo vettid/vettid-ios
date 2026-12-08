@@ -103,6 +103,17 @@ public struct AuthenticationRequest: Equatable, Sendable {
     /// The number the sign-in screen shows too (0.79.0 §10.4 "Match code"), only on a sign-in and only when valid
     /// (``matchCode(_:purpose:)``); display only, never a proof that the screen is the real service.
     public var matchCode: String?
+    /// (0.89.0 §10.4 "Approval documents") On an approval challenge that carries a document: `document_sha256`, standard
+    /// base64 of its SHA-256, as the vault sent it (checked only against the fetched document, ``ApprovalDocument``).
+    /// Never the document itself, which `connection.authenticate.document` fetches.
+    public var documentSha256: String?
+    /// The document's byte length (`document_size`), when the vault gave a plain integer.
+    public var documentSize: Int?
+    /// `document_required: true`: an approval that does not sign the document cannot count.
+    public var documentRequired = false
+
+    /// Whether the challenge carries a document (§10.4: once the app shows documents, approved only from that screen).
+    public var hasDocument: Bool { documentSha256 != nil }
 
     /// [raw] as a challenge's match code: exactly 2 or 3 ASCII digits, kept as written ("07" stays "07"), and only with
     /// `purpose: "signin"`. Anything else is ignored, not refused: the challenge is shown as one without a code. The code
@@ -183,8 +194,8 @@ public struct ShareDecision: Equatable, Sendable {
     public var rule: ShareRule? { rules.first { $0.ruleID == ruleID } }
 }
 
-/// A desktop's or an agent's request (`approval.pending`, `device.session.pending`, §6.8): the app pairs no desktops or
-/// agents yet, so it can only be declined.
+/// A desktop's or an agent's request (`approval.pending`, `device.session.pending`, §6.8). An access-session request is
+/// approved for a length the member chooses; an agent's held approval only when the app shows it in full (AA5, AA8).
 public struct DeviceRequest: Equatable, Sendable {
     /// The event type, `approval.pending` or `device.session.pending`.
     public var type: String
@@ -196,6 +207,52 @@ public struct DeviceRequest: Equatable, Sendable {
     public var exp: Date?
     /// The device that asked (`device_id`); a closing `sync.event` `device.session` names it (VAULT-MESSAGING 0.70.0 §10.4.2).
     public var deviceID: String?
+    /// What an `approval.pending` asks (AA5, AA8), read strictly from the vault's own text; nil for a session request.
+    public var held: HeldApproval?
+    /// The approval an agent's `item.run` or `item.proxy` referred again `replaces` (§6.8 step 4), read from the envelope
+    /// whatever ``held`` reads as: a deny-only one still replaces the approval it names.
+    public var replaces: String?
+    /// The length the device asked for (`device.session.pending` `seconds`, VAULT-MESSAGING §6.8): nil for another request, or
+    /// one that did not say (or said something that is not a whole number of seconds from 1).
+    public var seconds: Int?
+
+    /// Every string compared as UTF-8 bytes, not as canonically equivalent text (``HeldApproval/==(_:_:)``).
+    public static func == (a: DeviceRequest, b: DeviceRequest) -> Bool {
+        a.type.sameBytes(b.type) && a.id.sameBytes(b.id) && a.deviceName.sameBytes(b.deviceName) && a.role.sameBytes(b.role)
+            && a.requestType.sameBytes(b.requestType) && a.receivedAt == b.receivedAt && a.exp == b.exp
+            && a.deviceID.sameBytes(b.deviceID) && a.held == b.held && a.replaces.sameBytes(b.replaces) && a.seconds == b.seconds
+    }
+
+    /// Whether [other] is this request as the member reads it: every member ``==`` compares, as bytes, except ``receivedAt``,
+    /// which is this phone's stamp and changes when the vault delivers the same `approval.pending` again (VAULT-MESSAGING
+    /// §6.8). The check of an approval against the request its screen showed.
+    public func sameContent(as other: DeviceRequest) -> Bool {
+        var o = other
+        o.receivedAt = receivedAt
+        return self == o
+    }
+
+    /// Whether [other] asks the same as this one, as the AA8 check of a `pending.list` entry against the event kept for the same
+    /// `approval_id` needs it: what it asks, its role, type, name, device and `replaces`, as bytes. (The times are not compared:
+    /// the list does not say when the event was received.)
+    func asksSame(as other: DeviceRequest) -> Bool {
+        held == other.held && role.sameBytes(other.role) && requestType.sameBytes(other.requestType)
+            && deviceName.sameBytes(other.deviceName) && replaces.sameBytes(other.replaces) && deviceID.sameBytes(other.deviceID)
+    }
+}
+
+/// The vault's answer to an approved held request (`approval.decide{approve: true}`, §6.8): [result] is `ok`, `referred` (§6.8
+/// step 4: asked again), or the code the held request was answered with (`forbidden`, `not_found`, `program_not_allowed`, ...);
+/// nil when the answer had none.
+public struct DeviceDecision: Equatable, Sendable {
+    public var result: String?
+    /// An approved access-session request (`device.session.approve`): when the access the answer names ends; nil when it named none.
+    public var expiresAt: Date?
+
+    public init(result: String?, expiresAt: Date? = nil) {
+        self.result = result
+        self.expiresAt = expiresAt
+    }
 }
 
 /// Something that waits for the member's decision (ANDROID-PLAN §4 Approvals). [key] is stable and unique across the

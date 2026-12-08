@@ -1597,17 +1597,6 @@
         }
       }
     },
-    "unlock_no_user_guid": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This phone cannot unlock your vault yet: it was moved here while your vault ran an older release. It can unlock once your vault is updated."
-          }
-        }
-      }
-    },
     "unlock_not_recognised_body": {
       "extractionState": "manual",
       "localizations": {
@@ -2209,6 +2198,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Unlock"
+          }
+        }
+      }
+    },
+    "ios_transfer_in_cancel_not_reached": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't cancel the move. Check your connection and try again."
+          }
+        }
+      }
+    },
+    "ios_transfer_in_cancel_refused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The move can't be stopped now; it ends in a few minutes."
           }
         }
       }
@@ -4044,17 +4055,6 @@
         }
       }
     },
-    "onboarding_moved_transferred_no_guid_body": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your vault now works with the credential on this phone. Your old phone erases VettID as soon as it hears from your vault. Your vault runs an older release, so this phone cannot unlock it after it locks until your vault is updated."
-          }
-        }
-      }
-    },
     "onboarding_moved_go": {
       "extractionState": "manual",
       "localizations": {
@@ -5361,6 +5361,50 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "transfer_in_cancel_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel the move?"
+          }
+        }
+      }
+    },
+    "transfer_in_cancel_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If you already approved the move on your old phone, don't cancel: your vault is moving to this phone, and canceling here loses it. Cancel only if you did not approve it."
+          }
+        }
+      }
+    },
+    "transfer_in_keep_waiting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep waiting"
+          }
+        }
+      }
+    },
+    "transfer_in_cancel_confirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel the move"
           }
         }
       }

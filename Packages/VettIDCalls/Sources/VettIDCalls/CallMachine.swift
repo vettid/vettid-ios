@@ -39,9 +39,30 @@ package final class CallMachine {
     @ObservationIgnored let timings: CallTimings
     /// Asked when a call's engine is made.
     @ObservationIgnored let config: @MainActor () -> MediaConfig
+    /// (C4) Whether the camera may be used, asked each time video is first used for something (the screens' permission prompt
+    /// is behind it): a video call placed, a video offer answered with video, video asked for in a call or accepted. False makes
+    /// the call (or the answer) voice only and says so (``VideoNotice/Kind/cameraNotAllowed``). The machine never asks the system
+    /// itself.
+    /// (C4) The camera question of a video call that is not placed yet (it is placed only when the member has answered it).
+    @ObservationIgnored var placing: Task<Void, Never>?
+    @ObservationIgnored var placingToken = 0
+    /// (C4) The camera failed while the app was in the background: the line is said when the app returns, if the call is still this one.
+    @ObservationIgnored var cameraStoppedPending: Int?
+    @ObservationIgnored let cameraAllowed: @MainActor () async -> Bool
+    /// (C4) Like ``cameraAllowed``, saying also that the member only closed our screen before the system's prompt; none: ``cameraAllowed``.
+    @ObservationIgnored let cameraAsk: (@MainActor () async -> CameraAnswer)?
+    /// (C4) The phone's cameras. None: nothing of video is offered or asked for, and the camera permission is never asked; one
+    /// camera: no **Switch camera**.
+    @ObservationIgnored let cameras: @MainActor () -> CameraAvailability
+    /// (C4) Whether the app is in the foreground, as last told (``setAppActive(_:)``), for each call's engine.
+    @ObservationIgnored var appActive = true
+    /// (C4) Where the screens draw the pictures (weakly: a screen that goes away is not kept alive), for each call's engine.
+    @ObservationIgnored var surfaces: [VideoSide: WeakSurface] = [:]
     @ObservationIgnored let inbox: AsyncStream<CallMessage>.Continuation
     @ObservationIgnored var session: CallSession?
     @ObservationIgnored var nextSeq = 0
+    /// (C4) The phone's default network as last read, nil before the first reading (which is a baseline, not a change).
+    @ObservationIgnored var lastPath: NetworkPath?
     /// Glare winners known to have ended: those that ended while this device's lost call waited for them, a held offer whose
     /// own end was held too, and a winner whose end was held with this call's glare end (put here before a replay). An offer
     /// for one of them that still arrives (late, or delivered again) is not rung or answered. A few ids.
@@ -50,9 +71,13 @@ package final class CallMachine {
     /// offer has not come yet: VAULT-MESSAGING §8.4 gives no order), including ends held while a start was out (when the
     /// call ends before its id, and those left once a replay has finished it), and incoming calls that rang here and ended:
     /// an offer for one of them that still arrives is not rung or answered either. Kept apart from ``endedWinners`` so that
-    /// many of them (a mailbox replayed after a reconnect) cannot push a glare's ended winner out. An end that arrives when
-    /// there is no session at all is not remembered (the held ones a replay leaves are). Both lists are memory only, and are
-    /// kept across a lock on purpose: a call that ended before a lock is still ended after it.
+    /// many of them (a mailbox replayed after a reconnect) cannot push a glare's ended winner out. An end that arrives with no
+    /// session at all is remembered too. Both lists are memory only, and are the machine's: each opening of the vault has a
+    /// machine of its own (``CallsRuntime``), so they last for one opening and never reach another, a sign-out to another vault
+    /// included. That rests on the vault's open state showing "not open" between two openings: ``CallsHost`` drops the runtime
+    /// only on that value, and keeps the one it has when the vault is opened again without it (the stream drops repeated
+    /// values). Leaving a vault for another goes through a phase that is not open (the phone is erased, then set up again).
+    /// A lock's ``vaultLocking()`` leaves the lists as they are for that opening's last moments.
     @ObservationIgnored var endedOthers: [String] = []
     @ObservationIgnored private var loops: [Task<Void, Never>] = []
     @ObservationIgnored private var watchers: [Int: AsyncStream<CallTransition>.Continuation] = [:]
@@ -65,8 +90,14 @@ package final class CallMachine {
 
     package init(
         signalling: any CallSignalling, engines: any MediaEngineFactory, clock: any CallClock = SystemCallClock(),
-        timings: CallTimings = CallTimings(), config: @escaping @MainActor () -> MediaConfig = { MediaConfig() }
+        timings: CallTimings = CallTimings(), config: @escaping @MainActor () -> MediaConfig = { MediaConfig() },
+        network: (any NetworkPathMonitor)? = nil, cameraAllowed: @escaping @MainActor () async -> Bool = { false },
+        cameras: @escaping @MainActor () -> CameraAvailability = { .noCamera },
+        cameraAsk: (@MainActor () async -> CameraAnswer)? = nil
     ) {
+        self.cameraAsk = cameraAsk
+        self.cameraAllowed = cameraAllowed
+        self.cameras = cameras
         self.signalling = signalling
         self.engines = engines
         self.clock = clock
@@ -81,11 +112,22 @@ package final class CallMachine {
             }
         })
         loops.append(Task { [weak self] in await self?.listen() })
+        if let network {
+            let paths = network.paths()
+            loops.append(Task { [weak self] in
+                for await p in paths {
+                    guard let self else { return }
+                    post(.network(p))
+                }
+            })
+        }
     }
 
     /// Stops the machine: a live call is let go (its engine closed, its keys wiped) and nothing is sent. A `call.start` still on
     /// its way is not ended either (a C2 vault ends unanswered calls itself; at S10 the callee's ring timer bounds it). The listening loop holds the machine until this is called.
     package func stop() {
+        placing?.cancel()
+        placing = nil
         inbox.finish()
         // No answer is handled from now on.
         startsInFlight = 0
@@ -135,10 +177,18 @@ package final class CallMachine {
     // MARK: the member
 
     /// Calls [connectionId]. Ignored while a call is live.
-    package func call(_ connectionId: String) { post(.call(connectionId: connectionId)) }
+    package func call(_ connectionId: String) { post(.call(connectionId: connectionId, video: false)) }
 
-    /// Answers the ringing call.
-    package func answer() { post(.answer) }
+    /// (C4) Calls [connectionId] with video, the front camera first. If the camera is not allowed (``cameraAllowed``) the call
+    /// goes out as a voice call, and says so. Ignored while a call is live.
+    package func callWithVideo(_ connectionId: String) { post(.call(connectionId: connectionId, video: true)) }
+
+    /// Answers the ringing call, voice only (what CallKit's own screen and a notification do: the camera never starts from
+    /// there). A video offer is then answered with its video section rejected (`port 0`).
+    package func answer() { post(.answer(video: false)) }
+
+    /// (C4) Answers the ringing video call with video (**Answer with video**), unless the camera is not allowed: then voice only.
+    package func answerWithVideo() { post(.answer(video: true)) }
 
     /// Declines the ringing call.
     package func decline() { post(.decline) }
@@ -157,9 +207,53 @@ package final class CallMachine {
     package func ringStopped(seq: Int) { post(.ringOver(seq: seq)) }
 
     /// The vault is being locked: a live call ends.
-    package func vaultLocking() { post(.hangUp(.locked)) }
+    package func vaultLocking() {
+        session?.locking = true
+        post(.hangUp(.locked))
+    }
 
     package func setMuted(_ muted: Bool) { post(.mute(muted)) }
+
+    // MARK: video (C4)
+
+    /// In a voice call: asks the other member for video (**Video**). The camera permission is asked first; the offer goes
+    /// out as `call.update{media: "video"}` and the camera starts when the answer has video.
+    package func requestVideo() { post(.requestVideo) }
+
+    /// In a video call: drops video (**Voice only**), an offer with `media: "audio"` that needs no consent.
+    package func dropVideo() { post(.dropVideo) }
+
+    /// The other member's video offer: **Turn on video** (the camera permission is asked, and a refusal answers voice only)...
+    package func acceptVideo() { post(.acceptVideo) }
+
+    /// ... and **Not now**. Neither within the time shown (``VideoRequest/peerAsks(until:)``) answers `media: "audio"`.
+    package func declineVideo() { post(.declineVideo) }
+
+    /// **Camera** on or off: no update, the track stays enabled and sends black frames while it is off.
+    package func setCamera(_ on: Bool) { post(.camera(on)) }
+
+    /// **Switch camera**: front and rear, no update.
+    package func switchCamera() { post(.switchCamera) }
+
+    /// Whether the app is in the foreground: in the background the camera stops and black frames are sent; on return it starts
+    /// again if it was on (chosen; not in the spec).
+    package func setAppActive(_ active: Bool) { post(.appActive(active)) }
+
+    /// (C4) Where the pictures of [side] are drawn, or nil for nowhere (a screen that is gone): handed to the call's engine now and to
+    /// each later call's. [surface] is what the media stack draws on (see ``MediaEngine/setVideoSurface(_:side:)``).
+    package func setVideoSurface(_ surface: AnyObject?, side: VideoSide) {
+        surfaces[side] = WeakSurface(surface)
+        session?.engine?.setVideoSurface(surface, side: side)
+    }
+
+    /// (C4) A screen that goes away lets go of its surface: nothing changes if another one has been set for [side] meanwhile.
+    package func releaseVideoSurface(_ surface: AnyObject, side: VideoSide) {
+        guard surfaces[side]?.value === surface else { return }
+        setVideoSurface(nil, side: side)
+    }
+
+    /// The screen has shown the last video notice.
+    package func clearVideoNotice() { post(.clearVideoNotice) }
 
     /// Clears an ended call.
     package func dismiss() { post(.dismiss) }
@@ -172,8 +266,9 @@ package final class CallMachine {
     private func handle(_ m: CallMessage) {
         let s = session
         switch m {
-        case .call(let connectionId): if s == nil { startOutgoing(connectionId) }
-        case .answer: if let s, s.phase == .incoming { answerIncoming(s) }
+        case .call(let connectionId, let video): if s == nil { startCall(connectionId, video: video) }
+        case .callCameraAsked(let token, let connectionId, let answer): if s == nil { onPlaceCameraAsked(token, connectionId, answer) }
+        case .answer(let video): if let s, s.phase == .incoming { answerOrAsk(s, video: video) }
         case .decline:
             if let s, s.phase == .incoming {
                 s.memberEnded = true
@@ -204,11 +299,15 @@ package final class CallMachine {
         case .startReturned: startsInFlight = max(startsInFlight - 1, 0)
         case .timer(let seq, let kind): if let s, s.seq == seq { onTimer(s, kind) }
         case .path(let seq, let relayed): if let s, s.seq == seq { s.relayed = relayed }
+        case .update(let seq, let report): if let s, s.seq == seq { onUpdateReport(s, report) }
+        case .network(let path): onNetwork(path)
+        default: handleVideo(s, m)
         }
     }
 
     /// Keeps [e] for a call that has no id yet (see ``CallSession/early``); true if it was kept.
     private func heldEarly(_ s: CallSession?, _ e: SignalEvent) -> Bool {
+        if let s, endsPendingStart(s, e) { return true }
         guard let s, s.callId == nil, s.early.count < Self.maxEarly else { return false }
         if case .offer = e { return false }
         s.early.append(e)
@@ -216,6 +315,9 @@ package final class CallMachine {
     }
 
     func newSession(_ connectionId: String, _ direction: CallDirection) -> CallSession {
+        // A video call still waiting for the camera question is dropped: another call has begun.
+        placing?.cancel()
+        placing = nil
         let s = CallSession(seq: nextSeq, connectionId: connectionId, direction: direction, tappedAtMs: clock.elapsedMs())
         nextSeq += 1
         session = s
@@ -257,6 +359,8 @@ package final class CallMachine {
             failure = .failed
         }
         s.engine = made
+        made?.setAppActive(appActive)
+        for (side, surface) in surfaces { made?.setVideoSurface(surface.value, side: side) }
         guard let engine = made, failure == nil else {
             finish(s, failure ?? .failed, nil)
             return false
@@ -274,4 +378,10 @@ package final class CallMachine {
     func uncancellable<T: Sendable>(_ body: @escaping @MainActor () async throws -> T) async throws -> T {
         try await Task { try await body() }.value
     }
+}
+
+/// A weak reference to a video surface.
+struct WeakSurface {
+    weak var value: AnyObject?
+    init(_ value: AnyObject?) { self.value = value }
 }

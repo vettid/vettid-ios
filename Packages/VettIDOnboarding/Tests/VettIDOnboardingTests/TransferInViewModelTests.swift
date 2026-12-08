@@ -36,7 +36,7 @@ import VettIDDataTesting
         #expect((650...660).contains(vm.state.secondsLeft) && !vm.state.busy)
         vault.transferApproval.complete()
         await clock.advance(seconds: 2)
-        #expect(vm.state.step == .done && vm.state.sas == nil && vm.state.canUnlockLater)
+        #expect(vm.state.step == .done && vm.state.sas == nil)
         #expect(vault.phase == .setup(.finishing))
         vm.finish()
         await vm.settle()
@@ -72,6 +72,25 @@ import VettIDDataTesting
         #expect(vm.back(), "Back stays on the screen")
         await vm.settle()
         #expect(vm.state.step == .compare && !vault.calls.contains("abandonTransferIn"))
+    }
+
+    /// A start adopted with its real start unknown (§11.14.10 rule 5): no Cancel from the start, yet the comparison code and
+    /// its countdown show until the old phone can no longer approve; then the check.
+    @Test func anAdoptedStartShowsTheCodeWithoutCancel() async throws {
+        let vm = model()
+        vm.scan()
+        vm.scanned(try qr())
+        await clock.runCurrent()
+        vault.abandonClosed = true
+        vault.checksTransfer = false
+        await clock.advance(seconds: 1)
+        #expect(vm.state.closing && !vm.state.checking && vm.state.sas != nil && vm.closesNow)
+        vm.cancel()
+        await vm.settle()
+        #expect(vm.state.step == .compare && vm.state.sas != nil && !vault.calls.contains("abandonTransferIn"))
+        vault.checksTransfer = true
+        await clock.advance(seconds: 1)
+        #expect(vm.state.closing && vm.state.checking)
     }
 
     /// The repository decides, not the ticker's last second: no abandon even before the ticker shows it.
@@ -139,17 +158,15 @@ import VettIDDataTesting
         #expect(vm.state.step == .done && vm.state.phoneSecret)
     }
 
-    /// VAULT-MESSAGING 0.17.0 §6.7.1: a vault release before 0.17.0 gives no user_guid; the transfer completes with a warning.
-    @Test func aTransferWithoutUserGuidCompletesAndWarns() async throws {
-        vault.transferGaveUserGuid = false
+    /// (§6.7.1) A paired transfer that cannot complete for want of a `user_guid` (the unlock's `no_user_guid`) stopped on this
+    /// phone.
+    @Test func aTransferWithoutAUserGuidStopped() async throws {
+        vault.fail["awaitTransferIn"] = FakeVaultRepository.failure(.notSupported, code: UnlockAttempt.codeNoUserGuid)
         let vm = model()
         vm.scan()
         vm.scanned(try qr())
         await clock.runCurrent()
-        vault.transferApproval.complete()
-        await clock.advance(seconds: 2)
-        #expect(vm.state.step == .done && !vm.state.canUnlockLater)
-        #expect(vault.phase == .setup(.finishing))
+        #expect(await eventually { vm.state.step == .stopped }, "\(vm.state.step)")
     }
 
     @Test func rejectedOnTheOldPhone() async throws {
@@ -266,6 +283,8 @@ import VettIDDataTesting
         vm.scanned(try qr())
         await clock.runCurrent()
         #expect(vm.back())
+        #expect(vm.state.confirmCancel && vm.state.step == .compare && !vault.calls.contains("abandonTransferIn"), "asks first")
+        vm.confirmCancel()
         await vm.settle()
         #expect(vault.calls.contains("abandonTransferIn") && vm.state.step == .intro)
         #expect(!vm.back())
@@ -422,9 +441,13 @@ import VettIDDataTesting
         vm.scanned(try qr())
         await clock.runCurrent()
         vault.transferApproval.complete()
-        vm.back() // cancels
+        // The fake's approval pairs at once; the read after the abandon says the phone is not paired.
+        let v = vault
+        vault.refreshEffect = { v.phase = .setup(.vaultElsewhere) }
+        vm.back() // asks
+        vm.confirmCancel()
         await clock.advance(seconds: 2)
-        #expect(vm.state.step == .intro && vm.state.sas == nil)
+        #expect(await eventually { vm.state.step == .intro && vm.state.sas == nil })
     }
 
     @Test func aFailureThatReturnsAfterCancelChangesNothing() async throws {
@@ -434,8 +457,9 @@ import VettIDDataTesting
         await clock.runCurrent()
         vault.transferApproval.fail(FakeVaultRepository.failure(.rejected, code: "rejected"))
         vm.cancel()
+        vm.confirmCancel()
         await clock.advance(seconds: 2)
-        #expect(vm.state.step == .intro)
+        #expect(await eventually { vm.state.step == .intro })
     }
 
     /// An error that is not a vault failure ends the step with "other": the screen never freezes.

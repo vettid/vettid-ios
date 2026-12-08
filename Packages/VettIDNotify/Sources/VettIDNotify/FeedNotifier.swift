@@ -5,7 +5,8 @@ import VettIDVault
 /// Posts and removes ``LocalNotification``s (``SystemNotificationPoster`` on the iPhone; a list in tests).
 @MainActor
 public protocol NotificationPoster: AnyObject {
-    func post(_ n: LocalNotification)
+    /// Posts [n]; [added] is told once whether the center took it and it still stands (not removed while it was added).
+    func post(_ n: LocalNotification, added: @escaping @MainActor (Bool) -> Void)
 
     /// Removes the notifications [ids], delivered or pending.
     func remove(_ ids: [String])
@@ -13,6 +14,10 @@ public protocol NotificationPoster: AnyObject {
     /// Removes every feed item notification still showing, whoever posted it (a process that ended with the vault open
     /// leaves them behind). Notifications that are not a feed item's are kept.
     func removeLeftovers()
+}
+
+extension NotificationPoster {
+    func post(_ n: LocalNotification) { post(n, added: { _ in }) }
 }
 
 /// Turns the feed into notifications (ANDROID-PLAN §4 Notification modes 7 and 8; IOS-PLAN §6.7). One per item, updated in
@@ -43,6 +48,16 @@ public final class FeedNotifier {
     private let voteListWait: Duration
     /// The item notifications this process posted that may still show.
     private(set) var posted = Set<String>()
+    /// The items whose latest arrival got an alerting (not passive) notification, until the in-app banner asks
+    /// (``takeAlerted(_:)``): an update of a batch's notification does not alert, and nothing is posted while notifications are
+    /// not allowed or the Notifications list is in front.
+    private(set) var alerted = Set<String>()
+    /// The items whose alerting notification is being added to the center, and the banner's asks waiting for the answer.
+    private var adding: [String: Int] = [:]
+    private var adds = 0
+    private var waiters: [String: [CheckedContinuation<Bool, Never>]] = [:]
+    /// Whether the iPhone's settings let a notification alert now (banners on), read when asked.
+    private let canAlert: @MainActor () async -> Bool
     /// The choice the notifications showing were built with (read at start, then each choice told).
     private var shownWith: NotificationPreviews
 
@@ -60,8 +75,10 @@ public final class FeedNotifier {
         names: @escaping @MainActor () -> FeedNames,
         messageText: @escaping @MainActor (_ connectionID: String, _ messageID: String) -> String?,
         refreshVotes: @escaping @MainActor () async -> Bool,
-        voteListWait: Duration
+        voteListWait: Duration,
+        canAlert: @escaping @MainActor () async -> Bool = { true }
     ) {
+        self.canAlert = canAlert
         self.refreshVotes = refreshVotes
         self.voteListWait = voteListWait
         self.poster = poster
@@ -100,6 +117,8 @@ public final class FeedNotifier {
     /// clock): the list is read again first, at most ``defaultVoteListWait``; if that does not go through, the generic
     /// "Vote results are out".
     public func arrived(_ item: FeedItem) {
+        // This arrival replaces the last one's mark.
+        alerted.remove(item.itemID)
         guard NotificationMapping.category(item) != nil, notifiable(item) else { return }
         guard item.kind == "vote.result", previews() != .nothing else { return deliver(item, votesFresh: true) }
         let refresh = refreshVotes
@@ -107,6 +126,44 @@ public final class FeedNotifier {
         Task { [weak self] in
             let fresh = await Self.within(wait, refresh)
             self?.deliver(item, votesFresh: fresh)
+        }
+    }
+
+    /// Whether the latest arrival of [itemID] got an alerting notification (a banner and a sound while the app is open), and
+    /// forgets it: asked once per arrival by the in-app banner, which speaks for itself only when the system notification did not
+    /// alert (chosen; not in the spec).
+    /// "Alerting" means the center took the notification and the iPhone's settings let it show a banner now (read here), not
+    /// that it was asked for; an add still under way is waited for.
+    public func takeAlerted(_ itemID: String) async -> Bool {
+        let posted: Bool
+        if alerted.remove(itemID) != nil {
+            posted = true
+        } else if adding[itemID] != nil {
+            posted = await withCheckedContinuation { waiters[itemID, default: []].append($0) }
+        } else {
+            posted = false
+        }
+        guard posted else { return false }
+        return await canAlert()
+    }
+
+    /// The center answered the add of [id]'s alerting notification.
+    /// Only the current add of the item counts: an earlier one that ends after a re-arrival started another changes nothing.
+    private func addEnded(_ id: String, generation: Int, _ stands: Bool) {
+        guard adding[id] == generation else { return }
+        adding[id] = nil
+        if let asking = waiters.removeValue(forKey: id), !asking.isEmpty {
+            for w in asking { w.resume(returning: stands) }
+        } else if stands {
+            alerted.insert(id)
+        }
+    }
+
+    private func forget(_ ids: some Sequence<String>) {
+        for id in ids {
+            alerted.remove(id)
+            adding[id] = nil
+            for w in waiters.removeValue(forKey: id) ?? [] { w.resume(returning: false) }
         }
     }
 
@@ -151,12 +208,19 @@ public final class FeedNotifier {
         var n = NotificationContent.of(item, category: category, previews: p, names: names, messageText: text)
         n.update = posted.contains(item.itemID)
         posted.insert(item.itemID)
-        poster.post(n)
+        alerted.remove(item.itemID)
+        guard !n.update, category.level != .passive else { return poster.post(n) }
+        let id = item.itemID
+        adds += 1
+        let generation = adds
+        adding[id] = generation
+        poster.post(n) { [weak self] ok in self?.addEnded(id, generation: generation, ok) }
     }
 
     /// The feed's items now (``FeedManager/onItems``): those read, archived or deleted here or on another device go.
     public func itemsChanged(_ items: [FeedItem]) {
         let active = Set(items.filter { $0.status == FeedManager.statusActive }.map(\.itemID))
+        forget(alerted.union(adding.keys).union(waiters.keys).filter { !active.contains($0) })
         let gone = posted.subtracting(active)
         guard !gone.isEmpty else { return }
         posted.subtract(gone)
@@ -168,6 +232,7 @@ public final class FeedNotifier {
     public func cleared() {
         let all = posted.sorted()
         posted = []
+        forget(alerted.union(adding.keys).union(waiters.keys))
         if !all.isEmpty { poster.remove(all) }
         poster.removeLeftovers()
     }

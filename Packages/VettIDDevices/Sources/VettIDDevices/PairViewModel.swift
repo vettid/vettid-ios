@@ -76,6 +76,10 @@ public final class PairViewModel {
     @ObservationIgnored private var seenRole: PairRole
     /// A stage other than nothing was seen, and the screen is not being closed.
     @ObservationIgnored private var sawStage = false
+    /// The form this screen asks for: a code when it opens; then the form of the last code it showed, or the link once the member
+    /// asked for it, so that New code and Try again keep the form (a vault that answers a code request with a link shows the link).
+    /// A new screen starts with a code again.
+    @ObservationIgnored private var form = PairForm.code
     @ObservationIgnored private var closing = false
     /// The pairing this screen saw (``PairingState/token``): read by `deinit`, which is not on the main actor.
     @ObservationIgnored private let own = OSAllocatedUnfairLock(initialState: Own())
@@ -140,6 +144,7 @@ public final class PairViewModel {
             sawStage = true
             seenRole = p.role
         }
+        if case .code(let c) = p.stage { form = c.isCode ? .code : .link }
         // A pairing of this screen's: a stage of one, or a failure of its code.
         if p.stage != .idle || p.error != nil { own.withLock { $0.token = p.token } }
         recompute()
@@ -168,13 +173,31 @@ public final class PairViewModel {
         sheetFor = nil
         sawStage = false
         recompute()
-        let (repo, role, owner) = (repo, codeRole, owner)
+        let (repo, role, owner, form) = (repo, codeRole, owner, form)
         let token = own.withLock { $0.token }
         work.launch {
             // What the screen read of its last pairing is cleared, an expired code excepted: ``PairingRepository/start(_:owner:)``
             // rejects that one (clearing it first would leave nothing to reject).
             if let token, !Self.isExpired(repo.state.stage) { repo.acknowledge(token: token, owner: owner) }
-            await repo.start(role, owner: owner)
+            await repo.start(role, owner: owner, form: form)
+        }
+    }
+
+    /// **Show a link instead** on a code to type: the code is rejected, and a link pairing is made.
+    public func linkInstead() {
+        local.copied = false
+        // The link is the form to keep once the pairing has taken the request (it does nothing for a code that already ended, or
+        // another screen's): until its answer, the form is the link only for a code that can be replaced now.
+        let before = form
+        if case .code(let c) = repo.state.stage, c.isCode, !repo.state.busy { form = .link }
+        recompute()
+        let (repo, owner) = (repo, owner)
+        work.launch { [weak self] in
+            if await repo.showLink(owner: owner) {
+                self?.form = .link
+            } else {
+                self?.form = before
+            }
         }
     }
 

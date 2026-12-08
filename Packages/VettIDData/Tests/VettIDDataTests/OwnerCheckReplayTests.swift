@@ -100,7 +100,7 @@ import VettIDVault
         m.onEvent(event("sync.event", #"{"kind":"owner_check"}"#))
         #expect(due == ["elsewhere:false"])
         #expect(m.ownerCheck?.gated(now) == false)
-        for _ in 0..<200 where m.ownerCheck?.deadline == nil { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(await eventually { m.ownerCheck?.deadline != nil })
         #expect(m.ownerCheck?.deadline == OwnerCheckManager.instant("2026-10-07T12:00:00Z"), "the status read for the next")
         #expect(due.count == 1)
     }

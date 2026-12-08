@@ -371,9 +371,18 @@ extension VaultDevice {
         _ type: String, body: [UInt8], timeout: TimeInterval?, innerID: String?, exp: Date?, retries: Int
     ) async throws -> VaultMessage {
         let id = innerID ?? Ulid.new(now())
+        // A request first made now (not one tried again under an id it already had) may give the opening its clock.
+        if innerID == nil { noteOpeningRequest(id) }
         let d = OneShot<Inner>()
         mem.withLock { pending[id] = d }
-        defer { mem.withLock { _ = pending.removeValue(forKey: id) } }
+        defer {
+            mem.withLock {
+                _ = pending.removeValue(forKey: id)
+                // Ended (answered, or its wait over): its id can no longer give the opening its clock, and goes, so the
+                // opening's bound of ids is never filled by requests that ended unanswered.
+                if var o = opening, o.requests.remove(id) != nil { opening = o }
+            }
+        }
         // Its first send the lock gate holds: nothing is sent, nothing counted (``requestMayGo(_:)``; a client handed out
         // before the lock began sends nothing new after it).
         guard await requestMayGo(type) else { throw OutboxHeld() }
@@ -438,6 +447,7 @@ extension VaultDevice {
                 if let i = inbox.firstIndex(where: { types.contains($0.type) && match($0) }) { return (inbox.remove(at: i), nil) }
                 // A pairing that waits for device.paired cannot finish: its fin did not reach the vault.
                 if types.contains("device.paired"), finFailed { throw PairingNotCompleted() }
+                if types.contains("device.paired"), st.transferNoUserGuid == true { throw TransferWithoutUserGuid() }
                 let w = OneShot<Bool>()
                 inboxWaiters.append(w)
                 return (nil, w)

@@ -18,6 +18,9 @@ struct FakeTransferStore {
     var holdApproval = false
     var ignoresInit = false
     var withoutUserGuid = false
+    /// The `user_guid` sent instead of the member's (a malformed one), and whether `transfer: true` is left out.
+    var sentUserGuid: String?
+    var unflagged = false
     var unlockSecret: [UInt8]?
     var inits: [FakeVaultService.TransferInitSeen] = []
     var paired = false
@@ -64,6 +67,8 @@ struct FakeTransferStore {
     var collectGate: FakeHTTPServer.Gate?
     var opensAtDelete = false
     var collectGateWait: Int?
+    var longPollHeldWait: Int?
+    var longPollGate: FakeHTTPServer.Gate?
     var collectAnswersLost = 0
     var visibility = 60
     var registerRefused = false
@@ -161,10 +166,22 @@ extension FakeVaultService {
         set { locked { transfer.ignoresInit = newValue } }
     }
 
-    /// A vault release before 0.17.0: `device.paired` carries no `user_guid`.
+    /// A malformed transfer answer (§6.7.1): `device.paired` carries no `user_guid`.
     public var transferWithoutUserGuid: Bool {
         get { locked { transfer.withoutUserGuid } }
         set { locked { transfer.withoutUserGuid = newValue } }
+    }
+
+    /// A malformed transfer answer (§6.7.1): `device.paired` carries this `user_guid` instead of the member's.
+    public var transferSendsUserGuid: String? {
+        get { locked { transfer.sentUserGuid } }
+        set { locked { transfer.sentUserGuid = newValue } }
+    }
+
+    /// A malformed transfer answer (§6.7.1): `device.paired` has no `transfer: true`.
+    public var transferUnflagged: Bool {
+        get { locked { transfer.unflagged } }
+        set { locked { transfer.unflagged = newValue } }
     }
 
     /// The old phone approved: the vault completes the transfer and sends the new phone `device.paired{transfer}`.
@@ -210,8 +227,10 @@ extension FakeVaultService {
         guard transfer.inviteID != nil, !transfer.paired else { return }
         transfer.paired = true
         vaultSecret = transfer.unlockSecret
-        let guid = transfer.withoutUserGuid ? "" : #","user_guid":"\#(userGuid)""#
-        try reply("device.paired", #"{"device_id":"dev-2","role":"app","vault_id":"\#(vaultID)","release":"\#(Self.pcr0)","release_number":3,"transfer":true\#(guid),"credential_version":\#(credentialVersion)}"#)
+        let sent = String(bytes: try JSONEncoder().encode(transfer.sentUserGuid ?? userGuid), encoding: .utf8) ?? ""
+        let guid = transfer.withoutUserGuid ? "" : #","user_guid":\#(sent)"#
+        let flag = transfer.unflagged ? "" : #","transfer":true"#
+        try reply("device.paired", #"{"device_id":"dev-2","role":"app","vault_id":"\#(vaultID)","release":"\#(Self.pcr0)","release_number":3\#(flag)\#(guid),"credential_version":\#(credentialVersion)}"#)
     }
 
     // MARK: - The old phone's side
@@ -295,6 +314,9 @@ extension FakeVaultService {
 
     /// The collects of the device's mailbox the fake is answering now, by number: a long poll it holds while nothing
     /// waits, which takes the next message queued.
+    /// A long poll held out by ``holdsLongPollsOfWait`` is not among them: it leaves this set as soon as it is handed to its
+    /// gate, and takes no message while held (it is answered empty). ``longPollsHeld`` counts those, once the server waits on
+    /// the gate: for a moment in between a held poll is in neither.
     public var collectsInFlight: Set<Int> { locked { transfer.collecting } }
 
     /// At the last restart of a test phone (``TestVaultPhone/restart()``): how many collects its old process left in
@@ -347,6 +369,29 @@ extension FakeVaultService {
         get { locked { transfer.collectGateWait } }
         set { locked { transfer.collectGateWait = newValue } }
     }
+
+    /// While set, a collect of this `wait` stays out at the relay and is answered (empty) when this is cleared, so that a test
+    /// can stop the collector while a request is certainly out: the fake otherwise answers a long poll within 50 ms, and a stop
+    /// that falls between two requests cuts none.
+    public var holdsLongPollsOfWait: Int? {
+        get { locked { transfer.longPollHeldWait } }
+        set {
+            let open: FakeHTTPServer.Gate? = locked {
+                transfer.longPollHeldWait = newValue
+                if newValue != nil {
+                    if transfer.longPollGate == nil { transfer.longPollGate = FakeHTTPServer.Gate() }
+                    return nil
+                }
+                defer { transfer.longPollGate = nil }
+                return transfer.longPollGate
+            }
+            open?.open()
+        }
+    }
+
+    /// How many long polls ``holdsLongPollsOfWait`` holds now. They are not in ``collectsInFlight``, which counts only the
+    /// collects that may still take a message.
+    public var longPollsHeld: Int { locked { transfer.longPollGate?.waiting ?? 0 } }
 
     /// The long polls held out (``holdsCollectAnswers``) answer when the mailbox is deleted (a wipe), before its answer.
     public var opensHeldCollectsAtMailboxDelete: Bool {

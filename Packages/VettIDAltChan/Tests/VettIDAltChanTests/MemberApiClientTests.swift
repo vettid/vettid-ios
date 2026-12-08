@@ -87,6 +87,31 @@ final class Box<T: Sendable>: @unchecked Sendable {
         #expect(try verify(server.requests[3]).vault == Self.vid)
     }
 
+    /// (VAULT-MESSAGING §6.7.1, §11.11.7, §11.12.1) The one `user_guid` check: 1–128 printable ASCII (0x21–0x7E).
+    @Test(arguments: [
+        ("guid-1", true), ("a", true), (String(repeating: "a", count: 128), true), ("!~", true),
+        ("", false), (String(repeating: "a", count: 129), false), ("a b", false), ("usér", false), ("a\u{1}", false), ("a\u{7F}", false),
+    ])
+    func theUserGuidCheck(_ g: String, _ valid: Bool) {
+        #expect(UserGuids.valid(g) == valid)
+    }
+
+    /// An answer whose `user_guid` fails the check is malformed, as one without it: the redeem and both recovery claims throw
+    /// ``CryptoError``, so nothing of it is stored or used.
+    @Test(arguments: [#""user_guid":"","#, #""user_guid":"a b","#, #""user_guid":"\#(String(repeating: "a", count: 129))","#, ""])
+    func anAnswerWithAMalformedUserGuidIsRefused(_ field: String) async throws {
+        let a = api(appAuth(Box("previous-vault")))
+        let rest = #""email_hint":"s***@example.org","vault_id":"\#(Self.vid)","recovery_id":"01JA0RECVERY0000000000001X"}"#
+        server.enqueue(.json(200, "{" + field + rest))
+        await #expect(throws: CryptoError.self) { _ = try await a.redeemSecret("AbCdEfGhIjKlMnOpQrStUv", appKey: try appKey.spki()) }
+        server.enqueue(.json(200, "{" + field + rest))
+        await #expect(throws: CryptoError.self) {
+            _ = try await a.recoveryClaim(vaultID: "qr-vault", recoveryID: "01JA0RECVERY0000000000001X", appKey: try appKey.spki())
+        }
+        server.enqueue(.json(200, "{" + field + rest))
+        await #expect(throws: CryptoError.self) { _ = try await a.recoveryClaim(locator: "7ZK3M9QX2HTD", appKey: try appKey.spki()) }
+    }
+
     /// MEMBER-API 2.4.0: the claim by locator sends exactly `{locator, app_key}` with an empty `vault`.
     @Test func theClaimByLocator() async throws {
         let a = api(appAuth(Box("previous-vault")))
@@ -244,9 +269,6 @@ final class Box<T: Sendable>: @unchecked Sendable {
         let e = try await a.enclaveWait { s in starts.value.append(s) }
         #expect(e.instanceID == "i-1" && e.descriptor == [1] && e.attestation == [2])
         #expect(starts.value == [30] && sleeps.value == [2])
-        server.handle { _ in .json(503, #"{"error":"release_starting","retry_after":1}"#) }
-        await #expect(throws: MemberApiError.self) { _ = try await a.enclaveWait() }
-        #expect(abs(sleeps.value.reduce(0, +) - 2 - MemberApiClient.maxStartTotal) < 0.001)
         let fresh = FakeHTTPServer()
         let paused = MemberApiClient(apiBase: fresh.baseURL, manifestURL: fresh.baseURL, transport: HTTPTransport(session: fresh.session, sleep: { _ in }), auth: .bearer("g"))
         fresh.enqueue(.json(503, #"{"error":"vault_unavailable","service":"paused","retry_after":120,"reason":"maintenance"}"#))
@@ -257,6 +279,52 @@ final class Box<T: Sendable>: @unchecked Sendable {
             #expect(e.servicePaused && e.retryAfterSeconds == 120)
         }
         #expect(fresh.requestCount == 1)
+    }
+
+    /// A client whose waits move [clock] on, and whose every request takes [perRequest] seconds of it, against a member API
+    /// that answers `release_starting` (retry_after [retryAfter]) every time. After 1000 requests it answers 500 instead, so a
+    /// wait that never ends fails the test rather than hanging it.
+    func startingForever(clock: Box<TimeInterval>, perRequest: TimeInterval, retryAfter: Int) -> MemberApiClient {
+        let count = Box(0)
+        server.handle { _ in
+            count.value += 1
+            if count.value > 1000 { return .json(500, #"{"error":"internal"}"#) }
+            clock.value += perRequest
+            return .json(503, #"{"error":"release_starting","retry_after":\#(retryAfter)}"#)
+        }
+        return MemberApiClient(
+            apiBase: server.baseURL, manifestURL: server.baseURL, transport: HTTPTransport(session: server.session, sleep: { _ in }),
+            auth: appAuth(Box(Self.vid)), sleep: { clock.value += $0 }, uptime: { clock.value }
+        )
+    }
+
+    /// Fast answers: the waits of 2 s fill the 10 minutes, and the last `release_starting` is thrown.
+    @Test func releaseStartingIsWaitedForTenMinutes() async throws {
+        let clock = Box<TimeInterval>(5000)
+        let a = startingForever(clock: clock, perRequest: 0, retryAfter: 30)
+        do {
+            _ = try await a.enclaveWait()
+            Issue.record("not thrown")
+        } catch let e as MemberApiError {
+            #expect(e.code == MemberApiError.releaseStarting)
+        }
+        #expect(clock.value - 5000 == MemberApiClient.maxStartTotal, "waited 10 minutes, on a clock that did not start at 0")
+        #expect(server.requests.count == 301, "asked at 0, 2, … 600 s")
+    }
+
+    /// Slow answers count too: requests of 60 s each, 1 s apart, end the wait after 10 minutes of the clock, not after
+    /// 10 minutes of waits between them (600 requests, 10 hours).
+    @Test func slowReleaseStartingAnswersCountAgainstTheTenMinutes() async throws {
+        let clock = Box<TimeInterval>(0)
+        let a = startingForever(clock: clock, perRequest: 60, retryAfter: 1)
+        do {
+            _ = try await a.enclaveWait()
+            Issue.record("not thrown")
+        } catch let e as MemberApiError {
+            #expect(e.code == MemberApiError.releaseStarting)
+        }
+        #expect(server.requests.count == 10, "answered at 60, 121, … 609 s: the tenth is past 10 minutes")
+        #expect(clock.value == 609)
     }
 
     @Test func retryAfterFromTheHeaderAndItsBounds() async throws {

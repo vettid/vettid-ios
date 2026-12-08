@@ -34,6 +34,12 @@ enum TransferSettled {
     case failed(any Error)
 }
 
+/// How a transfer ended without completing, and the stored start it had (the one a background wait is started for).
+struct EndedTransfer: Equatable {
+    let end: TransferEnd
+    let start: Int64
+}
+
 /// The bookkeeping of a transfer, in memory only.
 @MainActor
 final class MoveBook {
@@ -41,12 +47,15 @@ final class MoveBook {
     var openTransferID: String?
     /// The one task that settles the end of a transfer to this phone (a take-over, or a drop): every caller joins it.
     var settling: Task<TransferSettled, Never>?
+    /// How the last settlement (or rejection) ended without completing, until a background wait tells it or a new transfer
+    /// starts: for a wait that begins after the end (``VaultManager/waitForTransferInBackground(quiet:)``).
+    var lastEnd: EndedTransfer?
     /// The window of collects before the drop that the settlement is running, to cut it short.
     var settleWindow: Task<VaultManager.WindowEnd, Never>?
     /// The wait of a transfer found waiting at a start (before its deadline), and whether the start was looked at.
     var transferWaiter: Task<Void, Never>?
     var transferResumed = false
-    /// The times the app went to the background (``VaultManager/onBackground(budget:)``), and the times every device was
+    /// The times the app went to the background (``VaultManager/onBackground(budget:began:)``), and the times every device was
     /// forgotten (a wipe, a sign-out): what the settlement window watches, as a background ends the session too.
     var backgrounds = 0
     var sessionEnds = 0
@@ -54,11 +63,40 @@ final class MoveBook {
     /// background ends the manager's session, and the foreground takes this one back rather than load a second device from
     /// the same stored state (one device, one writer, per transfer).
     var transferSession: VaultSession?
+    /// The screen's ``VaultManager/awaitTransferIn()`` calls under way, from their first line: nothing else starts a
+    /// background wait meanwhile (``VaultManager/watchWaitingTransfer(_:)``).
+    var screenWaits = 0
+    /// (§6.7.1) This process told the member that the move stopped on this phone (``VaultManager/transferInWaiting()``):
+    /// not told again, even when its drop could not be saved.
+    var stopTold = false
+    /// A background wait asked for while the screen's ran (its `quiet`), started when that ends
+    /// (``VaultManager/waitForTransferInBackground(quiet:)``).
+    var backgroundAfterScreen: Bool?
+    /// A new move forgets the kept end and the start a deferred wait was asked for.
+    func forgetKeptEnd() {
+        lastEnd = nil
+        backgroundAfterScreenStart = nil
+    }
+    /// A wipe or a sign-out forgets all of it: the kept end and the deferred background wait with its start, so that none
+    /// starts on a phone that was erased (no session, no keys).
+    func forgetWaits() {
+        forgetKeptEnd()
+        backgroundAfterScreen = nil
+        backgroundAfterScreenEnds = nil
+    }
+    /// The transfer's start that wait was asked for (its end is told for that start, even once the start is cleared).
+    var backgroundAfterScreenStart: Int64?
+    /// ``sessionEnds`` when that wait was deferred: if it moved since (a wipe, a sign-out), the wait does not start.
+    var backgroundAfterScreenEnds: Int?
     /// The ``VaultManager/awaitTransferIn()`` calls under way (the screen's, the background's).
     var waitingIn = 0
     /// The ``VaultManager/transferIn(code:)`` calls under way: a start's resume waits for none to run (its start may be
     /// written before its handshake is saved).
     var startingIn = 0
+    /// The ``VaultManager/redeemSetupCode(_:)`` calls under way, from their start to their record's write: a scan waits for
+    /// none (``VaultManager/transferIn(code:)`` refuses meanwhile), since a redeem forgets the stored device and keys and
+    /// binds the app key to the code's vault.
+    var redeeming = 0
     /// The times a settlement window began to wait for the collector's round at its end (what a test awaits).
     var collectorRounds = 0
     /// The last collects of settlement windows that went out (a window cut during its last collect makes another).

@@ -86,6 +86,10 @@ public final class OnboardingViewModel: OnboardingActions {
                 }
             case .vaultElsewhere:
                 if s.step != .progress && !moving { go(.vaultElsewhere) }
+            // A transfer to this phone that is not finished (after a restart, with or without a redeemed code): its screen
+            // again, which takes it up (``TransferInViewModel``), never the new vault's steps.
+            case .transferWaiting:
+                if s.step != .transferIn { go(.transferIn) }
             case .recovering:
                 if s.step != .recover {
                     state.step = .recover
@@ -514,6 +518,7 @@ public final class OnboardingViewModel: OnboardingActions {
         state.slowWait = false
         state.error = e.kind
         state.errorCode = e.code
+        state.errorRetryAt = nil
         for i in state.progress.indices where state.progress[i].state == .active { state.progress[i].state = .failed }
         if e.kind == .vaultExists {
             state.step = .vaultElsewhere

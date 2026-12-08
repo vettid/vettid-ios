@@ -4,8 +4,37 @@ import VettIDVault
 
 // Placing and answering a call.
 extension CallMachine {
-    func startOutgoing(_ connectionId: String) {
+    /// Calls [connectionId]. A video call asks the camera first, with nothing placed meanwhile: the member answers the question (the
+    /// call is then placed with video, or as a voice call with a line if the camera is refused), or only closes it (nothing is
+    /// placed, and the member is where they tapped **Video call**).
+    func startCall(_ connectionId: String, video: Bool) {
+        placing?.cancel()
+        placing = nil
+        guard video else { return startOutgoing(connectionId, video: false) }
+        placingToken += 1
+        let token = placingToken
+        placing = Task { [self] in
+            let answer = await askCamera()
+            if !Task.isCancelled { post(.callCameraAsked(token: token, connectionId: connectionId, answer)) }
+        }
+    }
+
+    /// Only the question that is the latest counts: a late answer of one that was dropped places nothing.
+    func onPlaceCameraAsked(_ token: Int, _ connectionId: String, _ answer: CameraAnswer) {
+        guard token == placingToken, placing != nil else { return }
+        placing = nil
+        switch answer {
+        case .allowed: startOutgoing(connectionId, video: true)
+        case .refused: startOutgoing(connectionId, video: false, notice: .cameraNotAllowed)
+        case .dismissed: break
+        }
+    }
+
+    /// [video]: placed with video (the camera question is answered already). [notice]: said on the call's screen.
+    func startOutgoing(_ connectionId: String, video: Bool, notice: VideoNotice.Kind? = nil) {
         let s = newSession(connectionId, .outgoing)
+        // The media asked for (the camera question is answered already).
+        s.update.media = video ? .video : .audio
         publish(s)
         guard openEngine(s), let engine = s.engine else { return }
         // What this start offers (form 1: suite 1). The engine's cryptors are made for its first suite, the only one the call can
@@ -16,7 +45,9 @@ extension CallMachine {
             return
         }
         s.enqueue { [self] in
-            let sdp = try await engine.createOffer(suite: first)
+            let media: CallMediaKind = video ? .video : .audio
+            post(.mediaChosen(seq: s.seq, media, notice))
+            let sdp = try await engine.createOffer(suite: first, media: media)
             // Ended while the offer was made (a hang-up, a lock): this start does not go, so there is no call to end. Checked
             // and counted in the same turn: from the count on, a lock waits for the start's answer (``startsInFlight``).
             guard session === s, !Task.isCancelled else { return }
@@ -27,11 +58,30 @@ extension CallMachine {
             // Not cancelled by a hang-up: once `call.start` may have left, its answer is needed to end the call.
             try await uncancellable { [self] in
                 do {
-                    let placed = try await signalling.start(connectionId: connectionId, sdp: sdp, suites: offered)
+                    // Still wanted while this call is the current one: a hang-up or a lock meanwhile places nothing more.
+                    // Each `call.start`'s id is known before it goes: a hang-up or a lock while it is unanswered ends that
+                    // call at once (``finish(_:_:_:)``), not when the start returns.
+                    let placed = try await signalling.start(
+                        connectionId: connectionId, sdp: sdp, suites: offered, media: media,
+                        wanted: { [weak self] in self?.session === s && !s.locking },
+                        placing: { [weak self] id in
+                            if self?.session === s {
+                                s.startingCallId = id
+                            } else {
+                                // Ended in between (never so today: each start, the re-place's included, asks [wanted] just
+                                // before, with nothing awaited between): ended as well.
+                                self?.sendEnd(id, CallReason.hangup)
+                            }
+                        }
+                    )
+                    // Returned: from here its own answer says what is to end (``onPlaced``, ``onLost``), not the pending id.
+                    s.startingCallId = nil
                     post(.placed(seq: s.seq, placed, atMs: clock.elapsedMs()))
                 } catch let e as CallRefusedError {
+                    s.startingCallId = nil
                     post(.failed(seq: s.seq, Self.refusal(e.code)))
                 } catch let e as CallLostError {
+                    s.startingCallId = nil
                     post(.lost(seq: s.seq, callId: e.callId, end: e.end))
                 }
                 // Any other failure after the request may have left (no answer in time, a lost answer, one that does not
@@ -63,7 +113,7 @@ extension CallMachine {
         // the signalling remembers the newest ends): that end says how the call ended (`busy`, a glare's winner, the winner's own
         // end), as for a placed call (``onPlaced(_:seq:call:atMs:)``). Nothing else held is of use: the call has no key, and its
         // media never started.
-        let ended = replayHeldEnds(s, callId: callId)
+        let ended = replayHeldEnds(s, callId: callId, carried: end)
         guard session === s else { return }
         // The vault's end the signalling remembered, which the machine may not have had yet (it may be on its way here, to land
         // with no session) or at all: applied as it would have been, so a `busy` or a glare's end is what the call shows, and
@@ -77,15 +127,16 @@ extension CallMachine {
 
     /// The lost call takes its id and the ends held for it are applied; the calls they ended are returned. Candidates of
     /// another call (a glare's winner) are given to the session they are for: kept with the held offer, or applied to the
-    /// winner once it is answered. The lost call's own are of no use.
-    private func replayHeldEnds(_ s: CallSession, callId: String) -> Set<String> {
+    /// winner once it is answered. The lost call's own are of no use. The end the start [carried], applied after the replay,
+    /// counts for the winners' rule as a held one does (``rememberHeldWinners(_:of:carried:)``).
+    private func replayHeldEnds(_ s: CallSession, callId: String, carried: CallLostError.End?) -> Set<String> {
         let early = s.early
         s.early.removeAll()
         s.callId = callId
         // An offer held before the call had its id, that turns out to carry this very id, is no other call.
         if s.glareOffer?.callId == callId { s.glareOffer = nil }
         forgetEndedGlareOffer(s, early)
-        rememberHeldWinners(early, of: callId)
+        rememberHeldWinners(early, of: callId, carried: carried)
         s.phase = .calling
         var ended: Set<String> = []
         for e in early {
@@ -108,8 +159,9 @@ extension CallMachine {
     private func settleLost(_ s: CallSession, endedEarly: Set<String>) {
         if let by = s.supersededBy, hasEnded(by) || endedEarly.contains(by) {
             // Lost to a call that has ended already: nothing to answer, nothing to wait for, and a late offer for the winner is
-            // not rung (as for a placed call). Reached only by the glare end the start carried (applied after the replay),
-            // when the winner's own end was held but has since been pushed out of ``endedOthers`` by other calls' ends.
+            // not rung (as for a placed call). The winners' rule normally settles this before the replay
+            // (``rememberHeldWinners(_:of:carried:)``), and ``lostGlare`` finishes the call; this stays as a safety net for a
+            // winner whose end was held but is no longer among the ended calls when the glare's end is applied.
             rememberEnded(by)
             finish(s, .missed, nil)
         } else if s.supersededBy != nil {
@@ -163,15 +215,21 @@ extension CallMachine {
         }
     }
 
-    /// Before a replay: the winner of a glare this call [callId] lost, when the winner's own end is among the held events too,
-    /// is remembered among the winners first, so that the other calls' ends held with it cannot push it out before the
-    /// glare's end is applied (``lostGlare``). Only this call's own glare end counts, under the rule ``superseded`` applies
-    /// (`busy`, a lower winner): other calls' ends that name a winner do not fill the winners' list.
-    private func rememberHeldWinners(_ early: [SignalEvent], of callId: String) {
+    /// Before a replay: the winner of a glare this call [callId] lost, when the winner's own end is among the held events too
+    /// or it is already known to have ended here (``hasEnded(_:)``), is remembered among the winners first, so that the other
+    /// calls' ends held with it cannot push it out before the glare's end is applied (``lostGlare``). Only this call's own
+    /// glare end counts, under the rule ``superseded`` applies (`busy`, a lower winner): other calls' ends that name a winner
+    /// do not fill the winners' list. On the lost path the glare's end may be the one the start [carried] (``CallLostError``)
+    /// rather than a held one: it counts the same, so that a winner known to have ended only among the other calls' ends
+    /// (``endedOthers``) is not pushed out by the ends held with the start before that end is applied.
+    private func rememberHeldWinners(_ early: [SignalEvent], of callId: String, carried: CallLostError.End? = nil) {
         var ended: Set<String> = []
         for case .end(let id, _, _) in early { ended.insert(id) }
-        for case .end(let id, let reason, let by?) in early
-        where id == callId && reason == CallReason.busy && ended.contains(by)
+        var own: [(reason: String, by: String)] = []
+        for case .end(let id, let reason, let by?) in early where id == callId { own.append((reason, by)) }
+        if let carried, let by = carried.supersededBy { own.append((carried.reason, by)) }
+        for (reason, by) in own
+        where reason == CallReason.busy && (ended.contains(by) || hasEnded(by))
             && Array(by.utf8).lexicographicallyPrecedes(Array(callId.utf8)) {
             rememberEnded(by)
         }
@@ -209,8 +267,30 @@ extension CallMachine {
         }
     }
 
-    func answerIncoming(_ s: CallSession) {
+    /// The member answers the ringing call [s]. **Answer with video** asks the camera first, and the call rings meanwhile: answered with
+    /// video, or voice only with a line if the camera is refused, or (the question only closed) not answered at all, still ringing,
+    /// with Answer with video, Voice only and Decline as before. A voice answer ends the question. An audio offer is never answered
+    /// with video.
+    func answerOrAsk(_ s: CallSession, video: Bool) {
+        guard video, s.offer?.media == .video else {
+            s.answerAsking?.cancel()
+            s.answerAsking = nil
+            return answerIncoming(s, video: false)
+        }
+        guard s.answerAsking == nil else { return }
+        let seq = s.seq
+        s.answerAsking = s.launch { [self] in
+            let answer = await askCamera()
+            if !Task.isCancelled { post(.cameraAsked(seq: seq, .answer, answer)) }
+        }
+    }
+
+    /// [video]: answered with video (the camera question is answered already). [notice]: said on the call's screen.
+    func answerIncoming(_ s: CallSession, video: Bool, notice: VideoNotice.Kind? = nil) {
         guard let offer = s.offer else { return }
+        // The call leaves ringing: a camera question still up for it (the controller's, before CallKit) closes.
+        s.answerAsking?.cancel()
+        s.answerAsking = nil
         cancelTimer(s, .ringIn)
         s.phase = .connecting
         s.answeredAtMs = clock.elapsedMs()
@@ -220,10 +300,10 @@ extension CallMachine {
             return
         }
         guard let engine = s.engine else { return }
+        s.remoteUfrag = Self.ufrag(of: offer.sdp)
         // (C2, VAULT-MESSAGING "Key confirmation") A device answering a form 2 offer (it answers in form 2, whatever the vault
         // probe has found yet) sends no media, microphone or camera, until its receiver first decrypts a frame: that proves the
-        // caller holds the same keys. In C1 ``VaultCallSignalling`` offers only form 1 (`formTwo` is always false), so this path
-        // runs only in tests until the C2 members arrive.
+        // caller holds the same keys.
         if offer.formTwo {
             s.formTwo = true
             s.heldForDecrypt = true
@@ -231,8 +311,10 @@ extension CallMachine {
         }
         // The callee gathers no address before the member answers (CALLS-PLAN §2 step 6).
         s.enqueue { [self] in
+            let answering: CallMediaKind = video && offer.media == .video ? .video : .audio
+            post(.mediaChosen(seq: s.seq, answering, notice))
             // The cryptors are made for the suite chosen when the offer was checked, the one the keys will be for.
-            let sdp = try await engine.acceptOffer(sdp: offer.sdp, servers: offer.servers, suite: offer.suite)
+            let sdp = try await engine.acceptOffer(sdp: offer.sdp, servers: offer.servers, suite: offer.suite, answering: answering)
             post(.gathering(seq: s.seq))
             // Not cancellable between the answer's return and the keys' hand-over: a hang-up at that instant must not leave the
             // keys with nobody to wipe them.
@@ -250,12 +332,16 @@ extension CallMachine {
     func give(_ keys: MediaKeys, to engine: any MediaEngine) async throws {
         var send = keys.send
         var receive = keys.receive
+        var sendVideo = keys.sendVideo
+        var receiveVideo = keys.receiveVideo
         defer {
             Bytes.wipe(&send)
             Bytes.wipe(&receive)
+            Bytes.wipe(&sendVideo)
+            Bytes.wipe(&receiveVideo)
             keys.wipe()
         }
-        try await engine.setKeys(keys.suite, send: &send, receive: &receive)
+        try await engine.setKeys(keys.suite, send: &send, receive: &receive, sendVideo: &sendVideo, receiveVideo: &receiveVideo)
     }
 
     func onAnswered(_ s: CallSession) {

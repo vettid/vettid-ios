@@ -53,4 +53,13 @@ import VettIDShellUI
         #expect(await calls.history("c1") == ConversationCallHistory())
         calls.call("c1")
     }
+
+    /// A phone with no usable camera (the simulator, a restricted camera) has no Video call button, so the camera permission is never
+    /// asked from the conversation; one with a camera has it.
+    @Test func theVideoCallButtonNeedsACamera() {
+        let host = AppComposition.shared.calls
+        #expect(ShellCalls(host, cameras: .noCamera).videoCall == nil)
+        #expect(ShellCalls(host, cameras: CameraAvailability(positions: [.front])).videoCall != nil)
+        #expect(ShellCalls(host, cameras: .both).videoCall != nil)
+    }
 }

@@ -132,10 +132,10 @@ public extension AccountRepository {
     func refreshAccount() async {}
 }
 
-/// The vault on this device: enrollment, unlock and lock, status, PIN, deletion, recovery. Mirrors vettid-android
-/// `VaultRepository`.
+/// The vault on this device: enrollment, unlock and lock, status, PIN, deletion, recovery. Mirrors vettid-android `VaultRepository`.
 @MainActor
-public protocol VaultRepository: AnyObject, Observable, Sendable, RelayNoticeRepository, TransferEndNotice, CredentialKeyRepository {
+public protocol VaultRepository:
+    AnyObject, Observable, Sendable, RelayNoticeRepository, TransferEndNotice, CredentialKeyRepository, UserGuidCheck {
     /// The open app was sent to the unlock screen because the relay kept refusing this phone's messages to the vault
     /// (`token_revoked`): the vault may no longer know it. Not proof: the PIN asks the enclave. Cleared by any sealed
     /// unlock result or message from the vault.
@@ -247,7 +247,7 @@ public protocol VaultRepository: AnyObject, Observable, Sendable, RelayNoticeRep
 
     /// (Release R) Why the last ``finishMove(pin:)`` did not open the vault (`transfer_incomplete`, a wrong PIN, a wait,
     /// the network), for the unlock screen that follows it; nil after a success or ``acknowledgeFinishMoveFailure()``.
-    var finishMoveFailure: FailureKind? { get }
+    var finishMoveFailure: MoveFailure? { get }
 
     func acknowledgeFinishMoveFailure()
 
@@ -272,8 +272,9 @@ public protocol VaultRepository: AnyObject, Observable, Sendable, RelayNoticeRep
     /// Leaves onboarding for the app.
     func finishSetup() async throws
 
-    /// The release check before the PIN (§11.10.6).
-    func preflight() async throws -> PreflightInfo
+    /// The release check before the PIN (§11.10.6). [onStarting] hears each `release_starting` while the routed release
+    /// starts (§11.10.5): the check is still going on.
+    func preflight(onStarting: (@Sendable (Int) -> Void)?) async throws -> PreflightInfo
 
     /// Unlocks (§11.4), optionally approving [approve] (§11.10.3) or cancelling a recovery (§11.11.4).
     func unlock(pin: String, approve: ReleaseView?, cancelRecovery: Bool) async throws -> UnlockAttempt
@@ -337,6 +338,8 @@ public protocol VaultRepository: AnyObject, Observable, Sendable, RelayNoticeRep
 }
 
 public extension VaultRepository {
+    /// ``preflight(onStarting:)``, not told of a release that starts.
+    func preflight() async throws -> PreflightInfo { try await preflight(onStarting: nil) }
     var lockNotice: LockNotice { .none }
     func retryLock() {}
     func dismissLockNotice() {}
@@ -369,13 +372,8 @@ public extension VaultRepository {
     var transferKeptSince: Date? { nil }
     var finishMovePending: Bool { false }
 
-    func finishMove(pin: String) async throws -> UnlockAttempt {
-        try await lock()
-        return try await unlock(pin: pin, approve: nil, cancelRecovery: false)
-    }
-
     var finishingMove: Bool { false }
-    var finishMoveFailure: FailureKind? { nil }
+    var finishMoveFailure: MoveFailure? { nil }
     func acknowledgeFinishMoveFailure() {}
     var movedBack: Bool { false }
     func acknowledgeMovedBack() {}
@@ -498,9 +496,10 @@ public protocol MoveRepository: AnyObject, Sendable, PairingPinKeeper, TransferI
     func transferIn(code: String) async throws -> String
 
     /// Waits for the old phone's approval, then takes the credential over (`credential.get`, `credential.ack`,
-    /// `credential.utk.get`). ``FailureKind/rejected`` when the owner rejected it; ``FailureKind/noResponse`` after 10
-    /// minutes. True when the vault gave this phone the member's `user_guid` (§6.7.1), which its unlocks need; false from
-    /// a vault release that does not: the transfer is complete, but this phone cannot unlock the vault once it locks.
+    /// `credential.utk.get`). ``FailureKind/rejected`` when the owner rejected it; ``FailureKind/noResponse`` at the deadline,
+    /// 11 minutes after the `hs.init` (§11.14.10 rule 5). True once completed, always with the member's `user_guid` (§6.7.1):
+    /// a transfer answer without a valid one stops the move (``VaultManager/codeTransferSessionEnded``), and a paired one
+    /// whose record lost it is the unlock's `no_user_guid` (``UnlockAttempt/isNoUserGuid(_:_:)``).
     func awaitTransferIn() async throws -> Bool
 
     /// Drops a transfer this phone started and has not completed.

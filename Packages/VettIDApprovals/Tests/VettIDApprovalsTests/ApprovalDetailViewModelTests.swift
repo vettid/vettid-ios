@@ -97,7 +97,7 @@ import VettIDDataTesting
         // The screen follows the list (``follow``) and keeps what it showed.
         try? await Task.sleep(for: .milliseconds(50))
         fake.listed = []
-        for _ in 0..<200 where !m.state.gone { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(await eventually { m.state.gone })
         #expect(m.state.gone && !m.state.notHeld)
     }
 
@@ -134,7 +134,7 @@ import VettIDDataTesting
         fake.pendingListAnswered = true
         #expect(gone.state.gone && !gone.state.notHeld)
         fake.listed = [Samples.auth()]
-        for _ in 0..<200 where back.state.approval == nil { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(await eventually { back.state.approval != nil })
         #expect(back.state.approval?.key == "auth:a1" && !back.state.gone && !back.state.notHeld && back.state.needs == .password)
     }
 
@@ -145,6 +145,17 @@ import VettIDDataTesting
         fake.forgetOpenVault()
         try? await Task.sleep(for: .milliseconds(50))
         #expect(m.state.notHeld && !m.state.gone && m.state.approval == nil)
+    }
+
+    /// A sign-in request from a service without First Last names it by its own name (vettid-android's `displayName`).
+    @Test func aServicesSignInIsNamedByItsOwnName() async {
+        fake.listed = [Samples.auth()]
+        var service = Samples.connection("c1", first: nil)
+        service.name = "Example Bank"
+        service.isService = true
+        connections.connections = [service]
+        let m = await model("auth:a1")
+        #expect(m.state.connectionName == "Example Bank" && m.state.connectionIsService)
     }
 
     @Test func authenticationTakesThePasswordAndClearsIt() async {
@@ -341,7 +352,7 @@ import VettIDDataTesting
         #expect(fake.lastShare?.include == [] && fake.lastShare?.decline == ["s1", "s2"])
     }
 
-    @Test func aDevicesRequestCanOnlyBeDeclined() async {
+    @Test func aDevicesRequestThatCannotBeShownCanOnlyBeDeclined() async {
         fake.listed = [Samples.device()]
         let m = await model("device:approval.pending:d1")
         #expect(!m.state.canApprove())
@@ -350,7 +361,16 @@ import VettIDDataTesting
         #expect(fake.calls.isEmpty)
         m.deny()
         await m.settle()
-        #expect(fake.calls == ["declineDeviceRequest:device:approval.pending:d1"] && m.state.done)
+        // An agent's or a desktop's held request says "Denied" before it closes (AA5); a session request just closes.
+        #expect(fake.calls == ["declineDeviceRequest:device:approval.pending:d1"] && m.state.outcome == .denied && !m.state.done)
+        m.finish()
+        #expect(m.state.done)
+        fake.calls = []
+        fake.listed = [Samples.device("device.session.pending")]
+        let s = await model("device:device.session.pending:d1")
+        s.deny()
+        await s.settle()
+        #expect(fake.calls == ["declineDeviceRequest:device:device.session.pending:d1"] && s.state.done && s.state.outcome == nil)
     }
 
     @Test func thePasswordGoesWithTheScreenAndIsNeverPrinted() async {

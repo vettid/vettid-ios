@@ -149,7 +149,7 @@ targets:
         # The camera for QR codes (the setup code, an invitation) and message photos (IOS-PLAN §8 I2.4); adding a saved photo
         # to the library, the add-only permission, asked only after the warning (IOS-PLAN §4). Choosing photos needs no
         # permission (the system's picker). (chosen; not in the spec: vettid-android has no such texts.)
-        INFOPLIST_KEY_NSCameraUsageDescription: "VettID uses the camera to scan QR codes, such as your setup code or an invitation, and to take photos you send. Nothing is recorded, and a photo stays in memory until you send it."
+        INFOPLIST_KEY_NSCameraUsageDescription: "VettID uses the camera to scan QR codes, such as your setup code or an invitation, to take photos you send, and for video calls. Nothing is recorded, and a photo stays in memory until you send it."
         INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: "VettID adds a photo to your library only when you choose Save to phone."
         # The microphone, for calls only (CALLS-PLAN; the text approved by the owner), in every configuration.
         INFOPLIST_KEY_NSMicrophoneUsageDescription: "VettID uses the microphone only during calls, so the person you're talking to can hear you."
@@ -236,7 +236,7 @@ targets:
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         # The non-production icon in its DevStack configuration (Config/DevStack.xcconfig).
         ASSETCATALOG_COMPILER_APPICON_NAME: $(VETTID_APP_ICON)
-        INFOPLIST_KEY_NSCameraUsageDescription: "VettID uses the camera to scan QR codes, such as your setup code or an invitation, and to take photos you send. Nothing is recorded, and a photo stays in memory until you send it."
+        INFOPLIST_KEY_NSCameraUsageDescription: "VettID uses the camera to scan QR codes, such as your setup code or an invitation, to take photos you send, and for video calls. Nothing is recorded, and a photo stays in memory until you send it."
         INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: "VettID adds a photo to your library only when you choose Save to phone."
         INFOPLIST_KEY_NSMicrophoneUsageDescription: "VettID uses the microphone only during calls, so the person you're talking to can hear you."
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: "VettID connects calls directly to the other phone when you're on the same network."

@@ -47,7 +47,12 @@ extension CallKitUpdate {
 extension CallKitAction {
     var system: CXAction {
         switch self {
-        case .start(let uuid, let handle): CXStartCallAction(call: uuid, handle: CXHandle(type: .generic, value: handle))
+        case .start(let uuid, let handle, let video):
+            {
+                let a = CXStartCallAction(call: uuid, handle: CXHandle(type: .generic, value: handle))
+                a.isVideo = video
+                return a
+            }()
         case .answer(let uuid): CXAnswerCallAction(call: uuid)
         case .end(let uuid): CXEndCallAction(call: uuid)
         case .mute(let uuid, let muted): CXSetMutedCallAction(call: uuid, muted: muted)

@@ -46,12 +46,18 @@ extension ConversationCallAvailability {
 
 extension ShellCalls {
     /// The calls of the open vault, for the shell: a connection's page and a conversation.
+    /// [cameras]: the phone's cameras (the tests' own); by default the host's.
     @MainActor
-    init(_ host: CallsHost) {
+    init(_ host: CallsHost, cameras: CameraAvailability? = nil) {
+        let cameras = cameras ?? host.cameras
+        // No usable camera: no Video call (and the camera permission is never asked).
+        let videoCall: (@MainActor (String) -> Void)? = cameras.hasCamera ? { @MainActor id in host.callWithVideo(id) } : nil
         self.init(
             canCall: { host.canCall }, call: { host.call($0) },
+            videoCall: videoCall,
             availability: { ConversationCallAvailability(host.availability) },
-            history: { await host.history($0).map(ConversationCallHistory.init) }
+            history: { await host.history($0).map(ConversationCallHistory.init) },
+            screenShown: { host.screenShown }
         )
     }
 }

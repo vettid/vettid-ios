@@ -26,8 +26,11 @@ extension VaultManager: MoveRepository {
         // A scan of the open transfer's own code changes nothing (§11.14.10 rule 5, 0.88.4), and is decided first: before
         // the notice below, the window's and the deadline's refusals, the code's expiry, the claim fetch and any drop.
         if let sas = try await sameCodeMove(code) { return sas }
+        // Not while a setup code's redeem is under way: it forgets the stored device and keys (``MoveFlags``' `redeeming`).
+        if moveFlags.book.redeeming > 0 { throw VaultFailure(.enrollmentStarted, code: Self.codeRedeemUnderWay) }
         // A new move: the notice of how the last one ended goes, whatever this one does.
         transferEnd = nil
+        moveFlags.book.forgetKeptEnd()
         // A refresh while this runs resumes nothing: the start may be written before its handshake is saved, and a start
         // that nothing pinned is cleared at a resume (``resumeTransferIn(_:)``).
         moveFlags.book.startingIn += 1
@@ -64,8 +67,10 @@ extension VaultManager: MoveRepository {
             let codeID = InviteLinks.transferCodeID(code)
             try record.update(since: rec) {
                 $0.transferIn = true
-                $0.transferStartedMs = started
+                ($0.transferStartedMs, $0.transferStartAdoptedMs) = (started, nil)
                 $0.transferCode = codeID
+                // The start alone says that a transfer is under way (``userGuidUsable``): nothing of an earlier one stays.
+                ($0.movedIn, $0.setupComplete, $0.finishMovePending) = (false, false, false)
             }
             let path = TransferPath()
             let fresh = FreshTransferSecret(secrets: phoneSecrets, policy: config.trust.timeScales, path: path)
@@ -82,7 +87,7 @@ extension VaultManager: MoveRepository {
                 }
             } catch {
                 // The device dropped the key it attested (``VaultDevice/startTransfer``); the epoch-1 record goes too.
-                await dropTransfer(d)
+                await dropScanTransfer(d)
                 throw error
             }
             let (capabilities, scale) = (path.value.capabilities, path.value.timeScale)
@@ -96,11 +101,11 @@ extension VaultManager: MoveRepository {
                 sas = try await sasWithinLimit(d)
             } catch let notCompleted as PairingNotCompleted {
                 // The relay refused the fin for good: the code is spent, nothing is kept (as for a rejection).
-                await dropTransfer(d)
+                await dropScanTransfer(d)
                 throw notCompleted
             }
             guard let sas else {
-                await dropTransfer(d)
+                await dropScanTransfer(d)
                 throw VaultFailure(.noResponse, code: MoveCodes.hsUnanswered)
             }
             return sas
@@ -131,31 +136,17 @@ extension VaultManager: MoveRepository {
         }
     }
 
-    /// The SAS, or nil when none came within ``MoveCodes/hsRespWait``. A cancelled task stops the wait with
-    /// ``CancellationError``.
-    private func sasWithinLimit(_ d: VaultDevice) async throws -> String? {
-        let sleep = config.transferSleep
-        return try await withThrowingTaskGroup(of: String?.self) { group in
-            group.addTask { () async throws -> String? in try await d.awaitPairingSas() }
-            group.addTask { try await sleep(MoveCodes.hsRespWait); return nil }
-            defer { group.cancelAll() }
-            return try await group.next() ?? nil
-        }
-    }
-
-    /// Waits for the old phone's approval, then takes the credential over (`credential.get`, `credential.ack`,
-    /// `credential.utk.get`, §6.7.1 step 5). ``FailureKind/rejected`` when the owner rejected it; ``FailureKind/noResponse``
-    /// at the deadline, **11 minutes after the `hs.init` was started** (§11.14.10 rule 5, owner decision 2026-10-23: one
-    /// deadline, stored with the transfer, which no user action extends). At the deadline, and not before, the mailbox is
-    /// collected for the settlement window (``collectBeforeDrop(_:)``, VAULT-MESSAGING 0.85.2): a `device.paired{transfer}`
-    /// the collects bring is applied and the move completes instead; a rejection is ``FailureKind/rejected``; a session that
-    /// ended is ``codeTransferSessionEnded``; otherwise the transfer is dropped. A fin the relay refused for good at its first
-    /// deposit (``PairingNotCompleted``) before the deadline drops the transfer too; after it the window runs all the same.
-    /// Any other failure before the deadline is rethrown and the transfer kept. True when the vault gave this phone the
-    /// member's `user_guid` (§6.7.1, 0.17.0), which its unlocks need.
-    public func awaitTransferIn() async throws -> Bool {
+    /// Waits for the old phone's approval, then takes the credential over (§6.7.1 step 5). ``FailureKind/rejected`` when
+    /// rejected; ``FailureKind/noResponse`` at the deadline, 11 minutes after the `hs.init` (§11.14.10 rule 5), when the
+    /// settlement window's collects (``collectBeforeDrop(_:)``, 0.85.2) bring no `device.paired` or rejection; a session
+    /// that ended, or a `device.paired` without a valid `user_guid` (§6.7.1), is ``codeTransferSessionEnded``; a paired one whose
+    /// record lost it, the unlock's `no_user_guid`. A fin refused
+    /// for good (``PairingNotCompleted``) before the deadline drops the transfer too. Any other failure before the deadline
+    /// is rethrown and the transfer kept. True once completed, always with the member's `user_guid`. The screen's wait is
+    /// ``awaitTransferIn()``; the background's calls this.
+    func awaitTransferInWaiting(background: Bool = false) async throws -> Bool {
         do {
-            return try await awaitTransferInOnce()
+            return try await awaitTransferInOnce(background: background)
         } catch {
             // A failure that keeps the transfer (one before the deadline, rethrown): something must still wait for it, the
             // background's wait when this was the screen's (a same-code scan stopped the background's, ``sameCodeMove(_:)``).
@@ -167,13 +158,19 @@ extension VaultManager: MoveRepository {
                record.value.transferStartedMs != nil, let d = session?.device, d.deviceID == nil {
                 waitForTransferInBackground()
             }
+            // The phase follows a transfer the screen's wait ended (the background's reads it again itself).
+            if !(error is CancellationError) { await rereadAfterTransferIn() }
             throw error
         }
     }
 
-    private func awaitTransferInOnce() async throws -> Bool {
+    /// [background]: see ``refuseIfOver(_:background:)``.
+    private func awaitTransferInOnce(background: Bool) async throws -> Bool {
         try await guarded {
             let s = try await openSession()
+            let started = record.value.transferStartedMs
+            let ends = moveFlags.book.sessionEnds
+            try refuseIfOver(s, background: background)
             // One device per transfer: a foreground after a background takes this session back (``takeBackTransferSession()``).
             moveFlags.book.transferSession = s
             moveFlags.book.waitingIn += 1
@@ -189,17 +186,26 @@ extension VaultManager: MoveRepository {
                 } else {
                     switch try await awaitPairedOrDeadline(s.device) {
                     case .paired(let guid): settled = await settleTransfer(s, collect: false, guid: guid)
-                    case .deadline: settled = await settleTransfer(s, collect: true, guid: nil)
+                    case .deadline:
+                        // Ended since the check above (its start cleared): no window, no "timed out". A settlement under way is joined.
+                        try refuseIfOver(s, background: background)
+                        settled = await settleTransfer(s, collect: true, guid: nil)
                     }
                 }
             } catch let rejected as PairingRejected {
                 // Rejected: nothing was approved, so nothing changes; the handshake state is dropped.
                 await dropTransfer(s.device)
+                noteEnd(.declined, of: started, unlessEndedSince: ends)
                 throw rejected
             } catch let notCompleted as PairingNotCompleted {
                 // The fin was refused for good at its first deposit: the pairing cannot finish; the same.
                 await dropTransfer(s.device)
                 throw notCompleted
+            } catch is TransferWithoutUserGuid {
+                // (§6.7.1) A malformed `device.paired`, dropped unapplied: the move stopped on this phone.
+                await dropTransfer(s.device)
+                noteEnd(.stopped, of: started, unlessEndedSince: ends)
+                throw VaultFailure(.other, code: Self.codeTransferSessionEnded)
             }
             switch settled {
             case .completed(let guid): return guid != nil
@@ -237,7 +243,7 @@ extension VaultManager: MoveRepository {
                     return try await group.next() ?? .deadline
                 }
             } catch {
-                if error is CancellationError || error is PairingRejected { throw error }
+                if error is CancellationError || error is PairingRejected || error is TransferWithoutUserGuid { throw error }
                 // Before the deadline a failure is thrown (a refused fin, ``PairingNotCompleted``, drops the transfer); at or
                 // after it the wait is over and the collect of rule 5 runs, whatever the failure was.
                 if config.now() < deadline { throw error }
@@ -256,8 +262,11 @@ extension VaultManager: MoveRepository {
     func settleTransfer(_ s: VaultSession, collect: Bool, guid: String?) async -> TransferSettled {
         if let running = moveFlags.book.settling { return await running.value }
         let task = Task { @MainActor [self] in
+            let started = record.value.transferStartedMs
+            let sessionEnds = moveFlags.book.sessionEnds
             let result = await runSettle(s, collect: collect, guid: guid)
             moveFlags.book.settling = nil
+            noteEnd(Self.transferEnd(of: result), of: started, unlessEndedSince: sessionEnds)
             // Its session is held no longer than its transfer is waited for.
             if moveFlags.book.waitingIn == 0 { moveFlags.book.transferSession = nil }
             return result
@@ -296,7 +305,14 @@ extension VaultManager: MoveRepository {
             return .failed(VaultFailure(.other, code: Self.codeTransferSessionEnded))
         }
         let d = s.device
-        guid = guid ?? d.transferUserGuid
+        // (§6.7.1) Never completed without a valid `user_guid`: this phone could never unlock the vault.
+        // The record's own is the take-over's (written with `movedIn`), after a completion whose start could not be cleared;
+        // never an earlier setup code's. Unreachable today without a valid one: the device refuses every `device.paired`
+        // without it before applying it, so a paired device always holds one (defence in depth).
+        let stored: String? = record.value.movedIn ? record.value.userGuid : nil
+        guard let guid = [guid, d.transferUserGuid, stored].compactMap({ $0 }).first(where: UserGuids.valid) else {
+            return .failed(VaultFailure(.notSupported, code: UnlockAttempt.codeNoUserGuid))
+        }
         do {
             try await completeTransferIn(s, guid: guid)
             return .completed(guid: guid)
@@ -305,37 +321,18 @@ extension VaultManager: MoveRepository {
         }
     }
 
-    /// How a window that ended without a pairing settles the transfer on [d].
-    private func windowEndedUnpaired(_ end: WindowEnd, _ d: VaultDevice) async -> TransferSettled {
-        if case .rejected = end {
-            // A rejection in the window ends as a rejection, not as a drop at the deadline.
-            await dropTransfer(d)
-            return .failed(PairingRejected())
-        }
-        // The process is ending (``halt()`` cut the window): nothing is decided; the next process runs its own window.
-        if halted { return .failed(CancellationError()) }
-        if case .ended(let drop) = end {
-            // The session ended: reported as ended, never as dropped. On `mailbox_unknown` its handshake is dead and goes;
-            // after a wipe or a sign-out nothing is written (they have it).
-            if drop { await dropTransfer(d) }
-            return .failed(VaultFailure(.other, code: Self.codeTransferSessionEnded))
-        }
-        await dropTransfer(d)
-        return .dropped
-    }
-
     /// The `device.paired{transfer}` has arrived: this phone's key is the one the vault bound, the record keeps the member's
     /// `user_guid` and the move to finish (§11.14.10: "Finish the move" is asked until an unlock from storage with this
     /// phone's secret), and the credential is taken over (§6.7.1 step 5). The transfer's clock is removed only when the
     /// take-over is done, so that a start after the app was killed meanwhile does it again (a paired transfer completes at any
     /// later start, whatever its age).
-    private func completeTransferIn(_ s: VaultSession, guid: String?) async throws {
+    private func completeTransferIn(_ s: VaultSession, guid: String) async throws {
         let d = s.device
         let rec = record.generation
         // This phone's attested App Attest key is the one the vault bound now (IOS-PLAN §6.2).
         if let k = d.altState.enrolledAttestKeyID { try? config.attester.confirm(keyID: k) }
         try record.update(since: rec) {
-            if let guid { $0.userGuid = guid }
+            $0.userGuid = guid
             if let vid = d.vaultID { $0.vaultID = vid }
             $0.finishMovePending = true
             $0.movedIn = true
@@ -350,17 +347,12 @@ extension VaultManager: MoveRepository {
         // The pending epoch-1 record is this phone's secret now: it stays until the first unlock confirms it.
         _ = try? record.update(since: record.generation) {
             $0.transferStartedMs = nil
+            $0.transferStartAdoptedMs = nil
             $0.transferEpochID = nil
             $0.transferCode = nil
         }
         try? await d.transferCompleted()
         phase = .setup(.finishing)
-    }
-
-    /// The new phone's deadline: 11 minutes after it started the `hs.init` (``LocalAccount/transferStartedMs``); nil without
-    /// a transfer waiting.
-    var transferDeadline: Date? {
-        record.value.transferStartedMs.map { Date(timeIntervalSince1970: Double($0) / 1000 + Self.pairingWindow) }
     }
 
     /// The code of the refusal of an enrollment (or another vault's code) while a move to this phone is under way, in the
@@ -370,10 +362,10 @@ extension VaultManager: MoveRepository {
     /// Once per process, at the start (before anything else is decided about this phone; §11.14.10 rule 5): a transfer whose
     /// `device.paired` arrived is completed whatever its age; one still waiting is waited for in the background
     /// (``waitForTransferInBackground()``): before its deadline until it, past it for the settlement window (rule 5,
-    /// VAULT-MESSAGING 0.85.2), and then applied or dropped. Meanwhile the welcome screen is shown and no enrollment can
-    /// start (the vault is pinned, ``startOverRefusal(_:)``); a new code can be scanned before the end of the vault's 10
-    /// minutes, not from then on (``abandonClosed``). Waiting before the deadline is (chosen; not in the spec): Android
-    /// shows the welcome screen and does not wait.
+    /// VAULT-MESSAGING 0.85.2), and then applied or dropped. Meanwhile the transfer screen is shown (``SetupStage/transferWaiting``;
+    /// its wait takes the background's place, ``transferInWaiting()``) and no enrollment can start (the vault is pinned,
+    /// ``startOverRefusal(_:)``); a new code can be scanned before the vault's 10 minutes end, not after (``abandonClosed``).
+    /// The background's wait until the screen takes over is (chosen; not in the spec): vettid-android's screen alone waits.
     @discardableResult
     func resumeTransferIn(_ s: VaultSession) async -> TransferSettled? {
         guard moveFlags.book.startingIn == 0, !moveFlags.book.transferResumed else { return nil }
@@ -384,6 +376,12 @@ extension VaultManager: MoveRepository {
             // A start that no transfer pinned (the app killed before the handshake was saved, or a drop whose record could
             // not be saved after the device's): nothing waits; the start goes, so that a new code is not refused for it.
             await clearTransferStart(d)
+            return nil
+        }
+        if d.deviceID == nil, d.droppedWithoutUserGuid {
+            // (§6.7.1) A malformed `device.paired` dropped before the process ended, nobody told: the transfer screen says so
+            // and drops the transfer (``SetupStage/transferWaiting``, ``transferInWaiting()``; vettid-android `StoppedMove`),
+            // not the background, whose end only the welcome screen tells (never shown after a redeemed code).
             return nil
         }
         if d.deviceID == nil, !d.holdsTransferSas, !d.awaitsPairingResp {
@@ -414,9 +412,9 @@ extension VaultManager: MoveRepository {
     /// is taken over again here, at every evaluation, and its failure is thrown: such a phone is never shown "create a
     /// credential" (the vault has one). [resumed]: what this start's resume settled, if it ran.
     func recordAfterResume(_ s: VaultSession, resumed: TransferSettled?) async throws -> LocalAccount {
-        if case .failed(let error)? = resumed { throw error }
+        if case .failed(let error)? = resumed, !Self.pairedWithoutUserGuid(error) { throw error }
         if resumed == nil, s.device.deviceID != nil, record.value.transferStartedMs != nil,
-           case .failed(let error) = await settleTransfer(s, collect: false, guid: nil) {
+           case .failed(let error) = await settleTransfer(s, collect: false, guid: nil), !Self.pairedWithoutUserGuid(error) {
             throw error
         }
         return record.value
@@ -436,12 +434,15 @@ extension VaultManager: MoveRepository {
             }
             moveFlags.book.transferWaiter?.cancel()
             moveFlags.book.transferWaiter = nil
-            guard let s = session else { return }
+            // Without a session nothing was dropped, and a drop that could not be saved is not one: not returning normally says
+            // so (the transfer is waited for in the background by the caller).
+            guard let s = session else { throw VaultFailure(.phoneLocked, code: Self.codeTransferNotDropped) }
             if s.device.deviceID != nil {
                 _ = await settleTransfer(s, collect: false, guid: nil)
-            } else {
-                await dropTransfer(s.device)
+            } else if !(await dropTransfer(s.device)) {
+                throw VaultFailure(.phoneLocked, code: Self.codeTransferNotDropped)
             }
+            await rereadAfterTransferIn()
         }
     }
 
@@ -457,7 +458,7 @@ extension VaultManager: MoveRepository {
     /// is reused for that: every scan drops the pending records first (``FreshTransferSecret``).
     /// True when the transfer was dropped and the device's state saved.
     @discardableResult
-    private func dropTransfer(_ d: VaultDevice) async -> Bool {
+    func dropTransfer(_ d: VaultDevice) async -> Bool {
         let key = d.altState.transferAttestKeyID
         guard (try? await d.abandonTransfer()) == true else { return false }
         discardTransferStart(attestKey: key)
@@ -467,7 +468,7 @@ extension VaultManager: MoveRepository {
     /// Deletes what a transfer to this phone made, its pending epoch-1 record first: only once it is gone are the stored
     /// start and record id cleared, so that a record that could not be deleted is retried by a later drop (a stored start
     /// that nothing pinned is cleared at a resume, ``resumeTransferIn(_:)``). The attested key is discarded in any case.
-    private func discardTransferStart(attestKey: [UInt8]?) {
+    func discardTransferStart(attestKey: [UInt8]?) {
         if let key = attestKey { try? config.attester.discard(keyID: key) }
         if let id = record.value.transferEpochID {
             do {
@@ -482,6 +483,7 @@ extension VaultManager: MoveRepository {
         }
         _ = try? record.update(since: record.generation) {
             $0.transferStartedMs = nil
+            $0.transferStartAdoptedMs = nil
             $0.transferEpochID = nil
             $0.transferCode = nil
         }

@@ -24,6 +24,8 @@ struct FakeReleases {
     var askedUnavailable = false
     /// The manifest no longer lists release 3.
     var delisted3 = false
+    /// The number the manifest lists release 3's PCR0 under.
+    var release3Number: UInt64 = 3
     var answer: FakeVaultService.ReleaseUpdateAnswer = .move
     var updates: [FakeVaultService.UpdateSeen] = []
 }
@@ -101,6 +103,12 @@ extension FakeVaultService {
         set { locked { releases.delisted3 = newValue } }
     }
 
+    /// The served manifest lists release 3's PCR0 under another number (a release and its number that do not match).
+    public var release3ListedAs: UInt64 {
+        get { locked { releases.release3Number } }
+        set { locked { releases.release3Number = newValue } }
+    }
+
     /// The vault's `sync.event{kind: "vault.release"}` naming release [n] (§11.10.6), sent to this phone.
     public func sendReleaseSync(_ n: UInt64) {
         locked { try? reply("sync.event", #"{"kind":"vault.release","release":"\#(Self.pcr0(n))","release_number":\#(n)}"#) }
@@ -110,7 +118,21 @@ extension FakeVaultService {
     public func sendTokenRefresh() { locked { try? reply("relay.token.refresh", "{}") } }
 
     /// Any event of the vault ([type] with the JSON [body]), sent to this phone.
-    public func sendEvent(_ type: String, _ body: String) { locked { try? reply(type, body) } }
+    /// Returns the id of the message queued for the phone, nil when the vault held or lost it (see ``hasLeftMailbox(_:)``).
+    @discardableResult
+    public func sendEvent(_ type: String, _ body: String) -> String? {
+        locked {
+            let before = queued.count
+            try? reply(type, body)
+            return queued.count > before ? queued[before].msgID : nil
+        }
+    }
+
+    /// Whether the message [id] was collected and acked: it is neither queued nor leased. (Not for a message never queued. Only
+    /// with leases on, ``leasesCollected``: without them a collected message leaves the mailbox before any ack.)
+    public func hasLeftMailbox(_ id: String) -> Bool {
+        locked { !queued.contains { $0.msgID == id } && !transfer.leased.contains { $0.message.msgID == id } }
+    }
 
     /// The vault's `call.end` (the other member hung up call [callId]), sent to this phone.
     public func sendCallEnd(_ callId: String, reason: String = "hangup") {

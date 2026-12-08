@@ -42,7 +42,24 @@ public final class ShellModel {
     /// Settings' back arrow: the start destination, as vettid-android's back stack returns to it.
     public func back() { navigate(.start) }
 
-    public func push(_ r: ShellRoute) { path.append(r) }
+    /// How many request routes were pushed: the next one's ``ShellPushID``. Never reset, so that an id is not used twice.
+    private var pushCount = 0
+
+    public func push(_ r: ShellRoute) {
+        // A request's screen starts from the reveals it has seen already: only one that comes after this push settles it.
+        // Popping and pushing the same request in one update keeps the old view, whose route carries the old push id: the model
+        // then closes it by the same-screen fallback of ``close(_:)``. Any later push of the same screen, in this update or a
+        // later one, forgets the closes of that screen's earlier pushes, so that a kept view's bottom Close works again and
+        // closes the screen on top when that is the same screen; the navigation bar's Back and the swipe leave as always.
+        var r = r
+        if case .approval(let key, let swapped, let afterCover, _) = r {
+            revealedBase[key] = revealed[key, default: 0]
+            closedPushes.removeAll { $0.key == key && $0.swapped == swapped }
+            pushCount += 1
+            r = .approval(key, swapped: swapped, afterCover: afterCover, push: ShellPushID(pushCount))
+        }
+        path.append(r)
+    }
 
     /// "Change name" from the avatar sheet: the sheet closes and the name change opens over the current screen.
     public func changeName() {
@@ -58,6 +75,82 @@ public final class ShellModel {
 
     public func pop() {
         if !path.isEmpty { path.removeLast() }
+    }
+
+    /// The release gate replaces the shell and keeps its path: every request screen in it comes back as one opened after a
+    /// cover (``ShellRoute/approval(_:swapped:afterCover:push:)``), so that its decisions wait a second under where the gate's
+    /// button was. Keys, marks and order stay.
+    public func markApprovalsCovered() {
+        path = path.map {
+            if case .approval(let key, let swapped, _, let push) = $0 {
+                .approval(key, swapped: swapped, afterCover: true, push: push)
+            } else { $0 }
+        }
+    }
+
+    /// How many times each request's screen was revealed by the request on top of it closing, by key. The screen reads its own
+    /// count (``ApprovalsHost/revealed``) and settles when it grows, so that the path, which the stack keeps as it was, is not
+    /// rewritten under a pop.
+    public private(set) var revealed: [String: Int] = [:]
+    /// ``revealed`` as it was when the request's screen was pushed: a screen first built after the count grew (not kept by the
+    /// stack) settles against it, and one the list opens afresh later starts live.
+    public private(set) var revealedBase: [String: Int] = [:]
+
+    /// The push ids of request screens that ``close(_:)`` removed, with their screens, oldest first: a second close with one of
+    /// them (a double tap, an answer landing twice) changes nothing, unless the same screen was pushed again since
+    /// (``push(_:)`` forgets them). The oldest recorded are dropped past a bound, being the least likely to be closed again;
+    /// cleared by ``reset()``.
+    private var closedPushes: [ClosedPush] = []
+    private struct ClosedPush { let push: Int; let key: String; let swapped: Bool }
+    private static let closedPushesBound = 256
+
+    /// Removes [route] itself from the path, whatever is on top (a screen whose answer lands while another screen is in front of
+    /// it), and tells whether it removed anything. A request's route that was pushed (``ShellPushID``) removes its own copy, found
+    /// by that push, whatever its marks (the release gate sets `afterCover` under a close still in flight), also when the same
+    /// request is on the path twice. When no copy has that push (a view kept across a pop and push of the same request carries
+    /// the old one), the screen on top is removed if it is the same screen (key and `swapped`), which may be another copy of the
+    /// same request; a different request's screen is never removed in its place, so a second close of a screen that is gone
+    /// removes nothing. A push that was closed already is not looked for again: a second close of a copy that is gone, however
+    /// many copies of the request are left, changes nothing, until the same screen is pushed again, which forgets the closes of its
+    /// earlier copies, so that a kept view's bottom Close works again (all chosen; not in the spec). Any other
+    /// route: the topmost one equal to it, or for a request's route built without a push, the topmost with its key and `swapped`.
+    ///
+    /// A request screen on top that closes itself, over another request's screen, reveals that screen as one opened after a cover
+    /// (``revealed``), so that its decisions wait a second: a tap meant for the screen that closed cannot land on the one that
+    /// appears (chosen; not in the spec). That includes the result screen's Back and the bottom Back or Close of the gone, not-held
+    /// and withdrawn screens (they close through this). Only the system Back (the navigation bar's or the swipe, ``pop()``, a
+    /// plain pop) reveals live, as does the list.
+    @discardableResult
+    public func close(_ route: ShellRoute) -> Bool {
+        if case .approval(_, _, _, let push) = route, closedPushes.contains(where: { $0.push == push.value }) { return false }
+        guard let i = index(of: route) else { return false }
+        let wasTop = i == path.count - 1
+        if case .approval(let key, let swapped, _, let own) = path[i] { remember(own.value, key, swapped) }
+        if case .approval(let key, let swapped, _, let push) = route { remember(push.value, key, swapped) }
+        path.remove(at: i)
+        if wasTop, case .approval = route, case .approval(let key, _, _, _)? = path.last { revealed[key, default: 0] += 1 }
+        return true
+    }
+
+    private func remember(_ push: Int, _ key: String, _ swapped: Bool) {
+        guard push != 0, !closedPushes.contains(where: { $0.push == push }) else { return }
+        closedPushes.append(ClosedPush(push: push, key: key, swapped: swapped))
+        if closedPushes.count > Self.closedPushesBound { closedPushes.removeFirst() }
+    }
+
+    private func index(of route: ShellRoute) -> Int? {
+        if case .approval(_, _, _, let push) = route, push.value != 0 {
+            let own = path.lastIndex { if case .approval(_, _, _, let p) = $0 { p.value == push.value } else { false } }
+            if let own { return own }
+            guard let last = path.last, Self.sameScreen(last, route) else { return nil }
+            return path.count - 1
+        }
+        return path.lastIndex(of: route) ?? path.lastIndex { Self.sameScreen($0, route) }
+    }
+
+    private static func sameScreen(_ a: ShellRoute, _ b: ShellRoute) -> Bool {
+        if case .approval(let ka, let sa, _, _) = a, case .approval(let kb, let sb, _, _) = b { return ka == kb && sa == sb }
+        return a == b
     }
 
     /// Replaces the screen on top (the connect flow's scanner with the accept screen, and back), as vettid-android's
@@ -84,7 +177,9 @@ public final class ShellModel {
     /// History and Settings (the lock; the daily check and the hold in Advanced security, over it) as drawer destinations, the others over the current screen: Shared with you
     /// and a share rule open their own screens (the rule editor, IOS-PLAN §8 I3.2). An item opens over the current screen;
     /// ``FeedTarget/sheet`` stays with the Notifications screen's sheet.
-    public func openFeedTarget(_ t: FeedTarget) {
+    /// [settling]: the tap had to wait for a screen to go away: the app lock, the daily check, the vault unlock, a cold start or
+    /// the release gate (``openApproval(_:settling:)``). The account sheet only stops a second from counting.
+    public func openFeedTarget(_ t: FeedTarget, settling: Bool = false) {
         if let d = Self.drawerDestination(t) {
             navigate(d)
             if t == .advancedSecurity { push(.advancedSecurity) }
@@ -94,7 +189,21 @@ public final class ShellModel {
         case .conversation(let id): openConversation(id)
         case .pairing: pushPairing(.pair(held: true, desktop: false))
         case .sheet: break
+        case .approval(let key): openApproval(key, settling: settling)
         default: if let r = Self.screen(t) { pushOnce(r) }
+        }
+    }
+
+    /// A request's screen from a notification or the feed. The same request in front stays. A request swapped in over another
+    /// request's screen opens swapped, and one opened by a tap that waited for a cover ([settling]: the app lock, the daily check,
+    /// the vault unlock, a cold start, the release gate) opens after a cover
+    /// (``ShellRoute/approval(_:swapped:afterCover:push:)``: its decisions wait a second once it is in front, so a tap meant for
+    /// the screen it covers, or made as the cover went, cannot land on them); any other opening is live at once.
+    func openApproval(_ key: String, settling: Bool = false) {
+        if case .approval(let front, _, _, _)? = path.last {
+            if front != key { push(.approval(key, swapped: true)) }
+        } else {
+            push(.approval(key, afterCover: settling))
         }
     }
 
@@ -113,10 +222,13 @@ public final class ShellModel {
     /// A notification's tap (ANDROID-PLAN §4 Notification modes 7): the item's screen, or the Notifications screen when
     /// it has none (its sheet is the Notifications screen's own) or the item is not in the feed. Mirrors the tap of
     /// vettid-android's `AppShell`.
-    public func openNotified(_ item: FeedItem?) {
+    /// [settling]: the tap waited for a cover (the app lock, the daily check, the vault unlock, a cold start, the release gate),
+    /// so a request it opens settles.
+    /// [approvalKey]: the request to open instead of the item's own target (the in-app banner's View for a later ask of a batch).
+    public func openNotified(_ item: FeedItem?, settling: Bool = false, approvalKey: String? = nil) {
         guard let item else { return openNotifications() }
-        let t = FeedKinds.target(item)
-        if t == .sheet { openNotifications() } else { openFeedTarget(t) }
+        let t = approvalKey.map { FeedTarget.approval(key: $0) } ?? FeedKinds.target(item)
+        if t == .sheet { openNotifications() } else { openFeedTarget(t, settling: settling) }
     }
 
     /// Whether the shell is really in front for a notification's tap, the screen in front and the permission: not under
@@ -130,7 +242,7 @@ public final class ShellModel {
         switch path.last {
         case .notifications: .notifications
         case .conversation(let id): .target(.conversation(id))
-        case .approval(let key): .target(.approval(key: key))
+        case .approval(let key, _, _, _): .target(.approval(key: key))
         case .connection(let id): .target(.connection(id))
         case .vote(let c, let p): .target(.vote(connectionID: c, proposalID: p))
         default: nil
@@ -157,6 +269,9 @@ public final class ShellModel {
 
     /// A device's page over Devices & agents (or the screen on top), once.
     public func openDevice(_ id: String) { pushOnce(.device(id)) }
+
+    /// How an agent may use an item (AA7), over the agent's page, once.
+    public func openItemWays(agentID: String, itemID: String) { pushOnce(.itemWays(agentID: agentID, itemID: itemID)) }
 
     /// Pairing an agent, or [desktop] a desktop, over Devices & agents, once. The drawer drops it (``navigate(_:)``): a pairing not
     /// approved is then rejected by its screen going.
@@ -246,6 +361,9 @@ public final class ShellModel {
         shown()
         checkCovers = false
         path = []
+        revealed = [:]
+        revealedBase = [:]
+        closedPushes = []
         destination = .start
     }
 

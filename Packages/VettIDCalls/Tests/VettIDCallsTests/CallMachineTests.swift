@@ -15,11 +15,18 @@ struct StartFailure: Error {}
     let signalling = FakeSignalling()
     let engines = FakeEngines()
     let clock = TestClock()
+    /// (C4) The camera permission the machine asks; allowed unless the test says otherwise.
+    let camera = FakeCamera()
 
     func machine(
-        _ s: (any CallSignalling)? = nil, _ e: FakeEngines? = nil, config: MediaConfig = MediaConfig(), timings: CallTimings = CallTimings()
+        _ s: (any CallSignalling)? = nil, _ e: FakeEngines? = nil, config: MediaConfig = MediaConfig(),
+        timings: CallTimings = CallTimings(), network: (any NetworkPathMonitor)? = nil
     ) -> CallMachine {
-        CallMachine(signalling: s ?? signalling, engines: e ?? engines, clock: clock, timings: timings, config: { config })
+        let camera = camera
+        return CallMachine(
+            signalling: s ?? signalling, engines: e ?? engines, clock: clock, timings: timings, config: { config }, network: network,
+            cameraAllowed: { await camera.ask() }, cameras: { .both }
+        )
     }
 
     func runCurrent() async { await clock.runCurrent() }
@@ -36,16 +43,19 @@ struct StartFailure: Error {}
         return e
     }
 
-    func offer(_ id: String = callId, connectionId: String = "conn-1", formTwo: Bool = false) -> SignalEvent {
+    func offer(
+        _ id: String = callId, connectionId: String = "conn-1", formTwo: Bool = false, media: CallMediaKind = .audio
+    ) -> SignalEvent {
         .offer(CallOffer(
             callId: id, connectionId: connectionId, sdp: "v=0\r\ns=offer\r\n", exp: at(45_000), ringFor: .seconds(45), servers: [],
-            suite: .aes128Gcm, formTwo: formTwo
+            suite: .aes128Gcm, formTwo: formTwo, media: media
         ))
     }
 
-    func answerEvent() -> (SignalEvent, MediaKeys) {
-        let keys = MediaKeys(suite: .aes128Gcm, send: filled(32, 5), receive: filled(32, 6))
-        return (.answer(CallAnswer(callId: callId, sdp: "v=0\r\ns=answer\r\n", keys: keys)), keys)
+    func answerEvent(media: CallMediaKind = .audio) -> (SignalEvent, MediaKeys) {
+        let keys = MediaKeys(suite: .aes128Gcm, send: filled(32, 5), receive: filled(32, 6),
+            sendVideo: filled(32, 7), receiveVideo: filled(32, 8))
+        return (.answer(CallAnswer(callId: callId, sdp: "v=0\r\ns=answer\r\n", keys: keys, media: media)), keys)
     }
 
     func wiped(_ k: MediaKeys) -> Bool { k.send.allSatisfy { $0 == 0 } && k.receive.allSatisfy { $0 == 0 } }

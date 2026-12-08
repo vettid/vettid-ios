@@ -63,6 +63,17 @@ final class FakePairingOps: PairingOps {
     var created: JsonObject
     var calls: [String] = []
     var roles: [String] = []
+    /// The form of each create, in order.
+    var forms: [PairForm] = []
+    var codeScript: [Scripted] = []
+    var holdCodeCreate: TestDeferred<Void>?
+    let codeHeld = TestDeferred<Void>()
+    /// Holds the second code create (the asking again), and the next link create.
+    var holdSecondCodeCreate: TestDeferred<Void>?
+    let secondCodeHeld = TestDeferred<Void>()
+    var holdLinkCreate: TestDeferred<Void>?
+    let linkHeld = TestDeferred<Void>()
+    private var codeCreates = 0
     var refuse: [String: String] = [:]
     /// Runs when an approval arrives, before it is answered; it may throw (an approval that got no answer).
     var onApprove: (@MainActor () throws -> Void)?
@@ -81,9 +92,35 @@ final class FakePairingOps: PairingOps {
         refuse[key].map { VaultOpError(type: "device.pair.\(key)", code: $0, detail: "", body: nil) }
     }
 
-    func create(role: PairRole) async throws -> JsonObject {
+    func create(role: PairRole, form: PairForm) async throws -> JsonObject {
         roles.append(role.wire)
+        forms.append(form)
         calls.append("create")
+        // The answers of a code pairing, in order, when a test scripts them (a thrown refusal is the vault's error code).
+        if form == .link, let gate = holdLinkCreate {
+            holdLinkCreate = nil
+            linkHeld.complete(())
+            try await gate.value()
+        }
+        if form == .code {
+            codeCreates += 1
+            if codeCreates == 2, let gate = holdSecondCodeCreate {
+                holdSecondCodeCreate = nil
+                secondCodeHeld.complete(())
+                try await gate.value()
+            }
+        }
+        if form == .code, let gate = holdCodeCreate {
+            holdCodeCreate = nil
+            codeHeld.complete(())
+            try await gate.value()
+        }
+        if form == .code, !codeScript.isEmpty {
+            switch codeScript.removeFirst() {
+            case .answer(let o): return o
+            case .refuse(let code): throw VaultOpError(type: "device.pair.create", code: code, detail: "", body: nil)
+            }
+        }
         if let e = refusal("create") { throw e }
         if let gate = holdNext, role == .agent {
             holdNext = nil
@@ -91,6 +128,12 @@ final class FakePairingOps: PairingOps {
             try await gate.value()
         }
         return byRole[role.wire] ?? created
+    }
+
+    /// A scripted answer of a `form: "code"` create.
+    enum Scripted {
+        case answer(JsonObject)
+        case refuse(String)
     }
 
     func approve(pairingID: String, sessionSeconds: Int?) async throws {
@@ -184,7 +227,14 @@ final class FakePairingOps: PairingOps {
 
     /// An approval whose id search runs on virtual time: the time moves on until it is done.
     func approve(_ m: PairingManager, _ seconds: Int? = 3600) async {
-        let t = Task { await m.approve(sessionSeconds: seconds) }
+        var finished = false
+        let t = Task { @MainActor in
+            await m.approve(sessionSeconds: seconds)
+            finished = true
+        }
+        // Time moves only once the id search has registered its poll's sleep (or the approval ended without one): an advance
+        // before that finds no sleeper, and the sleep registered after it would never end.
+        #expect(await eventually { finished || time.sleepers(dueWithinMs: 1000) > 0 })
         await time.advance(seconds: 11)
         await t.value
     }
@@ -509,7 +559,9 @@ final class FakePairingOps: PairingOps {
         #expect(m.state.unknownOutcome)
     }
 
-    @Test func aScreenThatLeavesWhileTheApprovalIsInFlightDoesNotStrandThePairing() async throws {
+    // A hang here must fail, not stall the run: the advance below waits for the id search's sleep to be registered.
+    @Test(.timeLimit(.minutes(1)))
+    func aScreenThatLeavesWhileTheApprovalIsInFlightDoesNotStrandThePairing() async throws {
         let ops = try ops()
         ops.onApprove = { throw URLError(.timedOut) }
         let m = manager(ops)
@@ -518,6 +570,10 @@ final class FakePairingOps: PairingOps {
         let screen = Task { await m.approve(sessionSeconds: 3600) }
         #expect(await eventually { ops.calls.contains("approve:p1:3600") })
         screen.cancel()
+        // The approval fails with no answer, and only then does the id search start its poll's virtual sleep; an advance before
+        // that would find no sleeper, and the sleep that comes after it would never end. Wait for it: the only sleep due within a
+        // second (the pairing's own timers are minutes away).
+        #expect(await eventually { time.sleepers(dueWithinMs: 1000) > 0 })
         await time.advance(seconds: 11)
         await screen.value
         #expect(!m.state.busy)
@@ -1041,6 +1097,7 @@ extension PairingManagerTests {
         await m.start()
         m.onEvent(pending())
         let task = Task { await m.approve(sessionSeconds: 3600) }
+        #expect(await eventually { time.sleepers(dueWithinMs: 1000) > 0 }, "the id search polls on the clock")
         await time.advance(seconds: 2)
         #expect(paired(m) != nil)
         // The member reads the end and starts again while the search still waits.
@@ -1060,6 +1117,7 @@ extension PairingManagerTests {
         await m.start()
         m.onEvent(pending())
         let first = Task { await m.approve(sessionSeconds: 3600) }
+        #expect(await eventually { time.sleepers(dueWithinMs: 1000) > 0 }, "the id search polls on the clock")
         await time.advance(seconds: 2)
         #expect(paired(m) != nil)
         m.clear()
@@ -1429,6 +1487,7 @@ extension PairingManagerTests {
             await m.approve(sessionSeconds: 3600)
             finished.n = 1
         }
+        #expect(await eventually { time.sleepers(dueWithinMs: 1000) > 0 }, "the id search polls on the clock")
         await time.advance(seconds: 3)
         #expect(finished.n == 0, "still searching")
         m.clear()
@@ -1472,6 +1531,7 @@ extension PairingManagerTests {
         await m.start()
         m.onEvent(pending())
         let task = Task { await m.approve(sessionSeconds: 3600) }
+        #expect(await eventually { time.sleepers(dueWithinMs: 1000) > 0 }, "the id search polls on the clock")
         await time.advance(seconds: 20)
         await task.value
         #expect(polls.n == 40)

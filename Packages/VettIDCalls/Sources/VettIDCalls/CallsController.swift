@@ -15,8 +15,19 @@ package protocol CallVault: AnyObject {
     /// True while the release-update screen covers the app: no screen could answer a call, so none rings.
     var updateShowing: Bool { get }
 
+    /// True while the daily owner check is due or held, or its screen covers the app (owner decision 2026-11-18): no call
+    /// rings on this phone; another device may still answer it.
+    var ownerCheckShowing: Bool { get }
+
     /// The fingerprint of [connectionId]'s pinned identity key, as the connection's details show it; nil if unknown.
     func fingerprint(_ connectionId: String) async -> String?
+
+    /// (C2) [connectionId]'s pinned identity key itself (32 bytes), the key ``fingerprint(_:)`` is of; nil if unknown. A form 2
+    /// call names it (VAULT-MESSAGING 0.88.16 §10.10).
+    func identityKey(_ connectionId: String) async -> [UInt8]?
+
+    /// (C2) This device's id in the vault (its own `device.list` entry): the stale sweep's own calls.
+    func deviceId() async -> String?
 
     /// The name the app shows for [connectionId]; nil if it has none.
     func name(_ connectionId: String) -> String?
@@ -34,6 +45,9 @@ package protocol CallVault: AnyObject {
 
 extension CallVault {
     package var updateShowing: Bool { false }
+    package var ownerCheckShowing: Bool { false }
+    package func identityKey(_ connectionId: String) async -> [UInt8]? { nil }
+    package func deviceId() async -> String? { nil }
 }
 
 /// What is known beyond one call, for the diagnostics view and the phone tests: counts only, nothing else.
@@ -50,13 +64,16 @@ public struct CallsDiagnostics: Equatable, Sendable {
     public var listSkipped = 0
 }
 
-/// Calls in the app: the one ``CallMachine`` of the process and what goes on around a call (CALLS-PLAN 0.1.1 C1). Mirrors
-/// vettid-android `CallsController`, C1 form 1 only (so no keep-alives, no permissions, no form 2 sweep: see the notes).
+/// Calls in the app: the one ``CallMachine`` of the process and what goes on around a call (CALLS-PLAN C1, C2). Mirrors
+/// vettid-android `CallsController` (the call permissions are not here yet).
 ///
 /// - **Whether there are calls.** After every unlock the vault is asked for its call list: an answer means calls
-///   (``CallAvailability/ready``), `unsupported_type` means none (``CallAvailability/notInVault``).
+///   (``CallAvailability/ready``), `unsupported_type` means none (``CallAvailability/notInVault``). (C2) The same answer says
+///   whether the vault is C2 (`v: 2` with `now`, VAULT-MESSAGING §10.10 "Mixed releases"): form 2 and keep-alives then.
+/// - **Keep-alives** (C2, "Liveness"): `call.keepalive` once the call is active on this device, then every 30 s.
 /// - **Stale calls.** The vault of S10 has no timer and no liveness check: a call whose app died stays live there (and the vault
-///   busy) for up to 12 hours. With that same list, every call the vault still holds live while this app has none is ended.
+///   busy) for up to 12 hours. With that same list, every call the vault still holds live while this app has none is ended;
+///   against a C2 vault only this device's own, by `device_id`, `exp` and the vault's `now`.
 /// - **The microphone.** No call is placed or answered without the permission (``microphonePrompt``).
 /// - **Around a call.** The end of a call when the vault locks (``endCallBeforeLock()``) and after 12 hours.
 ///
@@ -71,6 +88,10 @@ package final class CallsController {
 
     /// Whether the vault's release has calls; nil until it has been asked since the last unlock.
     private var supported: Bool? { didSet { openFlag.supported = supported } }
+    /// (C2) Whether the vault is C2 (`call.list` `v: 2`), read again after each unlock: nothing is cached across one.
+    private var vaultC2: Bool { get { openFlag.vaultC2 } set { openFlag.vaultC2 = newValue } }
+    /// (C2) The keep-alives of the active call: one loop per call id.
+    @ObservationIgnored private var keepalive: (callId: String, task: Task<Void, Never>)?
     /// The gate's state: our own screen first, or Settings (nil when no screen is asked for).
     package private(set) var microphonePrompt: MicrophonePrompt?
     /// Calls ended at unlock because the vault still held them live.
@@ -82,7 +103,7 @@ package final class CallsController {
     @ObservationIgnored private let signalling: VaultCallSignalling
     @ObservationIgnored private let microphone: any MicrophonePermission
     @ObservationIgnored private let clock: any CallClock
-    @ObservationIgnored private let performAnswer: @MainActor () -> Void
+    @ObservationIgnored let performAnswer: @MainActor (_ video: Bool) -> Void
     @ObservationIgnored private let openFlag: OpenFlag
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private var probeTask: Task<Void, Never>?
@@ -91,6 +112,8 @@ package final class CallsController {
     @ObservationIgnored private var microphoneAsking: MicrophoneAction?
     @ObservationIgnored private var probeGeneration = 0
     @ObservationIgnored private var longCall: Task<Void, Never>?
+    /// Watches a call ringing here for the owner check coming due or the update screen (``ringWatchEvery``).
+    @ObservationIgnored private var ringWatch: Task<Void, Never>?
     @ObservationIgnored private var microphoneAsk: Task<Void, Never>?
 
     /// How many call-list entries one read asks for (the vault keeps the latest 200).
@@ -102,19 +125,22 @@ package final class CallsController {
     package static let unlockWait: Duration = .seconds(10)
     /// The longest ``endCallBeforeLock()`` waits for the hang-up to go (the lock hook's budget in the data layer is the same).
     package static let lockWait: Duration = .seconds(2)
-    /// How long the probe waits before each try again after a failed read (two, so three reads in all). Short: an offer that
-    /// came with the unlock waits for the probe's answer to ring, within ``unlockWait``, and a slow vault takes part of that
-    /// already for each read.
+    /// How long the probe waits before each try again after a failed read (two, so three reads in all). Short: an offer that came
+    /// with the unlock waits for the probe's answer to ring, within ``unlockWait``, and a slow vault takes part of that for each read.
     private static let probeRetries: [Duration] = [.milliseconds(500), .milliseconds(1500)]
     private static let pollEvery: Duration = .milliseconds(50)
+    /// How often a call ringing here looks whether the owner check came due (or the update screen came up) meanwhile. A look
+    /// each time rather than a timer to the deadline: it holds across the phone's sleep and a change of its clock.
+    package static let ringWatchEvery: Duration = .milliseconds(500)
     private static let unsupported = "unsupported_type"
 
-    /// [answering]: what answering the ringing call does (the CallKit coordinator's `answer()` in the app); the machine's own
-    /// answer when nil.
+    /// [answering]: what answering the ringing call (with video or not) does (CallKit's `answer(video:)` in the app); else the machine's.
     package init(
         vault: any CallVault, engines: any MediaEngineFactory, microphone: any MicrophonePermission,
         clock: any CallClock = SystemCallClock(), timings: CallTimings = CallTimings(),
-        config: @escaping @MainActor () -> MediaConfig = { MediaConfig() }, answering: (@MainActor () -> Void)? = nil
+        config: @escaping @MainActor () -> MediaConfig = { MediaConfig() }, network: (any NetworkPathMonitor)? = nil,
+        answering: (@MainActor (_ video: Bool) -> Void)? = nil, cameraAllowed: @escaping @MainActor () async -> Bool = { false },
+        cameras: @escaping @MainActor () -> CameraAvailability = { .noCamera }, cameraAsk: (@MainActor () async -> CameraAnswer)? = nil
     ) {
         self.vault = vault
         self.microphone = microphone
@@ -126,16 +152,22 @@ package final class CallsController {
             refreshConnections: { await vault.refreshConnections() },
             // An offer waits a moment for an unlock that is completing; none comes: it does not ring.
             mayRing: { [vault, clock] in
-                guard !vault.updateShowing else { return false }
+                guard !vault.updateShowing, !vault.ownerCheckShowing else { return false }
                 // Rings only for a vault the probe has said has calls (as Android's `mayRing`): wait, bounded, for the unlock and then
                 // for the probe's answer; "not in vault", a refusal or a failed probe: no ring, no CallKit report, no `call.ringing`.
-                return await Self.waitForCalls(flag, clock)
+                guard await Self.waitForCalls(flag, clock) else { return false }
+                // Again after the wait: an unlock that completed meanwhile may have shown the update or the daily check.
+                return !vault.updateShowing && !vault.ownerCheckShowing
             },
+            peerKey: { await vault.identityKey($0) }, vaultIsC2: { flag.vaultC2 },
             clock: clock
         )
-        let m = CallMachine(signalling: signalling, engines: engines, clock: clock, timings: timings, config: config)
+        let m = CallMachine(
+            signalling: signalling, engines: engines, clock: clock, timings: timings, config: config, network: network,
+            cameraAllowed: cameraAllowed, cameras: cameras, cameraAsk: cameraAsk
+        )
         machine = m
-        performAnswer = answering ?? { m.answer() }
+        performAnswer = answering ?? { if $0 { m.answerWithVideo() } else { m.answer() } }
         let transitions = m.transitions()
         tasks.append(Task { [weak self] in
             for await t in transitions { self?.around(t) }
@@ -164,7 +196,10 @@ package final class CallsController {
         tasks.removeAll()
         probeTask?.cancel()
         longCall?.cancel()
+        ringWatch?.cancel()
         microphoneAsk?.cancel()
+        keepalive?.task.cancel()
+        keepalive = nil
         machine.stop()
     }
 
@@ -245,13 +280,13 @@ package final class CallsController {
         switch p {
         case .explain(let a), .blocked(let a):
             switch a {
-            case .call(let id): return id
-            case .answer: if case .live(let l) = machine.state { return l.connectionId } else { return nil }
+            case .call(let id), .callVideo(let id): return id
+            case .answer, .answerVideo: if case .live(let l) = machine.state { return l.connectionId } else { return nil }
             }
         }
     }
 
-    private func gate(_ action: MicrophoneAction) {
+    func gate(_ action: MicrophoneAction) {
         switch microphone.status {
         case .granted: perform(action)
         case .undetermined: microphonePrompt = .explain(action)
@@ -262,9 +297,10 @@ package final class CallsController {
     private func perform(_ action: MicrophoneAction) {
         switch action {
         case .call(let id): if availability == .ready { machine.call(id) }
-        case .answer(let seq):
+        case .callVideo(let id): if availability == .ready { machine.callWithVideo(id) }
+        case .answer(let seq), .answerVideo(let seq):
             guard let s = machine.session, s.seq == seq, case .live(let l) = machine.state, l.phase == .incoming else { return }
-            performAnswer()
+            if case .answerVideo = action { answerWithVideoAfterAsking(seq: seq) } else { performAnswer(false) }
         }
     }
 
@@ -300,6 +336,7 @@ package final class CallsController {
 
     private func locked() {
         supported = nil
+        vaultC2 = false
         listSkipped = 0
         microphonePrompt = nil
         microphoneAsk?.cancel()
@@ -360,9 +397,11 @@ package final class CallsController {
             do {
                 let list = try await vault.gateway.list(limit: Self.historyLimit)
                 guard !Task.isCancelled, generation == probeGeneration, openFlag.isOpen else { return }
+                // The level first: an offer that waited for `supported` is answered with keep-alives at once.
+                vaultC2 = list.formTwo
                 supported = true
                 listSkipped = list.skipped
-                await endStale(list.calls)
+                await sweep(list)
                 return
             } catch is CancellationError {
                 return
@@ -407,6 +446,66 @@ package final class CallsController {
         }
     }
 
+    /// The stale sweep the vault's level calls for: the C2 one, the C1 one for an S10 vault, and none for `v` 2 or more
+    /// without a readable `now` (the C1 sweep, by this phone's clock, would end every live record, another device's call
+    /// included, which the C2 rule forbids; and without `now` the C2 sweep has no clock of the vault's). As vettid-android.
+    private func sweep(_ list: CallList) async {
+        if list.formTwo {
+            await endStaleC2(list)
+        } else if (list.version ?? 0) < 2 {
+            await endStale(list.calls)
+        }
+    }
+
+    /// (C2, VAULT-MESSAGING §10.10 "Liveness") The calls of this device a C2 vault still holds live while this app has none,
+    /// by `device_id`, `exp` and the vault's `now`, never this phone's clock; other devices' calls are left alone. A live
+    /// active call of this device ends `failed`; its own outgoing call still ringing past `exp` ends `timeout`.
+    private func endStaleC2(_ list: CallList) async {
+        if isLive { return }
+        guard let me = await vault.deviceId(), let vaultNow = list.now else { return }
+        for r in list.calls {
+            // A call that started here meanwhile is left alone, as by the C1 sweep's first look.
+            if isLive { return }
+            guard let reason = Self.staleReasonC2(r, me: me, vaultNow: vaultNow) else { continue }
+            do {
+                try await vault.gateway.end(r.callId, reason: reason)
+                staleEnded += 1
+            } catch {
+                // Not ended: the next unlock tries again.
+            }
+            if Task.isCancelled || !openFlag.isOpen { return }
+        }
+    }
+
+    /// The end of [r] by the C2 rule, or nil when it is not this device's or not stale by the vault's [vaultNow].
+    package static func staleReasonC2(_ r: CallRecord, me: String, vaultNow: Date) -> String? {
+        guard r.deviceId == me else { return nil }
+        if r.state == "active" { return CallReason.failed }
+        let pastExp = r.exp.flatMap(CallHistoryRows.time).map { vaultNow >= $0 } ?? false
+        return r.state == "ringing" && r.direction == "out" && pastExp ? CallReason.timeout : nil
+    }
+
+    /// (C2, VAULT-MESSAGING §10.10 "Liveness") The call's device sends `call.keepalive` to its own vault as soon as the call is
+    /// active on it (``CallState/Live/answerThrough``: the callee once its `call.answer` is with its vault, the caller once it
+    /// took the answer; one sent before is answered `call.end{unavailable}`), then every 30 s until it ends. Only to a C2 vault
+    /// (an S10 vault answers an unknown type): one the probe found C2, or a call in form 2, which proves it for that call even
+    /// before the probe has answered.
+    private func keepAlive(_ live: CallState.Live?) {
+        let id = live.flatMap { l in (vaultC2 || l.formTwo) && l.answerThrough ? l.callId : nil }
+        if id == keepalive?.callId { return }
+        keepalive?.task.cancel()
+        keepalive = id.map { callId in
+            (callId, Task { [weak self, clock] in
+                while !Task.isCancelled {
+                    // One lost keep-alive is not an end: the next goes in 30 s, within the vault's 90 s.
+                    guard let signalling = self?.signalling else { return }
+                    try? await signalling.keepalive(callId: callId)
+                    do { try await clock.sleep(for: .seconds(CallLimits.keepaliveEvery)) } catch { return }
+                }
+            })
+        }
+    }
+
     // MARK: around a call
 
     /// The screen for an answer goes with its call: when the caller gives up (or another call rings), nothing is left to answer.
@@ -416,10 +515,10 @@ package final class CallsController {
         case .explain(let a)?, .blocked(let a)?: held = a
         case nil: break
         }
-        guard case .answer(let seq)? = held ?? microphoneAsking else { return }
+        guard let seq = (held ?? microphoneAsking)?.answerSeq else { return }
         if case .live(let l) = t.state, l.phase == .incoming, t.seq == seq { return }
         if held != nil { microphonePrompt = nil }
-        if case .answer = microphoneAsking {
+        if microphoneAsking?.answerSeq != nil {
             microphoneAsk?.cancel()
             microphoneAsking = nil
         }
@@ -427,6 +526,8 @@ package final class CallsController {
 
     private func around(_ t: CallTransition) {
         dropStaleAnswerPrompt(t)
+        watchRing(t)
+        if case .live(let l) = t.state { keepAlive(l) } else { keepAlive(nil) }
         guard case .live(let l) = t.state, l.phase == .active else {
             longCall?.cancel()
             longCall = nil
@@ -438,6 +539,27 @@ package final class CallsController {
             guard let self else { return }
             do { try await clock.sleep(for: Self.maxCall) } catch { return }
             machine.hangUp(seq: seq)
+        }
+    }
+
+    /// A call ringing here (never one answered) stops ringing when the owner check comes due or is held, or the update screen
+    /// comes up (owner decision 2026-11-18): as a ring that ran out, so nothing is sent and another device may still answer.
+    private func watchRing(_ t: CallTransition) {
+        guard case .live(let l) = t.state, l.phase == .incoming else {
+            ringWatch?.cancel()
+            ringWatch = nil
+            return
+        }
+        guard ringWatch == nil else { return }
+        let seq = t.seq
+        ringWatch = Task { [weak self] in
+            while let self, !Task.isCancelled {
+                if vault.ownerCheckShowing || vault.updateShowing {
+                    machine.ringStopped(seq: seq)
+                    return
+                }
+                do { try await clock.sleep(for: Self.ringWatchEvery) } catch { return }
+            }
         }
     }
 
@@ -461,6 +583,8 @@ package final class CallsController {
         var isOpen = false
         /// Mirror of the controller's: whether the vault has calls (nil: not known).
         var supported: Bool?
+        /// (C2) Whether the vault is C2, as the last probe found it; false at a lock.
+        var vaultC2 = false
     }
 
     /// Whether the vault has calls, waiting up to ``unlockWait`` (the clock's, so virtual in the tests) for the vault to open and

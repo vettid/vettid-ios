@@ -18,6 +18,75 @@ struct NotificationOpenInboxTests {
         #expect(taps.itemID == nil && !taps.waitOver)
     }
 
+    // A tap that had to wait for a screen to go away is marked, and the request it opens settles for a second.
+
+    private func mounted() -> NotificationOpenInbox {
+        let taps = NotificationOpenInbox()
+        taps.shellMounted = 1
+        return taps
+    }
+
+    @Test func aTapMeetingTheAppLockIsMarked() {
+        let taps = mounted()
+        taps.offer("f1")
+        #expect(!taps.coverWaited, "the shell is in front: nothing to wait for")
+        taps.noteCoverWait()
+        #expect(taps.coverWaited)
+    }
+
+    @Test func aTapMeetingTheDailyCheckIsMarkedEvenWhenTheShellStaysMounted() {
+        let taps = mounted()
+        taps.offer("f1")
+        taps.rearm()
+        #expect(taps.coverWaited, "the check took the shell's place: the tap waits for it")
+    }
+
+    @Test func aTapWhileTheVaultIsLockedIsMarked() {
+        let taps = NotificationOpenInbox()
+        taps.shellMounted = 0
+        taps.offer("f1")
+        #expect(taps.coverWaited, "no shell on the unlock screen")
+    }
+
+    @Test func aColdStartTapIsMarked() {
+        let taps = NotificationOpenInbox()
+        taps.offer("f1")
+        #expect(taps.coverWaited, "the tap came before the shell could open it")
+    }
+
+    @Test func aTapWhileTheReleaseGateIsUpIsMarked() {
+        let taps = mounted()
+        taps.offer("f0")
+        taps.consume()
+        taps.shellMounted = 0
+        taps.offer("f1")
+        #expect(taps.coverWaited, "the gate takes the shell's place")
+    }
+
+    @Test func aLiveTapAndAFeedItemWaitAreNotMarked() throws {
+        let taps = mounted()
+        taps.offer("f1")
+        let token = try #require(taps.startWaiting())
+        taps.waitEnded(token)
+        #expect(!taps.coverWaited, "a wait for the feed item is no screen going away")
+    }
+
+    @Test func theMarkIsTakenOnceAndNotKeptForTheNextTap() {
+        let taps = mounted()
+        taps.offer("f1")
+        taps.noteCoverWait()
+        taps.noteCoverWait()
+        taps.offer("f1")
+        #expect(taps.coverWaited, "the same tap again keeps it")
+        taps.offer("f2")
+        #expect(!taps.coverWaited, "another tap starts over")
+        taps.noteCoverWait()
+        taps.consume()
+        #expect(!taps.coverWaited && taps.itemID == nil)
+        taps.noteCoverWait()
+        #expect(!taps.coverWaited, "nothing tapped")
+    }
+
     @Test func anotherTapReplacesTheWaitAndTheOldWaitsEndIsIgnored() throws {
         let taps = NotificationOpenInbox()
         taps.offer("f1")
@@ -61,5 +130,22 @@ struct NotificationOpenInboxTests {
         #expect(taps.itemID == "f1" && !taps.waitOver, "the earlier wait's end is ignored")
         taps.waitEnded(second)
         #expect(taps.waitOver)
+    }
+
+    /// The banner's View offers a request's key with the item; a tap offers none, and consuming forgets it.
+    @Test func anApprovalKeyIsKeptWithTheOfferAndForgottenByTheNextOfferAndByConsume() {
+        let taps = NotificationOpenInbox()
+        taps.offer("f1", approvalKey: "auth:a2")
+        #expect(taps.itemID == "f1" && taps.approvalKey == "auth:a2")
+        // The same item again with another key, or with none (a tap on its notification): the latest offer's.
+        taps.offer("f1", approvalKey: "auth:a3")
+        #expect(taps.approvalKey == "auth:a3")
+        taps.offer("f1")
+        #expect(taps.approvalKey == nil)
+        taps.offer("f2", approvalKey: "auth:a4")
+        taps.rearm()
+        #expect(taps.approvalKey == "auth:a4", "a tap waiting keeps its key when the shell comes back")
+        taps.consume()
+        #expect(taps.itemID == nil && taps.approvalKey == nil)
     }
 }

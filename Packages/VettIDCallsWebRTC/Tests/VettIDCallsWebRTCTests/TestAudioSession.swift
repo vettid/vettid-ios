@@ -11,11 +11,22 @@ final class TestAudioSession: CallAudioSession {
     func didActivate() {}
     func didDeactivate() {}
     func setSpeaker(_ on: Bool) {}
+    func preferSpeaker() {}
+    func videoDropped() {}
     func callEnded() {}
 }
 
 /// An engine factory for the tests that run on a fake audio device.
 @MainActor
 func testFactory(testBuild: Bool = false) -> WebRtcMediaEngineFactory {
-    WebRtcMediaEngineFactory(testBuild: testBuild, audioSession: TestAudioSession())
+    WebRtcMediaEngineFactory(testBuild: testBuild, audioSession: TestAudioSession(), cameras: { SyntheticCamera() })
+}
+
+/// An engine factory that hands out these cameras, one for each engine it makes, in order.
+@MainActor
+func testFactory(testBuild: Bool, cameras: [SyntheticCamera]) -> WebRtcMediaEngineFactory {
+    var remaining = cameras
+    return WebRtcMediaEngineFactory(testBuild: testBuild, audioSession: TestAudioSession(), cameras: {
+        remaining.isEmpty ? SyntheticCamera() : remaining.removeFirst()
+    })
 }

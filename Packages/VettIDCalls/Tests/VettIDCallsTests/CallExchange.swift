@@ -15,6 +15,8 @@ final class Exchange {
 
     /// What the callee's engine can do (its signalling checks an offer against it before it rings).
     var calleeSuites: [MediaSuite] = [.aes128Gcm]
+    /// How many offers `start` handed to the callee: the vault's decision, recorded where it is made.
+    private(set) var offersDelivered = 0
     private(set) var caller: End!
     private(set) var callee: End!
 
@@ -35,7 +37,7 @@ final class Exchange {
 
         private var peer: End { isCaller ? x.callee : x.caller }
 
-        override func start(connectionId: String, sdp: String, suites: [MediaSuite]) async throws -> PlacedCall {
+        override func start(connectionId: String, sdp: String, suites: [MediaSuite], media: CallMediaKind) async throws -> PlacedCall {
             sent.append("start")
             x.offered = try CallMedia.offerOf(MediaSuite.formOne(suites))
             x.offerSdp = x.onOffer(try CallMedia.sdpWithOffer(sdp, offered: x.offered))
@@ -45,6 +47,7 @@ final class Exchange {
                 offered: try CallMedia.offeredIn(x.offerSdp), supported: MediaSuite.formOne(x.calleeSuites)
             )
             if let chosen {
+                x.offersDelivered += 1
                 peer.deliver(.offer(CallOffer(
                     callId: callId, connectionId: "peer", sdp: CallMedia.sdpWithout(x.offerSdp), exp: at(45_000), ringFor: .seconds(45),
                     servers: [], suite: chosen.chosen
@@ -87,7 +90,8 @@ final class Exchange {
     fileprivate func keys(_ n: CallMedia.Negotiated, caller: Bool) throws -> MediaKeys {
         let a = try CallMedia.directionKey(kCall: kCall, negotiated: n, direction: CallMedia.directionCaller, callId: callId)
         let b = try CallMedia.directionKey(kCall: kCall, negotiated: n, direction: CallMedia.directionCallee, callId: callId)
-        return caller ? MediaKeys(suite: n.chosen, send: a, receive: b) : MediaKeys(suite: n.chosen, send: b, receive: a)
+        return caller ? MediaKeys(suite: n.chosen, send: a, receive: b,
+            sendVideo: a, receiveVideo: b) : MediaKeys(suite: n.chosen, send: b, receive: a, sendVideo: b, receiveVideo: a)
     }
 
     /// What the two media stacks would do once both have their keys: with the same suite and matching keys, media flows;

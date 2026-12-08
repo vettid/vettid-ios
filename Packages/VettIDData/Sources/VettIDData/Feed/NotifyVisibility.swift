@@ -29,9 +29,18 @@ public final class NotifyVisibility {
 @Observable
 public final class NotificationOpenInbox: CustomStringConvertible, CustomDebugStringConvertible {
     public private(set) var itemID: String?
+    /// The request's Approvals key the tap opens instead of the item's own target: the in-app banner names one ask of a batch
+    /// (VAULT-MESSAGING §10.4.1), whose feed item names the first. Nil for a notification's tap.
+    public private(set) var approvalKey: String?
     /// The wait for the tapped item to reach the feed is over (it came, or the time ran out): the shell decides again, with
     /// what is in front then.
     public private(set) var waitOver = false
+    /// The tap had to wait for a screen to go away (the app lock, the daily check, the vault's unlock, a cold start, the
+    /// release gate): the request it opens settles for a second. A tap with nothing to wait for stays live.
+    public private(set) var coverWaited = false
+    /// How many shells are mounted and watching for taps (one, or two for a moment while one replaces another); a tap offered
+    /// while none is (a cold start, the unlock screen, the release gate) waited for it.
+    @ObservationIgnored public var shellMounted = 0
     /// The wait under way, by its token; nil when none is. Each wait gets a new token, so an earlier wait's end (a tap
     /// replaced, the shell gone and back) changes nothing.
     @ObservationIgnored private var waiting: Int?
@@ -48,14 +57,19 @@ public final class NotificationOpenInbox: CustomStringConvertible, CustomDebugSt
         self.now = now
     }
 
-    public func offer(_ itemID: String) {
+    public func offer(_ itemID: String, approvalKey: String? = nil) {
         // The same item tapped again while it waits: the wait under way stands, from this tap.
         offeredAt = now()
+        self.approvalKey = approvalKey
         guard itemID != self.itemID else { return }
         self.itemID = itemID
         waitOver = false
         waiting = nil
+        coverWaited = shellMounted <= 0
     }
+
+    /// The tap is held back by the app lock or the daily check.
+    public func noteCoverWait() { if itemID != nil { coverWaited = true } }
 
     /// The tap waiting is older than ``maxWait``.
     public var isStale: Bool {
@@ -86,13 +100,16 @@ public final class NotificationOpenInbox: CustomStringConvertible, CustomDebugSt
     public func rearm() {
         waitOver = false
         waiting = nil
+        if itemID != nil { coverWaited = true }
     }
 
     public func consume() {
         offeredAt = nil
         itemID = nil
+        approvalKey = nil
         waitOver = false
         waiting = nil
+        coverWaited = false
     }
 
     public nonisolated var description: String { "NotificationOpenInbox(…)" }

@@ -26,6 +26,8 @@ final class FakeKit: CallKitProviding, CallKitControlling {
     /// Calls whose report is on its way: CallKit does not know them yet, and ignores an end told meanwhile.
     private var unknown: Set<UUID> = []
     var refuseActions = false
+    /// Requested actions are recorded but not performed (CallKit is slow).
+    var holdActions = false
     /// The coordinator, as CallKit's delegate: a requested action is performed, and refused when the coordinator refuses it.
     weak var delegate: (any CallKitEvents)?
 
@@ -51,10 +53,12 @@ final class FakeKit: CallKitProviding, CallKitControlling {
     func request(_ action: CallKitAction) async throws {
         actions.append(action)
         if refuseActions { throw StartFailure() }
+        // The action is requested but CallKit has not performed it yet.
+        if holdActions { return }
         guard let events = delegate else { return }
         let done: Bool
         switch action {
-        case .start(let uuid, _): done = events.performStart(uuid: uuid)
+        case .start(let uuid, _, _): done = events.performStart(uuid: uuid)
         case .answer(let uuid): done = events.performAnswer(uuid: uuid)
         case .end(let uuid): done = events.performEnd(uuid: uuid)
         case .mute(let uuid, let muted): done = events.performMute(uuid: uuid, muted: muted)
@@ -64,7 +68,7 @@ final class FakeKit: CallKitProviding, CallKitControlling {
 
     var uuid: UUID? {
         for case .incoming(let u, _) in events { return u }
-        for action in actions { if case .start(let u, _) = action { return u } }
+        for action in actions { if case .start(let u, _, _) = action { return u } }
         return nil
     }
 }
@@ -79,6 +83,8 @@ final class FakeAudio: CallAudioSession {
     func didActivate() { log.append("activate") }
     func didDeactivate() { log.append("deactivate") }
     func setSpeaker(_ on: Bool) { log.append("speaker(\(on))") }
+    func preferSpeaker() { log.append("preferSpeaker") }
+    func videoDropped() { log.append("videoDropped") }
     func callEnded() { log.append("callEnded") }
 }
 
@@ -204,13 +210,18 @@ private final class Player {}
         await clock.runCurrent()
         await settle()
         #expect(kit.events.isEmpty)
-        // The app's screen calls the machine directly: the answer goes through, then the coordinator ends the call as failed.
+        // The app's screen calls the machine directly: the machine answers, and the coordinator ends the call as failed.
         m.answer()
         await clock.runCurrent()
         await settle()
         await clock.runCurrent()
         guard case .ended = m.state else { throw WrongState(state: m.state) }
-        #expect(signalling.sent.suffix(2) == ["answer(\(callId))", "end(\(callId), failed)"], "answered, then failed: not a decline")
+        // The machine publishes "connecting" before its answer is on its way, so the coordinator's end (told at once) and the
+        // answer (after the engine's) are two chains with no order between them: both go out, as a failure and not a decline.
+        #expect(Set(signalling.sent.suffix(2)) == ["answer(\(callId))", "end(\(callId), failed)"], "answered and failed: not a decline")
+        #expect(signalling.sent.filter { $0 == "answer(\(callId))" }.count == 1, "answered once")
+        #expect(signalling.sent.filter { $0 == "end(\(callId), failed)" }.count == 1, "ended once")
+        #expect(!signalling.sent.contains("end(\(callId), decline)"))
         #expect(!audio.log.contains("activate"))
         c.stop()
     }
@@ -520,11 +531,11 @@ private final class Player {}
         #expect(loud > 10_000 && silent == 0)
     }
 
-    @Test func theSettingsKeepCallsOutOfRecentsAndAreAudioOnly() {
+    @Test func theSettingsKeepCallsOutOfRecents() {
         let s = CallKitSettings.standard
         #expect(!s.includesCallsInRecents)
         #expect(s.maximumCallGroups == 1 && s.maximumCallsPerCallGroup == 1)
-        #expect(!s.supportsVideo && s.supportsGenericHandles)
+        #expect(s.supportsVideo && s.supportsGenericHandles, "the provider supports video only so that hasVideo and isVideo are honored")
         #expect(s.ringtoneSound == "vettid_ringtone.caf")
     }
 
@@ -533,7 +544,7 @@ private final class Player {}
         let c = CallKitSettings.standard.configuration()
         #expect(!c.includesCallsInRecents)
         #expect(c.maximumCallGroups == 1 && c.maximumCallsPerCallGroup == 1)
-        #expect(!c.supportsVideo)
+        #expect(c.supportsVideo)
         #expect(c.supportedHandleTypes == [.generic])
         // `ringtoneSound` reads back nil while the sound is not in the test bundle: only the settings' value is asserted (above).
         #expect(c.iconTemplateImageData == nil)
