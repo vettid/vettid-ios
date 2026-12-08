@@ -3,8 +3,10 @@ import VettIDCrypto
 
 /// A collect session that delivers messages until it ends (RELAY-PROTOCOL §6.4).
 public protocol CollectStream: Sendable {
-    /// The messages; the sequence finishes when the session closes normally and throws a ``RelayError``
-    /// (`mailbox_unknown` for close code 4404) or a transport error when it fails.
+    /// The messages; the sequence finishes when the session closes normally (1000) and throws a ``RelayError`` when it
+    /// ends otherwise (`mailbox_unknown` for close code 4404, ``RelayError/closedByRelay(_:)`` for 1001 and 1013,
+    /// `http_ping` or `http_ping_late` for one this side ended for an unanswered ping, `http_<status>` for a refused
+    /// upgrade) or a transport error when it fails.
     var messages: AsyncThrowingStream<RelayMessage, Error> { get }
     /// Acks a message over the session; false if it is closed.
     func ack(_ msgID: String) async -> Bool
@@ -80,8 +82,9 @@ public final class RelayStream: CollectStream, @unchecked Sendable {
                 let slept = clock.now
                 try? await Task.sleep(nanoseconds: UInt64(pingInterval * 1e9))
                 if Task.isCancelled { return }
-                guard pings.sending() else {
-                    pings.end(late: tickIsLate(clock.now - slept))
+                let late = tickIsLate(clock.now - slept)
+                guard pings.sending(late: late) else {
+                    pings.end(late: late)
                     task.cancel(with: .goingAway, reason: nil)
                     return
                 }
@@ -148,27 +151,40 @@ public final class RelayStream: CollectStream, @unchecked Sendable {
     }
 }
 
-/// Whether the last ping of a session was answered (``RelayStream``'s keepalive).
+/// Whether the last ping of a session was answered (``RelayStream``'s keepalive), and whether a ping end has to do with
+/// a late tick (``RelayStream/tickIsLate(_:)``).
 final class PingState: @unchecked Sendable {
     private let lock = NSLock()
     private var outstanding = false
+    private var sentLate = false
     private var ended = false
+    private var late = false
 
-    /// A ping is due: false when the one before is still unanswered (the session is to end), else it is marked sent.
-    func sending() -> Bool {
+    /// A ping is due at a tick, [late] or not: false when the one before is still unanswered (the session is to end),
+    /// else it is marked sent, and whether its tick was late is kept.
+    func sending(late: Bool = false) -> Bool {
         lock.withLock {
             if outstanding { return false }
             outstanding = true
+            sentLate = late
             return true
         }
     }
 
     func answered() { lock.withLock { outstanding = false } }
 
-    private var late = false
+    /// The session is being ended by this side for a ping. It is late when [late] (the tick that ends it came late) or when
+    /// the ping it ends for was sent at a late tick (after a resume the first tick is late and finds nothing outstanding:
+    /// the ping it sends is the one left unanswered). The first end is the one kept: a ping's failure that comes after a
+    /// tick ended the session changes nothing.
+    func end(late: Bool = false) {
+        lock.withLock {
+            guard !ended else { return }
+            ended = true
+            self.late = late || (outstanding && sentLate)
+        }
+    }
 
-    /// The session is being ended by this side for a ping; [late]: at a tick that came late (``RelayStream/tickIsLate(_:)``).
-    func end(late: Bool = false) { lock.withLock { ended = true; self.late = late } }
     var endedByUs: Bool { lock.withLock { ended } }
     var endedLate: Bool { lock.withLock { ended && late } }
 }
@@ -479,7 +495,7 @@ extension RelayError {
 
     /// The end of a socket the relay closed with [code], 1001 (going away) or 1013 (back off): `closed_<code>`, no relay
     /// code and no refused upgrade.
-    static func closedByRelay(_ code: Int) -> RelayError {
+    public static func closedByRelay(_ code: Int) -> RelayError {
         RelayError(status: 503, code: "\(closedPrefix)\(code)", message: "closed by the relay")
     }
 

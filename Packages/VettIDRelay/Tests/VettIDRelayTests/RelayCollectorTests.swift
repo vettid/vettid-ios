@@ -139,6 +139,7 @@ extension MailboxCollectorTests {
         for code in [RelayStream.goingAway, RelayStream.tryAgainLater] {
             let e = RelayStream.closeError(code: code, error: lost) as? RelayError
             #expect(e?.code == "closed_\(code)" && e?.isClosedByRelay == true && e?.retryable == true, "\(code)")
+            #expect(e?.status == 503, "a 5xx, so that the vault counts it as a cut")
         }
         #expect(RelayStream.closeError(code: RelayStream.normalClosure, error: lost) == nil)
         let ownEnd = RelayStream.closeError(code: RelayStream.goingAway, endedByPing: true, error: lost) as? RelayError
@@ -218,6 +219,39 @@ extension MailboxCollectorTests {
         #expect((late as? RelayError)?.code == RelayError.pingLate)
         let gaps = await socketGaps(sessions: 4, held: 60, end: late)
         #expect(gaps.count == 3 && gaps.allSatisfy { $0 > 5 && $0 <= 6 }, "\(gaps)")
+    }
+
+    /// The ping state's late flag: a late tick's end is late; so is an on-time tick's end of a ping a late tick sent (the
+    /// common resume: the late tick finds nothing outstanding and sends one), and a failed send of such a ping; an on-time
+    /// tick's end of an on-time ping is not. The first end is kept: a failed send after a late end doesn't clear it.
+    @Test func thePingStateTellsALateEnd() {
+        let lateTick = PingState()
+        #expect(lateTick.sending(late: false))
+        #expect(!lateTick.sending(late: true))
+        lateTick.end(late: true)
+        #expect(lateTick.endedByUs && lateTick.endedLate)
+        lateTick.end()
+        #expect(lateTick.endedLate, "a later end changes nothing")
+
+        let sentLate = PingState()
+        #expect(sentLate.sending(late: true))
+        #expect(!sentLate.sending(late: false))
+        sentLate.end(late: false)
+        #expect(sentLate.endedLate, "the unanswered ping was sent at a late tick")
+
+        let failedLate = PingState()
+        #expect(failedLate.sending(late: true))
+        failedLate.end()
+        #expect(failedLate.endedLate, "the failed ping was sent at a late tick")
+
+        let onTime = PingState()
+        #expect(onTime.sending(late: true))
+        onTime.answered()
+        #expect(onTime.sending(late: false))
+        #expect(!onTime.sending(late: false))
+        onTime.end(late: false)
+        #expect(onTime.endedByUs && !onTime.endedLate, "the late tick's ping was answered")
+        #expect(!PingState().endedLate && !PingState().endedByUs)
     }
 
     /// The edges: a normal close after exactly ``MailboxCollector/heldSession`` starts the pauses over, one just short
