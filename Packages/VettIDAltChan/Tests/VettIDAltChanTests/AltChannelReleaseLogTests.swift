@@ -84,14 +84,6 @@ import VettIDTesting
     /// A canary manifest without a valid entry is retired and not used: the published one is, or nothing when none is
     /// published.
     @Test func aCanaryWithoutAValidEntryIsRetired() async throws {
-        final class Canary: CanaryManifestSource, @unchecked Sendable {
-            let lock = NSLock()
-            var doc: [UInt8]?
-            var retired = 0
-            init(_ d: [UInt8]) { doc = d }
-            func served() -> [UInt8]? { lock.withLock { doc } }
-            func retire(_ served: [UInt8]) { lock.withLock { retired += 1; doc = nil } }
-        }
         let log = TestReleaseLogServing()
         let (api, _, _) = try setUp(releaseLog: try log.pins(), serving: log)
         api.manifestSerial = 8
@@ -99,21 +91,63 @@ import VettIDTesting
         let logged = try api.served(tlog: true)
         api.manifestSerial = 7
         // Published 7 with its entry, canary 8 without: the canary is retired, 7 used.
-        let canary = Canary(unlogged)
+        let canary = TestCanary(unlogged)
         let withCanary = AltChannelFlow(api: Self.client(api), trust: AltTrust(nitroRoots: [], manifestKeys: [try api.manifestKey], releaseLog: try log.pins()), canary: canary)
         let m = try await withCanary.manifest(seen: 0)
         #expect(m.serial == 7 && m.loggedEntry != nil && canary.retired == 1)
         // Nothing published (404): a canary without an entry is retired and nothing is used.
         api.manifestStatus = 404
-        let again = Canary(unlogged)
+        let again = TestCanary(unlogged)
         let flow404 = AltChannelFlow(api: Self.client(api), trust: AltTrust(nitroRoots: [], manifestKeys: [try api.manifestKey], releaseLog: try log.pins()), canary: again)
         await #expect(throws: MemberApiError.self) { _ = try await flow404.manifest(seen: 0) }
         #expect(again.retired == 1)
         // With its entry, the canary is used while nothing is published.
-        let good = Canary(logged)
+        let good = TestCanary(logged)
         let flowGood = AltChannelFlow(api: Self.client(api), trust: AltTrust(nitroRoots: [], manifestKeys: [try api.manifestKey], releaseLog: try log.pins()), canary: good)
         let c = try await flowGood.manifest(seen: 0)
         #expect(c.serial == 8 && c.loggedEntry != nil && good.retired == 0)
+    }
+
+    func canaryFlow(_ api: FakeAltAPI, _ log: TestReleaseLogServing, _ canary: TestCanary, records: EnclaveRecords? = nil) throws -> AltChannelFlow {
+        AltChannelFlow(api: Self.client(api), trust: AltTrust(nitroRoots: [], manifestKeys: [try api.manifestKey], releaseLog: try log.pins()), canary: canary, records: records)
+    }
+
+    /// A canary with a valid entry (8) never masks a published manifest (7) whose release log check fails: the published
+    /// one is checked whatever canary is chosen, the request is refused with line 2 failed, and the canary stays.
+    @Test func aLoggedCanaryNeverMasksAPublishedManifestThatFailsTheLog() async throws {
+        let log = TestReleaseLogServing()
+        let sink = RecordSink()
+        let (api, _, _) = try setUp(releaseLog: try log.pins(), serving: log)
+        api.manifestSerial = 8
+        let canary = TestCanary(try api.served(tlog: true))
+        api.manifestSerial = 7
+        api.tlogServed = false
+        let flow = try canaryFlow(api, log, canary, records: sink)
+        await #expect(throws: ReleaseLogFailure.tlogMissing) { _ = try await flow.manifest(seen: 0, record: true) }
+        #expect(manifestFetches(api) == 2 && canary.retired == 0)
+        let r = try #require(sink.last)
+        #expect(r.failed == .log && r.result(.manifest) == .passed && r.manifestSerial == 7)
+        // The published manifest logged: the canary, newer, is used with its own entry.
+        api.tlogServed = true
+        let m = try await flow.manifest(seen: 0)
+        #expect(m.serial == 8 && m.loggedEntry != nil && canary.retired == 0)
+    }
+
+    /// The canary is retired only once the published manifest that reached its serial passed the release log check.
+    @Test func theCanaryIsRetiredOnlyByAPublishedManifestThatPassedTheLog() async throws {
+        let log = TestReleaseLogServing()
+        let (api, _, _) = try setUp(releaseLog: try log.pins(), serving: log)
+        api.manifestSerial = 8
+        let canary = TestCanary(try api.served(tlog: true))
+        api.tlogServed = false
+        let flow = try canaryFlow(api, log, canary)
+        // Published 8 without a valid entry: refused, and the canary stays installed.
+        await #expect(throws: ReleaseLogFailure.tlogMissing) { _ = try await flow.manifest(seen: 0) }
+        #expect(canary.retired == 0 && canary.served() != nil)
+        // Published 8 with its entry: used, and the canary retired.
+        api.tlogServed = true
+        let m = try await flow.manifest(seen: 0)
+        #expect(m.serial == 8 && m.loggedEntry != nil && canary.retired == 1)
     }
 
     /// Production pins no release log values (``ReleaseLogPinned/production``): its manifests are used as before, `tlog`
@@ -131,6 +165,22 @@ import VettIDTesting
         _ = try await f.enroll(party: p, vaultID: vaultID, userGuid: "guid-1", pin: "246802", attester: SoftAttester())
         let r = try #require(sink.last)
         #expect(r.result(.log) == .notRun && r.result(.match) == .passed && r.loggedEntry == nil)
+    }
+}
+
+/// An installed canary document, counting its retirements.
+final class TestCanary: CanaryManifestSource, @unchecked Sendable {
+    let lock = NSLock()
+    private var doc: [UInt8]?
+    private var retiredCount = 0
+    init(_ d: [UInt8]) { doc = d }
+    var retired: Int { lock.withLock { retiredCount } }
+    func served() -> [UInt8]? { lock.withLock { doc } }
+    func retire(_ served: [UInt8]) {
+        lock.withLock {
+            retiredCount += 1
+            doc = nil
+        }
     }
 }
 

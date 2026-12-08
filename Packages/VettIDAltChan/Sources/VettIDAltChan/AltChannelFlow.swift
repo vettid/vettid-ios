@@ -124,9 +124,9 @@ public struct AltChannelFlow: Sendable {
     /// Fetches and verifies the served manifest; refuses one older than [seen]. With a canary manifest installed the one
     /// with the higher serial is used (``CanaryManifests/choose(published:canary:)``): the canary document while it is
     /// newer than the published one, also while nothing is published yet (404); once the published manifest reaches its
-    /// serial, the canary document is retired. Only a 404 falls back to the canary (§11.10.1). [record]: the flows that
-    /// verify the vault's enclave record a list refused (line 1 failed, no enclave checked; ANDROID-PLAN 0.1.124), not the
-    /// update check.
+    /// serial and passed every check (the release log check included), the canary document is retired. Only a 404 falls
+    /// back to the canary (§11.10.1). [record]: the flows that verify the vault's enclave record a list refused (line 1
+    /// failed, no enclave checked; ANDROID-PLAN 0.1.124), not the update check.
     ///
     /// Then the release log check of a build that pins it (VAULT-MESSAGING §11.10.1), of the published manifest and of the
     /// canary one: a canary without a valid entry is retired and not used, and a published manifest without one is
@@ -158,7 +158,6 @@ public struct AltChannelFlow: Sendable {
         } catch let e as MemberApiError {
             guard c != nil, e.code == MemberApiError.manifestUnavailable, e.status == 404 else { throw e }
         }
-        if let canaryDoc, let c, let published, published.serial >= c.serial { canary?.retire(canaryDoc) }
         guard let m = CanaryManifests.choose(published: published, canary: c) else {
             throw MemberApiError(status: 0, code: MemberApiError.manifestUnavailable)
         }
@@ -175,6 +174,9 @@ public struct AltChannelFlow: Sendable {
                 throw error
             }
         }
+        // The canary is retired only by a published manifest that reached its serial and passed every check, line 2
+        // included: one refused by the log check leaves it installed.
+        if let canaryDoc, let c, let published, published.serial >= c.serial { canary?.retire(canaryDoc) }
         return CanaryManifests.choose(published: published, canary: c) ?? m
     }
 
