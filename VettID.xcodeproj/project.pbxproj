@@ -1051,6 +1051,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "$(VETTID_DISPLAY_NAME)";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "VettID uses the camera to scan QR codes, such as your setup code or an invitation, to take photos you send, and for video calls. Nothing is recorded, and a photo stays in memory until you send it.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "VettID connects calls directly to the other phone when you're on the same network.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "VettID uses the microphone only during calls, so the person you're talking to can hear you.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "VettID adds a photo to your library only when you choose Save to phone.";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -1084,6 +1085,7 @@
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "VettID uses the camera to scan QR codes, such as your setup code or an invitation, to take photos you send, and for video calls. Nothing is recorded, and a photo stays in memory until you send it.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "VettID uses Face ID only to open the app when you turn on the app lock.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "VettID connects calls directly to the other phone when you're on the same network.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "VettID uses the microphone only during calls, so the person you're talking to can hear you.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "VettID adds a photo to your library only when you choose Save to phone.";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -1113,6 +1115,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "$(VETTID_DISPLAY_NAME)";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "VettID uses the camera to scan QR codes, such as your setup code or an invitation, to take photos you send, and for video calls. Nothing is recorded, and a photo stays in memory until you send it.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "VettID connects calls directly to the other phone when you're on the same network.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "VettID uses the microphone only during calls, so the person you're talking to can hear you.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "VettID adds a photo to your library only when you choose Save to phone.";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -1205,6 +1208,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "$(VETTID_DISPLAY_NAME)";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "VettID uses the camera to scan QR codes, such as your setup code or an invitation, to take photos you send, and for video calls. Nothing is recorded, and a photo stays in memory until you send it.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "VettID connects calls directly to the other phone when you're on the same network.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "VettID uses the microphone only during calls, so the person you're talking to can hear you.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "VettID adds a photo to your library only when you choose Save to phone.";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -1377,6 +1381,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "$(VETTID_DISPLAY_NAME)";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "VettID uses the camera to scan QR codes, such as your setup code or an invitation, to take photos you send, and for video calls. Nothing is recorded, and a photo stays in memory until you send it.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "VettID connects calls directly to the other phone when you're on the same network.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "VettID uses the microphone only during calls, so the person you're talking to can hear you.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "VettID adds a photo to your library only when you choose Save to phone.";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -1458,6 +1463,7 @@
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "VettID uses the camera to scan QR codes, such as your setup code or an invitation, to take photos you send, and for video calls. Nothing is recorded, and a photo stays in memory until you send it.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "VettID uses Face ID only to open the app when you turn on the app lock.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "VettID connects calls directly to the other phone when you're on the same network.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "VettID uses the microphone only during calls, so the person you're talking to can hear you.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "VettID adds a photo to your library only when you choose Save to phone.";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -1489,6 +1495,7 @@
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "VettID uses the camera to scan QR codes, such as your setup code or an invitation, to take photos you send, and for video calls. Nothing is recorded, and a photo stays in memory until you send it.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "VettID uses Face ID only to open the app when you turn on the app lock.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "VettID connects calls directly to the other phone when you're on the same network.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "VettID uses the microphone only during calls, so the person you're talking to can hear you.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "VettID adds a photo to your library only when you choose Save to phone.";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -1651,6 +1658,7 @@
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "VettID uses the camera to scan QR codes, such as your setup code or an invitation, to take photos you send, and for video calls. Nothing is recorded, and a photo stays in memory until you send it.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "VettID uses Face ID only to open the app when you turn on the app lock.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "VettID connects calls directly to the other phone when you're on the same network.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "VettID uses the microphone only during calls, so the person you're talking to can hear you.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "VettID adds a photo to your library only when you choose Save to phone.";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
