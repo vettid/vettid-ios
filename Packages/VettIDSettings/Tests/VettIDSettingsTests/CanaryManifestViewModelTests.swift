@@ -91,6 +91,64 @@ import VettIDDataTesting
         #expect(m.prompt == nil)
     }
 
+    /// The vault locks while a confirmed installation runs: nothing is shown while it is locked, and its result is said
+    /// once it is open again, not dropped. A document still asked about at a lock is dropped, nothing installed.
+    @Test func aLockDuringTheInstallationSaysItsResultOnceOpen() async {
+        let gate = TestDeferred<Void>()
+        repo.installGate = gate
+        let m = CanaryManifestViewModel(inbox: inbox, repo: repo)
+        inbox.offer(doc)
+        m.inboxChanged()
+        await m.settle()
+        m.confirm()
+        m.closeForLock()
+        gate.complete(())
+        await m.settle()
+        #expect(m.prompt == nil && repo.installed == [doc], "installed, nothing shown over the locked vault")
+        m.inboxChanged()
+        #expect(m.prompt == .installed(Self.view))
+        m.dismiss()
+        // Opened again before it ends: the result is shown at once.
+        repo.refusal = nil
+        let second = TestDeferred<Void>()
+        repo.installGate = second
+        inbox.offer(doc)
+        m.inboxChanged()
+        await m.settle()
+        m.confirm()
+        m.closeForLock()
+        m.inboxChanged()
+        second.complete(())
+        await m.settle()
+        #expect(m.prompt == .installed(Self.view))
+        // Asked about at a lock: dropped.
+        m.dismiss()
+        repo.installGate = nil
+        inbox.offer(doc)
+        m.inboxChanged()
+        await m.settle()
+        #expect(m.prompt == .confirm(Self.view))
+        m.closeForLock()
+        m.inboxChanged()
+        m.confirm()
+        await m.settle()
+        #expect(m.prompt == nil && repo.installed.count == 2)
+    }
+
+    /// A wipe after an installation ended under a lock: its result is not said.
+    @Test func aWipeAfterALockedInstallationShowsNothing() async {
+        let m = CanaryManifestViewModel(inbox: inbox, repo: repo)
+        inbox.offer(doc)
+        m.inboxChanged()
+        await m.settle()
+        m.confirm()
+        m.closeForLock()
+        await m.settle()
+        inbox.reset()
+        m.inboxChanged()
+        #expect(m.prompt == nil)
+    }
+
     /// A picked file that could not be read: "It could not be checked", nothing checked or installed.
     @Test func anUnreadableFileIsSaidSo() async {
         let m = CanaryManifestViewModel(inbox: inbox, repo: repo)
@@ -125,6 +183,8 @@ final class FakeCanaryRepository: CanaryManifestRepository {
     @ObservationIgnored private(set) var checked: [[UInt8]] = []
     @ObservationIgnored private(set) var installed: [[UInt8]] = []
     @ObservationIgnored private(set) var removals = 0
+    /// Holds every installation until completed.
+    @ObservationIgnored var installGate: TestDeferred<Void>?
 
     func checkCanaryManifest(_ served: [UInt8]) async throws -> CanaryManifestView {
         checked.append(served)
@@ -133,6 +193,7 @@ final class FakeCanaryRepository: CanaryManifestRepository {
     }
 
     func installCanaryManifest(_ served: [UInt8]) async throws -> CanaryManifestView {
+        if let installGate { try await installGate.value() }
         if let refusal { throw refusal }
         installed.append(served)
         canaryManifest = CanaryManifestViewModelTests.view

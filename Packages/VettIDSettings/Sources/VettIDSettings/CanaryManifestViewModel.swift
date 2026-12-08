@@ -28,6 +28,13 @@ public final class CanaryManifestViewModel {
     /// Bumped by every document taken and every dismissal: the answer of an earlier check is not shown.
     @ObservationIgnored private var generation = 0
 
+    /// An installation the member confirmed is under way.
+    @ObservationIgnored private var installing = false
+    /// The vault locked (``closeForLock()``): nothing is shown until it is open again (``inboxChanged()``).
+    @ObservationIgnored private var closed = false
+    /// The result of an installation that ended while the vault was locked, shown when it is open again.
+    @ObservationIgnored private var held: CanaryManifestPrompt?
+
     /// The inbox's resets and unreadable files already followed.
     @ObservationIgnored private var resets: Int
     @ObservationIgnored private var unreadable: Int
@@ -43,6 +50,7 @@ public final class CanaryManifestViewModel {
     /// still awaited is not shown; a file that could not be read is refused (vettid-android's `canary_refused_other`);
     /// a document waiting is taken (``receive()``).
     public func inboxChanged() {
+        closed = false
         if inbox.resets != resets {
             resets = inbox.resets
             dismiss()
@@ -52,7 +60,21 @@ public final class CanaryManifestViewModel {
             dismiss()
             prompt = .refused(code: nil)
         }
+        if let h = held {
+            held = nil
+            prompt = h
+        }
         receive()
+    }
+
+    /// The vault locked: the dialog closes. A document still asked about is dropped, nothing installed, and a check under
+    /// way is not shown. An installation the member already confirmed runs on: its result (installed, or refused) is shown
+    /// once the vault is open again, so it does not end unsaid. (chosen; not in the spec)
+    public func closeForLock() {
+        closed = true
+        pending = nil
+        prompt = nil
+        if !installing { generation += 1 }
     }
 
     deinit { work.cancelAll() }
@@ -88,6 +110,7 @@ public final class CanaryManifestViewModel {
         prompt = nil
         generation += 1
         let g = generation
+        installing = true
         work.launch { [weak self] in await self?.install(doc, g) }
     }
 
@@ -98,13 +121,16 @@ public final class CanaryManifestViewModel {
         } catch {
             p = .refused(code: (error as? VaultFailure)?.code)
         }
+        installing = false
         guard g == generation else { return }
-        prompt = p
+        if closed { held = p } else { prompt = p }
     }
 
+    /// The member closed the dialog, or this phone was wiped: nothing is shown, and no answer still awaited.
     public func dismiss() {
         pending = nil
         prompt = nil
+        held = nil
         generation += 1
     }
 

@@ -70,7 +70,8 @@ public struct CanaryManifestHost<Content: View>: View {
 
     /// [ready]: the vault is open. A document handed to the app before that waits in the inbox (and a dialog open at a lock
     /// closes, nothing installed), as an invitation waits: the dialog is never over onboarding or the unlock (chosen; not in
-    /// the spec).
+    /// the spec). An installation already confirmed when the vault locks says its result once the vault is open again
+    /// (``CanaryManifestViewModel/closeForLock()``).
     public init(
         inbox: CanaryManifestInbox, repo: any CanaryManifestRepository, ready: Bool = true, @ViewBuilder content: () -> Content
     ) {
@@ -96,7 +97,7 @@ public struct CanaryManifestHost<Content: View>: View {
 
     /// The inbox is read while the vault is open; when it is not, a dialog closes.
     private func follow() {
-        if ready { model?.inboxChanged() } else { model?.dismiss() }
+        if ready { model?.inboxChanged() } else { model?.closeForLock() }
     }
 }
 #endif
