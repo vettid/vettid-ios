@@ -233,8 +233,9 @@ public struct ManifestVerifier: Sendable {
 
     /// Verifies a served document that a request names by hash and serial (0.10.0): it parses, SHA-256 of its manifest
     /// equals [sha256Hex], its signature verifies under a pinned key, the manifest parses strictly, and its serial
-    /// equals [serial].
-    public func verifyByHash(_ doc: [UInt8], sha256Hex: String, serial: UInt64) throws -> ReleaseManifest {
+    /// equals [serial]. It does not run the release log check (``logged(_:served:)``): a manifest it returns is not
+    /// trusted for a request until that check passed too.
+    func verifyByHash(_ doc: [UInt8], sha256Hex: String, serial: UInt64) throws -> ReleaseManifest {
         let s = try ServedManifest.parse(doc)
         let got = Bytes.hex(Bytes.sha256(s.manifestBytes))
         guard Bytes.isLowerHex(sha256Hex, 64), Bytes.constantTimeEquals(Array(got.utf8), Array(sha256Hex.utf8)) else {

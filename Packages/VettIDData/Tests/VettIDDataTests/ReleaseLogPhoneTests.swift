@@ -6,6 +6,7 @@ import VettIDAttestation
 import VettIDCrypto
 @testable import VettIDData
 import VettIDDataTesting
+import VettIDKeys
 
 // Expected texts stay on one line each.
 // swiftlint:disable line_length
@@ -57,6 +58,53 @@ import VettIDDataTesting
             #expect(f.kind == .releaseLogFailed && f.code == VaultFailures.codeReleaseLog)
         }
         #expect(m.phase != .unlocked)
+        // Refused before anything is kept: the phone's manifest serial is not raised.
+        #expect((m.session?.device.altState.manifestSerial ?? 0) == 0)
+    }
+
+    /// A published manifest refused by the release log check refuses the canary installation as "could not be checked",
+    /// before the canary's own checks: a canary never masks it.
+    @Test func aPublishedManifestWithoutAValidEntryRefusesTheCanary() async throws {
+        let service = try FakeVaultService()
+        service.releaseLog = try Self.pins()
+        let phone = try TestVaultPhone(service: service)
+        defer { phone.close() }
+        let canary = phone.manager.canary
+        do {
+            _ = try await canary.installCanaryManifest(try service.canaryDocument(serial: 8))
+            Issue.record("installed")
+        } catch let f as VaultFailure {
+            #expect(f.kind == .manifest && f.code == CanaryManifestCodes.unchecked && f.cause is ReleaseLogFailure)
+        }
+        #expect(canary.canaryManifest == nil)
+    }
+
+    /// An installed canary without a valid entry is dropped when it is read at the start and when it is read again: the
+    /// release log check runs at every selection, not only at the installation.
+    @Test func anInstalledCanaryWithoutAValidEntryIsDroppedWhenRead() async throws {
+        let service = try FakeVaultService()
+        let phone = try TestVaultPhone(service: service)
+        defer { phone.close() }
+        let store = CanaryManifestStore(file: EncryptedFileStore(
+            url: phone.directory.appendingPathComponent("canary-release-log"), purpose: VaultFiles.canary, keys: phone.fileKeys,
+            protectedData: phone.protectedData
+        ))
+        let doc = try service.canaryDocument(serial: 8)
+        let unpublished: @Sendable () async throws -> [UInt8] = { throw MemberApiError(status: 404, code: MemberApiError.manifestUnavailable) }
+        try store.save(doc)
+        // A phone that pins nothing keeps it.
+        let plain = CanaryManifestManager(store: store, trust: try service.trust, seen: { 0 }, published: unpublished)
+        plain.loadIfNeeded()
+        #expect(plain.canaryManifest?.serial == 8 && store.served() == doc)
+        // One that pins the values drops it at the start…
+        service.releaseLog = try Self.pins()
+        let pinned = CanaryManifestManager(store: store, trust: try service.trust, seen: { 0 }, published: unpublished)
+        pinned.loadIfNeeded()
+        #expect(pinned.canaryManifest == nil && store.served() == nil)
+        // …and when it reads the file again.
+        try store.save(doc)
+        pinned.reload()
+        #expect(pinned.canaryManifest == nil && store.served() == nil)
     }
 
     @Test func aCanaryWithoutAValidEntryIsNotInstalled() async throws {

@@ -84,9 +84,16 @@ import VettIDCrypto
         let u = failure { _ = try ReleaseManifestManager(verifier: try verifier(unknownRoot), store: store).accept(try log.serve(TestReleaseLog.Scenario()), now: t0) }
         #expect(u == .logUnknown && u?.message == .updateApp)
         #expect(store.highestSerial == 0)
-        // The signature, format and serial rule come first: an older manifest fails as such, not as the log.
+        // The signature, format and serial rule come first: an older manifest fails as such, not as the log, also when
+        // its `tlog` is missing or broken.
         store.highestSerial = 9
         expectAttestation(.manifestSerial) { _ = try mgr.accept(try log.serve(TestReleaseLog.Scenario()), now: t0) }
+        var broken = TestReleaseLog.Scenario()
+        broken.tlog = .notBase64
+        for bad in [s, broken] {
+            expectAttestation(.manifestSerial) { _ = try mgr.accept(try log.serve(bad), now: t0) }
+        }
+        #expect(store.highestSerial == 9 && store.servedManifest == nil)
     }
 
     @Test func aRefusedEntryIsRecordedOnLineTwo() throws {
@@ -107,8 +114,12 @@ import VettIDCrypto
         var s = TestReleaseLog.Scenario()
         s.tlog = .notBase64
         #expect(failure { _ = try CanaryManifests.check(verifier: v, served: try log.serve(s), seen: 0, published: 4) } == .bundleMalformed)
-        // The serial rules come first.
+        // The serial rules come first: an older or already published canary with a broken `tlog` fails as such.
         #expect(throws: CanaryManifestError.published) { _ = try CanaryManifests.check(verifier: v, served: try log.serve(s), seen: 0, published: 5) }
+        #expect(throws: CanaryManifestError.older) { _ = try CanaryManifests.check(verifier: v, served: try log.serve(s), seen: 6, published: 4) }
+        var absent = TestReleaseLog.Scenario()
+        absent.tlog = .absent
+        #expect(throws: CanaryManifestError.older) { _ = try CanaryManifests.check(verifier: v, served: try log.serve(absent), seen: 6, published: nil) }
     }
 
     // MARK: A build that does not pin them
