@@ -53,17 +53,24 @@ extension StagingTests {
             fail(app, "No banner within 3 minutes of the sign-in.")
             return false
         }
-        // With View, the tap comes first, about 1.2 s after the banner appears: the reads before it (one snapshot of the
-        // banner) are quick, and the screenshot and the pill are taken after it. Slower reads first could put the tap at
-        // the banner's own close, 10 s after it appeared, on a slower phone.
-        let view = app.buttons["View"].firstMatch
-        let labels = (try? banner.snapshot()).map { ordered(under: $0).map(\.label) } ?? [banner.label]
+        // With View, the tap comes about a second after the banner appears, before anything slower: the app's local
+        // notification for the same request (IOS-PLAN §4.12, before phase P) lands over the banner a few seconds in and
+        // covers View, and XCUITest waits for it to leave before an element tap, which puts the tap at the banner's own
+        // close. So one snapshot of the app gives the banner's texts and View's place, and View is tapped by its place.
+        let tree = try? app.snapshot()
+        let all = tree.map { ordered(under: $0) } ?? []
+        let bannerNode = all.first { $0.identifier == "arrival_banner" }
+        let labels = bannerNode.map { ordered(under: $0).map(\.label) } ?? [banner.label]
         let signIn = labels.contains { $0.contains("Sign in to ") }
-        let hasView = view.exists
+        let viewNode = all.first { $0.elementType == .button && $0.label == "View" }
+        let hasView = viewNode != nil
         if viewMode {
-            let wait = 1.2 - Date().timeIntervalSince(shownAt) // the banner takes no tap for its first second
+            let wait = 1.0 - Date().timeIntervalSince(shownAt) // the banner takes no tap for its first second
             if wait > 0 { Thread.sleep(forTimeInterval: wait) }
-            if hasView { tap(view) }
+            if let frame = viewNode?.frame {
+                let origin = app.coordinate(withNormalizedOffset: .zero)
+                origin.withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
+            }
             print("ARRIVAL_VIEW_TAPPED_AT: \(hasView ? String(format: "%.1f", Date().timeIntervalSince(shownAt)) : "none")")
         } else {
             snap(app, "banner")
