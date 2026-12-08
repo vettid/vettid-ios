@@ -43,6 +43,8 @@ public final class SystemNotificationPoster: NotificationPoster {
     /// and the mark of §6.7's replay (0.1.76).
     public nonisolated static let kindKey = "vettid.kind"
     public nonisolated static let refKey = "vettid.ref"
+    /// The connection, so that a batch's notification is judged by its batch (VAULT-MESSAGING §10.4.1; chosen; not in the
+    /// spec: §4.12 names only the `ref` in `userInfo`).
     public nonisolated static let connectionKey = "vettid.connection"
     public nonisolated static let replayKey = "vettid.replay"
 
