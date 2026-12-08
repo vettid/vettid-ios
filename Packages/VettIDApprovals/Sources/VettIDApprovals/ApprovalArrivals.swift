@@ -33,18 +33,43 @@ public struct ApprovalArrival: Equatable, Sendable {
     }
 }
 
-/// A feed item as the batch rule reads it: what ``ApprovalArrivals/itemsChanged(_:at:)`` needs of ``FeedItem``.
+/// A feed item as the batch rule reads it: what ``ApprovalArrivals/itemsChanged(_:at:)`` needs of ``FeedItem``. [ref]: the
+/// batch's first ask, which is never one of its later asks.
 public struct ArrivalFeedItem: Equatable, Sendable {
     public var itemID: String
     public var kind: String
     public var connectionID: String?
     public var count: Int?
+    public var ref: String?
 
-    public init(itemID: String, kind: String, connectionID: String?, count: Int?) {
+    public init(itemID: String, kind: String, connectionID: String?, count: Int?, ref: String? = nil) {
         self.itemID = itemID
         self.kind = kind
         self.connectionID = connectionID
         self.count = count
+        self.ref = ref
+    }
+}
+
+/// A batch change: the item [itemID]'s `count` reached [count], which brought one later ask.
+public struct LaterChange: Equatable, Hashable, Sendable {
+    public var itemID: String
+    public var count: Int
+
+    public init(itemID: String, count: Int) {
+        self.itemID = itemID
+        self.count = count
+    }
+}
+
+/// A batch change linked to the one ask it brought ([key]), of any of the batch's kinds.
+public struct LaterLink: Equatable, Sendable {
+    public var change: LaterChange
+    public var key: String
+
+    public init(change: LaterChange, key: String) {
+        self.change = change
+        self.key = key
     }
 }
 
@@ -54,11 +79,14 @@ public struct ArrivalFeedItem: Equatable, Sendable {
 /// a restart cannot tell those from a request that came just now. The item is matched to its Approvals entry by key
 /// (``FeedAsks/approvalKey(_:ref:)``), which may be listed a moment after the item; each entry is yielded once.
 ///
-/// A connection's later sign-in within the batch window (VAULT-MESSAGING §10.4.1) changes its batch's feed item, whatever kind the
+/// A connection's later ask within the batch window (VAULT-MESSAGING §10.4.1) changes its batch's feed item, whatever kind the
 /// batch started as (it keeps its first ask's kind, so every ask kind is watched; its `count`
 /// grows; the item keeps the first ask's `ref`, and the status the member left, so ``FeedManager/onArrival`` may not fire). That
-/// change is read from the items (``itemsChanged(_:at:)``) and takes the connection's newest challenge entry not yet shown
-/// (all chosen; not in the spec).
+/// change is read from the items (``itemsChanged(_:at:)``) and is linked one to one to the ask it brought: only when the
+/// connection has exactly one change waiting, its `count` grew by one, and exactly one ask of the batch's kinds came with
+/// it. Anything else (two changes waiting, a `count` that grew by two or more at once, two asks that came together) is not
+/// guessed: those changes and asks are linked to nothing, so their notifications get the usual options and the asks no
+/// in-app banner (all chosen; not in the spec).
 public struct ApprovalArrivals: Equatable, Sendable {
     /// The most arrivals kept while their entries are not listed yet (the oldest go first).
     static let waitingLimit = 64
@@ -70,7 +98,16 @@ public struct ApprovalArrivals: Equatable, Sendable {
     static let batchSlack: TimeInterval = 10
 
     private struct Waiting: Equatable, Sendable { var key: String; var itemID: String; var at: Date }
-    private struct Batch: Equatable, Sendable { var connectionID: String; var itemID: String; var count: Int; var at: Date }
+    private struct Batch: Equatable, Sendable {
+        var connectionID: String
+        var itemID: String
+        /// The count before the change, and after it.
+        var from: Int
+        var count: Int
+        var at: Date
+        /// The batch's first ask, never a later one.
+        var first: String?
+    }
     private var waiting: [Waiting] = []
     private var batches: [Batch] = []
     private var counts: [String: Int] = [:]
@@ -108,20 +145,27 @@ public struct ApprovalArrivals: Equatable, Sendable {
         if waiting.count > Self.waitingLimit { waiting.removeFirst(waiting.count - Self.waitingLimit) }
     }
 
-    /// The feed's items changed. A challenge batch whose `count` grew since it was last seen has a new ask at [at]. An item
-    /// seen for the first time (a full read, the first items after the feed was cleared) only sets the count: it is never a
-    /// change.
-    public mutating func itemsChanged(_ items: [ArrivalFeedItem], at: Date = Date()) {
+    /// The feed's items changed. A batch whose `count` grew since it was last seen has a new ask at [at] for each count it
+    /// passed, returned. An item seen for the first time (a full read, the first items after the feed was cleared) only sets
+    /// the count: it is never a change.
+    @discardableResult
+    public mutating func itemsChanged(_ items: [ArrivalFeedItem], at: Date = Date()) -> [LaterChange] {
+        var changes: [LaterChange] = []
         for i in items where FeedAsks.askKinds.contains(i.kind) {
             let count = i.count ?? 1
             if let before = counts[i.itemID], count > before, let c = i.connectionID {
-                batches.append(Batch(connectionID: c, itemID: i.itemID, count: count, at: at))
+                batches.append(Batch(
+                    connectionID: c, itemID: i.itemID, from: before, count: count, at: at,
+                    first: FeedAsks.approvalKey(i.kind, ref: i.ref)
+                ))
+                changes += (before + 1...count).map { LaterChange(itemID: i.itemID, count: $0) }
             }
             counts[i.itemID] = count
         }
         // Items no longer in the feed (answered, archived, deleted) are forgotten.
         let listed = Set(items.map(\.itemID))
         counts = counts.filter { listed.contains($0.key) }
+        return changes
     }
 
     /// Whether an arrival waits for its entry to be listed.
@@ -129,19 +173,29 @@ public struct ApprovalArrivals: Equatable, Sendable {
 
     /// The arrivals whose entries are in [entries] now, oldest first, each once for ever (until ``reset()``); an arrival whose
     /// entry is not there stays waiting for ``waitingLife`` after [now]. An entry that is not time-critical from arrival is
-    /// consumed and yields nothing. A batch change yields its connection's newest challenge entry not shown yet that came with
-    /// the change; the older ones are not shown later.
+    /// consumed and yields nothing. A batch change yields the one ask linked to it, when that ask is time-critical; asks that
+    /// came with changes that cannot be linked are not shown later.
     public mutating func take(_ entries: [PendingApproval], now: Date = Date()) -> [ApprovalArrival] {
         takeAll(entries, now: now).arrivals
     }
 
-    /// ``take(_:now:)``, with the keys of the arrivals whose entries came and that get no banner ([quiet]: an entry that is not
-    /// time-critical from arrival).
-    public mutating func takeAll(_ entries: [PendingApproval], now: Date = Date()) -> (arrivals: [ApprovalArrival], quiet: [String]) {
+    /// What ``takeAll(_:now:)`` took: the arrivals; the keys of entries that came and get no banner ([quiet]: an entry that is
+    /// not time-critical from arrival, or an ask of a change not linked); each batch change linked to its ask ([links]), and
+    /// the changes linked to none ([unclear]).
+    public struct Taken: Equatable, Sendable {
+        public var arrivals: [ApprovalArrival] = []
+        public var quiet: [String] = []
+        public var links: [LaterLink] = []
+        public var unclear: [LaterChange] = []
+    }
+
+    /// ``take(_:now:)``, with what else was taken (``Taken``).
+    public mutating func takeAll(_ entries: [PendingApproval], now: Date = Date()) -> Taken {
         waiting.removeAll { now.timeIntervalSince($0.at) > Self.waitingLife }
         batches.removeAll { now.timeIntervalSince($0.at) > Self.waitingLife }
-        guard isWaiting else { return ([], []) }
+        guard isWaiting else { return Taken() }
         let byKey = Dictionary(entries.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        var t = Taken()
         var out: [ApprovalArrival] = []
         var quiet: [String] = []
         waiting.removeAll { w in
@@ -155,21 +209,40 @@ public struct ApprovalArrivals: Equatable, Sendable {
             }
             return true
         }
-        batches.removeAll { b in
+        var connections: [String] = []
+        for b in batches where !connections.contains(b.connectionID) { connections.append(b.connectionID) }
+        for c in connections {
+            let changes = batches.filter { $0.connectionID == c }
+            let firsts = Set(changes.compactMap(\.first))
+            let since = (changes.map(\.at).min() ?? now).addingTimeInterval(-Self.batchSlack)
             let fresh = entries.filter { e in
-                guard case .authentication(let a) = e, a.connectionID == b.connectionID, !shown.contains(e.key) else { return false }
-                return e.receivedAt >= b.at.addingTimeInterval(-Self.batchSlack)
+                e.connectionID == c && Self.batchKinds.contains { e.key.hasPrefix($0) } && !shown.contains(e.key)
+                    && !firsts.contains(e.key) && e.receivedAt >= since
             }
-            guard let newest = fresh.max(by: { $0.receivedAt < $1.receivedAt }) else { return false }
+            guard !fresh.isEmpty else { continue }
+            batches.removeAll { $0.connectionID == c }
             shown.formUnion(fresh.map(\.key))
-            if let kind = Self.kind(of: newest) {
-                out.append(ApprovalArrival(key: newest.key, itemID: b.itemID, kind: kind, entry: newest, batchCount: b.count))
+            if changes.count == 1, let b = changes.first, b.count - b.from == 1, fresh.count == 1, let ask = fresh.first {
+                t.links.append(LaterLink(change: LaterChange(itemID: b.itemID, count: b.count), key: ask.key))
+                if let kind = Self.kind(of: ask) {
+                    out.append(ApprovalArrival(key: ask.key, itemID: b.itemID, kind: kind, entry: ask, batchCount: b.count))
+                } else {
+                    quiet.append(ask.key)
+                }
+            } else {
+                // Not linked one to one: no key is guessed for any of these changes.
+                t.unclear += changes.flatMap { b in (b.from + 1...b.count).map { LaterChange(itemID: b.itemID, count: $0) } }
+                quiet += fresh.map(\.key)
             }
-            return true
         }
         if shown.count > Self.shownLimit { shown.formIntersection(byKey.keys) }
-        return (out, quiet)
+        t.arrivals = out
+        t.quiet = quiet
+        return t
     }
+
+    /// The key types of a batch's asks (``FeedAsks/askKinds``).
+    static let batchKinds = ["auth:", "grant:", "critical:"]
 
     /// The vault locked, a hold or the app lock began, or the app went to the background: what waits is forgotten (it would
     /// come as a banner long after), and what was announced stays so.

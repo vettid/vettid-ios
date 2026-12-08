@@ -42,6 +42,7 @@ public final class ArrivalBanner {
     @ObservationIgnored private var arming: Task<Void, Never>?
     @ObservationIgnored private let now: @MainActor () -> Date
     @ObservationIgnored private let covered: @MainActor () -> Bool
+    @ObservationIgnored private let presented: @MainActor () -> Bool
     @ObservationIgnored private let blocked: @MainActor () -> Bool
     @ObservationIgnored private let taps: NotificationOpenInbox
     @ObservationIgnored private let assistive: @MainActor () -> Bool
@@ -52,15 +53,18 @@ public final class ArrivalBanner {
     /// [taps]: where View goes (the notification's inbox). [assistive]: VoiceOver or Switch Control is running. [announce]:
     /// speaks a text politely. [alerted]: whether the item's latest arrival got a notification that shows a banner (the
     /// notifier's `takeAlerted`), asked for a request arriving while another's banner shows. [covered]: the app lock covers the
-    /// app now, read live (the environment's value can lag the lock by an update). [blocked]: the vault locked, held or due, or
-    /// the app lock covering the app, read live, for a banner decided after a wait. [sleep]: how time passes (a test's own).
-    /// [choices]: the choices, with their own wait (by default over [now]).
+    /// app now, read live (the environment's value can lag the lock by an update). [presented]: a sheet, a full-screen cover or
+    /// an alert is presented over the shell now, read live, so that the banner, at the top of the shell, would be under it
+    /// (IOS-PLAN §4.12, "the banner unable to show in the front window"). [blocked]: the vault locked, held or due, or the app
+    /// lock covering the app, read live, for every banner as it shows. [sleep]: how time passes (a test's own). [choices]: the
+    /// choices, with their own wait (by default over [now]).
     public init(
         taps: NotificationOpenInbox,
         assistive: @escaping @MainActor () -> Bool = { false },
         announce: @escaping @MainActor (String) -> Void = { _ in },
         alerted: @escaping @MainActor (String) async -> Bool = { _ in false },
         covered: @escaping @MainActor () -> Bool = { false },
+        presented: @escaping @MainActor () -> Bool = { false },
         blocked: @escaping @MainActor () -> Bool = { false },
         now: @escaping @MainActor () -> Date = { Date() },
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
@@ -72,6 +76,7 @@ public final class ArrivalBanner {
         self.announce = announce
         self.alerted = alerted
         self.covered = covered
+        self.presented = presented
         self.blocked = blocked
         self.now = now
         self.sleep = sleep
@@ -86,7 +91,7 @@ public final class ArrivalBanner {
     /// The feed's items changed (``FeedManager/onItems``): a later ask in a connection's batch (VAULT-MESSAGING §10.4.1) is an
     /// arrival of its own even when the item was read, and a full read or a replay is none.
     public func itemsChanged(_ items: [ArrivalFeedItem]) {
-        arrivals.itemsChanged(items, at: now())
+        for change in arrivals.itemsChanged(items, at: now()) { choices.laterSeen(change) }
         if arrivals.isWaiting { revision += 1 }
     }
 
@@ -100,12 +105,13 @@ public final class ArrivalBanner {
     /// banner back (``ArrivalGates``); when it is false whatever shows goes and the arrivals are used up, so that they do not
     /// show later. [forgets]: the approvals' drop count (``ApprovalsRepository/forgetCount``), which tells an entry answered or
     /// expired from one dropped with the list. [text]: the line for an arrival. The newest of several shows; each arrival taken
-    /// gets its choice (``BannerChoices``), and one whose notification's wait already ended gets no banner.
+    /// gets its choice (``BannerChoices``), and one whose notification's wait already ended gets no banner. A sheet, a cover or
+    /// an alert presented over the shell, read live here and again as a banner shows, counts as a gate that says no.
     public func update(entries: [PendingApproval], mayShow: Bool, forgets: Int = 0, text: (ApprovalArrival) -> String) {
         let taken = arrivals.takeAll(entries, now: now())
         choices.listed(entries, forgets: forgets)
-        laterAsksKept(taken.arrivals)
-        let open = mayShow && !covered()
+        laterAsksTaken(taken)
+        let open = mayShow && !covered() && !presented()
         choices.gatesOpen = open
         for k in taken.quiet { choices.choose(k, .system) }
         guard open else {
@@ -121,25 +127,38 @@ public final class ArrivalBanner {
         // Another request's banner shows, and there is no queue: this one gets its system banner, unless its notification will
         // show none (notifications not allowed, the banner style None, none posted); then its banner replaces the one showing.
         // "Shows none" is the notifier's answer: not posted, or posted with the iPhone's banners off (chosen; not in the spec).
+        // An entry kept before its feed item, while another request's banner shows, may be asked about before its notification's
+        // add has begun: the notifier then answers that none shows, and its banner replaces the one showing rather than its
+        // getting a system banner. Accepted: it still gets one banner, the in-app one, and its notification then the sound and
+        // the list only; the banner it replaced was shown.
         let ask = alerted
         Task { [weak self] in
             let banners = await ask(last.itemID)
-            // The world may have changed during the ask: the entry answered, expired or dropped, or the vault locked, held or
-            // due. Only a request still open, with the gates still open and nothing blocking, takes the banner.
+            // The world may have changed during the ask: the entry answered or dropped, its `exp` passed, or the vault locked,
+            // held or due, or a sheet presented. Only a request still open, with the gates still open, takes the banner, and
+            // ``show(_:)`` reads the clock and the gates again.
             guard let self, choices.isOpen(last.key) else { return }
-            if !banners, choices.gatesOpen == true, !blocked() { show(s) } else { choices.choose(last.key, .system) }
+            if !banners, choices.gatesOpen == true { show(s) } else { choices.choose(last.key, .system) }
         }
     }
 
-    /// A batch's later ask kept into its entry: its notification is judged by this ask's key.
-    private func laterAsksKept(_ arrivals: [ApprovalArrival]) {
-        for a in arrivals { if let n = a.batchCount { choices.laterAsk(itemID: a.itemID, count: n, key: a.key) } }
+    /// A batch's changes taken: each linked to its ask, whose key its notification is then judged by, or to none.
+    private func laterAsksTaken(_ taken: ApprovalArrivals.Taken) {
+        for link in taken.links { choices.laterAsk(itemID: link.change.itemID, count: link.change.count, key: link.key) }
+        for change in taken.unclear { choices.laterUnclear(change) }
     }
 
+    /// Shows [s] if it may show now, read live: nothing covers the shell (the app lock, a sheet, a cover or an alert; the
+    /// banner showing is then under it, and goes), the vault is not locked, held or due, and its request has not expired by
+    /// the clock. Otherwise it gets the system banner.
     private func show(_ s: Shown) {
-        guard !covered() else {
+        guard !covered(), !presented() else {
             choices.choose(s.arrival.key, .system)
             return dismiss()
+        }
+        guard !blocked(), s.arrival.entry.exp.map({ $0 > now() }) ?? true else {
+            choices.choose(s.arrival.key, .system)
+            return
         }
         guard choices.choose(s.arrival.key, .inApp) == .inApp else { return }
         timer?.cancel()

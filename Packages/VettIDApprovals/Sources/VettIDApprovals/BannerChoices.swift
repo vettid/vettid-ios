@@ -58,12 +58,16 @@ public final class BannerChoices {
 
     /// How long a notification waits for its entry (IOS-PLAN §4.12).
     public nonisolated static let wait: Duration = .seconds(2)
-    /// The most keys remembered as answered or expired (the oldest go first; chosen; not in the spec).
+    /// The most keys remembered as answered or expired (the oldest go first; chosen; not in the spec). Past it, an older key is
+    /// no longer known as answered or expired: a notification of it presented again (before phase P the app posts none for a
+    /// request that left the open list, so only a push from phase P) is then judged as one whose entry has not come: it waits
+    /// and gets the usual options.
     static let endedLimit = 256
     /// The most choices kept for keys not in the open list: a notification whose wait ran out with no entry (IOS-PLAN 0.1.95
     /// §4.12: 256, the oldest dropped first; a choice whose entry has come is not counted).
     static let unlistedLimit = 256
-    /// The most batch changes whose later ask is remembered (the oldest go first; chosen; not in the spec).
+    /// The most batch changes remembered, linked to their asks or waiting for them (the oldest go first, except those whose
+    /// ask is still open, which are kept; chosen; not in the spec).
     static let laterLimit = 256
 
     public private(set) var choices: [String: Choice] = [:]
@@ -81,20 +85,40 @@ public final class BannerChoices {
     private var asks: [String: String] = [:]
     /// The approvals' drop count at the last listing (a lock, a hold or a wipe drops them).
     private var forgets: Int?
+    /// The notifications waiting, by the key they wait for; a key with none has no entry.
     private var waiters: [String: [Waiter]] = [:]
     /// A batch's later asks kept into its entry: by ``laterID(_:_:)`` of the item and its count, the ask's key; oldest first.
     private var laters: [String: String] = [:]
     private var laterOrder: [String] = []
+    /// The batch changes seen whose ask is not linked yet (``laterSeen(_:)``), oldest first.
+    private var pending: [String] = []
     private let now: @MainActor () -> Date
-    private let sleep: @Sendable (Duration) async throws -> Void
+    private let instant: @Sendable () -> ContinuousClock.Instant
+    private let sleepUntil: @Sendable (ContinuousClock.Instant) async throws -> Void
 
-    /// [now]: the time an entry's `exp` is compared with. [sleep]: how the wait passes, on a monotonic clock (a test's own).
-    public init(
+    /// [now]: the time an entry's `exp` is compared with. [sleep]: a test's own time for the wait, in place of the monotonic
+    /// clock's deadline.
+    public convenience init(
         now: @escaping @MainActor () -> Date = { Date() },
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await ContinuousClock().sleep(for: $0) }
+        sleep: (@Sendable (Duration) async throws -> Void)? = nil
+    ) {
+        if let sleep {
+            self.init(now: now, instant: { ContinuousClock.now }, sleepUntil: { _ in try await sleep(Self.wait) })
+        } else {
+            self.init(now: now, instant: { ContinuousClock.now }, sleepUntil: { try await ContinuousClock().sleep(until: $0) })
+        }
+    }
+
+    /// [instant]: the monotonic clock's now, read once as a wait is registered, whose deadline is then fixed. [sleepUntil]:
+    /// returns at that deadline.
+    init(
+        now: @escaping @MainActor () -> Date,
+        instant: @escaping @Sendable () -> ContinuousClock.Instant,
+        sleepUntil: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void
     ) {
         self.now = now
-        self.sleep = sleep
+        self.instant = instant
+        self.sleepUntil = sleepUntil
     }
 
     /// Makes [choice] for [key] unless one was made, and returns the choice that holds. A notification waiting for it is answered.
@@ -104,8 +128,27 @@ public final class BannerChoices {
         choices[key] = choice
         chosen.append(key)
         trimUnlisted()
-        for w in waiters.removeValue(forKey: key) ?? [] { w.finish() }
+        for w in waiters.removeValue(forKey: key) ?? [] { w.end(.chosen) }
         return choice
+    }
+
+    /// A batch change was seen (``ApprovalArrivals/itemsChanged(_:at:)``): a notification of it is a later ask's, judged by
+    /// the ask linked to it. A notification that names a change not seen (an item first seen at its count, a catch-up) is
+    /// judged by its own key, as a request's is.
+    public func laterSeen(_ change: LaterChange) {
+        let id = Self.laterID(change.itemID, change.count)
+        guard laters[id] == nil, !pending.contains(id) else { return }
+        pending.append(id)
+        if pending.count > Self.laterLimit { pending.removeFirst(pending.count - Self.laterLimit) }
+    }
+
+    /// A batch change that could not be linked to one ask (``ApprovalArrivals/Taken/unclear``): no key is guessed for it, and
+    /// its notification gets the usual options.
+    public func laterUnclear(_ change: LaterChange) {
+        let id = Self.laterID(change.itemID, change.count)
+        pending.removeAll { $0 == id }
+        guard laters[id] == nil else { return }
+        choose(Self.claimKey(id), .system)
     }
 
     /// A batch's later ask was kept into its entry: the change of [itemID] to [count] brought the ask [key] (the banner's
@@ -113,21 +156,34 @@ public final class BannerChoices {
     /// wait already ran out with no entry made the choice for it: the system banner.
     public func laterAsk(itemID: String, count: Int, key: String) {
         let id = Self.laterID(itemID, count)
+        pending.removeAll { $0 == id }
         if laters.updateValue(key, forKey: id) == nil { laterOrder.append(id) }
-        if laterOrder.count > Self.laterLimit {
-            for old in laterOrder.prefix(laterOrder.count - Self.laterLimit) { laters[old] = nil }
-            laterOrder.removeFirst(laterOrder.count - Self.laterLimit)
-        }
+        trimLaters()
         let claim = Self.claimKey(id)
         if choices.removeValue(forKey: claim) != nil {
             chosen.removeAll { $0 == claim }
             choose(key, .system)
         }
         let moved = waiters.removeValue(forKey: claim) ?? []
+        guard !moved.isEmpty else { return }
         if choices[key] != nil {
-            for w in moved { w.finish() }
+            for w in moved { w.end(.chosen) }
         } else {
+            for w in moved { w.key = key }
             waiters[key, default: []].append(contentsOf: moved)
+        }
+    }
+
+    /// Drops the oldest links beyond ``laterLimit``, keeping those whose ask is still open: a notification of it may still
+    /// come.
+    private func trimLaters() {
+        var over = laterOrder.count - Self.laterLimit
+        guard over > 0 else { return }
+        laterOrder.removeAll { id in
+            guard over > 0, let k = laters[id], !listed.contains(k) else { return false }
+            laters[id] = nil
+            over -= 1
+            return true
         }
     }
 
@@ -152,9 +208,10 @@ public final class BannerChoices {
         self.forgets = forgets
         chosen.removeAll { choices[$0] == nil }
         trimUnlisted()
+        trimLaters()
         exps = Dictionary(entries.compactMap { e in e.exp.map { (e.key, $0) } }, uniquingKeysWith: { a, _ in a })
         asks = Dictionary(entries.compactMap { e in
-            guard Self.batchKinds.contains(where: { e.key.hasPrefix($0) }), let c = e.connectionID else { return nil }
+            guard ApprovalArrivals.batchKinds.contains(where: { e.key.hasPrefix($0) }), let c = e.connectionID else { return nil }
             return (e.key, c)
         }, uniquingKeysWith: { a, _ in a })
     }
@@ -171,19 +228,28 @@ public final class BannerChoices {
     /// Whether [key]'s entry is in the open list at its last listing.
     public func isOpen(_ key: String) -> Bool { listed.contains(key) }
 
-    /// The key types of a batch's asks (``FeedAsks/askKinds``).
-    static let batchKinds = ["auth:", "grant:", "critical:"]
+    /// The keys with a notification waiting (tests).
+    var waitingKeys: Int { waiters.count }
 
     /// The answer for a request's notification while the app is in front. [blocked]: the vault locked, held or due, or the app
-    /// lock covering the app. [active]: the scene is active. In this order: a blocked or ended request goes; a replay, an
+    /// lock covering the app. [active]: the scene is active. [posted]: its notification is still posted (it may be removed,
+    /// its item read or the feed cleared, during the wait). In this order: a blocked or ended request goes; a replay, an
     /// update in place and a request that is not time-critical from arrival get the usual options; a choice made answers, and
-    /// one the banner cannot show for with none made gets the usual options; otherwise the notification waits for its entry at most ``wait``, and then, if nothing
-    /// blocks and the scene is active, answers by the choice made, or with the usual options (and the request gets no in-app
-    /// banner later).
-    public func answer(_ note: Note, blocked: () -> Bool, active: () -> Bool) async -> Answer {
+    /// one the banner cannot show for with none made gets the usual options; otherwise the notification waits for its entry
+    /// at most ``wait``, and then, if nothing blocks and it is still posted, answers by the choice made, or, the scene still
+    /// active, with the usual options (and the request gets no in-app banner later). A batch's later ask is judged by its own
+    /// ask (``laterSeen(_:)``). A call cancelled during its wait records nothing.
+    public func answer(
+        _ note: Note, blocked: () -> Bool, active: () -> Bool, posted: () -> Bool = { true }
+    ) async -> Answer {
         guard let key = note.key else { return .usual }
         if let count = note.laterAsk, let item = note.itemID {
-            return await answerLater(note, id: Self.laterID(item, count), blocked: blocked, active: active)
+            let id = Self.laterID(item, count)
+            if laters[id] != nil || pending.contains(id) || choices[Self.claimKey(id)] != nil {
+                return await answerLater(note, id: id, blocked: blocked, active: active, posted: posted)
+            }
+            // No change seen for this count: the item was first seen at it (a catch-up), and its first ask's arrival is the
+            // one this notification announces, judged by that ask's key.
         }
         if blocked() || ended(note, key) { return .remove }
         if note.replay || note.update || !Self.critical(key) { return .usual }
@@ -192,28 +258,57 @@ public final class BannerChoices {
         if let c = choices[key] { return Self.answer(c) }
         // A batch's first ask that ended while a later one is open: no entry comes for it.
         if known(key) { return .usual }
-        await waitForChoice(key)
-        if blocked() || ended(note, key) || !active() { return .remove }
+        if await waitForChoice(key) == .cancelled { return choices[key].map(Self.answer) ?? .usual }
+        if blocked() || ended(note, key) || !posted() { return .remove }
+        return settle(key, active: active)
+    }
+
+    /// After a wait: the choice made as the entry was kept during it answers, even with the scene no longer active (the entry
+    /// came, so the request has its banner; chosen; not in the spec: IOS-PLAN 0.1.95 §4.12 removes a notification whose wait
+    /// ends with the scene inactive, which left no banner at all when the entry was kept while the scene was inactive). With
+    /// no choice: removed when the scene is not active, else the usual options, kept as the system banner.
+    private func settle(_ key: String, active: () -> Bool) -> Answer {
+        if let c = choices[key] { return Self.answer(c) }
+        if !active() { return .remove }
         return Self.answer(choose(key, .system))
     }
 
     /// A batch's later ask, judged by its own key (IOS-PLAN 0.1.95 §4.12), which is known once the ask is kept into its batch's
     /// entry ([id]). Blocked: removed; ended: when its ask is known as answered or expired and no other ask of the batch is
-    /// open. The replay and an update in place (the list only, no sound) are unchanged. Otherwise as a new request: a choice
-    /// made answers; where the banner cannot show, the system banner; else a wait of at most ``wait`` for the ask's choice,
-    /// and with none by then the usual options, kept for its ask (an ask not known by then is kept by the change [id]). A
-    /// wait that ends blocked, ended or inactive records nothing. Any kind of later ask waits, since before its entry the app
-    /// does not know it (chosen; not in the spec).
-    private func answerLater(_ note: Note, id: String, blocked: () -> Bool, active: () -> Bool) async -> Answer {
+    /// open. The replay and an update in place (the list only, no sound) are unchanged. An ask that is not time-critical from
+    /// arrival (a grant, a critical-secret use) gets the usual options with no wait; one known as answered or expired, with
+    /// another of its batch open, the same. Otherwise as a new request: a choice made answers; where the banner cannot show,
+    /// the system banner; else a wait of at most ``wait`` for the ask's choice, and with none by then the usual options, kept
+    /// for its ask (an ask not known by then is kept by the change [id]). A wait that ends blocked, ended or no longer posted
+    /// records nothing. Before its ask is kept the app does not know its kind, so any later ask not linked yet waits (chosen;
+    /// not in the spec).
+    private func answerLater(
+        _ note: Note, id: String, blocked: () -> Bool, active: () -> Bool, posted: () -> Bool
+    ) async -> Answer {
         if blocked() || laterEnded(note, id) { return .remove }
         if note.replay || note.update { return .usual }
+        if let a = laterKnown(id) { return a }
         let claim = Self.claimKey(id)
-        if let k = laters[id], let c = choices[k] { return Self.answer(c) }
+        if await waitForChoice(laters[id] ?? claim) == .cancelled {
+            return choices[laters[id] ?? claim].map(Self.answer) ?? .usual
+        }
+        if blocked() || laterEnded(note, id) || !posted() { return .remove }
+        if let k = laters[id], !Self.critical(k) { return .usual }
+        return settle(laters[id] ?? claim, active: active)
+    }
+
+    /// A later ask's answer before its wait, when one is known: its ask is not time-critical, or has a choice, or is known as
+    /// answered or expired; or the change has a choice; or the banner cannot show.
+    private func laterKnown(_ id: String) -> Answer? {
+        let claim = Self.claimKey(id)
+        if let k = laters[id] {
+            if !Self.critical(k) { return .usual }
+            if let c = choices[k] { return Self.answer(c) }
+            if known(k) { return .usual }
+        }
         if let c = choices[claim] { return Self.answer(c) }
         if gatesOpen == false { return Self.answer(choose(laters[id] ?? claim, .system)) }
-        await waitForChoice(laters[id] ?? claim)
-        if blocked() || laterEnded(note, id) || !active() { return .remove }
-        return Self.answer(choose(laters[id] ?? claim, .system))
+        return nil
     }
 
     /// A later ask's notification ends with its ask when that ask is known as answered or expired, judged by its batch.
@@ -235,42 +330,70 @@ public final class BannerChoices {
         ended.contains(key) || (exps[key].map { $0 <= now() } ?? false)
     }
 
-    /// Known as answered or expired; a batch's notification is judged by its batch, and ends only when no ask of it is still
-    /// open: one of the same connection's open asks (chosen; not in the spec: the batch is read as the connection's asks).
+    /// Known as answered or expired. A batch's notification (one that names a later ask: before phase P its item's count of 2
+    /// or more) is judged by its batch, and ends only when no ask of it is still open: one of the same connection's open asks
+    /// (chosen; not in the spec: the batch is read as the connection's asks). A single request's ends with it.
     private func ended(_ note: Note, _ key: String) -> Bool {
         guard known(key) else { return false }
-        guard FeedAsks.askKinds.contains(note.kind), let c = note.connectionID else { return true }
+        guard note.laterAsk != nil, FeedAsks.askKinds.contains(note.kind), let c = note.connectionID else { return true }
         let t = now()
         return !asks.contains { k, conn in conn == c && k != key && (exps[k].map { $0 > t } ?? true) }
     }
 
-    /// Returns when [key]'s choice is made or ``wait`` has passed, whichever is first, once.
-    private func waitForChoice(_ key: String) async {
-        let sleep = sleep
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let w = Waiter(continuation)
-            waiters[key, default: []].append(w)
-            w.timer = Task { @MainActor [weak self] in
-                try? await sleep(Self.wait)
-                // It may have moved to a later ask's key (``laterAsk(itemID:count:key:)``).
-                if let self { for k in waiters.keys { waiters[k]?.removeAll { $0 === w } } }
-                w.finish()
+    /// How a wait ended: by the choice, by its deadline, or by the cancellation of the call waiting.
+    enum WaitEnd: Equatable {
+        case chosen
+        case timedOut
+        case cancelled
+    }
+
+    /// Returns when [key]'s choice is made, its deadline (``wait`` after now, fixed here) has passed, or the call is
+    /// cancelled, whichever is first: the three settle once, on the main actor.
+    private func waitForChoice(_ key: String) async -> WaitEnd {
+        if Task.isCancelled { return .cancelled }
+        let deadline = instant().advanced(by: Self.wait)
+        let w = Waiter(key: key)
+        let sleepUntil = sleepUntil
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<WaitEnd, Never>) in
+                w.continuation = continuation
+                w.onEnd = { [weak self] w in self?.drop(w) }
+                waiters[key, default: []].append(w)
+                w.timer = Task { @MainActor in
+                    try? await sleepUntil(deadline)
+                    w.end(.timedOut)
+                }
             }
+        } onCancel: {
+            Task { @MainActor in w.end(.cancelled) }
         }
     }
 
-    /// A wait resumed once, by the choice or by the time.
+    /// Takes the ended [w] out of its key's waiters, and the key with it when none is left.
+    private func drop(_ w: Waiter) {
+        guard var list = waiters[w.key] else { return }
+        list.removeAll { $0 === w }
+        waiters[w.key] = list.isEmpty ? nil : list
+    }
+
+    /// A wait, ended once: by the choice, by the time, or by a cancellation.
     @MainActor
     private final class Waiter {
-        private var continuation: CheckedContinuation<Void, Never>?
+        /// The key it waits for (it may move to a later ask's key, ``laterAsk(itemID:count:key:)``).
+        var key: String
+        var continuation: CheckedContinuation<WaitEnd, Never>?
         var timer: Task<Void, Never>?
+        var onEnd: ((Waiter) -> Void)?
 
-        init(_ continuation: CheckedContinuation<Void, Never>) { self.continuation = continuation }
+        init(key: String) { self.key = key }
 
-        func finish() {
+        func end(_ how: WaitEnd) {
+            guard let continuation else { return }
+            self.continuation = nil
             timer?.cancel()
-            continuation?.resume()
-            continuation = nil
+            onEnd?(self)
+            onEnd = nil
+            continuation.resume(returning: how)
         }
     }
 }

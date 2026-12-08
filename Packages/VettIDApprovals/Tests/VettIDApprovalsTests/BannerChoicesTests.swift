@@ -27,8 +27,14 @@ import Testing
         return c
     }
 
-    func note(_ ref: String = "a1", kind: String = signin, connection: String? = "c1", replay: Bool = false, update: Bool = false) -> Note {
-        Note(kind: kind, ref: ref, connectionID: connection, replay: replay, update: update)
+    func note(
+        _ ref: String = "a1", kind: String = signin, connection: String? = "c1", replay: Bool = false, update: Bool = false,
+        laterAsk: Int? = nil
+    ) -> Note {
+        Note(
+            kind: kind, ref: ref, connectionID: connection, replay: replay, update: update,
+            itemID: laterAsk == nil ? nil : "batch-1", laterAsk: laterAsk
+        )
     }
 
     func answer(_ c: BannerChoices, _ n: Note) async -> BannerChoices.Answer {
@@ -141,12 +147,27 @@ import Testing
         }
     }
 
-    @Test func aWaitThatEndsWithTheSceneInactiveIsRemoved() async {
+    /// A wait that runs out with no entry and the scene no longer active: removed, with no choice recorded.
+    @Test func aWaitThatEndsWithTheSceneInactiveAndNoEntryIsRemoved() async {
         let c = choices()
         let task = await waiting(c, note())
         state.active = false
-        c.choose("auth:a1", .inApp)
+        clock.pass(BannerChoices.wait)
         #expect(await task.value == .remove)
+        #expect(c.choices["auth:a1"] == nil)
+    }
+
+    /// The scene went inactive during the wait (Control Center, a system alert, the app switcher) and the entry was kept
+    /// then, where no in-app banner could show: the system banner chosen as it was kept answers, the usual options, so the
+    /// request still gets a banner (chosen; not in the spec).
+    @Test func anEntryKeptDuringTheWaitWithTheSceneInactiveGetsTheUsualOptions() async {
+        let c = choices()
+        let task = await waiting(c, note())
+        state.active = false
+        c.gatesOpen = false
+        c.listed([Self.auth("a1")], forgets: 0)
+        c.choose("auth:a1", .system)
+        #expect(await task.value == .usual)
     }
 
     @Test func aWaitThatEndsAfterTheRequestExpiredIsRemoved() async {
@@ -188,16 +209,28 @@ import Testing
         #expect(await answer(c, note(replay: true)) == .usual)
     }
 
-    /// A batch's notification is judged by its batch: removed only when no ask of it is still open.
+    /// A batch's notification (before phase P its item's, with the count of a later ask) is judged by its batch: removed only
+    /// when no ask of it is still open.
     @Test func aBatchsNotificationIsJudgedByItsBatch() async {
         let c = choices()
         c.listed([Self.auth("a1"), Self.auth("a2")], forgets: 0)
         c.listed([Self.auth("a2")], forgets: 0)
-        #expect(await answer(c, note("a1", update: true)) == .usual, "the later ask is open: an update in place, list only")
-        #expect(await answer(c, note("a1")) == .usual, "no wait for an entry that ended")
+        #expect(await answer(c, note("a1", update: true, laterAsk: 2)) == .usual, "the later ask is open: an update in place")
+        #expect(await answer(c, note("a1", laterAsk: 2)) == .usual, "no wait for an entry that ended")
         #expect(clock.asked.isEmpty)
         c.listed([], forgets: 0)
+        #expect(await answer(c, note("a1", update: true, laterAsk: 2)) == .remove)
+    }
+
+    /// A single request's notification (no later ask) ends with its own request, though the same connection has another ask
+    /// open.
+    @Test func aSingleRequestsNotificationEndsWithItsRequestWhateverItsConnectionHasOpen() async {
+        let c = choices()
+        c.listed([Self.auth("a1"), Self.auth("a2")], forgets: 0)
+        c.listed([Self.auth("a2")], forgets: 0)
+        #expect(await answer(c, note("a1")) == .remove)
         #expect(await answer(c, note("a1", update: true)) == .remove)
+        #expect(clock.asked.isEmpty)
     }
 
     @Test func theReplayGetsTheUsualOptionsAndNoInAppBanner() async {
