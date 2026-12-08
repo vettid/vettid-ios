@@ -78,6 +78,8 @@ import Testing
         await clock.waitForAsks(1)
         #expect(clock.asked == [BannerChoices.wait])
         laterAsk(b)
+        // The 2 s then run out: the answer was given when the ask was kept (and a test of a broken wait does not hang).
+        clock.pass(BannerChoices.wait)
         #expect(await task.value == .inApp)
         #expect(b.current?.arrival.key == "auth:a2")
     }
@@ -91,6 +93,8 @@ import Testing
         await clock.waitForAsks(1)
         #expect(clock.asked == [BannerChoices.wait], "it waits for its own ask")
         laterAsk(b)
+        // The 2 s then run out: the answer was given when the ask was kept (and a test of a broken wait does not hang).
+        clock.pass(BannerChoices.wait)
         #expect(await task.value == .inApp)
         #expect(b.current?.arrival.key == "auth:a2")
         #expect(b.choices.choices["auth:a1"] == .system, "the first ask's choice is its own")
