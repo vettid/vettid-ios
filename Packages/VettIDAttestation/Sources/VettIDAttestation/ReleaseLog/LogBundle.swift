@@ -38,7 +38,7 @@ struct LogBundle {
         do { o = try StrictJson.parseObject(b) } catch { throw .bundleMalformed }
         return try map {
             try noProtoNames(o)
-            guard try o.string("mediaType") == mediaType else { throw ReleaseLogFailure.bundleMalformed }
+            guard try o.string("mediaType").sameBytes(mediaType) else { throw ReleaseLogFailure.bundleMalformed }
             let vm = try o.obj("verificationMaterial")
             try noProtoNames(vm)
             guard !vm.has("certificate"), !vm.has("x509CertificateChain") else {

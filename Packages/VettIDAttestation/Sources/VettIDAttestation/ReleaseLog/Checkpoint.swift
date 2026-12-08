@@ -49,12 +49,14 @@ struct Checkpoint {
     /// Verifies this checkpoint under the log key of [host] (ECDSA P-256): the origin is `<host> - <tree ID>`, and
     /// exactly one signature line is named by the bare host with the key's ID, and verifies.
     func verify(host: String, key: P256.Signing.PublicKey, spki: [UInt8]) throws(ReleaseLogFailure) {
-        let prefix = host + " - "
-        guard origin.hasPrefix(prefix) else { throw .checkpointOrigin }
-        let treeID = origin.dropFirst(prefix.count)
-        guard !treeID.isEmpty, treeID.utf8.allSatisfy({ (0x30...0x39).contains($0) }) else { throw .checkpointOrigin }
+        // Compared as UTF-8 bytes, never as Strings (which equate canonically equivalent text).
+        let prefix = Array((host + " - ").utf8)
+        let o = Array(origin.utf8)
+        guard o.starts(with: prefix) else { throw .checkpointOrigin }
+        let treeID = o.dropFirst(prefix.count)
+        guard !treeID.isEmpty, treeID.allSatisfy({ (0x30...0x39).contains($0) }) else { throw .checkpointOrigin }
         let keyID = Array(Bytes.sha256(spki).prefix(4))
-        let matching = signatures.filter { $0.name == host && $0.keyID == keyID }
+        let matching = signatures.filter { $0.name.sameBytes(host) && $0.keyID == keyID }
         guard !matching.isEmpty else { throw .checkpointKeyID }
         guard matching.count == 1 else { throw .checkpointTwoSignatures }
         guard EcdsaDer.verify(der: matching[0].signature, message: text, key: key) else { throw .checkpointSignature }

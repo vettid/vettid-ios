@@ -81,7 +81,7 @@ public struct ReleaseLogCheck: Sendable {
 
     /// Step 3: the envelope's one low-s signature verifies over PAE under the manifest key; returns its DER bytes.
     private static func checkEnvelope(_ bundle: LogBundle, manifest: [UInt8], key: ManifestKey) throws(ReleaseLogFailure) -> [UInt8] {
-        guard bundle.payloadType == payloadType else { throw .payloadType }
+        guard bundle.payloadType.sameBytes(payloadType) else { throw .payloadType }
         guard bundle.signatures.count == 1 else { throw .envelopeSignatureCount }
         let der = bundle.signatures[0]
         guard let raw = EcdsaDer.raw(der) else { throw .envelopeSignatureEncoding }
@@ -97,7 +97,7 @@ public struct ReleaseLogCheck: Sendable {
     private func checkLog(_ e: LogBundle.Entry) throws(ReleaseLogFailure) -> LoggedEntry {
         let listed = pins.root.logs.filter { $0.logID == e.logID }
         guard !listed.isEmpty else { throw .logUnknown }
-        guard let log = listed.first(where: { $0.baseUrl == "https://" + pins.host }) else { throw .logNotAccepted }
+        guard let log = listed.first(where: { $0.baseUrl.sameBytes("https://" + pins.host) }) else { throw .logNotAccepted }
         guard let logKey = log.key else { throw .logKeyUnsupported }
         guard let root = Merkle.root(leaf: Merkle.leafHash(e.body), index: e.proofIndex, size: e.treeSize, path: e.hashes),
               root == e.rootHash
@@ -129,14 +129,16 @@ public struct ReleaseLogCheck: Sendable {
     ) throws(ReleaseLogFailure) {
         // Each fault is named as the reference check of vettid.org `testdata/release-log/` names it: a body that is not
         // a JSON object of kind `dsse` is the entry's kind; a missing part of `spec` is that part's own failure.
-        guard let body = try? StrictJson.parseObject(e.body), (try? body.string("kind")) == "dsse" else { throw .entryKind }
-        guard (try? body.string("apiVersion")) == "0.0.1" else { throw .entryApiVersion }
+        guard let body = try? StrictJson.parseObject(e.body), (try? body.string("kind"))?.sameBytes("dsse") == true else {
+            throw .entryKind
+        }
+        guard (try? body.string("apiVersion"))?.sameBytes("0.0.1") == true else { throw .entryApiVersion }
         // The bundle's own `kindVersion` names the body's kind and version (a strict v0.3 bundle, step 2).
-        guard e.kind == "dsse", e.version == "0.0.1" else { throw .bundleMalformed }
+        guard e.kind.sameBytes("dsse"), e.version.sameBytes("0.0.1") else { throw .bundleMalformed }
 
         let spec = try? body.obj("spec")
-        guard let ph = try? spec?.obj("payloadHash"), (try? ph.string("algorithm")) == "sha256",
-              (try? ph.string("value")) == Bytes.hex(Bytes.sha256(manifest))
+        guard let ph = try? spec?.obj("payloadHash"), (try? ph.string("algorithm"))?.sameBytes("sha256") == true,
+              (try? ph.string("value"))?.sameBytes(Bytes.hex(Bytes.sha256(manifest))) == true
         else { throw .payloadHash }
         guard let sigs = try? spec?.array("signatures"), sigs.count == 1 else { throw .bodySignatureCount }
 
@@ -153,10 +155,10 @@ public struct ReleaseLogCheck: Sendable {
         let end = "-----END PUBLIC KEY-----"
         guard let s = String(bytes: pem, encoding: .utf8) else { return nil }
         var lines = s.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        if lines.last == "" { lines.removeLast() }
-        guard lines.count >= 3, lines.first == begin, lines.last == end else { return nil }
+        if lines.last?.isEmpty == true { lines.removeLast() }
+        guard lines.count >= 3, lines.first?.sameBytes(begin) == true, lines.last?.sameBytes(end) == true else { return nil }
         let body = lines.dropFirst().dropLast()
-        guard body.allSatisfy({ !$0.isEmpty && $0.count <= 76 }) else { return nil }
+        guard body.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 76 }) else { return nil }
         return try? Base64s.decodeStd(body.joined())
     }
 
@@ -173,4 +175,10 @@ public struct ReleaseLogCheck: Sendable {
         let rest = "\"integratedTime\":\(e.integratedTime),\"logID\":\"\(Bytes.hex(e.logID))\",\"logIndex\":\(e.logIndex)}"
         return Array((body + rest).utf8)
     }
+}
+
+extension String {
+    /// Equal as UTF-8 bytes. The release log check compares its constants and names so, never as Strings, which equate
+    /// canonically equivalent text (U+212A KELVIN SIGN and "K", say).
+    func sameBytes(_ other: String) -> Bool { utf8.elementsEqual(other.utf8) }
 }

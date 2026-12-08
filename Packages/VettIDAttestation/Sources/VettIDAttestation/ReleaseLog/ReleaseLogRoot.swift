@@ -33,7 +33,7 @@ public struct ReleaseLogRoot: Sendable {
     public init(json: [UInt8]) throws {
         do {
             let o = try StrictJson.parseObject(json)
-            guard try o.string("mediaType") == Self.mediaType else { throw AttestationError.format("release log root") }
+            guard try o.string("mediaType").sameBytes(Self.mediaType) else { throw AttestationError.format("release log root") }
             var logs: [Log] = []
             for raw in try o.array("tlogs") {
                 logs.append(try Self.log(try raw.asObject()))
@@ -50,7 +50,7 @@ public struct ReleaseLogRoot: Sendable {
         let details = try pk.string("keyDetails")
         let logID = try t.obj("logId").base64("keyId", 32)
         var key: P256.Signing.PublicKey?
-        if details == "PKIX_ECDSA_P256_SHA_256", Bytes.sha256(spki) == logID {
+        if details.sameBytes("PKIX_ECDSA_P256_SHA_256"), Bytes.sha256(spki) == logID {
             key = try? P256.Signing.PublicKey(derRepresentation: spki)
         }
         let validFor = try pk.optObj("validFor")
