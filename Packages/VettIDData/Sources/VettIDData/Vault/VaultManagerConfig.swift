@@ -98,7 +98,7 @@ public struct LockTiming: Sendable {
     public var sleep: LockSleep
     /// TEST ONLY: when set, read at each relay `vault.lock` in place of ``relayAnswer`` (nil in the app). The tests wait
     /// long for an answer their vault will give and short for one it will not.
-    public var relayAnswerOf: (@Sendable () -> TimeInterval)?
+    package var relayAnswerOf: (@Sendable () -> TimeInterval)?
 
     public init(
         relayAnswer: TimeInterval = VaultApi.lockAnswer,

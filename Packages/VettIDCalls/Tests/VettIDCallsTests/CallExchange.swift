@@ -15,6 +15,8 @@ final class Exchange {
 
     /// What the callee's engine can do (its signalling checks an offer against it before it rings).
     var calleeSuites: [MediaSuite] = [.aes128Gcm]
+    /// How many offers `start` handed to the callee: the vault's decision, recorded where it is made.
+    private(set) var offersDelivered = 0
     private(set) var caller: End!
     private(set) var callee: End!
 
@@ -45,6 +47,7 @@ final class Exchange {
                 offered: try CallMedia.offeredIn(x.offerSdp), supported: MediaSuite.formOne(x.calleeSuites)
             )
             if let chosen {
+                x.offersDelivered += 1
                 peer.deliver(.offer(CallOffer(
                     callId: callId, connectionId: "peer", sdp: CallMedia.sdpWithout(x.offerSdp), exp: at(45_000), ringFor: .seconds(45),
                     servers: [], suite: chosen.chosen

@@ -314,6 +314,9 @@ extension FakeVaultService {
 
     /// The collects of the device's mailbox the fake is answering now, by number: a long poll it holds while nothing
     /// waits, which takes the next message queued.
+    /// A long poll held out by ``holdsLongPollsOfWait`` is not among them: it leaves this set as soon as it is handed to its
+    /// gate, and takes no message while held (it is answered empty). ``longPollsHeld`` counts those, once the server waits on
+    /// the gate: for a moment in between a held poll is in neither.
     public var collectsInFlight: Set<Int> { locked { transfer.collecting } }
 
     /// At the last restart of a test phone (``TestVaultPhone/restart()``): how many collects its old process left in
@@ -386,7 +389,8 @@ extension FakeVaultService {
         }
     }
 
-    /// How many long polls ``holdsLongPollsOfWait`` holds now.
+    /// How many long polls ``holdsLongPollsOfWait`` holds now. They are not in ``collectsInFlight``, which counts only the
+    /// collects that may still take a message.
     public var longPollsHeld: Int { locked { transfer.longPollGate?.waiting ?? 0 } }
 
     /// The long polls held out (``holdsCollectAnswers``) answer when the mailbox is deleted (a wipe), before its answer.
