@@ -22,7 +22,8 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// A tap waiting for the open app's shell.
     let taps = NotificationOpenInbox()
     /// The banner for a new time-critical request while the app is open (IOS-PLAN §4.12): shown for 10 s, 20 s with VoiceOver or
-    /// Switch Control running; View goes through ``taps``, as a notification's tap does.
+    /// Switch Control running (View uncovered for all of it only for a request on its own); View goes through ``taps``, as a
+    /// notification's tap does.
     private(set) lazy var arrivals = ArrivalBanner(
         taps: taps,
         assistive: { UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning },

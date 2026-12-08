@@ -15,7 +15,9 @@
 #                        VETTID_STAGING_PASSWORD, and VETTID_STAGING_EMAIL unless --email-from names the file that has it
 #   --email-from <file>  a private file with the VETTID_STAGING_EMAIL line (only that line is read)
 #   --view               the test taps the banner's View about 1 s after it appears instead of waiting the banner out
-#   --view-late          the same, about 9.5 s after it appears (the banner closes at 10 s); the request must open
+#   --view-late          the same, about 9.5 s after it appears (the banner closes at 10 s); the request must open.
+#                        This holds for a single request on its own: a second request's system banner may cover View
+#                        (IOS-PLAN 0.1.94 §4.12)
 #   --expect-system-banner  the check's positive control: a system notification banner must be seen with the in-app one
 #                        (VETTID_STAGING_ARRIVAL_EXPECT_SYSTEM_BANNER=1), for a run against a build that still shows both
 #   --build              build the Staging app and the tests first (through scripts/staging-ui-test.sh, whose test is

@@ -18,6 +18,7 @@ public final class ArrivalBanner {
     }
 
     /// How long a banner shows: 10 s (IOS-PLAN §4.12); with VoiceOver or Switch Control running 20 s (chosen; not in the spec).
+    /// View is uncovered for all of it only for a request on its own: another request's system banner may cover it.
     public nonisolated static let shortDuration: Duration = .seconds(10)
     public nonisolated static let assistiveDuration: Duration = .seconds(20)
     /// How long after it appears (or is swapped) the banner takes no tap (chosen; not in the spec: 1 s, as the request screens').

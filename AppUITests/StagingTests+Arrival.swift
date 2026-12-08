@@ -6,7 +6,10 @@ extension StagingTests {
     /// Unlock; `ARRIVAL_READY`; the banner (its text, View, how long it shows); the indicator; Approvals, opened by
     /// tapping the indicator (the rows and the countdown); with `VETTID_STAGING_ARRIVAL_VIEW=1` View is tapped about a second
     /// after the banner appears, and with `VETTID_STAGING_ARRIVAL_VIEW=late` at about 9.5 s of its 10 s, instead of waiting
-    /// the banner out. No system notification banner may show with it (IOS-PLAN 0.1.94 §4.12, one banner per request); with
+    /// the banner out. View staying tappable for the whole 10 s (and the longer time with VoiceOver or Switch Control) is
+    /// checked for a single request on its own: a second request arriving while the banner shows gets a system banner that
+    /// may cover View (IOS-PLAN 0.1.94 §4.12, the stated residual; unit-tested in `OneBannerPerRequestTests`, not here).
+    /// No system notification banner may show with it (IOS-PLAN 0.1.94 §4.12, one banner per request); with
     /// `VETTID_STAGING_ARRIVAL_EXPECT_SYSTEM_BANNER=1` one must show instead (a run against a build without that rule, so that
     /// the look is known to see one). Then the request is left to expire (up to 330 s) and the indicator must clear. Fails on
     /// any step that is not as the spec says. The times are read from the accessibility labels (the pill's time, or
@@ -70,7 +73,7 @@ extension StagingTests {
             switch self {
             case .wait: nil
             case .early: 1.0 // the banner takes no tap for its first second
-            case .late: 9.5 // the banner closes at 10 s
+            case .late: 9.5 // the banner closes at 10 s; View is uncovered then only for a request on its own
             }
         }
     }
