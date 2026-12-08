@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import VettIDAltChan
 import VettIDAttestation
@@ -84,5 +85,29 @@ struct AppEnvironmentTests {
         var dev = Self.production
         dev["VettIDEnvironment"] = "devstack"
         #expect(try #require(AppEnvironment(infoDictionary: dev)).timeScales == .development)
+    }
+
+    /// IOS-PLAN §4.22: the release log values are VettIDAttestation's per channel, never the Info.plist's. Production has
+    /// no TrustedRoot yet and staging no cutover serial, so no build pins them: each ignores `tlog`, and its attestation
+    /// screen shows line 2 "Not checked", never "Passed". Debug and the dev stack never pin them.
+    @Test func noBuildPinsTheReleaseLogYet() throws {
+        for kind in ["production", "staging", "debug", "devstack"] {
+            var info = Self.production
+            info["VettIDEnvironment"] = kind
+            let env = try #require(AppEnvironment(infoDictionary: info))
+            let trust = try env.trust()
+            #expect(env.releaseLog == nil && trust.releaseLog == nil, "\(kind)")
+        }
+        #expect(AltTrust.production.releaseLog == nil && ReleaseLogPinned.production == nil && ReleaseLogPinned.staging == nil)
+        let current = try AppEnvironment.current.trust()
+        #expect(current.releaseLog == nil)
+    }
+
+    /// The Info.plist's VettIDReleaseLogProduction says what ReleaseLogPinned.production is ("unpinned" while it is nil):
+    /// scripts/release-check.sh reads it to refuse shipping a Release archive whose production pins nothing (IOS-PLAN
+    /// §4.22, VAULT-RELEASES §7.1 step 2), so it must never drift from the value the code uses.
+    @Test func theInfoPlistSaysWhetherProductionPinsTheReleaseLog() {
+        let marker = Bundle.main.object(forInfoDictionaryKey: "VettIDReleaseLogProduction") as? String
+        #expect(marker == (ReleaseLogPinned.production == nil ? "unpinned" : "pinned"))
     }
 }

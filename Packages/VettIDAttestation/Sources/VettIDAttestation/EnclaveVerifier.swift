@@ -43,7 +43,8 @@ public struct EnclaveVerifier: Sendable {
     }
 
     /// ``verifyEnclave(descriptor:attestation:manifest:enroll:now:)`` with its record (ANDROID-PLAN 0.1.124 §4 "Attestation
-    /// in detail"): the same checks, in the order of ``AttestationCheck`` ([manifest] has passed line 1), each recorded as it
+    /// in detail"): the same checks, in the order of ``AttestationCheck`` ([manifest] has passed line 1, and line 2 with its log
+    /// entry in a build that checks the log), each recorded as it
     /// passes; the first that fails is recorded failed and every later one not run. A release that passed every check and
     /// is not `active` for an enrollment is refused after them (``EnclaveRefusal/notActive``). Mirrors vettid-android
     /// `EnclaveVerifier.verify`.
@@ -58,10 +59,13 @@ public struct EnclaveVerifier: Sendable {
         guard manifest.keyID != nil else {
             return EnclaveVerification(failure: .signature("manifest"), record: .manifestFailed(at: now))
         }
-        var r = EnclaveRecord(at: now, passed: 1, failed: false)
+        // Line 2 ran before the manifest was used: its entry, or none in a build that does not check the log (the line then
+        // reads "Not checked").
+        var r = EnclaveRecord(at: now, passed: 2, failed: false)
         r.manifestKeyID = manifest.keyID
         r.manifestSerial = manifest.serial
-        var passed = 1
+        r.loggedEntry = manifest.loggedEntry
+        var passed = 2
         func pass() {
             passed += 1
             r = r.with(passed: passed, failed: false)
@@ -69,7 +73,7 @@ public struct EnclaveVerifier: Sendable {
         func fail(_ e: AttestationError) -> EnclaveVerification {
             EnclaveVerification(failure: e, record: r.with(passed: passed, failed: true))
         }
-        // Lines 2 and 3: the chain (and the document's format) is checked before the signature, which is the last thing
+        // Lines 3 and 4: the chain (and the document's format) is checked before the signature, which is the last thing
         // NitroVerifier checks and the only one it reports as a `signature` failure.
         let doc: NitroDocument
         do {
@@ -89,7 +93,7 @@ public struct EnclaveVerifier: Sendable {
         r.attestedAt = doc.timestamp
         pass()
         pass()
-        // Line 4: the descriptor's format and user_data over it.
+        // Line 5: the descriptor's format and user_data over it.
         let ds: Descriptor
         do {
             ds = try Descriptor.parse(descriptor)

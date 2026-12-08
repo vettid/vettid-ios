@@ -134,10 +134,14 @@ import Testing
         Row("pair_allow_body_desktop", DeviceStrings.pairAllowBodyDesktop, "A desktop acts only while you allow access."),
         Row("pair_paired_body_desktop", DeviceStrings.pairPairedBodyDesktop, "When it asks for access, the request comes to Approvals."),
         Row("pair_minutes_left", DeviceStrings.pairMinutesLeft(5), "5 minutes left"),
+        Row("pair_type_code_body", DeviceStrings.pairTypeCodeBody, "Type this code into the agent on your computer. It works once and expires in 10 minutes."),
+        Row("pair_type_code_body_desktop", DeviceStrings.pairTypeCodeBodyDesktop, "Type this code into VettID on your computer. It works once and expires in 10 minutes."),
+        Row("pair_link_instead", DeviceStrings.pairLinkInstead, "Show a link instead"),
+        Row("pair_relay", DeviceStrings.pairRelay("relay.example.org:8443"), "Relay: relay.example.org:8443"),
     ]
 
     @Test func everyTextIsWordForWord() {
-        #expect(Self.table.count == 111)
+        #expect(Self.table.count == 115)
         for row in Self.table { #expect(row.got == row.want, "\(row.key)") }
     }
 
@@ -145,7 +149,7 @@ import Testing
     @Test func theTableHoldsEveryKeyOfTheCatalog() throws {
         let doc = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: Self.catalog)) as? [String: Any])
         let keys = Set(try #require((doc["strings"] as? [String: Any])?.keys))
-        #expect(keys == Set(Self.table.map(\.key)))
+        #expect(keys.subtracting(ItemWaysStringsTests.keys) == Set(Self.table.map(\.key)))
         #expect(Set(Self.table.map(\.key)).count == Self.table.count)
     }
 

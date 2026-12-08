@@ -106,10 +106,62 @@ extension VaultDevice {
             // handshake's fin). The message itself was handled; it is acked and never handled again. Letting it out
             // would end the collector, and without the ack the same message would fail again at every start.
         }
+        // A rekey whose hs.fin never came ends at its HandshakeTTL by the vault's time (``pruneAwaiting(_:)``), written by
+        // the save below: none is dropped by age at a restart (``restoreAwaiting()``).
+        mem.withLock { pruneAwaiting(t) }
         #if DEBUG
         await beforeFinalSave?()
         #endif
         try save()
+    }
+
+    /// The unsolicited messages the device acts on itself (its pairing, its tokens, its keys): never held.
+    static let handledByDevice: Set<String> = [
+        "device.paired", typePairRejected, "relay.token.issued", "relay.token.refresh", "identity.rotate", typeHsFin, HsTypes.confirm,
+    ]
+
+    /// Whether the event [inner] is left unacked now (``holdEvents(_:)``): not one a call of this device is waiting for
+    /// (``awaitEvent(of:timeout:match:)``: a flow begun before the app left the foreground must not time out), and at most
+    /// ``maxHeldUnacked`` different ones, so that the relay's window of unacked messages is not filled; one held before is held
+    /// again when it is redelivered. The rest are handed to the app, which keeps them in memory.
+    func holdsEvent(_ inner: Inner) -> Bool {
+        mem.withLock {
+            guard let hold = memory.eventHold else { return false }
+            guard hold(inner.type) else { return false }
+            // What warns the member is always held, outside the cap and before any exemption: rare, and never to be lost with the
+            // process. (No type is both this and awaited by a flow of the device.)
+            if Self.alwaysHeld(inner.type) {
+                memory.heldIDs.insert(inner.id)
+                return true
+            }
+            if memory.awaited[inner.type, default: 0] > 0 { return false }
+            if memory.heldIDs.contains(inner.id) { return true }
+            guard memory.heldIDs.count < Self.maxHeldUnacked else { return false }
+            memory.heldIDs.insert(inner.id)
+            return true
+        }
+    }
+
+    /// The events a hold always leaves unacked, whatever the cap: the clone and freeze alarm (§3.5.9), `sync.event` (its kind, the
+    /// alarm among them, is known only once opened) and the connections' authentication results and keys.
+    static func alwaysHeld(_ type: String) -> Bool {
+        type == "credential.alarm" || type == "sync.event" || type.hasPrefix("connection.authenticate.")
+    }
+
+    /// The hold ended: the cap counts afresh at the next one.
+    public func holdEnded() { mem.withLock { memory.heldIDs.removeAll() } }
+
+    /// How many different events a hold leaves unacked: well within the relay's window of unacked messages (128, RELAY-PROTOCOL §6.4).
+    static let maxHeldUnacked = 32
+
+    /// Leaves unacked the unsolicited vault events [hold] says to hold (it is asked with the event's type, from any thread): the
+    /// relay keeps them and delivers them again after its lease, so that a process that ends meanwhile loses none. For a
+    /// call kept running in the background, which handles only its own and the lock's events. nil ends the hold.
+    public func holdEvents(_ hold: (@Sendable (String) -> Bool)?) {
+        mem.withLock {
+            memory.eventHold = hold
+            memory.heldIDs.removeAll()
+        }
     }
 
     static func prune(_ m: inout [String: Int64], _ t: Date) {
@@ -132,7 +184,15 @@ extension VaultDevice {
         guard let v = mem.withLock({ st.vault }) else { return }
         // §6.3: only the vault's relay key sends to a device.
         guard Ed25519.equalPublic(sender, try Base64s.decodeStd(v.relayPk)) else { return }
-        let opened = mem.withLock { try? keyring.open(env, now: t) }
+        // (as vettid-android #350) Opened against the same time keys are destroyed by (``pruneTimeLocked(_:)``): a wall clock
+        // ahead does not hide a retained epoch the vault's time still keeps. Before the vault's time is known in this process, a
+        // message under a retained epoch hidden by this phone's clock alone is left for redelivery, never dropped.
+        let (opened, hidden): ((inner: Inner, epoch: Epoch)?, Bool) = mem.withLock {
+            let keyTime = pruneTimeLocked(t)
+            let o = try? keyring.open(env, now: keyTime ?? t)
+            return (o, o == nil && keyTime == nil && keyring.hiddenAt(env.recipientKid, now: t))
+        }
+        if hidden { throw LeaveUnacked("hidden by this phone's clock") }
         guard let (inner, ep) = opened else {
             let activated: Bool = try mem.withLock {
                 pruneAwaiting(t)
@@ -142,6 +202,7 @@ extension VaultDevice {
                 }
                 // CryptoError.early: a message of the new epoch ahead of its hs.fin (handle leaves it for redelivery).
                 let fr = try awaiting[i].resp.handleFin(raw, collectSender: sender, now: t)
+                noteKeyTimeLocked(fr.inner.ts) // its ts passed checkTime; the keys' clock only
                 // A fin still owed follows its handshake's epoch into the rekey's.
                 if let old = keyring.current()?.ctx {
                     for j in st.outbox.indices where st.outbox[j].epochIDs?.contains(old) == true {
@@ -158,7 +219,7 @@ extension VaultDevice {
         }
         resetRefusals() // the vault spoke to this device under its session
         // §6.3.1: any message but hs.fin tells which epoch the vault uses (a redelivered hs.fin of an active epoch opens here).
-        if inner.type != Self.typeHsFin { noteConfirmed(ep, t) }
+        if inner.type != Self.typeHsFin { noteConfirmed(ep, t, inner.ts) }
         if inner.type == Self.typeHsInit {
             try await handleRekey(raw, epoch: ep, sender: sender, t, inner: inner)
             return
@@ -176,6 +237,11 @@ extension VaultDevice {
             if future || tooOld { timeDropBroadcast.emit(inner.type) }
             throw e
         }
+        // A call in the background holds the events of the app's lists, feed and warnings (``holdEvents(_:)``): left unacked, with
+        // nothing of the message recorded or applied, for the relay's redelivery after its lease, once the app is back.
+        if inner.re == nil, !Self.handledByDevice.contains(inner.type), holdsEvent(inner) {
+            throw LeaveUnacked("held while a call keeps the collection in the background")
+        }
         noteVaultTime(inner.ts)
         // An answer (also a cached one sent again, also one that comes after its wait ended) settles its request.
         if let re = inner.re { settled(re, at: inner.ts) }
@@ -191,11 +257,23 @@ extension VaultDevice {
             if let re = inner.re { mem.withLock { pending[re] }?.complete(inner) }
             return
         }
+        // First seen (not a redelivery or a cached re-send): it may be the opening's first answer. (Placed after the dedupe for
+        // clarity; before it would change nothing: a copy of an answer already told finds no opening, and one whose request no
+        // longer waits is not counted, ``noteOpeningAnswer(_:_:)``.)
+        if let re = inner.re { noteOpeningAnswer(re, inner.ts) }
         let body = VaultJSON.object(inner.body)
         switch inner.type {
         // §10.3 (0.10.3, 0.10.4): every device.paired carries the device's standing token; it replaces the token of
         // hs.resp before maintain() looks at it.
         case "device.paired":
+            // (§6.7.1, 0.90.17) A transfer's `device.paired` without `transfer: true` and a valid `user_guid` is malformed:
+            // the transfer is dropped before anything of it is stored or sent, and it is not handed on. A transfer is known by
+            // its attested key too (set by every transfer's start), so an answer without the flag is caught as well.
+            if mem.withLock({ st.deviceID == nil && (VaultJSON.bool(body, "transfer") == true || alt().transferAttestKeyID != nil) }),
+               Self.transferUserGuid(body) == nil {
+                dropTransferWithoutUserGuid()
+                return
+            }
             storeVaultToken(body)
             // §10.2 (0.87.0): device.features after each epoch it activates; the pairing's is this one.
             try? queueFeatures()
@@ -289,6 +367,7 @@ extension VaultDevice {
             guard keyring.current() === ep || isConfirmedLocked(ep) else { return nil }
             let v = try requireVault()
             let pi = try PendingInit.openRekey(raw, current: ep, now: t)
+            noteKeyTimeLocked(pi.inner.ts) // its ts passed checkTime; the keys' clock only
             let (resp, env) = try pi.respond(ResponderConfig(
                 identity: secrets.identity, pinnedSuite: v.suite, policy: .vaultToDevice, collectSender: sender,
                 recordRelayKey: try Base64s.decodeStd(v.relayPk), knownInitiatorIk: try Base64s.decodeStd(v.ik), now: t,
@@ -368,7 +447,8 @@ extension VaultDevice {
     /// this device never answered. [mark] (``stopMark``): a stop since then, or a cancelled task, sends nothing more.
     func resendResps(since mark: Int? = nil) async {
         let due: ([Responder], VaultRecord?) = mem.withLock {
-            let cutoff = Self.ms(now().addingTimeInterval(-Self.handshakeTTL))
+            // Past HandshakeTTL by the vault's time (``pruneTimeLocked(_:)``), not this phone's clock alone.
+            let cutoff = pruneTimeLocked(now()).map { Self.ms($0.addingTimeInterval(-Self.handshakeTTL)) } ?? Int64.min
             let up = cfg.uptime()
             let list = awaiting.filter { $0.respBytes != nil && $0.createdMs >= cutoff && up >= $0.quotaUntil }.map(\.resp)
             return (list, st.vault)

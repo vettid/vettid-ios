@@ -151,7 +151,8 @@ extension VaultManagerTransferInTests {
         _ = try await scanned()
         await m.onBackground(budget: .seconds(1))
         #expect(m.session == nil)
-        try await m.abandonTransferIn()
+        let failure = await vaultFailure { try await m.abandonTransferIn() }
+        #expect(failure?.code == VaultManager.codeTransferNotDropped, "it says nothing was dropped")
         #expect(pendingRecord, "nothing was dropped without a session")
         m.onForeground()
         try await expectFreshSecondScan()

@@ -9,7 +9,8 @@ import VettIDDataTesting
 // swiftlint:disable line_length
 
 /// TEST ONLY. The vault calls of ``FeedManager``: the feed in memory, as vettid-vault's `features/feed` keeps it.
-final class FakeFeedOps: FeedOps, @unchecked Sendable {
+@MainActor
+final class FakeFeedOps: FeedOps {
     var items: [FeedItem] = []
     var seq: Int64 = 0
     var retention: Int?
@@ -117,7 +118,8 @@ final class FakeFeedOps: FeedOps, @unchecked Sendable {
         let gate = TestDeferred<Void>()
         ops.listGate = gate
         let read = Task { try await f.refresh() }
-        try await Task.sleep(for: .milliseconds(50))
+        // The read has asked (and waits at the gate) when its list call is recorded.
+        #expect(await eventually { !ops.calls.isEmpty })
         let item = ops.add("message.received", at: now)
         f.onEvent(event(item))
         ops.listGate = nil

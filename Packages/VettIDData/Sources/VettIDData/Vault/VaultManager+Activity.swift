@@ -15,7 +15,7 @@ extension VaultManager {
 
     /// The calls of a read nobody asked for: only over the session open now, while the vault is open and collecting.
     static func quietApi(_ ref: ManagerRef) throws -> VaultApi {
-        guard let m = ref.manager, m.phase == .unlocked, !m.backgrounded, let s = m.session else {
+        guard let m = ref.manager, m.phase == .unlocked, !m.inBackground, let s = m.session else {
             throw VaultFailure(.other, code: "session_dropped")
         }
         return try m.openApi(s)
@@ -28,7 +28,13 @@ extension VaultManager {
         let feed = FeedManager(
             ops: { try await memberApi(ref) }, quietOps: { try quietApi(ref) },
             // §3.6.3: nothing of the feed is shown while the vault is held or due.
-            gated: { [now = config.now] in ref.manager?.ownerChecks.ownerCheck?.gated(now()) ?? false },
+            gated: { ref.manager?.featuresGated() ?? false },
+            // Rule 3: while the release is checked its events and arrivals wait; told when the check is over (followBehind).
+            // While the opening is paused (``VaultManager/openingPaused``) no check runs: what comes then waits too, for the
+            // check that restarts at the return (fail closed, as within the opening).
+            checking: { ref.manager.map { $0.releaseUpdate.checking || $0.openingPaused } ?? false },
+            paused: { ref.manager?.releaseUpdate.holdsFeatures ?? false },
+            ownerGated: { ref.manager?.ownerCheckGated ?? false },
             now: config.now
         )
         let approvals = ApprovalsManager(
@@ -43,11 +49,17 @@ extension VaultManager {
                 }
                 return names
             },
+            // AA5, AA8: an agent's request is approved only for an item and fields this list names.
+            itemCache: { ref.manager?.items.items ?? [] },
+            // AA8: the item's settings, read now (the cwd rule, the pin after an approval); a failure throws.
+            itemWaysRead: { agent, item in try await ref.manager?.itemWays.read(agent, item) },
             held: { ref.manager?.ownerChecks.ownerCheck?.state == .held }
         )
         feed.onChanged = { ref.manager?.feedSeen($0) }
         approvals.onDecided = { [weak feed] kinds, ref in feed?.markReadWhere(kinds: kinds, ref: ref) }
         approvals.onAskRead = { [weak feed] ref, onlySingle in feed?.markAskRead(ref: ref, onlySingle: onlySingle) }
+        approvals.onOpenAsksRead = { ref.manager?.openAsksRead($0) }
+        checks.onReplayDue = { pass, stateEnded in ref.manager?.replayDue(pass, stateEnded: stateEnded) }
         followHold(checks, ref)
         let selfID = { @MainActor in ref.manager?.session?.device.deviceID }
         return (
@@ -56,12 +68,17 @@ extension VaultManager {
         )
     }
 
-    /// One vault event for the feed and the approvals (only while the vault takes events, ``onEvent(_:)``).
+    /// One vault event for the approvals and the votes (only while the vault takes events and the release gate does not hold
+    /// the features, ``onEvent(_:)``; the feed takes each event itself, ``FeedManager+Held``).
     func activityEvent(_ m: VaultMessage) {
-        feed.onEvent(m)
         approvals.onEvent(m)
         votes.onEvent(m)
+    }
+
+    /// One vault event for the devices and a pairing (only while the vault takes events, ``onEvent(_:)``).
+    func devicesEvent(_ m: VaultMessage) {
         devices.onEvent(m)
+        itemWays.onEvent(m)
         pairing.onEvent(m)
     }
 
@@ -71,13 +88,16 @@ extension VaultManager {
     /// profile follows the check's state (``OwnProfileStep``). They are read again when the hold ends
     /// (``refreshAfterHold()``, or this phone's own check's ``refreshListsQuietly()``). Reads on their way are not
     /// published.
-    func forgetHeld() {
+    /// [keepingFeed]: the feed stays (``forgetOpenLists(keepingFeed:)``).
+    func forgetHeld(keepingFeed: Bool = false) {
+        asksToNotify = false
+        listMarks = [:]
         items.clear()
         sharing.clear()
         connections.forgetOpenVault(keepingAuthentication: true)
         messages.forgetOpenVault()
         attachments.clear()
-        forgetActivity()
+        forgetActivity(keepingFeed: keepingFeed)
         // The events the device kept for the ones that wait for them carry the same content.
         session?.device.clearInbox()
     }
@@ -104,6 +124,49 @@ extension VaultManager {
         }
     }
 
+    /// A check passed with the vault open, here or on another device, ended the held or due state (owner decisions of
+    /// 2026-11-15; ANDROID-PLAN 0.1.132 Notifications 7, IOS-PLAN 0.1.76 §6.7; ``OwnerCheckView/replayDue(from:to:at:)``:
+    /// an unlock's own check and a status read never count). The feed notes what arrives from now
+    /// (``FeedManager/openWaitingAsks()``), and the first read of `pending.list` begun from now that succeeds replays the
+    /// asks still waiting (``openAsksRead(_:)``). The lists are read as before: by this phone's check (`onPassed`), or for a
+    /// hold's end (``refreshAfterHold()``); a due state known only by the clock that another device's check ended has
+    /// neither, so the feed and the approvals are read here (the feed first: the replay waits for its full read).
+    func replayDue(_ pass: OwnerCheckPass, stateEnded: Bool) {
+        asksToNotify = false
+        feed.closeWaitingAsks()
+        guard phase == .unlocked else { return }
+        asksToNotify = true
+        // A monotonic stamp, not the clock: a read begun from now counts, whatever the clock is set to meanwhile.
+        asksFrom = approvals.readsBegun + 1
+        feed.openWaitingAsks()
+        guard pass == .elsewhere, !stateEnded else { return }
+        Task { [weak self] in
+            await self?.feed.openNow()
+            try? await self?.approvals.refreshApprovals(quietly: true, requests: false)
+        }
+    }
+
+    /// A read of `pending.list` was applied (``ApprovalsManager/onOpenAsksRead``). While a replay waits
+    /// (``replayDue(_:stateEnded:)``): one that failed leaves it to the next read (none before a lock: nothing); one begun
+    /// before the check does not count; `unsupported_type` means there are none; the first that merged replays, against
+    /// what it listed, after the feed's first full read since the check (``FeedManager/replayWaitingAsks(_:)``), while the
+    /// vault is still open and not held again.
+    func openAsksRead(_ read: ApprovalsManager.OpenAsksRead) {
+        guard asksToNotify else { return }
+        switch read {
+        case .failed:
+            return
+        case .unsupported:
+            asksToNotify = false
+            feed.closeWaitingAsks()
+        case .merged(let keys, let stamp):
+            guard stamp >= asksFrom else { return }
+            asksToNotify = false
+            guard phase == .unlocked else { return feed.closeWaitingAsks() }
+            feed.replayWaitingAsks(approvals.approvals.filter { keys.contains($0.key) })
+        }
+    }
+
     /// Held or due (§3.6.3), as the owner check's state says: no vault content is kept (``forgetHeld()``), nor the
     /// member's own names, full email or photo (IOS-PLAN §4.7); after the check (here or on another device) they are read
     /// again. As vettid-android `VaultManager`, which keeps the lists other than the feed while held (IOS-PLAN §6.9 does
@@ -125,13 +188,21 @@ extension VaultManager {
         }
     }
 
-    /// The vault is no longer open: the feed, the approvals and History are dropped.
-    func forgetActivity() {
-        feed.clear()
+    /// The vault is no longer open: the feed (unless [keepingFeed]), the approvals and History are dropped.
+    func forgetActivity(keepingFeed: Bool = false) {
+        // A kept feed still closes the passed check's waiting-asks window, and drops the replays it held, as
+        // ``forgetHeld(keepingFeed:)`` ends the replay and drops its `pending.list`.
+        if keepingFeed {
+            feed.closeWaitingAsks()
+            feed.dropReplayedArrivals()
+        } else {
+            feed.clear()
+        }
         approvals.forgetOpenVault()
         history.clear()
         votes.clear()
         devices.clear()
+        itemWays.clear()
     }
 
     /// A wipe, or a deleted vault: every list, and what the phone keeps of them.
@@ -147,6 +218,7 @@ extension VaultManager {
         history.clear()
         votes.clear()
         devices.clear()
+        itemWays.clear()
         // The kept attempts at the results too (a lock keeps them; a wipe does not).
         votes.forgetStored()
     }

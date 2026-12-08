@@ -116,6 +116,7 @@ extension VaultDeviceTests {
         #expect(throws: CallMessageError.self) { try api.callAccept(call, event: elsewhere) }
         // None of that spent the call's key: the right answer still works.
         let accepted = try api.callAccept(call, event: try await take(try answer()))
+        #expect(accepted.peerDeviceIk == peer.device.publicKey)
         #expect(accepted.sdp == sdp, "the media stack gets the SDP without VettID's attribute")
         #expect(accepted.keys.suite == .aes128Gcm)
         #expect(try accepted.keys.send() == fromCaller)
@@ -176,6 +177,52 @@ extension VaultDeviceTests {
 
     /// An incoming call: the offer is checked before it may ring; the answer carries a signed share and the keys match the
     /// caller's.
+    static let videoSection = "m=video 9 UDP/TLS/RTP/SAVPF 96 97\r\na=rtpmap:96 VP8/90000\r\na=rtpmap:97 rtx/90000\r\n"
+    static let rejectedVideo = "m=video 0 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n"
+
+    /// (VAULT-MESSAGING 0.98.0 §10.10 "Sections") A video call's offer rings with its video section, is answered with video or
+    /// with the video section rejected, and an audio call is never answered with video.
+    @Test func aVideoOfferRingsAndIsAnsweredWithOrWithoutVideo() async throws {
+        let (d, v) = try await pairedDevice(store: InMemoryDeviceStateStore(), secrets: try DeviceSecrets.generate())
+        let api = VaultApi(device: d)
+        let peer = try CallPeer()
+        let callId = Ulid.new()
+        let ek = try CallWire.newOfferKey().publicKey.bytes
+        let exp = try millis(Date().addingTimeInterval(45))
+        func offer(_ media: String, _ sdp: String) throws -> String {
+            let signed = CallWire.shareMessage(role: "offer", callId: callId, media: media, share: ek)
+            let base = JsonBuilder().string("call_id", callId).string("connection_id", "conn-1").string("media", media)
+                .string("sdp", try CallMedia.sdpWithOffer(sdp, offered: [1])).base64("ek", ek).string("exp", ts(exp))
+            return try peer.vouched(try iceBody(base, v, callId), signed).build()
+        }
+        func take(_ body: String) async throws -> VaultMessage {
+            try await d.handle(try v.seal("call.offer", body))
+            return try await d.awaitEvent("call.offer")
+        }
+        let audio = Self.callSdp, video = Self.callSdp + Self.videoSection
+        // The video offer rings, as a video call; the answer may keep the video section open or reject it.
+        let call = try api.callIncoming(try await take(try offer("video", video)), pinnedFingerprint: peer.pinned)
+        #expect(call.media == "video")
+        // An audio offer with a video section, even a rejected one, a video offer without one or with a rejected one: refused.
+        for (media, sdp) in [("audio", video), ("audio", audio + Self.rejectedVideo), ("video", audio), ("video", audio + Self.rejectedVideo)] {
+            let ev = try await take(try offer(media, sdp))
+            #expect(throws: CallMessageError.self, "\(media) \(sdp.count)") { try api.callIncoming(ev, pinnedFingerprint: peer.pinned) }
+        }
+        // The answer: a video offer is answered with both sections (the video one open or `port 0`), never with the audio alone.
+        await #expect(throws: CallMessageError.self) { _ = try await api.callAnswer(call, sdp: audio) }
+        let again = try api.callIncoming(try await take(try offer("video", video)), pinnedFingerprint: peer.pinned)
+        _ = try await api.callAnswer(again, sdp: video)
+        let third = try api.callIncoming(try await take(try offer("video", video)), pinnedFingerprint: peer.pinned)
+        _ = try await api.callAnswer(third, sdp: audio + Self.rejectedVideo)
+        // An audio offer is never answered with video.
+        let plain = try api.callIncoming(try await take(try offer("audio", audio)), pinnedFingerprint: peer.pinned)
+        await #expect(throws: CallMessageError.self) { _ = try await api.callAnswer(plain, sdp: video) }
+        await #expect(throws: CallMessageError.self) { _ = try await api.callAnswer(plain, sdp: audio + Self.rejectedVideo) }
+        // The device's own `call.start` is held to the same shapes, by its media.
+        await #expect(throws: CallMessageError.self) { _ = try await api.callStart("conn-1", pinnedFingerprint: peer.pinned, sdp: audio, media: "video") }
+        await #expect(throws: CallMessageError.self) { _ = try await api.callStart("conn-1", pinnedFingerprint: peer.pinned, sdp: video, media: "audio") }
+    }
+
     @Test func takingAnOfferAndAnsweringIt() async throws {
         let store = InMemoryDeviceStateStore()
         let secrets = try DeviceSecrets.generate()
@@ -197,8 +244,8 @@ extension VaultDeviceTests {
             return try peer.vouched(try iceBody(base, v, callId, exp: iceExp), signed ?? m, voucher: voucher, peerIk: peerIk).build()
         }
         let other = try CallPeer()
-        func take(_ body: String) async throws -> VaultMessage {
-            try await d.handle(try v.seal("call.offer", body))
+        func take(_ body: String, vaultClockAhead: TimeInterval = 0) async throws -> VaultMessage {
+            try await d.handle(try v.seal("call.offer", body, ts: Date().addingTimeInterval(vaultClockAhead)))
             return try await d.awaitEvent("call.offer")
         }
 
@@ -232,8 +279,12 @@ extension VaultDeviceTests {
         let onlyTwo = try await take(try offer(offerSdp: CallMedia.sdpWithOffer(sdp, offered: [2])))
         #expect(throws: CallMessageError.self) { try api.callIncoming(onlyTwo, pinnedFingerprint: peer.pinned, suites: MediaSuite.allCases) }
 
-        let call = try api.callIncoming(try await take(try offer()), pinnedFingerprint: peer.pinned)
-        #expect((44...45).contains(Int(call.ringFor)), "rings for the offer's lifetime by the vault's clock")
+        // The refused offers above take wall-clock time, so the time left is judged against this offer's own `ts`. The
+        // vault's clock is 5 s ahead of the phone's: by the phone's clock it would ring for more than 40 s.
+        let event = try await take(try offer(), vaultClockAhead: 5)
+        let call = try api.callIncoming(event, pinnedFingerprint: peer.pinned)
+        #expect(abs(call.ringFor - exp.timeIntervalSince(event.ts)) < 0.001, "rings for the offer's lifetime by the vault's clock")
+        #expect(call.ringFor > 0 && call.ringFor <= 40)
         #expect(call.callId == callId)
         #expect(call.connectionId == "conn-1")
         #expect(call.exp == exp)

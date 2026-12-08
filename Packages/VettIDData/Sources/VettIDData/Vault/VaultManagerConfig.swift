@@ -96,6 +96,9 @@ public struct LockTiming: Sendable {
     public var backoff: @Sendable (Int) -> Duration
     /// How the lock waits (``realLockSleep`` in the app).
     public var sleep: LockSleep
+    /// TEST ONLY: when set, read at each relay `vault.lock` in place of ``relayAnswer`` (nil in the app). The tests wait
+    /// long for an answer their vault will give and short for one it will not.
+    package var relayAnswerOf: (@Sendable () -> TimeInterval)?
 
     public init(
         relayAnswer: TimeInterval = VaultApi.lockAnswer,
@@ -202,6 +205,9 @@ public struct VaultManagerConfig: Sendable {
     /// The pauses between the collects of that window: after a failure (1 s, doubled, at most 8 s), between `wait=0`
     /// collects while the collector long-polls (1 s), and while waiting for the collector's round at the end (50 ms).
     public var transferRetrySleep: LockSleep = realLockSleep
+    /// The pause before a background wait for a transfer to this phone that failed before its deadline is started again
+    /// (``VaultManager/waitRetryPause``; a pause the tests release).
+    public var transferWaitRetrySleep: LockSleep = realLockSleep
     /// The tick of a settlement window's heartbeat (1 s, ``VaultManager/freezeGap``).
     public var transferHeartbeatSleep: LockSleep = realLockSleep
     /// The pause between the collects of a settlement window kept alive in the background (15 s).

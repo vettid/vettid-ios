@@ -456,11 +456,13 @@ extension VaultManagerTransferInTests {
         #expect(clock.finalNotBefore == sent + 20 + 75, "the first hold past the cap")
         #expect(clock.dropsAfterFinalCollect(m, d), "the end cannot move: the drop is next")
         // The 90 s timer the window armed at its start was cancelled by the freeze, but its task may reach the pause only
-        // now, under load, and a cancelled pause is recorded too: it is not the hold.
+        // now, under load, and a cancelled pause is recorded too: it is not the hold. It may be recorded before the hold's
+        // pause or after it ([90, 75] or [75, 90]), so the hold is the one pause that is not the timer's.
         phone.windowPauses.holding = true
         let waiting = Task { @MainActor in await clock.holdAfterExtra(m) }
-        #expect(await eventually { [[75], [90, 75]].contains(phone.windowPauses.lengths) },
+        #expect(await eventually { phone.windowPauses.lengths.contains(75) },
                 "the hold of the freeze: \(phone.windowPauses.lengths)")
+        #expect(phone.windowPauses.lengths.filter { $0 != 90 } == [75], "one hold: \(phone.windowPauses.lengths)")
         phone.windowPauses.release()
         #expect(await waiting.value, "the hold is waited for, then a look")
         #expect(await !clock.holdAfterExtra(m), "once")

@@ -22,6 +22,31 @@ import VettIDCrypto
         #expect(try keys.send() == expected, "and the keys were derived from the key before it was wiped")
     }
 
+    /// All four direction keys are made before `k_call` is wiped, and the two devices' views mirror each other.
+    @Test func allFourDirectionKeysAreDerivedAndWiped() throws {
+        let k = (0..<32).map { UInt8($0 + 1) }
+        for suite in MediaSuite.allCases {
+            let n = try CallMedia.Negotiated(chosen: suite, offered: [2, 1])
+            var kc = k
+            var ks = k
+            let caller = try CallKeys.derive(&kc, n, callId: callId, caller: true)
+            let callee = try CallKeys.derive(&ks, n, callId: callId, caller: false)
+            func video(_ d: String) throws -> [UInt8] {
+                try CallMedia.videoDirectionKey(kCall: k, negotiated: n, direction: d, callId: callId)
+            }
+            #expect(try caller.sendVideo() == video(CallMedia.directionCaller))
+            #expect(try caller.receiveVideo() == video(CallMedia.directionCallee))
+            #expect(try callee.sendVideo() == caller.receiveVideo())
+            #expect(try callee.receiveVideo() == caller.sendVideo())
+            #expect(try caller.sendVideo() != caller.send() && caller.receiveVideo() != caller.receive())
+            #expect(try caller.sendVideo() != caller.receiveVideo())
+            caller.destroy()
+            #expect(throws: VaultStateError.self) { try caller.sendVideo() }
+            #expect(throws: VaultStateError.self) { try caller.receiveVideo() }
+            #expect(throws: VaultStateError.self) { try caller.send() }
+        }
+    }
+
     private func reveal(_ x: Any) -> String {
         var d = ""
         dump(x, to: &d)
@@ -30,7 +55,7 @@ import VettIDCrypto
 
     @Test func noCallTypeShowsASecret() throws {
         let key = (0..<32).map { UInt8(0xA0 + $0 % 16) }
-        let keys = CallKeys(suite: .aes128Gcm, send: key, receive: key.reversed())
+        let keys = CallKeys(suite: .aes128Gcm, send: key, receive: key.reversed(), sendVideo: key, receiveVideo: key)
         let sdp = "v=0\r\na=ice-pwd:ICEPWDSECRET\r\na=fingerprint:sha-256 DTLSFPSECRET\r\nm=audio 9 X 111\r\na=rtpmap:111 opus/48000/2\r\n"
         let ice = CallWire.IceConfig(
             callId: callId, exp: Date(timeIntervalSince1970: 1_800_000_000),

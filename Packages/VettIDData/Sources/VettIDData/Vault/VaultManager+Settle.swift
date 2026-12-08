@@ -10,6 +10,8 @@ extension VaultManager {
     /// The code of a transfer whose session ended during the window (`mailbox_unknown` for its mailbox, or the app signed
     /// out or wiped, §11.14.10 rule 5): reported as ended, never as dropped.
     public nonisolated static let codeTransferSessionEnded = "transfer_session_ended"
+    /// The background's wait found its transfer already over (``awaitTransferInWaiting(background:)``).
+    nonisolated static let codeTransferNothingWaiting = "transfer_nothing_waiting"
     /// How long after the start of the `hs.init` the vault takes an approval (§6.7, 0.10.4): no abandon from then on.
     nonisolated static let vaultApprovalWindow: TimeInterval = 600
     /// The relay's visibility timeout when the registration gives none, and the clamp of an advertised one (§11.14.10
@@ -91,7 +93,7 @@ extension VaultManager {
 
     private func collectWindow(_ d: VaultDevice) async -> WindowEnd {
         let visibility = await windowVisibility(d)
-        let clock = WindowClock(visibility: visibility, backgrounds: moveFlags.book.backgrounds, background: backgrounded)
+        let clock = WindowClock(visibility: visibility, backgrounds: moveFlags.book.backgrounds, background: inBackground)
         clock.start(self, d)
         defer { clock.stop() }
         let sessionEnds = moveFlags.book.sessionEnds
@@ -141,7 +143,7 @@ extension VaultManager {
         // A hold raised during the one more last collect is waited for first, and one `wait=0` look follows it.
         let held = await clock.holdAfterExtra(self)
         let waited = clock.backgroundSinceFinal(self)
-        while backgrounded, !Task.isCancelled {
+        while inBackground, !Task.isCancelled {
             await backgroundPause()
             switch await lookOnce(d, clock: clock, sessionEnds: sessionEnds) {
             case .ends(let end): return end
@@ -182,7 +184,7 @@ extension VaultManager {
     /// Between collects: a pause after a failure (1 s, doubled, at most 8 s), or while the collector long-polls; in the
     /// background, ``backgroundCollectPause``.
     private func pauseBetweenCollects(failures: Int, wait: TimeInterval) async {
-        if backgrounded { return await backgroundPause() }
+        if inBackground { return await backgroundPause() }
         guard failures > 0 || wait == 0 else { return }
         let seconds = failures > 0 ? min(Double(1 << min(failures - 1, 3)), 8) : 1
         moveFlags.book.windowPauseSeconds = seconds
@@ -256,6 +258,37 @@ extension VaultManager {
         }
     }
 
+    /// How a window that ended without a pairing settles the transfer on [d].
+    func windowEndedUnpaired(_ end: WindowEnd, _ d: VaultDevice) async -> TransferSettled {
+        // (§6.7.1) Dropped unapplied as a malformed `device.paired` after the window's last look: the move stopped.
+        if d.droppedWithoutUserGuid {
+            await dropTransfer(d)
+            return .failed(VaultFailure(.other, code: Self.codeTransferSessionEnded))
+        }
+        if case .rejected = end {
+            // A rejection in the window ends as a rejection, not as a drop at the deadline.
+            await dropTransfer(d)
+            return .failed(PairingRejected())
+        }
+        // The process is ending (``halt()`` cut the window): nothing is decided; the next process runs its own window.
+        if halted { return .failed(CancellationError()) }
+        if case .ended(let drop) = end {
+            // The session ended: reported as ended, never as dropped. On `mailbox_unknown` its handshake is dead and goes;
+            // after a wipe or a sign-out nothing is written (they have it).
+            if drop { await dropTransfer(d) }
+            return .failed(VaultFailure(.other, code: Self.codeTransferSessionEnded))
+        }
+        await dropTransfer(d)
+        return .dropped
+    }
+
+    /// (§6.7.1) A paired transfer whose record has no valid `user_guid` (a damaged one) is never completed: the start goes on,
+    /// and `evaluate` gives Locked, where the unlock screen says this phone cannot open the vault (recover or erase), rather
+    /// than "can't connect" at every start.
+    static func pairedWithoutUserGuid(_ error: any Error) -> Bool {
+        (error as? VaultFailure).map { UnlockAttempt.isNoUserGuid($0.kind, $0.code) } ?? false
+    }
+
     /// The `device.paired` or `device.pair.rejected` handled, if any: by [d], or by the device of a session opened since
     /// (its collector may have taken it).
     private func pairedOrRejected(_ d: VaultDevice) async -> WindowEnd {
@@ -269,6 +302,9 @@ extension VaultManager {
             return .paired(try await d.awaitTransfer(timeout: 0.05))
         } catch is PairingRejected {
             return .rejected
+        } catch is TransferWithoutUserGuid {
+            // (§6.7.1) Dropped unapplied as it was handled: the transfer ends as a session that ended.
+            return .ended(drop: true)
         } catch {
             return .nothing
         }
@@ -295,6 +331,18 @@ extension VaultManager {
     public var abandonClosed: Bool {
         if moveFlags.book.settling != nil { return true }
         guard let started = record.value.transferStartedMs else { return false }
+        // A start adopted for a pin whose own start was lost counts as past minute 10 (owner decision).
+        if record.value.transferStartAdoptedMs == started { return true }
+        return config.now().timeIntervalSince1970 >= Double(started) / 1000 + Self.vaultApprovalWindow
+    }
+
+    /// Whether the old phone can no longer approve the transfer waiting (§11.14.10 rule 5: "until the 11 minutes: the
+    /// comparison code"): from the end of the vault's 10 minutes after the stored start, and while the window runs. A start
+    /// adopted with its real start unknown closes the abandon at once (``abandonClosed``), not the comparison: the vault may
+    /// still accept the old phone's approval.
+    public var transferChecking: Bool {
+        if moveFlags.book.settling != nil { return true }
+        guard let started = record.value.transferStartedMs else { return false }
         return config.now().timeIntervalSince1970 >= Double(started) / 1000 + Self.vaultApprovalWindow
     }
 
@@ -307,24 +355,79 @@ extension VaultManager {
     /// until its deadline and then its window, in the manager. How it ended without completing is told on the welcome
     /// screen (``TransferEndNotice/transferEnd``); the phase follows every outcome. A waiter cancelled (a new transfer, an
     /// abandon, the process ending) tells nothing.
-    public func waitForTransferInBackground() {
-        guard moveFlags.book.transferWaiter == nil, record.value.transferStartedMs != nil else { return }
+    public func waitForTransferInBackground() { waitForTransferInBackground(quiet: false) }
+
+    /// The pause before a background wait that failed before its deadline is started again, in seconds (chosen; not in the
+    /// spec).
+    nonisolated static let waitRetryPause: Int64 = 5
+
+    /// The screen's own wait is under way (it is going, or failed): the background's starts once it has ended, so that the
+    /// two never wait at once (``awaitTransferIn()``). A wait asked for with its notice keeps it. True when deferred. Not
+    /// while the settlement runs: the screen's wait joined it, which its cancellation does not end, and the background's
+    /// joins it too (no second wait for the `device.paired`), so that a drop or a rejection is told.
+    private func deferredBehindScreen(quiet: Bool, launched: Int64) -> Bool {
+        guard moveFlags.book.screenWaits > 0, moveFlags.book.settling == nil else { return false }
+        moveFlags.book.backgroundAfterScreen = quiet && moveFlags.book.backgroundAfterScreen != false
+        // The start it is asked for: kept now, as the transfer may end (and its start be cleared) before the screen's wait does.
+        if moveFlags.book.backgroundAfterScreenStart == nil {
+            moveFlags.book.backgroundAfterScreenStart = launched
+            moveFlags.book.backgroundAfterScreenEnds = moveFlags.book.sessionEnds
+        }
+        return true
+    }
+
+    /// The end a settlement's result is told as; nil for a completion or a failure that keeps the transfer.
+    static func transferEnd(of result: TransferSettled) -> TransferEnd? {
+        switch result {
+        case .completed: return nil
+        case .dropped: return .timedOut
+        case .failed(let error): return transferEnd(ofWait: error)
+        }
+    }
+
+    /// The end a failed wait is told as; nil for a failure that keeps the transfer.
+    static func transferEnd(ofWait error: any Error) -> TransferEnd? {
+        if error is PairingRejected { return .declined }
+        guard let f = error as? VaultFailure else { return nil }
+        switch f.code {
+        case codeTransferDeadline: return .timedOut
+        case codeTransferSessionEnded: return .stopped
+        default: return f.kind == .rejected ? .declined : nil
+        }
+    }
+
+    /// The start a background wait is launched for: the stored one, else the one a deferred request captured, else (a screen's
+    /// wait running, the transfer ended in it and its start cleared) the start of the end it kept, so that the end is told.
+    private func launchedStart(_ deferred: Int64?) -> Int64? {
+        record.value.transferStartedMs ?? deferred ?? (moveFlags.book.screenWaits > 0 ? moveFlags.book.lastEnd?.start : nil)
+    }
+
+    /// ``waitForTransferInBackground()``; [quiet]: its end sets no ``transferEnd`` notice.
+    func waitForTransferInBackground(quiet: Bool, launchedFor deferred: Int64? = nil) {
+        guard moveFlags.book.transferWaiter == nil, let launched = launchedStart(deferred),
+              !deferredBehindScreen(quiet: quiet, launched: launched) else { return }
         moveFlags.book.transferWaiter = Task { @MainActor [weak self] in
             var end: TransferEnd?
+            var failed = false
+            var late = false
             do {
-                _ = try await self?.awaitTransferIn()
-            } catch let f as VaultFailure where f.code == Self.codeTransferDeadline {
-                end = .timedOut
-            } catch let f as VaultFailure where f.code == Self.codeTransferSessionEnded {
-                end = .stopped
-            } catch let f as VaultFailure where f.kind == .rejected {
-                end = .declined
-            } catch is PairingRejected {
-                end = .declined
-            } catch {}
+                _ = try await self?.awaitTransferInWaiting(background: true)
+            } catch let f as VaultFailure where f.code == Self.codeTransferNothingWaiting {
+                late = true // over before this ran: how it ended, if kept for this start (``consumeEnd``)
+            } catch {
+                end = Self.transferEnd(ofWait: error)
+                failed = end == nil
+            }
             guard let self, !Task.isCancelled else { return }
+            end = consumeEnd(end, late: late, launched: launched)
+            // A wait that failed before its deadline with the transfer kept is started again by the read below: not at once
+            // (a failure that repeats would spin), and with this waiter still set meanwhile, so that nothing else starts one.
+            if failed, record.value.transferStartedMs != nil {
+                try? await config.transferWaitRetrySleep(.seconds(Self.waitRetryPause))
+                guard !Task.isCancelled else { return }
+            }
             moveFlags.book.transferWaiter = nil
-            if let end { transferEnd = end }
+            if let end, !quiet { transferEnd = end }
             try? await refresh()
         }
     }
@@ -370,7 +473,8 @@ extension VaultManager {
         else { return nil }
         session = held
         memberVault.set(device: held.device)
-        if !backgrounded { held.device.start() }
+        startUnlessBackground(held.device)
+        beginOpeningAgain(held.device) // (a transfer is waited for before the vault is open: nothing today, by the phase guard)
         observe(held)
         return held
     }

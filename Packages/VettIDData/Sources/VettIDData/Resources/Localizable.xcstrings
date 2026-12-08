@@ -436,6 +436,18 @@
         }
       }
     },
+    "data_failure_ios_transfer_waiting": {
+      "comment": "iPhone only: no Android text; owner-approved.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A move from your old phone to this phone is still under way. Wait until it ends, then try again."
+          }
+        }
+      }
+    },
     "data_failure_limit": {
       "extractionState": "manual",
       "localizations": {
@@ -476,6 +488,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "The list of vault releases could not be loaded, so your vault's software could not be checked. Nothing was sent to your vault. Check your connection and try again."
+          }
+        }
+      }
+    },
+    "release_log_failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VettID's release list could not be checked against the public log. Try again."
+          }
+        }
+      }
+    },
+    "release_log_update_app": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update the app to continue. This version can't check VettID's latest release list."
           }
         }
       }
@@ -696,6 +730,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "VettID couldn't confirm your last new phone secret. Before you change your PIN, lock your vault and unlock it again: your PIN hasn't changed, so this doesn't use an attempt."
+          }
+        }
+      }
+    },
+    "data_failure_request_changed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This request changed while you were reading it. Read it again before you answer."
           }
         }
       }

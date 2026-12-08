@@ -466,3 +466,35 @@ enum DataStrings {
     /// An integer with the locale's digit grouping (Android's `%,d`).
     static func grouped(_ n: Int64) -> String { n.formatted(.number.grouping(.automatic)) }
 }
+
+// The approvals' own failure (``FailureKind/requestChanged``).
+extension DataStrings {
+    static var failureRequestChanged: String {
+        String(
+            localized: "data_failure_request_changed",
+            defaultValue: "This request changed while you were reading it. Read it again before you answer.",
+            bundle: .module
+        )
+    }
+}
+
+/// The release log check's two messages (VAULT-MESSAGING §11.10.1).
+extension DataStrings {
+    /// VAULT-MESSAGING §11.10.1, ANDROID-PLAN 0.1.151 (`release_log_update_app`).
+    static var releaseLogUpdateApp: String {
+        String(
+            localized: "release_log_update_app",
+            defaultValue: "Update the app to continue. This version can't check VettID's latest release list.",
+            bundle: .module
+        )
+    }
+
+    /// VAULT-MESSAGING §11.10.1, ANDROID-PLAN 0.1.151 (`release_log_failed`).
+    static var releaseLogFailed: String {
+        String(
+            localized: "release_log_failed",
+            defaultValue: "VettID's release list could not be checked against the public log. Try again.",
+            bundle: .module
+        )
+    }
+}

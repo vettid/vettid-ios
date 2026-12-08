@@ -260,21 +260,37 @@ extension ShellCatalog {
         let passed = record(at, passed: AttestationCheck.allCases.count)
         var refused = passed
         refused.refusal = .olderRelease
-        let failed = record(at, passed: 2, failed: true)
+        let failed = record(at, passed: 3, failed: true)
+        let logFailed = record(at, passed: 1, failed: true)
+        let logNotChecked = record(at, passed: AttestationCheck.allCases.count, logged: false)
         return [
             Entry(id: "attestation", title: "Attestation: not verified yet", screen: .attestation(state, nil)),
             Entry(id: "attestation_passed", title: "Attestation: every check passed", screen: .attestation(state, passed)),
             Entry(id: "attestation_failed", title: "Attestation: the signature failed", screen: .attestation(state, failed)),
             Entry(id: "attestation_refused", title: "Attestation: refused, an older release", screen: .attestation(state, refused)),
+            Entry(
+                id: "attestation_log_failed", title: "Attestation: the release log failed", screen: .attestation(state, logFailed)
+            ),
+            Entry(
+                id: "attestation_log_not_checked", title: "Attestation: the release log not checked",
+                screen: .attestation(state, logNotChecked)
+            ),
         ]
     }
 
-    /// A sample record of [passed] checks passed (the next one failed when [failed]), with the values read so far.
-    private static func record(_ at: Date, passed: Int, failed: Bool = false) -> EnclaveRecord {
+    /// A sample record of [passed] checks passed (the next one failed when [failed]), with the values read so far; the
+    /// release log entry once line 2 passed, unless the build did not check the log ([logged] false).
+    private static func record(_ at: Date, passed: Int, failed: Bool = false, logged: Bool = true) -> EnclaveRecord {
         var r = EnclaveRecord(at: at, passed: passed, failed: failed)
         r.manifestKeyID = "1edbb48b6669decd"
         r.manifestSerial = 7
-        guard passed >= 3 else { return r }
+        if logged, passed >= 2 {
+            r.loggedEntry = LoggedEntry(
+                host: "rekor.sigstage.dev", logID: Array(repeating: 0xa5, count: 32), logIndex: 987_654_321,
+                integratedTime: at.addingTimeInterval(-7_200)
+            )
+        }
+        guard passed >= 4 else { return r }
         r.pcr0 = String(repeating: "03", count: 48)
         r.pcr1 = String(repeating: "11", count: 48)
         r.pcr2 = String(repeating: "22", count: 48)

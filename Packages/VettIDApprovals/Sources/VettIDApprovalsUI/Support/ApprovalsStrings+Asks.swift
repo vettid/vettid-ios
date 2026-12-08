@@ -1,8 +1,18 @@
 import Foundation
 
 // The Approvals screens' texts for grants, critical uses, shares, batches, paused connections and devices: vettid-android
-// `feature/approvals` `strings.xml`, word for word, under its string names.
+// `feature/approvals` `strings.xml`, word for word, under its string names; except `approvals_expires_in`, a placeholder text
+// from ANDROID-PLAN §4 "The approvals indicator" 5 and IOS-PLAN §4.12 pending approval.
 extension ApprovalsStrings {
+    /// A time-critical row's countdown: "Expires in 1:20" ([time] is M:SS, or its spoken form for VoiceOver).
+    static func expiresIn(_ time: String) -> String {
+        String(
+            localized: "approvals_expires_in",
+            defaultValue: "Expires in \(time)",
+            bundle: .module
+        )
+    }
+
     static func criticalBody(_ value: String) -> String {
         String(
             localized: "approvals_critical_body",
@@ -292,14 +302,6 @@ extension ApprovalsStrings {
     static var device: String { String(localized: "approvals_device", defaultValue: "Device", bundle: .module) }
 
     static var request: String { String(localized: "approvals_request", defaultValue: "Request", bundle: .module) }
-
-    static var deviceV1: String {
-        String(
-            localized: "approvals_device_v1",
-            defaultValue: "This version of the app does not pair desktops or agents, so it can only decline.",
-            bundle: .module
-        )
-    }
 
     static func grantTheirWords(_ value: String) -> String {
         String(

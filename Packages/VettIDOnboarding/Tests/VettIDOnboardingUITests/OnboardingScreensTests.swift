@@ -22,6 +22,22 @@ import VettIDUI
         #expect(ErrorNotice.message(.network, at, timeScale: 1) == FailureKind.network.message)
     }
 
+    /// iPhone only: a setup code, an enrollment or a start-over refused while a move to this phone is under way says that,
+    /// not "This phone may already have set up your vault".
+    @Test func aRefusalWhileAMoveWaitsSaysSo() {
+        let text = ErrorNotice.message(.enrollmentStarted, nil, code: VaultManager.codeTransferWaiting, timeScale: 1)
+        #expect(text == FailureKind.transferWaitingText && text.contains("still under way"))
+        #expect(text != FailureKind.enrollmentStarted.message)
+        #expect(ErrorNotice.message(.enrollmentStarted, nil, code: VaultManager.codeEnrollmentStarted, timeScale: 1)
+            == FailureKind.enrollmentStarted.message)
+        // The transfer screen's notice too (a new code refused while the last move cannot be abandoned); a scan refused
+        // during a redeem (no move under way) keeps the general text.
+        #expect(MoveFailure.message(.enrollmentStarted, code: VaultManager.codeTransferWaiting, timeScale: 1) == text)
+        #expect(MoveFailure.message(.enrollmentStarted, code: VaultManager.codeRedeemUnderWay, timeScale: 1)
+            == FailureKind.enrollmentStarted.message)
+        #expect(MoveFailure.message(.noResponse, code: VaultManager.codeTransferWaiting, timeScale: 1) == MoveStrings.transferInNoAnswer)
+    }
+
     /// Every key of the package's `Localizable.xcstrings` resolves, in the built bundle, to its own non-empty text.
     @Test func everyStringResolves() throws {
         let url = URL(fileURLWithPath: #filePath)
@@ -29,7 +45,7 @@ import VettIDUI
             .appendingPathComponent("Sources/VettIDOnboardingUI/Resources/Localizable.xcstrings")
         let doc = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         let keys = try #require((doc["strings"] as? [String: Any])?.keys)
-        #expect(keys.count == 482)
+        #expect(keys.count == 486)
         let missing = "\u{0}missing"
         // vettid-android's names: the onboarding feature's, its unlock, owner-check and app-lock screens', the app's root
         // screens', core/ui's erase text, the release update's and What's new's, a vault being deleted (`vault_delet`,
@@ -103,7 +119,7 @@ import VettIDUI
         state.codeInput = "K7QM"
         let window = host(SetupTypeScreen(state: state, actions: NoOnboardingActions(), onBack: nil))
         let field = try #require(textFields(in: window).first { $0.placeholder == SetupTypeScreen.placeholder })
-        #expect(field.textContentType?.rawValue == "")
+        #expect(field.textContentType == .oneTimeCode)
         #expect(field.autocorrectionType == .no && field.spellCheckingType == .no && field.inlinePredictionType == .no)
         #expect(field.smartQuotesType == .no && field.smartDashesType == .no && field.smartInsertDeleteType == .no)
         #expect(field.keyboardType == .asciiCapable && field.autocapitalizationType == .allCharacters)

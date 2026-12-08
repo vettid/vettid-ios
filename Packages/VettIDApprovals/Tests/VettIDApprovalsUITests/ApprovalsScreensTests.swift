@@ -284,14 +284,9 @@ import VettIDApprovals
         #expect(check == ApprovalTexts.failure(.ownerCheckRequired, retryUntil: nil, limit: nil, now: Date(), timeScale: 1) && check != ApprovalsStrings.endFailed("an agent"))
     }
 
-    /// The renewal's notice says the approved words, and the decline-only line gives way to it.
+    /// The renewal's notice says the approved words.
     @Test func aRenewalSaysWhatADenyKeeps() {
         let request = DeviceRequest(type: "device.session.pending", id: "s1", deviceName: nil, role: "agent", requestType: nil, receivedAt: Samples.t0, exp: nil, deviceID: "dev1")
-        func facts(_ renewal: Bool) -> CGFloat {
-            UIHostingController(rootView: Facts(approval: .device(request), name: nil, renewal: renewal).vettIDTheme(.light))
-                .sizeThatFits(in: CGSize(width: 390, height: 2000)).height
-        }
-        #expect(facts(true) < facts(false), "no decline-only line on a renewal")
         var s = ApprovalDetailState(key: "k")
         s.approval = .device(request)
         s.sessionEnd = Date().addingTimeInterval(3_600)

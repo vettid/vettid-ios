@@ -34,6 +34,10 @@ public enum MediaSuite: Int, CaseIterable, Sendable {
     /// HKDF salt of the direction keys.
     public var mediaLabel: String { "vettid/vms/2/call-media" }
 
+    /// HKDF salt of the video direction keys (VAULT-MESSAGING §10.10 "Video frames"): audio and video never share a
+    /// key. The frame key of a video direction key is derived with ``frameLabel``, as audio's.
+    public var videoMediaLabel: String { "vettid/vms/2/call-media-video" }
+
     /// HKDF salt of the frame key (the frame cryptor's "ratchet salt").
     public var frameLabel: String { "vettid/vms/2/call-frame" }
 

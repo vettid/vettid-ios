@@ -38,7 +38,7 @@ import VettIDDataTesting
         let m = await model(["dev1": until])
         #expect(fake.calls.contains("readDeviceSessions:"))
         #expect(m.state.renewalUntil(at: now) == until && m.state.sessionEnd == until)
-        #expect(!m.state.canApprove(at: now), "session requests stay decline-only")
+        #expect(m.state.canApprove(at: now), "a renewal is allowed as a new request is")
     }
 
     /// No session, another request kind, a failed read, or a session that passes while shown: a first request.

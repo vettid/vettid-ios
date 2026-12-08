@@ -268,8 +268,7 @@ extension VaultManagerTransferInTests {
     @Test func aSessionEndDuringTheLastLookEndsTheWindow() async throws {
         defer { phone.close() }
         try await oneMoreLastCollectInTheBackground()
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(m.moveFlags.book.settleWindow != nil, "the last look runs")
+        #expect(await eventually { m.moveFlags.book.settleWindow != nil }, "the last look runs")
         m.moveFlags.book.sessionEnds += 1
         #expect(await eventually(within: .seconds(30)) { m.moveFlags.book.settleWindow == nil }, "the window ended")
         #expect(m.transferEnd != .timedOut, "not dropped: \(String(describing: m.transferEnd))")

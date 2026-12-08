@@ -2,24 +2,6 @@ import Foundation
 import VettIDAttestation
 import VettIDCrypto
 
-/// What the app pins for the alternate channel (VAULT-MESSAGING §11.2, §11.10.1): the AWS Nitro root and the manifest
-/// keys. ``production`` is the Release build's; the Staging and Debug builds' (the staging manifest key) and the dev
-/// stack's TEST-ONLY anchors are made by the app target, never in this package. Mirrors vettid-android `AltTrust`.
-public struct AltTrust: Sendable {
-    public let nitroRoots: [[UInt8]]
-    public let manifestKeys: [ManifestKey]
-    /// The time scales this build accepts (STAGING-TIME-SCALE §4 item 4): production's (only 1) unless the build says.
-    public let timeScales: TimeScalePolicy
-
-    public init(nitroRoots: [[UInt8]], manifestKeys: [ManifestKey], timeScales: TimeScalePolicy = .production) {
-        self.nitroRoots = nitroRoots
-        self.manifestKeys = manifestKeys
-        self.timeScales = timeScales
-    }
-
-    public static var production: AltTrust { AltTrust(nitroRoots: [NitroRoot.der], manifestKeys: ManifestKeys.production) }
-}
-
 /// A canary manifest installed out of band (VAULT-RELEASES §10.1 step 9).
 public protocol CanaryManifestSource: Sendable {
     /// The installed served document's exact bytes, or nil when none is installed.
@@ -128,7 +110,7 @@ public struct AltChannelFlow: Sendable {
         records: EnclaveRecords? = nil
     ) {
         self.api = api
-        manifests = ManifestVerifier(pinned: trust.manifestKeys)
+        manifests = ManifestVerifier(pinned: trust.manifestKeys, releaseLog: trust.releaseLog)
         self.now = now
         self.canary = canary
         timeScales = trust.timeScales
@@ -142,26 +124,50 @@ public struct AltChannelFlow: Sendable {
     /// Fetches and verifies the served manifest; refuses one older than [seen]. With a canary manifest installed the one
     /// with the higher serial is used (``CanaryManifests/choose(published:canary:)``): the canary document while it is
     /// newer than the published one, also while nothing is published yet (404); once the published manifest reaches its
-    /// serial, the canary document is retired. Only a 404 falls back to the canary (§11.10.1). [record]: the flows that
-    /// verify the vault's enclave record a list refused (line 1 failed, no enclave checked; ANDROID-PLAN 0.1.124), not the
-    /// update check.
+    /// serial and passed every check (the release log check included), the canary document is retired. Only a 404 falls
+    /// back to the canary (§11.10.1). [record]: the flows that verify the vault's enclave record a list refused (line 1
+    /// failed, no enclave checked; ANDROID-PLAN 0.1.124), not the update check.
+    ///
+    /// Then the release log check of a build that pins it (VAULT-MESSAGING §11.10.1), of the published manifest and of the
+    /// canary one: a canary without a valid entry is retired and not used, and a published manifest without one is
+    /// refused (line 2 failed), whatever canary is installed. A refusal is handled as a manifest whose signature fails:
+    /// fetched once more, which must pass (a 404 there throws the first refusal: no canary), then thrown
+    /// (``ReleaseLogFailure``), and nothing is sent.
+    /// A canary that was the only candidate (nothing published) and failed the log check throws its ``ReleaseLogFailure``.
     public func manifest(seen: UInt64, record: Bool = false) async throws -> ReleaseManifest {
+        do {
+            return try await fetchManifest(seen: seen, record: record)
+        } catch let first as ReleaseLogFailure {
+            do {
+                return try await fetchManifest(seen: seen, record: record, afterLogRefusal: true)
+            } catch let e as MemberApiError where e.code == MemberApiError.manifestUnavailable && (e.status == 404 || e.status == 0) {
+                throw first
+            }
+        }
+    }
+
+    private func fetchManifest(seen: UInt64, record: Bool, afterLogRefusal: Bool = false) async throws -> ReleaseManifest {
         let sink = record ? records : nil
         let canaryDoc = canary?.served()
-        let c = canaryDoc.flatMap(canaryManifest)
+        var canaryLogFailure: ReleaseLogFailure?
+        let c = canaryDoc.flatMap { canaryManifest($0, logFailure: &canaryLogFailure) }
         var published: ReleaseManifest?
+        var publishedDoc: [UInt8] = []
         do {
             let served = try await api.manifest()
             do {
                 published = try manifests.verify(served)
+                publishedDoc = served
             } catch {
                 sink?.record(.manifestFailed(at: now()))
                 throw error
             }
         } catch let e as MemberApiError {
+            if afterLogRefusal { throw e } // The fetch once more after a log refusal: a 404 is no pass, and no canary.
+            // Nothing published: a canary refused by the log check says so, rather than that there is no manifest.
+            if c == nil, let canaryLogFailure, e.code == MemberApiError.manifestUnavailable, e.status == 404 { throw canaryLogFailure }
             guard c != nil, e.code == MemberApiError.manifestUnavailable, e.status == 404 else { throw e }
         }
-        if let canaryDoc, let c, let published, published.serial >= c.serial { canary?.retire(canaryDoc) }
         guard let m = CanaryManifests.choose(published: published, canary: c) else {
             throw MemberApiError(status: 0, code: MemberApiError.manifestUnavailable)
         }
@@ -169,13 +175,30 @@ public struct AltChannelFlow: Sendable {
             sink?.record(.manifestFailed(at: now()))
             throw AltRefused.manifestOlder
         }
-        return m
+        // Line 2, the release log check, of the published manifest, which a canary never masks.
+        if let p = published {
+            do {
+                published = try manifests.logged(p, served: publishedDoc)
+            } catch {
+                sink?.record(.logFailed(error, manifest: p, at: now()))
+                throw error
+            }
+        }
+        // The canary is retired only by a published manifest that reached its serial and passed every check, line 2
+        // included: one refused by the log check leaves it installed.
+        if let canaryDoc, let c, let published, published.serial >= c.serial { canary?.retire(canaryDoc) }
+        return CanaryManifests.choose(published: published, canary: c) ?? m
     }
 
-    /// The installed canary manifest, verified again; one that no longer verifies is retired and ignored.
-    private func canaryManifest(_ served: [UInt8]) -> ReleaseManifest? {
+    /// The installed canary manifest, verified again with its release log entry; one that no longer verifies, or no longer
+    /// has a valid entry, is retired and ignored. A release log refusal is kept in [logFailure].
+    private func canaryManifest(_ served: [UInt8], logFailure: inout ReleaseLogFailure?) -> ReleaseManifest? {
         do {
-            return try manifests.verify(served)
+            return try manifests.logged(try manifests.verify(served), served: served)
+        } catch let e as ReleaseLogFailure {
+            logFailure = e
+            canary?.retire(served)
+            return nil
         } catch {
             canary?.retire(served)
             return nil
@@ -188,6 +211,9 @@ public struct AltChannelFlow: Sendable {
     private func enclave(
         release: String?, manifest m: ReleaseManifest, enroll: Bool, onStarting: (@Sendable (Int) -> Void)? = nil
     ) async throws -> (EnclaveInfo, EnclaveVerification) {
+        // A build that checks the release log uses only a manifest that passed it (line 2, with its entry): never one
+        // that reached here by a path that skipped the check.
+        try Self.requireLogged(m, checksReleaseLog: manifests.checksReleaseLog)
         let info = try await api.enclaveWait(release: release, onStarting: onStarting)
         let v = verifyEnclave(info.descriptor, info.attestation, m, enroll, now())
         let e: VerifiedEnclave
@@ -208,6 +234,12 @@ public struct AltChannelFlow: Sendable {
             try timeScales.check(e.descriptor.timeScale)
         }
         return (info, v)
+    }
+
+    /// In a build that checks the release log, [m] must carry the entry its check verified (``ReleaseManifest/loggedEntry``);
+    /// one without it is refused as having no `tlog` (VAULT-MESSAGING §11.10.1), whatever path it came by.
+    static func requireLogged(_ m: ReleaseManifest, checksReleaseLog: Bool) throws(ReleaseLogFailure) {
+        if checksReleaseLog, m.loggedEntry == nil { throw .tlogMissing }
     }
 
     /// Records the verification of the instance a request goes to.
@@ -415,10 +447,13 @@ public struct AltChannelFlow: Sendable {
     }
 
     /// What the app must know before it asks for the PIN (§11.2 step 4, §11.10.6): the verified manifest and the release
-    /// the vault is routed to, compared with the release this device last unlocked into ([state]).
-    public func preflight(_ state: AltState, release: String? = nil) async throws -> UnlockPreflight {
+    /// the vault is routed to, compared with the release this device last unlocked into ([state]). [onStarting] hears each
+    /// `release_starting` while the routed release starts (§11.10.5).
+    public func preflight(
+        _ state: AltState, release: String? = nil, onStarting: (@Sendable (Int) -> Void)? = nil
+    ) async throws -> UnlockPreflight {
         let m = try await manifest(seen: state.manifestSerial, record: true)
-        let (_, v) = try await enclave(release: release, manifest: m, enroll: false)
+        let (_, v) = try await enclave(release: release, manifest: m, enroll: false, onStarting: onStarting)
         let e = try v.enclave()
         var p = UnlockPreflight.of(state, routed: e.release, manifest: m)
         // An older release than this phone has unlocked into gets no PIN (§11.10.6); the way back of an unconfirmed move

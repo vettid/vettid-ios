@@ -19,6 +19,18 @@ public struct AnswerItem: Equatable, Sendable, Identifiable {
     }
 }
 
+/// A challenge's document on the approval screen (VAULT-MESSAGING 0.89.0 §10.4 "Approval documents").
+public enum DocumentStep: Equatable, Sendable {
+    /// Being fetched (`connection.authenticate.document`).
+    case loading
+    /// Fetched and checked: shown, and approvable once it has all been on screen.
+    case shown(ApprovalDocument, DocumentPresentation)
+    /// Fetched, but it failed the app's checks: "This request can't be shown", Deny only.
+    case unshowable(ApprovalDocument.Failure)
+    /// The fetch failed (the vault could not be reached, say): said, with Try again; Deny stays.
+    case failed(FailureKind)
+}
+
 /// What a decision needs from the member: the credential password for the critical actions (ANDROID-PLAN §4 Approvals).
 public enum ApprovalNeeds: Equatable, Sendable { case nothing, password }
 
@@ -76,6 +88,31 @@ public struct ApprovalDetailState: Equatable, Sendable, CustomStringConvertible,
     public var limit: VaultLimit?
     /// The requesting connection's "First Last", when the request names a connection that has names.
     public var connectionName: String?
+    /// (0.89.0 §10.4) The challenge's document, for a member authentication that carries one; nil for any other request.
+    public var document: DocumentStep?
+    /// Counts the documents shown: the screen follows each from nothing seen, the same document shown again included.
+    public var documentGeneration = 0
+    /// The `document_sha256` the request named when ``document`` was fetched: another one fetches again.
+    public var documentFor: String?
+    /// The hash of the document whose whole the screen has shown: Approve is enabled only for that document.
+    public var documentSeen: String?
+
+    /// A challenge with a document that is not shown (loading, failed, can't be shown): only Deny is offered, with no
+    /// password field and no Approve (§10.4 "offers only Deny").
+    public var onlyDeny: Bool {
+        guard case .authentication(let x)? = approval, x.hasDocument else { return false }
+        if case .shown? = document { return false }
+        return true
+    }
+
+    /// The document shown and checked, when it has all been on screen: the only one an approval signs.
+    /// It is the document the request held now names, so Approve is never enabled, even for a moment, over an older one.
+    public var documentToApprove: ApprovalDocument? {
+        guard case .shown(let d, _)? = document, documentSeen == d.sha256, case .authentication(let x)? = approval,
+              x.documentSha256 == d.sha256
+        else { return nil }
+        return d
+    }
 
     /// A withdrawn request's notice offers "Mute requests from <name>": the request names a connection with names and its
     /// asks are not muted. Without a name it is not offered, as in History (a mute names whom it mutes).
@@ -86,6 +123,8 @@ public struct ApprovalDetailState: Equatable, Sendable, CustomStringConvertible,
     /// not, as the device list read when the screen opened says (and the events since); nil for a device with none, for
     /// any other request, and while that read has not been answered. ``renewalUntil(at:)`` says whether it renews.
     public var sessionEnd: Date?
+    /// The length the member chose for an access-session request (seconds); nil: ``allowSeconds``.
+    public var sessionSeconds: Int?
     /// "End access for <device>?" is open (from "Deny and end access now").
     public var confirmEnd = false
     /// Ending access failed: said plainly with Try again; the request stays open.
@@ -96,34 +135,31 @@ public struct ApprovalDetailState: Equatable, Sendable, CustomStringConvertible,
     public var held = false
     /// The session request the renewal's texts name, kept when it left the screen (a hold drops it).
     public var endRequest: PendingApproval?
+    /// The member's items with their fields' labels, to name what an agent's request is about (AA5, AA8); the Vault list.
+    public var heldItems: [ItemSummary] = []
+    /// The connection list, which names a desktop's held block or removal (ANDROID-PLAN 0.1.145).
+    public var heldConnections: [ConnectionInfo] = []
+    /// How far the item list has been read: until it is, a request's item is "Loading…" (or, after a failed read, not
+    /// named), and Approve is off.
+    public var itemsRead: ItemsRead = .read
+    /// How a decision on a request an agent holds ended: said, with OK, before the screen closes.
+    public var outcome: DeviceOutcome?
+
+    /// AA8 "Fail closed": whether the item's settings, read for [cwdReadFor] (the run's own agent and item), allow its `cwd` (it
+    /// has no `member_folder`); nil until that read answers. A run with a `cwd` is Deny only until it is true for its own.
+    public var cwdAllowed: Bool?
+    public var cwdReadFor: CwdReadFor?
+    /// Every read of that rule failed: the run says it cannot be checked yet, with Try again (``ApprovalDetailState/cwdCheck``).
+    public var cwdFailed = false
+    /// When the request left the list while the screen showed it (decided elsewhere, say); nil while it is held, or when it
+    /// only passed its `exp` (``endedByExpiry(at:)``).
+    public var leftAt: Date?
 
     public init(key: String) { self.key = key }
 
     /// A renewal request (0.78.0 §6.8 step 3): the end of the device's session while it is still ahead of [now]; nil for a
     /// first request (no session, a session that passed while shown, or a list not read).
     public func renewalUntil(at now: Date = Date()) -> Date? { sessionEnd.flatMap { $0 > now ? $0 : nil } }
-
-    /// The grant entries that will be granted: chosen, and for a category answered.
-    public var grantIndexes: Set<Int> {
-        guard case .grant(let g)? = approval else { return [] }
-        let chosen = grantSelected ?? Set(g.grantable)
-        return chosen.filter { i in
-            guard g.entries.indices.contains(i) else { return false }
-            let e = g.entries[i]
-            return (e.kind == "item" && e.available) || grantAnswers[i] != nil
-        }
-    }
-
-    /// Items the member may answer with: never `critical` (§10.12).
-    public var answerable: [AnswerItem] { items.filter { !$0.critical } }
-
-    /// Critical actions ask for the credential password (ANDROID-PLAN §4 Approvals).
-    public var needs: ApprovalNeeds {
-        switch approval {
-        case .authentication?, .critical?: .password
-        default: .nothing
-        }
-    }
 
     /// Whether the request's `exp` has passed: it is no longer offered and the screen says it is decided or expired, as
     /// the vault would refuse it (chosen; not in the spec: vettid-android leaves the button until the list drops it).
@@ -138,7 +174,13 @@ public struct ApprovalDetailState: Equatable, Sendable, CustomStringConvertible,
     public func canApprove(at now: Date = Date()) -> Bool {
         guard !expired(at: now) else { return false }
         return switch approval {
-        case nil, .device?: false
+        case nil: false
+        // An agent's held request: only what is shown in full, once the item list says what it is about (AA5, AA8).
+        // A catalog, or a desktop's block or removal (named from the connection list), names no item: approved without the
+        // item list (``HeldApprovals/nameable(_:_:)`` holds for them whatever the list).
+        // A run's `cwd` only once its rule allows it (``cwdCheck``).
+        case .device(let d)? where DeviceAsks.isSession(d): !gone && !notHeld && sessionApprovable(d)
+        case .device?: heldShow?.approvable == true && (itemsRead == .read || heldShow?.namesNoItem == true) && cwdCheck == nil
         case .grant?: !grantIndexes.isEmpty
         // 0.10.3: only once the safety code is known, and only once per member.
         case .connection(.incoming(let r))?: r.state == .pending
@@ -147,7 +189,8 @@ public struct ApprovalDetailState: Equatable, Sendable, CustomStringConvertible,
         // seed (0.21.0) only denied.
         case .critical(let c)?: c.suitable != false && c.payloadVerified && !password.isEmpty && backoffOver(now)
         case .share(let d)?: d.items.contains { !shareExcluded.contains($0.itemID) }
-        case .authentication?: !password.isEmpty && backoffOver(now)
+        // §10.4 "Approval documents": a challenge with a document only once it was shown, checked and seen whole.
+        case .authentication(let x)?: !password.isEmpty && backoffOver(now) && (!x.hasDocument || documentToApprove != nil)
         }
     }
 
@@ -166,19 +209,27 @@ public struct ApprovalDetailState: Equatable, Sendable, CustomStringConvertible,
 @MainActor
 @Observable
 public final class ApprovalDetailViewModel {
-    @ObservationIgnored private let repo: any ApprovalsRepository
-    @ObservationIgnored private let connections: (any ConnectionsRepository)?
-    @ObservationIgnored private let vault: (any ItemsRepository)?
-    @ObservationIgnored private let work = Work()
+    @ObservationIgnored let repo: any ApprovalsRepository
+    @ObservationIgnored let connections: (any ConnectionsRepository)?
+    @ObservationIgnored let vault: (any ItemsRepository)?
+    @ObservationIgnored let work = Work()
     @ObservationIgnored private let follows = TaskBag()
-    private var local: ApprovalDetailState
+    /// The item list's ``ItemsRepository/cleared`` when it was last seen read: a later read does not turn a request's item back
+    /// into "Loading…" or switch Approve off, unless the list was dropped (a lock) since. A failed read is not a read.
+    @ObservationIgnored private var itemsReadAt: Int?
+    /// The cwd rule's read was started (once per screen), and the wait after each failed read (as many reads as waits; AA8).
+    @ObservationIgnored var cwdRead = false
+    @ObservationIgnored let cwdWaits: [Duration]
+    /// The screen's own state (``state`` adds what the repositories hold); the document's part is kept by
+    /// `ApprovalDetailViewModel+Document.swift`.
+    var local: ApprovalDetailState
     /// The repository's ``ApprovalsRepository/forgetCount`` when the screen opened.
     @ObservationIgnored private let forgetCountAtOpen: Int
     /// The repository's ``ApprovalsRepository/deviceSessionReads`` when the screen first held its session request: the
     /// request is judged by a read answered since (0.78.0 §6.8 step 3: the list is read when the request is shown).
     @ObservationIgnored private var sessionReadsAtOpen = 0
     /// Whether the device's session was last known live: a failed end is cleared when it then ends (nil: not known yet).
-    @ObservationIgnored private var sessionWasLive: Bool?
+    @ObservationIgnored var sessionWasLive: Bool?
     /// A session request's screen asks for the sessions while it is open: given back when the model goes.
     @ObservationIgnored private var sessionsAsk: DeviceSessionsAsk?
     /// The device of the session request, from when the screen first holds it (nil for any other request).
@@ -192,21 +243,36 @@ public final class ApprovalDetailViewModel {
     /// and followed as it changes (without either none, so a category entry cannot be granted: chosen; not in the spec).
     public init(
         key: String, approvals: any ApprovalsRepository, connections: (any ConnectionsRepository)? = nil, items: [AnswerItem] = [],
-        vault: (any ItemsRepository)? = nil
+        vault: (any ItemsRepository)? = nil, cwdWaits: [Duration] = [.seconds(2), .seconds(5)]
     ) {
+        self.cwdWaits = cwdWaits
         repo = approvals
         forgetCountAtOpen = approvals.forgetCount
         self.connections = connections
         self.vault = vault
-        vault?.readIfNotLoaded()
+        // Read when it has not been, and again when the last read failed: nothing else on these screens retries it.
+        if vault?.load == .failed { vault?.refreshQuietly() } else { vault?.readIfNotLoaded() }
         local = ApprovalDetailState(key: key)
         local.approval = approvals.approvals.first { $0.key == key }
         local.items = items.sorted { $0.name.lowercased() < $1.name.lowercased() }
         follows.add(follow(self, read: { m in m.repo.approvals.first { $0.key == m.local.key } }, apply: { m, a in
-            if let a { m.local.approval = a }
+            if let a {
+                m.local.leftAt = nil
+                m.local.approval = a
+                // Held again after a lock dropped the item list with it: the list is read again too, and a cwd rule whose reads
+                // all failed.
+                m.vault?.readIfNotLoaded()
+                if m.local.cwdFailed { m.retryCwdRule() }
+            } else if m.local.approval != nil, m.local.leftAt == nil {
+                // It left the list: decided elsewhere, say. One that only passes its `exp` does not change the list.
+                m.local.leftAt = Date()
+            }
+            m.loadDocument()
             // A session request held only after the screen opened (from the feed, before the list answered) is followed
             // from when it arrives.
             m.followSessions()
+            // An approval listed after the screen opened (a cold start, an unlock): its run's cwd rule is read then.
+            m.readCwdRule()
         }))
         // A critical-item request from the list has only the payload's hash: the payload is fetched (§10.13).
         if case .critical(let c)? = local.approval, c.payload.isEmpty {
@@ -219,6 +285,8 @@ public final class ApprovalDetailViewModel {
                 }
             }
         }
+        loadDocument()
+        readCwdRule()
     }
 
     deinit {
@@ -228,7 +296,11 @@ public final class ApprovalDetailViewModel {
 
     public var state: ApprovalDetailState {
         var s = local
-        if let vault { s.items = Self.answers(vault.items) }
+        if let vault {
+            s.items = Self.answers(vault.items)
+            s.heldItems = vault.items
+            s.itemsRead = ItemsRead.of(vault.load, cleared: vault.cleared, readAt: &itemsReadAt)
+        }
         let now = repo.approvals.first { $0.key == local.key }
         s.approval = now ?? local.approval
         // Dropped by a lock or a hold while open, it is no longer held, not decided (IOS-PLAN §6.9). Of the kinds
@@ -238,6 +310,7 @@ public final class ApprovalDetailViewModel {
         let dropped = repo.forgetCount != forgetCountAtOpen
         // While access is being ended from the screen of a request that had left, that screen stays.
         let left = now == nil && local.approval != nil && !local.done && (!local.busy || local.ending) && local.criticalResult == nil
+            && local.outcome == nil
         let lost = dropped && (!PendingApproval.eventOnly(key: local.key) || repo.mayHaveBeenDropped(local.key))
         s.gone = left && !lost
         // Missing at the opening: not held only when it may have been dropped; one decided elsewhere stays "Already decided".
@@ -255,6 +328,7 @@ public final class ApprovalDetailViewModel {
             s.approval = now ?? local.approval
         }
         sessions(&s)
+        s.heldConnections = connections?.connections ?? []
         let connection = s.approval.flatMap(Self.connectionID).flatMap { id in connections?.connections.first { $0.id == id } }
         s.connectionName = AccountNames.cleaned(connection?.displayName)
         s.connectionKnown = connection != nil
@@ -263,7 +337,7 @@ public final class ApprovalDetailViewModel {
         return s
     }
 
-    private static func connectionID(_ a: PendingApproval) -> String? { a.connectionID }
+    static func connectionID(_ a: PendingApproval) -> String? { a.connectionID }
 
     /// A session request (0.78.0 §6.8 step 3), set up once, when the screen first holds it: whether it renews a live
     /// session comes from the device list, read now; the read never holds the request back, and if it fails the request is
@@ -335,35 +409,8 @@ public final class ApprovalDetailViewModel {
 
     public func askBlock(_ show: Bool) { local.confirmBlock = show }
 
-    /// "Mute requests from …" on a withdrawn request (ANDROID-PLAN 0.1.101), only while it is offered
-    /// (``ApprovalDetailState/offersMute(_:)``): a service connection's is confirmed first (superseded sign-ins are routine
-    /// for a service), a person's is muted at once.
-    public func askMute(_ show: Bool) {
-        guard show else { return local.confirmMute = false }
-        let s = state
-        guard let a = s.approval, s.offersMute(a) else { return }
-        if s.connectionIsService { local.confirmMute = true } else { mute() }
-    }
-
-    /// Mutes the requesting connection's asks (`connection.asks.mute`, §10.4.1), as its detail does. Its own progress, not
-    /// the decision's: the withdrawn notice stays meanwhile.
-    public func mute() {
-        local.confirmMute = false
-        let s = state
-        guard let a = s.approval, s.offersMute(a), let id = Self.connectionID(a), let connections, !local.muting else { return }
-        local.muting = true
-        local.muteError = nil
-        work.launch { [weak self] in
-            do {
-                try await connections.setAsksMuted(id, muted: true)
-                self?.local.asksMuted = true
-                self?.local.mutedHere = true
-            } catch {
-                self?.local.muteError = failureKind(error)
-            }
-            self?.local.muting = false
-        }
-    }
+    /// Closes every open question (Block, Mute, End access): none stays open over the screen in front of a screen no longer shown.
+    public func closeQuestions() { askBlock(false); askMute(false); dismissEndAccess() }
 
     private func chosen() -> Set<Int> {
         if let s = local.grantSelected { return s }
@@ -397,15 +444,27 @@ public final class ApprovalDetailViewModel {
 
     /// [shown]: for a share decision, the item ids the screen showed when the member tapped. Only those are decided, so a
     /// `share.pending` batch that lands just before the tap is not included or declined unseen (VAULT-MESSAGING §10.12).
-    /// Mirrors vettid-android `ApprovalDetailViewModel.approve`.
-    public func approve(shown: [String]? = nil) {
+    /// [held]: for a request an agent holds, what the screen showed when the member tapped (``shownHeld()`` at its render);
+    /// without it nothing is approved. [session]: the same for an access-session request (``shownSession()``). Mirrors
+    /// vettid-android `ApprovalDetailViewModel.approve`.
+    public func approve( // swiftlint:disable:this cyclomatic_complexity
+        shown: [String]? = nil, held: ShownHeld? = nil, session: ShownSession? = nil
+    ) {
         let s = state
-        guard let a = s.approval, s.canApprove() else { return }
+        guard let a = s.approval, s.canApprove(), s.outcome == nil else { return }
+        if case .device(let d) = a {
+            if DeviceAsks.isSession(d) { return s.confirmEnd ? () : session.map(approveSession) ?? () }
+            return held.map(approveHeld) ?? ()
+        }
         let (repo, pw) = (repo, s.password)
         decide { [weak self] in
             switch a {
             case .connection(.incoming(let r)): try await repo.approveConnection(r.pendingID)
             case .connection(.outgoing(let r)): try await repo.approveOutgoing(r.connectionID)
+            case .authentication(let x) where x.hasDocument:
+                // Never a success without the approval: a model that went sends nothing and does not count as decided.
+                guard let self else { throw CancellationError() }
+                try await approveOverDocument(x, s, password: pw)
             case .authentication(let x): try await repo.approveAuthentication(x.requestID, password: pw)
             case .grant(let g):
                 let idx = s.grantIndexes
@@ -430,6 +489,12 @@ public final class ApprovalDetailViewModel {
     /// [shown]: as for ``approve(shown:)``; only the share items the screen showed are declined.
     public func deny(shown: [String]? = nil) {
         guard let a = state.approval else { return }
+        if case .device(let d) = a, DeviceAsks.isHeld(d) {
+            return decideHeld(key: a.key) { [repo] key in
+                try await repo.declineDeviceRequest(key)
+                return .denied
+            }
+        }
         let repo = repo
         decide {
             switch a {
@@ -441,52 +506,6 @@ public final class ApprovalDetailViewModel {
             // "Do not share": every item of the question declined (§10.12 `share.decide{decline}`).
             case .share(let d): try await repo.decideShare(d.ruleID, include: [], decline: shown ?? d.items.map(\.itemID))
             case .device: try await repo.declineDeviceRequest(a.key)
-            }
-        }
-    }
-
-    /// "Deny and end access now" on a renewal request (0.78.0 §6.8 step 3): asks "End access for <device>?" first; nothing
-    /// is sent yet. From the screen of a request that left, only a failure's Try again, while the session is live.
-    public func askEndAccess() {
-        let s = state
-        guard !s.busy, !s.held, s.renewalUntil() != nil else { return }
-        if (s.gone || s.notHeld) && s.endFailure == nil { return }
-        local.confirmEnd = true
-        local.endFailure = nil
-    }
-
-    public func dismissEndAccess() { local.confirmEnd = false }
-
-    public func dismissEndFailure() { local.endFailure = nil }
-
-    /// The member confirmed: `device.session.end{device_id}` alone, never `device.session.deny` as well (0.78.0 §6.8 step
-    /// 3): the end drops the pending request and is audited and synced once, as an end. A confirmation already open stays
-    /// and ends access when confirmed, even after the session passed or the request left; nothing is sent while the vault
-    /// is held. A failure says so and leaves the request open; Try again asks the confirmation again.
-    public func endAccess() {
-        let s = state
-        guard s.confirmEnd, !s.busy, !repo.vaultHeld, let device = Self.sessionDevice(s.approval ?? local.approval) else { return }
-        local.confirmEnd = false
-        local.ending = s.gone || s.notHeld
-        local.busy = true
-        local.endFailure = nil
-        let repo = repo
-        work.launch { [weak self] in
-            do {
-                try await repo.endDeviceAccess(device)
-                guard let self else { return }
-                // The device's asks left with the end; the screen closes.
-                local.busy = false
-                local.ending = false
-                local.done = true
-            } catch {
-                guard let self else { return }
-                // What the clock says now: a session that passed while the end was on its way is not "ended" again by the
-                // read the failure brings, which would clear the failure at once.
-                sessionWasLive = state.renewalUntil() != nil
-                local.busy = false
-                local.ending = false
-                local.endFailure = failureKind(error)
             }
         }
     }
@@ -534,7 +553,12 @@ public final class ApprovalDetailViewModel {
         }
     }
 
-    private func failed(_ error: any Error) {
+    func failed(_ error: any Error) {
+        if error is DocumentRestarted {
+            local.password = ""
+            local.busy = false
+            return
+        }
         let f = error as? VaultFailure
         local.error = failureKind(error)
         local.limit = f?.limit

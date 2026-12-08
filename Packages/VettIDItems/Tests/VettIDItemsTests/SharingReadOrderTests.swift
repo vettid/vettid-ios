@@ -55,7 +55,6 @@ import VettIDDataTesting
     }
 
     private func waitFor(_ condition: () -> Bool) async {
-        for _ in 0..<5000 where !condition() { await Task.yield() }
-        #expect(condition())
+        #expect(await eventually { condition() })
     }
 }

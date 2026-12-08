@@ -13,7 +13,9 @@ let package = Package(
     dependencies: [
         .package(path: "../VettIDData"),
         .package(path: "../VettIDUI"),
-        // TEST ONLY: critical-use payloads and their hashes in the tests.
+        // The string rule's box (AA8: a run's and a proxy's strings are shown as the item's page shows them).
+        .package(path: "../VettIDDevices"),
+        // An approval's document (its parsed payload), and in the tests critical-use payloads and their hashes.
         .package(path: "../VettIDCrypto"),
     ],
     targets: [
@@ -22,6 +24,7 @@ let package = Package(
             name: "VettIDApprovals",
             dependencies: [
                 .product(name: "VettIDData", package: "VettIDData"),
+                .product(name: "VettIDCrypto", package: "VettIDCrypto"),
             ]
         ),
         // The screens (iOS only: VettIDUI is UIKit-based; on macOS this target compiles empty).
@@ -31,6 +34,7 @@ let package = Package(
                 "VettIDApprovals",
                 .product(name: "VettIDData", package: "VettIDData"),
                 .product(name: "VettIDUI", package: "VettIDUI", condition: .when(platforms: [.iOS])),
+                .product(name: "VettIDDevices", package: "VettIDDevices", condition: .when(platforms: [.iOS])),
             ],
             resources: [.process("Resources/Localizable.xcstrings")]
         ),

@@ -245,5 +245,24 @@ extension DeviceStrings {
     public static func pairMinutesLeft(_ a1: Int) -> String {
         String(localized: "pair_minutes_left", defaultValue: "\(a1) minutes left", bundle: .module)
     }
+
+    // The pairing code (ANDROID-PLAN 0.1.143 §4 "Pair an agent (AA2)", step 1; owner-approved, Ground Control #17983).
+
+    public static var pairTypeCodeBody: String {
+        String(localized: "pair_type_code_body", defaultValue: "Type this code into the agent on your computer. It works once and expires in 10 minutes.", bundle: .module)
+    }
+
+    public static var pairTypeCodeBodyDesktop: String {
+        String(localized: "pair_type_code_body_desktop", defaultValue: "Type this code into VettID on your computer. It works once and expires in 10 minutes.", bundle: .module)
+    }
+
+    public static var pairLinkInstead: String {
+        String(localized: "pair_link_instead", defaultValue: "Show a link instead", bundle: .module)
+    }
+
+    /// "Relay: <host, with its port if any>".
+    public static func pairRelay(_ a1: String) -> String {
+        String(localized: "pair_relay", defaultValue: "Relay: \(a1)", bundle: .module)
+    }
 }
 // swiftlint:enable line_length

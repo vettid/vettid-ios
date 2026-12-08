@@ -24,7 +24,7 @@ import VettIDCrypto
         ev = EnclaveVerifier(nitro: NitroVerifier(roots: [n.pki.root]))
         let r3 = ManifestSigner.entry(3, hexRep("ab"), "deprecated", endsAt: "2026-12-01T00:00:00Z")
         let r4 = ManifestSigner.entry(4, hexRep("cd"), "active")
-        m7 = try ManifestVerifier(pinned: [try signer.manifestKey]).verify(try signer.serve(ManifestSigner.manifest(7, r3, r4)))
+        m7 = try ManifestVerifier(pinned: [try signer.manifestKey], releaseLog: nil).verify(try signer.serve(ManifestSigner.manifest(7, r3, r4)))
         etk = try KemPrivateKey.generate().publicKey
         t0 = try date("2026-10-02T12:00:00Z")
     }
@@ -151,7 +151,7 @@ import VettIDCrypto
     }
 
     @Test func theFullCheckRefusesAReleaseTheServedManifestDoesNotList() throws {
-        let staging = ManifestVerifier(pinned: [try ManifestKey(base64: ManifestKeysTests.stagingKeyA)])
+        let staging = ManifestVerifier(pinned: [try ManifestKey(base64: ManifestKeysTests.stagingKeyA)], releaseLog: nil)
         let m17 = try staging.verify(try resource("manifest", "staging-pcr-manifest-serial17.json"))
         let t = try NitroVerifier().verify(attestation).timestamp.addingTimeInterval(60)
         let e = expectAttestation(.release) { _ = try EnclaveVerifier().verifyEnclave(descriptor: descriptor, attestation: attestation, manifest: m17, enroll: false, now: t) }
@@ -168,7 +168,7 @@ import VettIDCrypto
     let signer = ManifestSigner()
     let verifier: ManifestVerifier
 
-    init() throws { verifier = ManifestVerifier(pinned: [try signer.manifestKey]) }
+    init() throws { verifier = ManifestVerifier(pinned: [try signer.manifestKey], releaseLog: nil) }
 
     func served(_ serial: UInt64, number: UInt64 = 3) throws -> [UInt8] {
         try signer.serve(ManifestSigner.manifest(serial, ManifestSigner.entry(number, hexRep("cd"), "active")))
@@ -206,13 +206,13 @@ import VettIDCrypto
     /// be) installs under the staging pin while it is newer than the published one and nothing newer was used; the
     /// production pins (a Release build) refuse it.
     @Test func aStagingSignedCanaryInstallsUnderTheStagingPinOnly() throws {
-        let staging = ManifestVerifier(pinned: [try ManifestKey(base64: ManifestKeysTests.stagingKeyA)])
+        let staging = ManifestVerifier(pinned: [try ManifestKey(base64: ManifestKeysTests.stagingKeyA)], releaseLog: nil)
         let doc = try resource("manifest", "staging-pcr-manifest-serial17.json")
         #expect(try CanaryManifests.check(verifier: staging, served: doc, seen: 16, published: 16).serial == 17)
         #expect(try CanaryManifests.check(verifier: staging, served: doc, seen: 0, published: nil).serial == 17)
         #expect(throws: CanaryManifestError.published) { _ = try CanaryManifests.check(verifier: staging, served: doc, seen: 0, published: 17) }
         #expect(throws: CanaryManifestError.older) { _ = try CanaryManifests.check(verifier: staging, served: doc, seen: 18, published: nil) }
-        let production = ManifestVerifier(pinned: ManifestKeys.production)
+        let production = ManifestVerifier(pinned: ManifestKeys.production, releaseLog: nil)
         expectAttestation(.manifestKey) { _ = try CanaryManifests.check(verifier: production, served: doc, seen: 0, published: nil) }
     }
 

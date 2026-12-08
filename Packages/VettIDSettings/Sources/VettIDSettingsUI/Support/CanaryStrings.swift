@@ -84,6 +84,9 @@ enum CanaryStrings {
         case CanaryManifestCodes.older: refusedOlder
         case CanaryManifestCodes.published: refusedPublished
         case CanaryManifestCodes.format, CanaryManifestCodes.tooLarge: refusedFormat
+        // The release log check's own messages (VAULT-MESSAGING §11.10.1).
+        case CanaryManifestCodes.releaseLog: FailureKind.releaseLogFailed.message
+        case CanaryManifestCodes.releaseLogUpdateApp: FailureKind.releaseLogUpdateApp.message
         default: refusedOther
         }
     }

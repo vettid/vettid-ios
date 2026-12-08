@@ -33,6 +33,14 @@ public final class VirtualTime {
     /// Milliseconds since the clock began.
     public var nowMs: Int64 { time.value }
 
+    /// How many sleeps are registered now and due within [ms] of the current time (a cancelled one counts until its removal
+    /// runs). A test that must advance time only once the code under test is waiting on a short sleep, such as a poll, waits for
+    /// this instead of guessing how many yields that takes; the window keeps out the long timers that are registered meanwhile.
+    public func sleepers(dueWithinMs ms: Int64) -> Int {
+        let limit = time.value + ms
+        return sleepers.count { $0.at <= limit }
+    }
+
     /// The date at the virtual time (what a view model's `now` returns).
     public var now: @Sendable () -> Date {
         { [time, t0] in t0.addingTimeInterval(Double(time.value) / 1000) }
@@ -40,7 +48,9 @@ public final class VirtualTime {
 
     /// The wait a view model sleeps with.
     public var sleep: @Sendable (Duration) async throws -> Void {
-        { [weak self] d in
+        // Isolated to the main actor, as the clock: a woken sleeper resumes there, in order, without a hop through the thread
+        // pool that a busy machine could make late.
+        { @MainActor [weak self] d in
             guard let self else { return }
             try await self.wait(d)
         }
@@ -48,7 +58,7 @@ public final class VirtualTime {
 
     /// A second's tick, for the view models that count down with ``sleep``.
     public var tick: @Sendable () async throws -> Void {
-        { [weak self] in
+        { @MainActor [weak self] in
             guard let self else { return }
             try await self.wait(.seconds(1))
         }

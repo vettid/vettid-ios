@@ -48,9 +48,14 @@ import VettIDUI
     /// Every stage of the flow, for the role.
     private func states(_ role: PairRole) -> [PairState] {
         let c = PairingStage.code(code)
+        let typed = PairingStage.code(PairingCode(pairingID: "p1", link: "", exp: exp, code: "ABCD-EFGH"))
+        let elsewhere = PairingStage.code(
+            PairingCode(pairingID: "p1", link: "", exp: exp, code: "ABCD-EFGH", relay: "relay.example.org:8443")
+        )
         return [
             state(.creating, role: role), state(.idle, role: role),
             state(c, role: role), state(c, role: role) { $0.copied = true },
+            state(typed, role: role), state(typed, role: role) { $0.copied = true }, state(elsewhere, role: role),
             state(.codeExpired(pairingID: "p1", exp: exp), role: role),
             state(.compare(pending()), role: role), state(.compare(pending()), role: role) { $0.pairing.busy = true },
             state(.compare(pending(nil)), role: role),
@@ -117,6 +122,64 @@ import VettIDUI
 
     /// The code is copied through `SecurePasteboard` (local to this iPhone, expiring at the code's end): on the pasteboard while the code is
     /// live, gone once it expired, and the app clears it when the pairing ends.
+    /// The pasteboard's code is cleared when the screen's code goes: none shown, or another pairing's (Show a link instead, New code).
+    @Test func theClipIsClearedWhenTheShownCodeGoesOrIsReplacedByAnotherPairings() throws {
+        // The decision itself is tested in `PairTextsTests`.
+        // And the clear itself: Show a link instead replaces p1 by the link's pairing, so the copy goes.
+        let b = try board()
+        defer { UIPasteboard.remove(withName: b.name) }
+        PairingClipboard.copy("THECODE", exp: exp, now: Samples.now, pasteboard: b)
+        if PairTexts.clipboardEnds(from: "p1", to: "p2") { PairingClipboard.ended(pasteboard: b) }
+        #expect(b.string == nil)
+    }
+
+    // MARK: The pasteboard's clearing is wired to the screen
+
+    final class Recorder {
+        var changes: [String] = []
+        var left = 0
+    }
+
+    private func recording(_ r: Recorder) -> PairActions {
+        var a = PairActions()
+        a.onShownCodeChanged = { old, new in r.changes.append("\(old ?? "-")>\(new ?? "-")") }
+        a.onScreenLeft = { r.left += 1 }
+        return a
+    }
+
+    /// The screen reports its shown code's pairing as it appears and when another replaces it (not on a Copied label), and that it
+    /// was left: a revert to "a code is in use" or a missing `onDisappear` fails here.
+    @Test func theScreenReportsTheShownCodeAndBeingLeft() {
+        let r = Recorder()
+        let a = recording(r)
+        let first = PairingCode(pairingID: "p1", link: "", exp: exp, code: "ABCD-EFGH")
+        let second = PairingCode(pairingID: "p2", link: "L", exp: exp)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let controller = UIHostingController(rootView: screen(state(.code(first)), a).vettIDTheme())
+        window.rootViewController = controller
+        window.isHidden = false
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        #expect(r.changes.last == "p1>p1")
+        // Copied: the same code, nothing new to clear.
+        let before = r.changes.count
+        controller.rootView = screen(state(.code(first)) { $0.copied = true }, a).vettIDTheme()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        #expect(r.changes.count == before)
+        // Show a link instead: the link's pairing replaces it.
+        controller.rootView = screen(state(.code(second)), a).vettIDTheme()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        #expect(r.changes.last == "p1>p2")
+        // Creating (between the two): no code.
+        controller.rootView = screen(state(.creating), a).vettIDTheme()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        #expect(r.changes.last == "p2>-")
+        // Left.
+        window.rootViewController = UIViewController()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        #expect(r.left >= 1)
+    }
+
     @Test func theCodeIsCopiedAndExpiresAtItsEnd() throws {
         let b = try board()
         defer { UIPasteboard.remove(withName: b.name) }

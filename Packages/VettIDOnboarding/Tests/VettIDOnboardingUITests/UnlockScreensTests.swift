@@ -81,6 +81,192 @@ import VettIDUI
         }
     }
 
+    /// (§6.7.1) The move card of a "Finish the move" refused for want of a usable `user_guid` says the recover-or-erase
+    /// words with its Continue, and goes where they are already said: beside the recover-or-erase notice, or the
+    /// recover-only notice of an ended release or a rollback. Any other move failure stays everywhere, with its own text.
+    /// Mirrors vettid-android `UnlockStuckTest` (#408).
+    @Test func theMoveCardOfAPhoneWithoutAUserGuid() {
+        let noGuid = MoveFailure(.notSupported, code: UnlockAttempt.codeNoUserGuid)
+        var s = ok
+        s.moveFailure = noGuid
+        let card = UnlockMoveCard(s)
+        #expect(card?.kind == .urgent && card?.title == "This phone cannot open your vault")
+        #expect(card?.message == OnboardingStrings.unlockStuckBody)
+        var stuck = keysGone
+        stuck.moveFailure = noGuid
+        #expect(stuck.stuckNoticeShown && UnlockMoveCard(stuck) == nil, "not twice")
+        for (name, r) in recoverOnly {
+            var withCard = r
+            withCard.moveFailure = noGuid
+            #expect(UnlockMoveCard(withCard) == nil, "\(name): no erase advice beside the recover-only notice")
+        }
+        // Not recognised: its own notice offers the erase, and says other words; the card stays.
+        var unknown = keysGone
+        unknown.notRecognised = true
+        unknown.moveFailure = noGuid
+        #expect(!unknown.stuckNoticeShown && UnlockMoveCard(unknown) != nil)
+
+        let other = MoveFailure(.transferIncomplete, code: "transfer_incomplete")
+        for base in [ok, keysGone] + Array(recoverOnly.values) {
+            var t = base
+            t.moveFailure = other
+            let c = UnlockMoveCard(t)
+            #expect(c?.kind == .warning && c?.title == OnboardingStrings.finishMoveTitle)
+            #expect(c?.message == FailureKind.transferIncomplete.message(timeScale: 1))
+        }
+        for state in [s, stuck] {
+            #expect(height(UnlockScreen(state: state, actions: NoUnlockActions())) > 0)
+        }
+    }
+
+    /// (§6.7.1, owner decision a, 2026-11-18) A `no_user_guid` refusal: the recover-or-erase notice says it, so its own card
+    /// is shown only where no notice offers the erase or the way forward, and not beside the move card of the same
+    /// failure.
+    @Test func theNoUserGuidCardIsShownOnlyWhereNothingElseSaysIt() {
+        var s = ok
+        s.message = .failed(.notSupported, code: UnlockAttempt.codeNoUserGuid)
+        #expect(UnlockMessageNotice.noUserGuidShown(s))
+        let card = UnlockMessageNotice.failedCard(s)
+        #expect(card?.identifier == "unlock_no_user_guid" && card?.message == OnboardingStrings.unlockStuckBody)
+        var said = keysGone
+        said.message = s.message
+        #expect(UnlockMessageNotice.failedCard(said) == nil, "never the generic text where another notice says it")
+        var other = ok
+        other.message = .failed(.notSupported, code: "other")
+        #expect(UnlockMessageNotice.failedCard(other)?.message == FailureKind.notSupported.message(timeScale: 1))
+        s.keysGone = true
+        #expect(!UnlockMessageNotice.noUserGuidShown(s) && s.stuckNoticeShown)
+        s.keysGone = false
+        s.moveFailure = MoveFailure(.notSupported, code: UnlockAttempt.codeNoUserGuid)
+        #expect(!UnlockMessageNotice.noUserGuidShown(s))
+        for (name, r) in recoverOnly {
+            #expect(!UnlockMessageNotice.noUserGuidShown(r), "\(name)")
+        }
+        var stuck = keysGone
+        stuck.message = s.message
+        #expect(height(UnlockScreen(state: stuck, actions: NoUnlockActions())) > 0)
+        // Known when the screen opens: no PIN block, the notice only.
+        var known = keysGone
+        known.noUserGuid = true
+        #expect(!UnlockBlock.blocks(for: known).contains(.pin))
+        known.preflight = PreflightInfo(routed: release, lastNumber: 3, softwareUpdated: false, rollback: false, offer: release)
+        #expect(!UnlockBlock.blocks(for: known).contains(.offer), "no approval goes with an unlock that cannot happen")
+        known.noUserGuid = false
+        #expect(UnlockBlock.blocks(for: known).contains(.offer))
+        known.noUserGuid = true
+        #expect(height(UnlockScreen(state: known, actions: NoUnlockActions())) > 0)
+    }
+
+    /// (§6.7.1, as vettid-android #412) The release check failed on a phone with no usable `user_guid`: the stuck words with
+    /// "Recover your vault" (owner decision a, 2026-11-19), no erase, no PIN; a check that answered brings the erase.
+    @Test func aFailedCheckShowsTheWordsAndRecover() {
+        var failed = UnlockState(loading: false)
+        failed.noUserGuid = true
+        failed.keysGone = true
+        failed.preflightError = .network
+        #expect(failed.stuckWordsOnly && !failed.eraseOffered && !failed.stuckNoticeShown)
+        #expect(UnlockScreen.wayForward(failed) == .stuckWords)
+        // Owner decision a (2026-11-19): Recover after a failed check; no erase and no confirmation.
+        #expect(UnlockScreen.wayForward(failed).offersRecover && !failed.eraseOffered)
+        var asked = failed
+        asked.eraseConfirm = true
+        #expect(!(asked.eraseConfirm && asked.eraseOffered), "the confirmation's binding stays closed")
+        for (name, r) in recoverOnly {
+            var ro = r
+            ro.noUserGuid = true
+            ro.preflightError = ro.preflightError ?? .network
+            #expect(UnlockScreen.wayForward(ro) == .recoverOnly && !ro.eraseOffered, "\(name): unchanged")
+        }
+        failed.preflightError = nil
+        failed.preflight = PreflightInfo(routed: release, lastNumber: 3, softwareUpdated: false, rollback: false, offer: nil)
+        #expect(UnlockScreen.wayForward(failed) == .stuck, "a check that answered: Recover and Erase")
+        failed.preflight = nil
+        failed.preflightError = .network
+        failed.notRecognised = true
+        #expect(UnlockScreen.wayForward(failed) == .stuckWords, "no dead erase before a check answered")
+        failed.notRecognised = false
+        #expect(!UnlockBlock.blocks(for: failed).contains(.pin))
+        #expect(height(UnlockScreen(state: failed, actions: NoUnlockActions())) > 0)
+        // The link is drawn: the notice is taller than the words alone.
+        let words = NoticeCard(.urgent, title: OnboardingStrings.unlockStuckTitle, message: OnboardingStrings.unlockStuckBody)
+        #expect(height(StuckWordsNotice(onRecover: {})) > height(words))
+        #expect(height(RecoverLink(onRecover: {})) > 0)
+        // A failed check and a "Finish the move" refused `no_user_guid`: the move card says the words; Recover beside it,
+        // no erase.
+        failed.moveFailure = MoveFailure(.notSupported, code: UnlockAttempt.codeNoUserGuid)
+        #expect(UnlockScreen.wayForward(failed) == .recoverBesideMove && UnlockScreen.wayForward(failed).offersRecover)
+        #expect(!failed.eraseOffered && !failed.stuckWordsOnly)
+        failed.preflightError = nil
+        failed.preflight = PreflightInfo(routed: release, lastNumber: 3, softwareUpdated: false, rollback: false, offer: nil)
+        #expect(UnlockScreen.wayForward(failed) == .stuck, "after an answer: the notice with Recover and Erase")
+    }
+
+    /// Each way forward draws its own view (and none draws nothing); a phone with a user_guid never gets
+    /// ``UnlockScreen/WayForward/recoverBesideMove``.
+    @Test func eachWayForwardIsDrawn() {
+        let answered = PreflightInfo(routed: release, lastNumber: 3, softwareUpdated: false, rollback: false, offer: nil)
+        var stuck = UnlockState(loading: false)
+        stuck.noUserGuid = true
+        stuck.keysGone = true
+        stuck.preflight = answered
+        var words = stuck
+        words.preflight = nil
+        words.preflightError = .network
+        var beside = words
+        beside.moveFailure = MoveFailure(.notSupported, code: UnlockAttempt.codeNoUserGuid)
+        var recognised = UnlockState(loading: false)
+        recognised.notRecognised = true
+        let cases: [(UnlockState, UnlockScreen.WayForward)] = [
+            (stuck, .stuck), (words, .stuckWords), (beside, .recoverBesideMove), (recognised, .notRecognised),
+            (recoverOnly["release ended"] ?? ok, .recoverOnly), (ok, .none),
+        ]
+        let expected: [UnlockScreen.WayForward: CGFloat] = [
+            .stuck: height(StuckNotice(
+                erasing: false, earlierSecret: false, pinReady: false, onErase: {}, onRecover: {}, onEarlierSecret: {}
+            )),
+            .stuckWords: height(StuckWordsNotice(onRecover: {})),
+            .recoverBesideMove: height(RecoverLink(onRecover: {})),
+            .notRecognised: height(NotRecognisedNotice(erasing: false, onErase: {})),
+            .recoverOnly: height(RecoverOnlyNotice(onRecover: {}, contactSupport: { _ in })),
+            .none: 0,
+        ]
+        #expect(Set(expected.values).count == expected.count, "each way forward is told apart: \(expected)")
+        for (s, way) in cases {
+            #expect(UnlockScreen.wayForward(s) == way)
+            let view = UnlockWayForward(
+                state: s, actions: NoUnlockActions(), pinReady: false, onRecover: {}, contactSupport: { _ in }, onEarlierSecret: {}
+            )
+            let h = height(view)
+            #expect(way == .none ? h == 0 : h > 0, "\(way): \(h)")
+            // The right view: as tall as the one its case draws (the five differ, above), so no case draws another's.
+            #expect(h == (expected[way] ?? 0), "\(way): \(h) vs \(expected[way] ?? 0)")
+        }
+        // A phone with a user_guid whose move was refused `no_user_guid` (its keys still held, so no erase on offer).
+        var guid = beside
+        guid.noUserGuid = false
+        guid.keysGone = false
+        #expect(!guid.eraseOffered && guid.moveNoUserGuid)
+        #expect(UnlockScreen.wayForward(guid) != .recoverBesideMove, "a phone with a user_guid")
+    }
+
+    /// (§6.7.1) A failed erase on a phone with no usable `user_guid` (no PIN block) is said above the way forward.
+    @Test func aFailedEraseIsShownWithoutThePinBlock() {
+        var s = UnlockState(loading: false)
+        s.noUserGuid = true
+        s.keysGone = true
+        s.preflight = PreflightInfo(routed: release, lastNumber: 3, softwareUpdated: false, rollback: false, offer: nil)
+        #expect(!s.showsPin && UnlockScreen.messageAboveWayForward(s))
+        s.message = .failed(.other, code: nil)
+        #expect(height(UnlockMessageNotice(state: s)) > 0, "the failure is drawn")
+        // A phone with a user_guid and no PIN block (a recovery pending): above the way forward too.
+        var pending = ok
+        pending.recoveryPending = true
+        pending.pin = "40281795" // kept from the `recovery_pending` answer, for the cancel
+        #expect(!pending.showsPin && UnlockScreen.messageAboveWayForward(pending))
+        // With the PIN block: under the PIN, not twice.
+        #expect(ok.showsPin && !UnlockScreen.messageAboveWayForward(ok))
+    }
+
     /// The support mail carries nothing of the member's.
     @Test func theSupportMailCarriesNothingOfTheMembers() {
         #expect(SupportMail.url.absoluteString == "mailto:support@vettid.org?subject=VettID%3A%20help%20with%20my%20vault")
@@ -104,135 +290,10 @@ import VettIDUI
         #expect(fields.count == 1)
         let field = try #require(fields.first)
         #expect(field.isSecureTextEntry)
-        #expect(field.textContentType?.rawValue == "")
+        #expect(field.textContentType == .oneTimeCode)
         #expect(field.autocorrectionType == .no && field.spellCheckingType == .no && field.inlinePredictionType == .no)
         #expect(field.smartQuotesType == .no && field.smartDashesType == .no && field.smartInsertDeleteType == .no)
         window.isHidden = true
-    }
-
-    /// The PIN and then the password (VAULT-MESSAGING §3.6.5 on one screen): "Next" once the PIN is long enough, the
-    /// password after it, the keypad again once its digits are gone; only the password when no PIN is asked.
-    @Test func thePasswordFollowsThePin() {
-        var steps = PinThenPassword()
-        #expect(steps.asksNext(asksPin: true, digits: 6, minPin: 6))
-        #expect(!steps.passwordShown(asksPin: true, digits: 6, minPin: 6))
-        steps.pinDone = true
-        #expect(steps.passwordShown(asksPin: true, digits: 6, minPin: 6))
-        #expect(!steps.passwordShown(asksPin: true, digits: 5, minPin: 6), "a PIN made too short shows the keypad")
-        steps.digitsChanged(to: 4)
-        #expect(steps.pinDone)
-        steps.digitsChanged(to: 0)
-        #expect(!steps.pinDone, "taken or dropped: the keypad again, and \"Next\" again")
-        #expect(PinThenPassword().passwordShown(asksPin: false, digits: 0, minPin: 6), "the PIN kept: the password only")
-    }
-
-    /// The steps as the member sees them, with the check due: the keypad (no field); after "Next" the password field and
-    /// no keypad key; the digits taken by "Unlock" or dropped (backgrounding) bring the keypad back; "Edit PIN"
-    /// (``PinThenPassword/pinDone`` false) too; a wrong PIN shows the keypad.
-    @Test func theStepsFollowThePin() async throws {
-        var due = ok
-        due.checkDue = true
-        let pin = typed(6)
-        let window = host(UnlockScreen(state: due, actions: NoUnlockActions(), pin: pin, steps: PinThenPassword(pinDone: true)))
-        #expect(textFields(in: window).count == 1, "the password step")
-        pin.clear()
-        // Up to 2 s for the observation to redraw (CI simulators are slow).
-        for _ in 0..<40 where !textFields(in: window).isEmpty {
-            window.layoutIfNeeded()
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        #expect(textFields(in: window).isEmpty, "the digits gone: the keypad again")
-        window.isHidden = true
-
-        let back = host(UnlockScreen(state: due, actions: NoUnlockActions(), pin: typed(6), steps: PinThenPassword(pinDone: false)))
-        #expect(textFields(in: back).isEmpty, "Edit PIN: the keypad, the digits kept")
-        back.isHidden = true
-
-        var wrong = due
-        wrong.message = .badPin
-        let bad = host(UnlockScreen(state: wrong, actions: NoUnlockActions()))
-        #expect(textFields(in: bad).isEmpty, "a wrong PIN: the keypad")
-        bad.isHidden = true
-    }
-
-    /// While the unlock is sent (a vault that is starting can take minutes) no dimmed keypad crowds the wait's text or is
-    /// read by VoiceOver; it comes back with the answer.
-    @Test func theKeypadGoesWhileTheUnlockIsSent() {
-        var s = ok
-        s.checkDue = true
-        #expect(UnlockScreen.keypadShown(s, passwordStep: false))
-        #expect(!UnlockScreen.keypadShown(s, passwordStep: true))
-        s.busy = true
-        s.slowUnlock = true
-        #expect(!UnlockScreen.keypadShown(s, passwordStep: false))
-        #expect(height(UnlockScreen(state: s, actions: NoUnlockActions())) > 0)
-    }
-
-    /// The way back while the check gates it: the check-first text in place of "Return to release N"; the screen renders
-    /// either way.
-    @Test func theCheckFirstTextReplacesTheReturn() {
-        var s = ok
-        s.moveUnconfirmed = UnconfirmedMove(
-            from: ReleaseView(number: 3, pcr0: String(repeating: "aa", count: 48), status: "", endsAt: nil, notes: ""),
-            to: ReleaseView(number: 4, pcr0: String(repeating: "a4", count: 48), status: "", endsAt: nil, notes: ""),
-            failed: true
-        )
-        #expect(s.returnOffered && UnlockScreen.wayBack(s) == .offered(refused: false), "the link")
-        s.returnRefused = true
-        #expect(UnlockScreen.wayBack(s) == .offered(refused: true), "the link, with the refusal")
-        #expect(height(UnlockScreen(state: s, actions: NoUnlockActions())) > 0)
-        s.returnGated = true
-        s.checkDue = true
-        #expect(UnlockScreen.wayBack(s) == .checkFirst, "the check-first text, no link")
-        #expect(height(UnlockScreen(state: s, actions: NoUnlockActions())) > 0)
-    }
-
-    /// The keypad stays fixed above the buttons on an iPhone 15 or 16e at the usual text sizes; on an SE, or at an
-    /// accessibility size, it scrolls with the form so that the notices above it keep room.
-    @Test func theKeypadIsFixedOnlyWhereTheNoticesKeepRoom() {
-        #expect(PinThenPassword.keypadFixed(height: 763, typeSize: .large))
-        #expect(PinThenPassword.keypadFixed(height: 763, typeSize: .xxxLarge))
-        #expect(!PinThenPassword.keypadFixed(height: 763, typeSize: .accessibility1))
-        #expect(!PinThenPassword.keypadFixed(height: 647, typeSize: .large), "an iPhone SE")
-    }
-
-    /// VoiceOver's cursor is cleared at once and moved only after the step's view is in place, so that the same target
-    /// asked for a second time ("Next", "Edit PIN", "Next") still moves it; a newer move cancels an older one still waiting.
-    @Test @MainActor func theFocusMovesOnceTheStepIsInPlace() async {
-        let seen = FocusLog()
-        let first = PinThenPassword.moveFocus({ seen.all.append($0) }, to: .password, after: nil)
-        #expect(seen.all == [nil], "cleared at once, not yet moved")
-        await first.value
-        #expect(seen.all == [nil, .password])
-        let again = PinThenPassword.moveFocus({ seen.all.append($0) }, to: .password, after: first)
-        await again.value
-        #expect(seen.all == [nil, .password, nil, .password], "the same target again moves it again")
-
-        // "Next", then "Edit PIN" within the delay: only the keypad.
-        let late = FocusLog()
-        let next = PinThenPassword.moveFocus({ late.all.append($0) }, to: .password, after: nil)
-        let edit = PinThenPassword.moveFocus({ late.all.append($0) }, to: .keypad, after: next)
-        await next.value
-        await edit.value
-        #expect(late.all == [nil, nil, .keypad], "the older move never lands")
-    }
-
-    /// "Unlock" needs the whole PIN, and the password with a check due; a return to the previous release takes the PIN only,
-    /// check due or not (its keypad shows no password, so asking for one would leave the button off for good).
-    @Test func aReturnToThePreviousReleaseNeedsNoPassword() {
-        let whole = UnlockState.minPinLength
-        var due = ok
-        due.checkDue = true
-        #expect(!UnlockScreen.canSubmit(due, digits: whole), "the password is missing")
-        #expect(!UnlockScreen.canSubmit(due, digits: whole - 1))
-        var typed = due
-        typed.password = "pw"
-        #expect(UnlockScreen.canSubmit(typed, digits: whole))
-        var back = due
-        back.returnAsksPin = true
-        #expect(UnlockScreen.canSubmit(back, digits: whole))
-        #expect(!UnlockScreen.canSubmit(back, digits: whole - 1))
-        #expect(UnlockScreen.canSubmit(ok, digits: whole))
     }
 
     /// The release R cancel of a recovery asks for the password in the same kind of field.
@@ -242,7 +303,7 @@ import VettIDUI
         s.phoneSecret = true
         let window = host(UnlockScreen(state: s, actions: NoUnlockActions()))
         let field = try #require(textFields(in: window).first)
-        #expect(field.isSecureTextEntry && field.textContentType?.rawValue == "")
+        #expect(field.isSecureTextEntry && field.textContentType == .oneTimeCode)
         window.isHidden = true
     }
 
@@ -337,11 +398,78 @@ import VettIDUI
         #expect(OnboardingStrings.ownerCheckLock == "Lock vault")
     }
 
-    private func height(_ view: some View) -> CGFloat {
+    /// A wrong PIN on "Cancel the recovery and unlock": the PIN block is back, with the wrong-PIN text and the backoff's
+    /// countdown in it, so its separate wrong-PIN card is neither drawn nor announced.
+    @Test func aWrongPinOnTheCancelShowsThePinBlockAndItsWait() {
+        var s = ok
+        s.recoveryPending = true
+        s.pin = "40281795" // kept from the `recovery_pending` answer, for the cancel
+        s.message = .badPin
+        #expect(!UnlockBlock.blocks(for: s).contains(.pin))
+        #expect(height(UnlockMessageNotice(state: s)) > 0, "without the PIN block, the card says it")
+        s.cancelPinWrong = true
+        #expect(UnlockBlock.blocks(for: s).contains(.pin))
+        #expect(height(UnlockMessageNotice(state: s)) == 0, "the PIN block says it")
+        #expect(height(UnlockWaitLine(state: s)) == 0)
+        s.waitSeconds = 30
+        #expect(height(UnlockWaitLine(state: s)) > 0, "the countdown, in the PIN block")
+    }
+
+    /// The cancel takes the keypad's PIN only when it needs one typed; otherwise the kept PIN goes and the keypad's stays.
+    @Test func theCancelTakesTheKeypadsPinOnlyWhenItNeedsOne() {
+        var s = ok
+        s.recoveryPending = true
+        s.pin = "40281795"
+        for needed in [false, true] {
+            s.cancelPinWrong = needed
+            let pin = PinBuffer()
+            for d in [1, 1, 1, 1, 2, 2, 2, 2] { pin.append(d) }
+            let actions = RecordingUnlockActions()
+            UnlockScreen.cancelRecovery(s, pin, actions)
+            #expect(actions.calls == (needed ? ["setPin 11112222", "cancel"] : ["cancel"]))
+            #expect(pin.count == (needed ? 0 : 8))
+        }
+    }
+
+    /// The notice's password field's return key sends only what the button would: not with a partial PIN typed.
+    @Test func theNoticesReturnKeyCancelsOnlyWhenTheButtonWould() {
+        var s = ok
+        s.recoveryPending = true
+        s.cancelPinWrong = true
+        for (typed, sent) in [(3, false), (8, true)] {
+            var called = false
+            RecoveryPendingNotice(state: s, actions: NoUnlockActions(), pinTyped: typed) { called = true }.cancelNow()
+            #expect(called == sent, "\(typed) digits")
+        }
+    }
+
+    /// One password field at most: the PIN block's only when no recovery is pending.
+    @Test func thePinBlockAsksThePasswordOnlyWithoutARecovery() {
+        var s = ok
+        s.checkDue = true
+        #expect(UnlockScreen.pinBlockAsksPassword(s))
+        s.recoveryPending = true
+        #expect(!UnlockScreen.pinBlockAsksPassword(s))
+    }
+
+    /// The recovery notice has the password field whenever the cancel needs one: a phone secret, or a due owner check.
+    @Test func theRecoveryNoticeAsksThePasswordWhenTheCancelNeedsIt() {
+        var s = ok
+        s.recoveryPending = true
+        s.pin = "40281795"
+        let without = height(RecoveryPendingNotice(state: s, actions: NoUnlockActions()))
+        s.checkDue = true
+        #expect(height(RecoveryPendingNotice(state: s, actions: NoUnlockActions())) > without)
+        s.checkDue = false
+        s.phoneSecret = true
+        #expect(height(RecoveryPendingNotice(state: s, actions: NoUnlockActions())) > without)
+    }
+
+    func height(_ view: some View) -> CGFloat {
         UIHostingController(rootView: view.vettIDTheme()).sizeThatFits(in: CGSize(width: 390, height: 844)).height
     }
 
-    private func host(_ view: some View) -> UIWindow {
+    func host(_ view: some View) -> UIWindow {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.rootViewController = UIHostingController(rootView: view.vettIDTheme())
         window.isHidden = false
@@ -349,11 +477,11 @@ import VettIDUI
         return window
     }
 
-    private func views(in view: UIView) -> [UIView] { [view] + view.subviews.flatMap { views(in: $0) } }
+    func views(in view: UIView) -> [UIView] { [view] + view.subviews.flatMap { views(in: $0) } }
 
-    private func textFields(in view: UIView) -> [UITextField] { views(in: view).compactMap { $0 as? UITextField } }
+    func textFields(in view: UIView) -> [UITextField] { views(in: view).compactMap { $0 as? UITextField } }
 
-    private func typed(_ digits: Int) -> PinBuffer {
+    func typed(_ digits: Int) -> PinBuffer {
         let b = PinBuffer()
         for d in 0..<digits { b.append(d % 10) }
         return b
@@ -361,7 +489,37 @@ import VettIDUI
 }
 
 /// The focus targets set, in order.
-@MainActor private final class FocusLog {
+@MainActor final class FocusLog {
     var all: [PinThenPassword.Focus?] = []
 }
+
+/// Records the cancel's calls, in order.
+@MainActor
+final class RecordingUnlockActions: UnlockActions {
+    var calls: [String] = []
+
+    func retryPreflight() {}
+    func acknowledgeUpdate() {}
+    func setApproveOffer(_ approve: Bool) {}
+    func setPin(_ v: String) { calls.append("setPin \(v)") }
+    func setPassword(_ v: String) {}
+    func submit() {}
+    func cancelUnlock() {}
+    func cancelRecoveryAndUnlock() { calls.append("cancel") }
+    func submitEarlierSecret() {}
+    func showSignerHelp(_ show: Bool) {}
+    func askErase() {}
+    func dismissErase() {}
+    func confirmErase() {}
+    func retryLock() {}
+    func dismissLockNotice() {}
+    func lockAgain() {}
+    func dismissMoveFailure() {}
+    func forgetSecrets() {}
+    func askReturn() {}
+    func dismissReturn() {}
+    func confirmReturn() {}
+    func cancelReturn() {}
+}
+
 #endif

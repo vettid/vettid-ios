@@ -1754,6 +1754,17 @@
         }
       }
     },
+    "settings_attestation_check_log": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logged publicly"
+          }
+        }
+      }
+    },
     "settings_attestation_check_chain": {
       "extractionState": "manual",
       "localizations": {
@@ -1926,6 +1937,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Key %@ · serial %lld"
+          }
+        }
+      }
+    },
+    "settings_attestation_log_index": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Log index"
+          }
+        }
+      }
+    },
+    "settings_attestation_logged_at": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logged at"
           }
         }
       }

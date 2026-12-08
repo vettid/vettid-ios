@@ -143,6 +143,11 @@ extension VaultManagerTransferInTests {
         m.onForeground()
         try await Task.sleep(for: .milliseconds(300))
         #expect(phone.windowPauses.lengths == [90])
+        // The collector's long poll (`wait=1`) is held out at the relay, so that the background cuts a request that is out: the
+        // fake answers one within 50 ms, and a background between two requests would cut none (the end then moves to 60 s only).
+        service.holdsLongPollsOfWait = 1
+        defer { service.holdsLongPollsOfWait = nil }
+        #expect(await eventually { service.longPollsHeld > 0 }, "a long poll is out")
         await freshCollectorRequest()
         await m.onBackground(budget: .seconds(1))
         m.onForeground()

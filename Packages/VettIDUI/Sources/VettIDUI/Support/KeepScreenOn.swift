@@ -9,12 +9,12 @@ import UIKit
 public enum ScreenOn {
     private static var holders = 0
 
-    static func hold() {
+    public static func hold() {
         holders += 1
         UIApplication.shared.isIdleTimerDisabled = true
     }
 
-    static func release() {
+    public static func release() {
         holders = max(holders - 1, 0)
         if holders == 0 { UIApplication.shared.isIdleTimerDisabled = false }
     }

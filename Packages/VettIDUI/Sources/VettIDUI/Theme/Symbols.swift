@@ -12,6 +12,16 @@ public enum VettIDSymbol: String, CaseIterable, Sendable {
     case chevronForward = "chevron.forward" // KeyboardArrowRight
     case moreHoriz = "ellipsis" // MoreHoriz
 
+    // Calls (the call screen and a connection's Call button)
+    case call = "phone" // Call
+    case callEnd = "phone.down" // CallEnd
+    case callMade = "phone.arrow.up.right" // CallMade (a call line of a conversation: one you made)
+    case callReceived = "phone.arrow.down.left" // CallReceived (one you received)
+    case micOff = "mic.slash" // MicOff
+    case volumeUp = "speaker.wave.2" // VolumeUp
+    case video = "video" // Videocam (the Video call button; the Video button; the camera on)
+    case videoOff = "video.slash" // VideocamOff (the camera off)
+
     // Destinations
     case messages = "bubble.left" // ChatBubbleOutline
     case connections = "person.2" // People

@@ -31,6 +31,11 @@ import VettIDUI
         #expect(MoveStrings.onboardingMovedTitle == "Your vault is connected to this phone now" && MoveStrings.onboardingMovedGo == "Go to VettID")
         #expect(MoveStrings.moveBack == "Back" && MoveStrings.recoverNeedTitle == "You will need" && MoveStrings.recoverFailedTitle == "Something went wrong")
         #expect(OnboardingStrings.finishMoveTitle == "Finish the move")
+        #expect(MoveStrings.cancelMoveTitle == "Cancel the move?" && MoveStrings.cancelMoveKeep == "Keep waiting")
+        #expect(MoveStrings.cancelMoveConfirm == "Cancel the move")
+        #expect(MoveStrings.transferInCancelRefused == "The move can't be stopped now; it ends in a few minutes.")
+        #expect(MoveStrings.transferInCancelNotReached == "Couldn't cancel the move. Check your connection and try again.")
+        #expect(MoveStrings.cancelMoveBody == "If you already approved the move on your old phone, don't cancel: your vault is moving to this phone, and canceling here loses it. Cancel only if you did not approve it.")
     }
 
     var transferSteps: [(String, TransferInState)] {
@@ -57,7 +62,6 @@ import VettIDUI
             ("stopped", with(.stopped)),
             ("done", with(.done)),
             ("done, phone secret", with(.done) { $0.phoneSecret = true }),
-            ("done, no user_guid", with(.done) { $0.canUnlockLater = false }),
             ("rejected", with(.rejected)),
             ("timed out", with(.timedOut)),
             ("not answered", with(.notAnswered)),
@@ -78,7 +82,10 @@ import VettIDUI
         failed.failure = .transferIncomplete
         var done = FinishMoveState()
         done.done = true
-        failures += [held, running, failed, done]
+        var noGuid = FinishMoveState()
+        noGuid.failure = .notSupported
+        noGuid.noUserGuid = true
+        failures += [held, running, failed, done, noGuid]
         for s in failures {
             #expect(height(FinishMoveContent(state: s)) > 0)
         }
@@ -90,6 +97,26 @@ import VettIDUI
         for s in [fresh, pendingMove] {
             #expect(height(MovedInScreen(state: s, vault: vault, finish: {})) > 0)
         }
+    }
+
+    /// (§6.7.1) "Finish the move" on a phone without a usable `user_guid`: the unlock screen's recover-or-erase words with
+    /// no actions, and the keypad and "Finish the move" closed. Another `notSupported` keeps its own text, and the PIN
+    /// (vettid-android #406, #14199).
+    @Test func aPhoneWithoutAUserGuidIsToldItCannotOpenTheVault() {
+        var s = FinishMoveState()
+        s.failure = .notSupported
+        #expect(FinishMoveContent.failureNotice(s, timeScale: 1)?.message == FailureKind.notSupported.message(timeScale: 1))
+        #expect(FinishMoveContent.failureNotice(s, timeScale: 1)?.identifier == "finish_move_failure" && s.pinAllowed)
+        s.noUserGuid = true
+        let n = FinishMoveContent.failureNotice(s, timeScale: 1)
+        #expect(n?.kind == .urgent && n?.identifier == "finish_move_no_user_guid")
+        #expect(n?.title == "This phone cannot open your vault" && n?.message == OnboardingStrings.unlockStuckBody)
+        #expect(!s.pinAllowed, "no Try again that cannot work")
+        #expect(FinishMoveContent.failureNotice(FinishMoveState(), timeScale: 1) == nil)
+        // Known when the screen opens, before any attempt: the same words.
+        var known = FinishMoveState()
+        known.noUserGuid = true
+        #expect(FinishMoveContent.failureNotice(known, timeScale: 1) == n)
     }
 
     /// The code is pasted in a field without suggestions, and the PIN is the keypad's: no step has a text field.
@@ -129,9 +156,9 @@ import VettIDUI
         window.isHidden = true
     }
 
-    /// Leaving the screen with a handshake under way cancels the transfer (nothing was approved, so nothing changes); the
-    /// pasted code is forgotten. After the transfer completed, nothing is cancelled.
-    @Test func theRouteCancelsTheHandshakeWhenItGoes() async throws {
+    /// (ANDROID-PLAN 0.1.141) Leaving the screen with the code shown abandons nothing: the wait goes to the background (the old
+    /// phone may have approved). After the transfer completed, nothing is handed over either.
+    @Test func theRouteHandsTheWaitToTheBackgroundWhenItGoes() async throws {
         for movedIn in [false, true] {
             let vault = FakeVaultRepository(.setup(.vaultElsewhere))
             vault.movedInFlag = movedIn
@@ -141,9 +168,27 @@ import VettIDUI
             window?.rootViewController = nil
             window?.isHidden = true
             window = nil
-            let abandoned = await eventually { vault.calls.contains("abandonTransferIn") }
-            #expect(abandoned == !movedIn, "movedIn \(movedIn)")
+            for _ in 0..<50 { await Task.yield() }
+            #expect(!vault.calls.contains("abandonTransferIn"), "movedIn \(movedIn)")
+            #expect(vault.calls.contains("waitForTransferInBackground") == !movedIn, "movedIn \(movedIn)")
         }
+    }
+
+    /// The screen going, whatever phase it is left in: a transfer whose code was shown is left to the background, never
+    /// abandoned.
+    @Test(arguments: [AppPhase.unreachable(.network), AppPhase.setup(.transferWaiting)])
+    func theRouteReadsThePhaseItIsLeftIn(phase: AppPhase) async throws {
+        let vault = FakeVaultRepository(.setup(.transferWaiting))
+        let clock = VirtualTime()
+        var window: UIWindow? = try await handshakeWindow(vault, clock, account: vault)
+        vault.transferStartedAt = clock.now()
+        vault.phase = phase
+        window?.rootViewController = nil
+        window?.isHidden = true
+        window = nil
+        for _ in 0..<50 { await Task.yield() }
+        #expect(!vault.calls.contains("abandonTransferIn"), "\(phase)")
+        #expect(vault.calls.contains("waitForTransferInBackground"), "\(phase)")
     }
 
     /// (§11.14.10 rule 5) Leaving the screen from the end of the vault's 10 minutes abandons nothing: the manager waits for
@@ -158,19 +203,252 @@ import VettIDUI
         vault.abandonClosed = true
         await clock.advance(seconds: 610)
         #expect(model.state.closing)
-        TransferInRoute.leave(model, move: vault, movedIn: false)
-        for _ in 0..<50 { await Task.yield() }
+        TransferInRoute.leave(model, move: vault, movedIn: false, phase: vault.phase)
+        #expect(await eventually(within: .seconds(20), { vault.calls.contains("waitForTransferInBackground") }))
         #expect(vault.calls.contains("waitForTransferInBackground") && !vault.calls.contains("abandonTransferIn"))
+        // The screen's own wait stopped as it handed over: an approval now is the background's, not this model's.
+        vault.transferApproval.complete(())
+        for _ in 0..<50 { await Task.yield() }
+        #expect(model.state.step == .compare, "\(model.state.step)")
     }
 
-    private func handshakeWindow(_ vault: FakeVaultRepository, _ clock: VirtualTime) async throws -> UIWindow {
+    /// (ANDROID-PLAN 0.1.141) Leaving the screen inside the 10 minutes, with "Cancel the move?" open, abandons nothing either.
+    @Test func leavingWithTheQuestionOpenHandsTheWaitToTheBackground() async throws {
+        let vault = FakeVaultRepository(.setup(.vaultElsewhere))
+        let clock = VirtualTime()
+        let model = TransferInViewModel(move: vault, vault: vault, now: clock.now, sleep: clock.sleep)
+        model.scan()
+        model.scanned(try qr(clock))
+        await clock.runCurrent()
+        #expect(await eventually { model.state.step == .compare })
+        model.cancel()
+        #expect(model.state.confirmCancel)
+        TransferInRoute.leave(model, move: vault, movedIn: false, phase: vault.phase)
+        for _ in 0..<50 { await Task.yield() }
+        #expect(vault.calls.contains("waitForTransferInBackground") && !vault.calls.contains("abandonTransferIn"))
+        #expect(!model.state.confirmCancel)
+    }
+
+    /// The screen taken away with the onboarding during the vault's 10 minutes (a read that could not reach the vault, a lock):
+    /// the member did not leave, so the transfer is not abandoned; the manager waits for it in the background. The member's own
+    /// leaving (a setup phase) no longer abandons it either (ANDROID-PLAN 0.1.141): only the confirmed cancel does.
+    @Test(arguments: [
+        (AppPhase.unreachable(.network), true, false),
+        (AppPhase.locked, true, false),
+        (AppPhase.setup(.transferWaiting), true, false),
+        (AppPhase.signedOut, true, false),
+        (AppPhase.unreachable(.network), false, false),
+    ])
+    func leavingWithTheOnboardingHandsTheWaitToTheBackground(phase: AppPhase, started: Bool, abandons: Bool) async throws {
+        let vault = FakeVaultRepository(.setup(.transferWaiting))
+        let clock = VirtualTime()
+        let model = TransferInViewModel(move: vault, vault: vault, now: clock.now, sleep: clock.sleep)
+        model.scan()
+        model.scanned(try qr(clock))
+        await clock.runCurrent()
+        #expect(await eventually { model.state.step == .compare })
+        vault.transferStartedAt = started ? clock.now() : nil
+        #expect(!model.closesNow, "inside the 10 minutes")
+        TransferInRoute.leave(model, move: vault, movedIn: false, phase: phase)
+        let abandoned = await eventually { vault.calls.contains("abandonTransferIn") }
+        #expect(abandoned == abandons, "\(phase)")
+        #expect(vault.calls.contains("waitForTransferInBackground") == !abandons, "\(phase)")
+    }
+
+    /// ... but not while a scan is connecting: its handshake is dropped as when the member leaves (IOS-PLAN 0.1.83).
+    @Test func aScanConnectingIsDroppedWhenTheOnboardingGoes() async throws {
+        let vault = FakeVaultRepository(.setup(.transferWaiting))
+        let clock = VirtualTime()
+        let hs = TestDeferred<String>()
+        vault.transferHsResp = hs
+        let model = TransferInViewModel(move: vault, vault: vault, now: clock.now, sleep: clock.sleep)
+        model.scan()
+        model.scanned(try qr(clock))
+        #expect(await eventually { model.state.step == .connecting && vault.calls.contains("transferIn") })
+        vault.transferStartedAt = clock.now()
+        TransferInRoute.leave(model, move: vault, movedIn: false, phase: .unreachable(.network))
+        #expect(await eventually { vault.calls.contains("abandonTransferIn") })
+        #expect(!vault.calls.contains("waitForTransferInBackground"))
+        hs.fail(CancellationError())
+    }
+
+    /// Leaving while a code connects and its transfer cannot be read back drops nothing: it is waited for in the background.
+    /// With none waiting the handshake is dropped; one that waits is not dropped either.
+    @Test(arguments: [0, 1, 2])
+    func leavingWhileConnectingDropsOnlyWhenNoneWaits(scenario: Int) async throws {
+        let vault = FakeVaultRepository(.setup(.transferWaiting))
+        let clock = VirtualTime()
+        let hs = TestDeferred<String>()
+        vault.transferHsResp = hs
+        let model = TransferInViewModel(move: vault, vault: vault, now: clock.now, sleep: clock.sleep)
+        model.scan()
+        model.scanned(try qr(clock))
+        #expect(await eventually { model.state.step == .connecting && vault.calls.contains("transferIn") })
+        switch scenario {
+        case 0: vault.waitingTransferFailure = VaultFailure(.network)
+        case 1: vault.waitingTransfer = .waiting(sas: "553190", startedAt: clock.now())
+        default: break
+        }
+        TransferInRoute.leave(model, move: vault, movedIn: false, phase: vault.phase)
+        if scenario == 2 {
+            #expect(await eventually { vault.calls.contains("abandonTransferIn") })
+            #expect(!vault.calls.contains("waitForTransferInBackground"))
+        } else {
+            #expect(await eventually { vault.calls.contains("waitForTransferInBackground") })
+            #expect(!vault.calls.contains("abandonTransferIn"))
+        }
+        hs.fail(CancellationError())
+    }
+
+    /// Leaving while a code connects with nothing waiting, and the drop failing: the background waits for what stays stored.
+    @Test func aFailedDropWhenLeavingWhileConnectingStartsTheBackgroundWait() async throws {
+        let vault = FakeVaultRepository(.setup(.transferWaiting))
+        let clock = VirtualTime()
+        let hs = TestDeferred<String>()
+        vault.transferHsResp = hs
+        let model = TransferInViewModel(move: vault, vault: vault, now: clock.now, sleep: clock.sleep)
+        model.scan()
+        model.scanned(try qr(clock))
+        #expect(await eventually { model.state.step == .connecting && vault.calls.contains("transferIn") })
+        vault.fail["abandonTransferIn"] = VaultFailure(.network)
+        TransferInRoute.leave(model, move: vault, movedIn: false, phase: vault.phase)
+        #expect(await eventually { vault.calls.contains("waitForTransferInBackground") })
+        hs.fail(CancellationError())
+    }
+
+    /// Leaving during a confirmed cancel's abandon starts no second abandon.
+    @Test func leavingDuringTheAbandonStartsNoSecondOne() async throws {
+        let vault = FakeVaultRepository(.setup(.vaultElsewhere))
+        let clock = VirtualTime()
+        let gate = TestDeferred<Void>()
+        vault.abandonGate = gate
+        let model = TransferInViewModel(move: vault, vault: vault, now: clock.now, sleep: clock.sleep)
+        model.scan()
+        model.scanned(try qr(clock))
+        await clock.runCurrent()
+        #expect(await eventually { model.state.step == .compare })
+        model.cancel()
+        model.confirmCancel()
+        #expect(await eventually { model.state.abandoning })
+        TransferInRoute.leave(model, move: vault, movedIn: false, phase: vault.phase)
+        for _ in 0..<50 { await Task.yield() }
+        #expect(vault.calls.filter { $0 == "abandonTransferIn" }.count == 1 && !vault.calls.contains("waitForTransferInBackground"))
+        gate.complete(())
+    }
+
+    /// "Cancel the move?" is shown as an alert with its texts and the two answers; each answer calls its own action.
+    @Test func theQuestionIsAnAlertWhoseAnswersCallTheirActions() async throws {
+        var state = TransferInState(step: .compare)
+        state.sas = "042817"
+        state.confirmCancel = true
+        let spy = AnswerSpy()
+        let window = host(TransferInContent(state: state, actions: spy))
+        let alert = await alertShown(in: window)
+        #expect(alert?.title == "Cancel the move?" && alert?.message == MoveStrings.cancelMoveBody)
+        #expect(alert?.actions.map(\.title) == ["Cancel the move", "Keep waiting"])
+        #expect(alert?.actions.map(\.style) == [.destructive, .cancel])
+        TransferInContent.answer(keepWaiting: true, spy)
+        TransferInContent.answer(keepWaiting: false, spy)
+        #expect(spy.calls == ["dismissCancel", "confirmCancel"])
+        window.isHidden = true
+    }
+
+    /// The alert's own buttons, pressed, call their answers (not only ``TransferInContent/answer(keepWaiting:_:)``).
+    @Test func theAlertsButtonsCallTheirActions() async throws {
+        for (title, expected) in [("Keep waiting", "dismissCancel"), ("Cancel the move", "confirmCancel")] {
+            var state = TransferInState(step: .compare)
+            state.sas = "042817"
+            state.confirmCancel = true
+            let spy = AnswerSpy()
+            let window = host(TransferInContent(state: state, actions: spy))
+            let alert = try #require(await alertShown(in: window))
+            let action = try #require(alert.actions.first { $0.title == title })
+            typealias Handler = @convention(block) (UIAlertAction) -> Void
+            let handler = try #require(action.value(forKey: "handler"))
+            unsafeBitCast(handler as AnyObject, to: Handler.self)(action)
+            #expect(spy.calls == [expected], "\(title): \(spy.calls)")
+            window.isHidden = true
+        }
+    }
+
+    /// The app leaving the foreground, and the iPhone locking, forget the typed code (IOS-PLAN §6.3).
+    @Test(arguments: [true, false])
+    func theScenePhaseAndTheLockForgetTheCode(lock: Bool) async throws {
+        let vault = FakeVaultRepository(.setup(.vaultElsewhere))
+        let model = TransferInViewModel(move: vault, vault: vault)
+        try? await Task.sleep(for: .milliseconds(100)) // the screen's first read-back finds nothing
+        // A different code held behind "Cancel the move?" is forgotten as well.
+        vault.waitingTransfer = .waiting(sas: "553190", startedAt: Date().addingTimeInterval(-30))
+        vault.transferStartedAt = Date().addingTimeInterval(-30)
+        model.scan()
+        model.scanned(try qr())
+        #expect(await eventually { model.state.confirmCancel && model.state.pendingCode != nil })
+        model.setInput("typed")
+        let box = ScenePhaseBox()
+        let window = host(PhasedRoute(box: box, route: TransferInRoute(
+            move: vault, vault: vault, account: vault, onLeave: {}, camera: nil, model: model
+        )))
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(model.state.input == "typed", "still there in the foreground")
+        if lock {
+            NotificationCenter.default.post(name: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil)
+        } else {
+            box.phase = .background
+        }
+        #expect(await eventually { model.state.input.isEmpty && !model.state.confirmCancel })
+        #expect(model.state.pendingCode == nil)
+        window.isHidden = true
+    }
+
+    /// Without the question, no alert shows.
+    @Test func noAlertWithoutTheQuestion() async {
+        var state = TransferInState(step: .compare)
+        state.sas = "042817"
+        let window = host(TransferInContent(state: state))
+        #expect(await alertShown(in: window) == nil)
+        window.isHidden = true
+    }
+
+    private func alertShown(in window: UIWindow) async -> UIAlertController? {
+        for _ in 0..<100 {
+            if let alert = window.rootViewController?.presentedViewController as? UIAlertController { return alert }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return nil
+    }
+
+    @MainActor private final class AnswerSpy: TransferInActions {
+        var calls: [String] = []
+        func scan() {}
+        func paste() {}
+        func back() -> Bool { false }
+        func scanned(_ text: String) {}
+        func setInput(_ v: String) {}
+        func submitInput() {}
+        func cancel() {}
+        func confirmCancel() { calls.append("confirmCancel") }
+        func dismissCancel() { calls.append("dismissCancel") }
+        func again() {}
+        func finish() {}
+    }
+
+    @Test func onlyTheOnboardingsPhasesShowTheScreen() {
+        #expect(TransferInRoute.onboards(.signedOut) && TransferInRoute.onboards(.setup(.transferWaiting)))
+        for phase in [AppPhase.starting, .locked, .unlocked, .deleting, .unreachable(.network)] {
+            #expect(!TransferInRoute.onboards(phase), "\(phase)")
+        }
+    }
+
+    private func handshakeWindow(
+        _ vault: FakeVaultRepository, _ clock: VirtualTime, account: (any AccountRepository)? = nil
+    ) async throws -> UIWindow {
         let model = TransferInViewModel(move: vault, vault: vault, now: clock.now, sleep: clock.sleep)
         model.scan()
         model.scanned(try qr(clock))
         await clock.runCurrent()
         // The handshake runs in a child task on the cooperative pool, which `runCurrent` doesn't wait for.
         #expect(await eventually { model.state.step == .compare })
-        return host(TransferInRoute(move: vault, vault: vault, onLeave: {}, camera: nil, model: model))
+        return host(TransferInRoute(move: vault, vault: vault, account: account, onLeave: {}, camera: nil, model: model))
     }
 
     /// The check shows "You can leave the app…" the whole time, not only once Back was pressed (as vettid-android does).
@@ -184,15 +462,15 @@ import VettIDUI
             == "You can leave the app. The check finishes in the background or the next time you open VettID.")
     }
 
-    @Test func onlyAHandshakeUnderWayIsCancelled() {
-        let cancelling: Set<TransferInStep> = [.connecting, .compare]
+    @Test func onlyAHandshakeWithNoCodeShownIsDroppedByLeaving() {
+        let cancelling: Set<TransferInStep> = [.connecting]
         for step in [TransferInStep.intro, .scan, .paste, .connecting, .compare, .done, .rejected, .timedOut, .notAnswered, .stopped] {
             #expect(TransferInRoute.cancels(step) == cancelling.contains(step), "\(step)")
         }
     }
 
-    private func qr(_ clock: VirtualTime) throws -> String {
-        let exp = UInt64(clock.now().timeIntervalSince1970) + 600
+    private func qr(_ clock: VirtualTime? = nil) throws -> String {
+        let exp = UInt64((clock?.now() ?? Date()).timeIntervalSince1970) + 600
         let q = InviteQr(
             kind: .app, relay: "https://relay.vettid.test", claimID: "abcdefghijklmnopqrstuvwxyz",
             hash: [UInt8](repeating: 1, count: 32), key: [UInt8](repeating: 2, count: 32), exp: exp
@@ -241,6 +519,16 @@ private struct HoldHost: View {
     var body: some View {
         FinishMoveContent(state: box.state, pin: pin)
     }
+}
+
+@MainActor @Observable private final class ScenePhaseBox {
+    var phase: ScenePhase = .active
+}
+
+private struct PhasedRoute: View {
+    let box: ScenePhaseBox
+    let route: TransferInRoute
+    var body: some View { route.environment(\.scenePhase, box.phase) }
 }
 
 // swiftlint:enable line_length

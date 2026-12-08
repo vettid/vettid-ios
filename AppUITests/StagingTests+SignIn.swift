@@ -81,9 +81,11 @@ extension StagingTests {
     private func decide(_ app: XCUIApplication, row: String, matchCode: String, password: String) -> String {
         tap(anyElement(app, row))
         guard waitForAny(app, ["approval_detail"], timeout: 30) != nil else { return "not_opened" }
-        // The title is its own text ("Sign in to <name>?"); the context also begins "Sign in to", and ends otherwise.
-        let title = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Sign in to ' AND label ENDSWITH '?'"))
-            .firstMatch
+        // The title is its own text ("Sign in to <name>?"); the context also begins "Sign in to", and ends otherwise. A
+        // service's title is read with its "Service" label after it ("Sign in to <name>?, Service").
+        let title = app.staticTexts.matching(NSPredicate(
+            format: "label BEGINSWITH 'Sign in to ' AND (label ENDSWITH '?' OR label ENDSWITH '?, Service')"
+        )).firstMatch
         let warning = app.staticTexts["Only approve if you are signing in right now."]
         let context = shown(app)["auth_context"].map(Self.plain) ?? ""
         let hasTitle = title.waitForExistence(timeout: 10)

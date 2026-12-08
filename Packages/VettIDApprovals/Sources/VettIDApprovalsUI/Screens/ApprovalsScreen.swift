@@ -24,10 +24,15 @@ public struct ApprovalsActions {
 public struct ApprovalsScreen: View {
     @Environment(\.vettIDColors) private var colors
     @Environment(\.vettIDTimeScale) private var timeScale
+    @Environment(\.vettIDCovered) private var covered
     let state: ApprovalsState
     let chrome: ShellChrome
     let actions: ApprovalsActions
     @State private var expanded: Set<String> = []
+    /// The rows' keys in the order shown (see ``rows``).
+    @State private var order: [String] = []
+    /// Test hook: each draw of the list, with the clock's instant, the keys in the order drawn and whether it was covered.
+    var onDraw: (@MainActor (Date, [String], Bool) -> Void)?
 
     public init(state: ApprovalsState, chrome: ShellChrome, actions: ApprovalsActions) {
         self.state = state
@@ -158,23 +163,43 @@ public struct ApprovalsScreen: View {
                 }
                 // 0.23.0 §10.4.1: paused after several declines, with the actions that end it.
                 ForEach(state.paused) { c in PausedNotice(connection: c, busy: state.busy, actions: actions) }
-                ForEach(state.entries, id: \.key) { e in row(e) }
+                rows
             }
             .padding(.bottom, Spacing.xxl)
         }
         .accessibilityIdentifier("approvals")
+        .onAppear(perform: resort)
+        .onChange(of: ApprovalOrder.identity(state.entries)) { resort() }
     }
 
-    @ViewBuilder private func row(_ e: ApprovalEntry) -> some View {
+    /// The rows, time-critical first by soonest deadline (ANDROID-PLAN §4 "The approvals indicator" 5). (chosen; not in the
+    /// spec) The order is computed only when the list's content changes (an arrival or a removal) and when the screen appears
+    /// (see ``resort()``), held in [order]; as time passes the countdowns tick but no row moves, and an entry that expires
+    /// keeps its place, without its line. One ``TimelineView`` always, on ``ApprovalsListClock`` (nothing while covered by
+    /// ``vettIDCovered``). The schedule is built again on each draw of the screen, and the `TimelineView` follows the new
+    /// one (drawn in a window: ``ApprovalsListClockTests``), so an uncovering or an arrival is picked up.
+    private var rows: some View {
+        let entries = state.entries
+        return TimelineView(ApprovalsListClock(times: ApprovalsListTimes(state.approvals, covered: covered))) { context in
+            let arranged = ApprovalOrder.arranged(entries, order: order, now: Date())
+            let _ = onDraw?(context.date, arranged.map(\.key), covered) // swiftlint:disable:this redundant_discardable_let
+            ForEach(arranged, id: \.key) { e in row(e, now: context.date) }
+        }
+    }
+
+    private func resort() { order = ApprovalOrder.ordered(state.entries, now: Date()).map(\.key) }
+
+    @ViewBuilder private func row(_ e: ApprovalEntry, now: Date) -> some View {
         switch e {
         case .one(let a):
             ApprovalRow(
-                approval: a, name: state.connectionName(a.connectionID), service: state.isService(a), onOpen: actions.onOpen
+                approval: a, name: state.connectionName(a.connectionID), service: state.isService(a), held: state.heldShow(a),
+                now: now, onOpen: actions.onOpen
             )
         case .batch(let connectionID, let asks):
             BatchRow(
                 key: e.key, asks: asks, receivedAt: e.receivedAt, name: state.connectionName(connectionID),
-                service: state.isService(connectionID), open: expanded.contains(e.key), onOpen: actions.onOpen
+                service: state.isService(connectionID), open: expanded.contains(e.key), now: now, onOpen: actions.onOpen
             ) {
                 if expanded.contains(e.key) { expanded.remove(e.key) } else { expanded.insert(e.key) }
             }
@@ -188,20 +213,51 @@ struct ApprovalRow: View {
     let approval: PendingApproval
     let name: String?
     var service = false
+    /// What an agent's held request shows (its title and line), from the member's item list.
+    var held: HeldShow?
+    /// The screen's clock, for the countdown of a time-critical row (nil: none shown).
+    var now: Date?
     let onOpen: @MainActor (String) -> Void
 
     var body: some View {
+        if held != nil {
+            // "Waiting for 8 more minutes" is read again every 20 seconds while shown (as Android's `rememberNow`).
+            TimelineView(.periodic(from: .now, by: 20)) { context in row(now: context.date) }
+        } else {
+            row(now: now ?? Date())
+        }
+    }
+
+    private func row(now: Date) -> some View {
         let who = ApprovalTexts.who(approval, name: name)
-        VettIDListRow(
-            title: ApprovalTexts.title(approval, name: name),
-            supporting: ApprovalTexts.supporting(approval, name: name),
+        return VettIDListRow(
+            title: ApprovalTexts.title(approval, name: name, held: held),
+            supporting: supporting(now: now),
             meta: ApprovalTimes.short(approval.receivedAt),
             tileName: AccountNames.cleaned(who) ?? "?",
             emphasized: approval.needsDecision,
             service: service,
             onTap: { onOpen(approval.key) }
-        )
+        ) {
+            VStack(alignment: .leading, spacing: 0) {
+                serviceLine
+                // The screen's clock (one second), not a held row's own 20-second one.
+                if let clock = self.now { ExpiresLine(countdown: ApprovalOrder.countdown(.one(approval), now: clock), now: clock) }
+            }
+        }
         .accessibilityIdentifier("approval_\(approval.key)")
+    }
+
+    /// (ANDROID-PLAN 0.1.145) A desktop's block or removal of a service: the label beside the service's name, not the desktop's.
+    @ViewBuilder var serviceLine: some View {
+        if case .desktopConnection(_, let target, _)? = held, target.service { DesktopServiceLine(target: target) }
+    }
+
+    /// An agent's held request says who asks and how long it waits; any other row, who and what.
+    private func supporting(now: Date) -> String {
+        if case .device(let d) = approval, held != nil { return ApprovalTexts.heldSupporting(d, now: now) }
+        if case .device(let d) = approval, DeviceAsks.isSession(d) { return ApprovalTexts.sessionSupporting(d, now: now) }
+        return ApprovalTexts.supporting(approval, name: name)
     }
 }
 
@@ -214,6 +270,8 @@ struct BatchRow: View {
     let name: String?
     var service = false
     let open: Bool
+    /// The screen's clock, for the batch's countdown (nil: none shown).
+    var now: Date?
     let onOpen: @MainActor (String) -> Void
     let onToggle: @MainActor () -> Void
 
@@ -227,7 +285,9 @@ struct BatchRow: View {
                 emphasized: true,
                 service: service,
                 onTap: onToggle
-            )
+            ) {
+                if let now { ExpiresLine(countdown: ApprovalOrder.countdown(.batch(connectionID: "", asks: asks), now: now), now: now) }
+            }
             NoticeAction(
                 label: open ? ApprovalsStrings.batchHide : ApprovalsStrings.batchShow, identifier: "approval_batch_toggle_\(key)",
                 action: onToggle
@@ -235,7 +295,7 @@ struct BatchRow: View {
             .padding(.leading, Spacing.gutter)
             if open {
                 ForEach(asks, id: \.key) { a in
-                    ApprovalRow(approval: a, name: name, service: service, onOpen: onOpen).padding(.leading, Spacing.xl)
+                    ApprovalRow(approval: a, name: name, service: service, now: now, onOpen: onOpen).padding(.leading, Spacing.xl)
                 }
             }
         }
@@ -305,6 +365,51 @@ enum ApprovalTimes {
             return d.formatted(.dateTime.weekday(.abbreviated))
         }
         return d.formatted(date: .abbreviated, time: .omitted)
+    }
+}
+
+/// A time-critical row's countdown (ANDROID-PLAN §4 "The approvals indicator" 5): a clock and "Expires in 1:20" in bold, in the
+/// urgency color for an urgent row and the normal text color for a sign-in. VoiceOver reads "Expires in 1 minute, 20 seconds".
+/// Nothing without a [countdown].
+struct ExpiresLine: View {
+    @Environment(\.vettIDColors) private var colors
+    let countdown: ApprovalCountdown?
+    let now: Date
+
+    /// The whole seconds left at [now], rounded up as the indicator's are.
+    static func left(_ c: ApprovalCountdown, _ now: Date) -> Int64 { ApprovalsIndicator.secondsUntil(c.deadline, now) }
+
+    /// The line: "Expires in 1:20".
+    static func text(_ left: Int64) -> String { ApprovalsStrings.expiresIn(ApprovalsIndicator.face(left)) }
+
+    /// What VoiceOver says: "Expires in 1 minute, 20 seconds".
+    static func spoken(_ left: Int64) -> String { ApprovalsStrings.expiresIn(spokenDuration(left)) }
+
+    static func color(urgent: Bool, _ c: VettIDColors) -> ThemeColor { urgent ? c.error : c.onSurface }
+
+    var body: some View {
+        if let countdown {
+            let left = Self.left(countdown, now)
+            HStack(spacing: Spacing.xs) {
+                VettIDSymbol.schedule.image.scaledIcon(size: 16, weight: .regular)
+                Text(verbatim: Self.text(left)).vettIDFont(.labelLarge, weight: .bold).monospacedDigit()
+            }
+            .foregroundStyle(Self.color(urgent: countdown.urgent, colors))
+            .padding(.top, Spacing.xs)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Self.spoken(left))
+            .accessibilityAddTraits(.updatesFrequently)
+            .accessibilityIdentifier(countdown.urgent ? "approval_expires_urgent" : "approval_expires")
+        }
+    }
+}
+/// The Approvals list's clock: the instants of ``ApprovalsListTimes``, which depend on the approvals and on `covered` alone,
+/// so the one `TimelineView` follows a countdown's window boundaries by itself.
+struct ApprovalsListClock: TimelineSchedule {
+    let times: ApprovalsListTimes
+
+    func entries(from start: Date, mode: TimelineScheduleMode) -> AnySequence<Date> {
+        AnySequence(times.instants(from: start))
     }
 }
 #endif

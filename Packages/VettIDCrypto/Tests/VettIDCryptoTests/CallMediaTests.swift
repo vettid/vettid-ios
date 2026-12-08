@@ -180,6 +180,166 @@ import Testing
         expectCrypto(.suite) { _ = try CallMedia.chosenIn(CallMedia.sdpWithOffer(offer, offered: [1]), offered: [1]) }
     }
 
+    /// One-way video is not in C4 (owner decision a, Ground Control #21162): an open video section is `sendrecv` or has no direction.
+    @Test func anOpenVideoSectionIsSendrecvOrHasNoDirection() throws {
+        let video = "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n"
+        for direction in ["", "a=sendrecv\r\n"] {
+            try CallMedia.requireUpdateSections(offer + opus + video + direction, media: "video")
+            try CallMedia.requireUpdateMedia(offer + opus + video + direction, media: "video")
+            #expect(CallMedia.answeredMedia(offer + opus + video + direction) == "video")
+        }
+        for direction in ["a=sendonly", "a=recvonly", "a=inactive"] {
+            let sdp = offer + opus + video + direction + "\r\n"
+            expectCrypto(.protocolViolation, "\(direction)") { try CallMedia.requireUpdateSections(sdp, media: "video") }
+            expectCrypto(.protocolViolation, "\(direction)") { try CallMedia.requireUpdateMedia(sdp, media: "video") }
+            expectCrypto(.protocolViolation, "\(direction)") { try CallMedia.requireAnswerSections(sdp, offered: "video") }
+            #expect(CallMedia.answeredMedia(sdp) == "audio", "\(direction): no video of this protocol")
+            // A line of the audio section is not the video section's.
+            let audioOnly = (offer + opus).replacingOccurrences(of: "a=rtpmap", with: "\(direction)\r\na=rtpmap") + video
+            try CallMedia.requireUpdateSections(audioOnly, media: "video")
+        }
+        // A rejected section keeps the exemption (libwebrtc answers `a=inactive` there).
+        try CallMedia.requireUpdateSections(offer + opus + "m=video 0 UDP/TLS/RTP/SAVPF 0\r\na=inactive\r\n", media: "audio")
+    }
+
+    /// A direction is read as the media stack reads it: the name followed by the end of the line, a colon or a space.
+    @Test func aDirectionWithATrailingSpaceOrAColonIsOneWayToo() throws {
+        let video = "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n"
+        for line in ["a=recvonly ", "a=sendonly:x", "a=inactive ", "a=recvonly:"] {
+            expectCrypto(.protocolViolation, "section \(line)") {
+                try CallMedia.requireUpdateSections(offer + opus + video + line + "\r\n", media: "video")
+            }
+            #expect(CallMedia.answeredMedia(offer + opus + video + line + "\r\n") == "audio", "\(line)")
+            let session = offer.replacingOccurrences(of: "a=group", with: "\(line)\r\na=group")
+            expectCrypto(.protocolViolation, "session \(line)") { try CallMedia.requireUpdateSections(session + opus + video, media: "video") }
+            expectCrypto(.protocolViolation, "session audio \(line)") { try CallMedia.requireOneOpusAudioSection(session + opus) }
+        }
+        // Not a direction: another attribute that starts with the name.
+        for line in ["a=sendonlyx", "a=inactive-x"] {
+            try CallMedia.requireUpdateSections(offer + opus + video + line + "\r\n", media: "video")
+        }
+        // `sendrecv` with a space or a colon is still sendrecv.
+        try CallMedia.requireUpdateSections(offer + opus + video + "a=sendrecv \r\n", media: "video")
+    }
+
+    /// `a=bundle-only` makes the media stack take a `port 0` section as open, so it is refused wherever it is, in every check, and
+    /// matched as the media stack matches an attribute.
+    @Test func aBundleOnlyLineIsRefusedEverywhere() throws {
+        let rejectedVideo = "m=video 0 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n"
+        let openVideo = "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n"
+        for line in ["a=bundle-only", "a=bundle-only ", "a=bundle-only:x"] {
+            let l = line + "\r\n"
+            // On a rejected section, where it would make it open and so exempt it from the direction and codec rules.
+            expectCrypto(.protocolViolation, "rejected \(line)") { try CallMedia.requireUpdateSections(offer + opus + rejectedVideo + l, media: "audio") }
+            expectCrypto(.protocolViolation, "rejected video \(line)") { try CallMedia.requireUpdateSections(offer + opus + rejectedVideo + l, media: "video") }
+            expectCrypto(.protocolViolation, "answer \(line)") { try CallMedia.requireAnswerSections(offer + opus + rejectedVideo + l, offered: "video") }
+            expectCrypto(.protocolViolation, "open \(line)") { try CallMedia.requireCallSections(offer + opus + openVideo + l, media: "video") }
+            expectCrypto(.protocolViolation, "media \(line)") { try CallMedia.requireUpdateMedia(offer + opus + openVideo + l, media: "video") }
+            // In the audio section, and before the first section.
+            let inAudio = (offer + opus).replacingOccurrences(of: "a=rtpmap", with: "\(line)\r\na=rtpmap")
+            #expect(inAudio != offer + opus)
+            expectCrypto(.protocolViolation, "audio \(line)") { try CallMedia.requireOneOpusAudioSection(inAudio) }
+            expectCrypto(.protocolViolation, "audio update \(line)") { try CallMedia.requireUpdateSections(inAudio, media: "audio") }
+            let session = offer.replacingOccurrences(of: "a=group", with: "\(line)\r\na=group")
+            expectCrypto(.protocolViolation, "session \(line)") { try CallMedia.requireOneOpusAudioSection(session + opus) }
+            expectCrypto(.protocolViolation, "session update \(line)") { try CallMedia.requireUpdateSections(session + opus + openVideo, media: "video") }
+        }
+        // Another attribute that starts with the name is not it.
+        try CallMedia.requireUpdateSections(offer + opus + openVideo + "a=bundle-onlyx\r\n", media: "video")
+        try CallMedia.requireOneOpusAudioSection(offer + opus + "a=bundle-onlyx\r\n")
+    }
+
+    /// A direction before the first media section is the whole description's: one-way is refused there too, in every check.
+    @Test func aSessionLevelOneWayDirectionIsRefused() throws {
+        let video = "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n"
+        for direction in ["a=sendonly", "a=recvonly", "a=inactive"] {
+            let withLine = offer.replacingOccurrences(of: "a=group", with: "\(direction)\r\na=group")
+            #expect(withLine != offer)
+            expectCrypto(.protocolViolation, "\(direction) update") { try CallMedia.requireUpdateSections(withLine + opus + video, media: "video") }
+            expectCrypto(.protocolViolation, "\(direction) audio update") { try CallMedia.requireUpdateSections(withLine + opus, media: "audio") }
+            expectCrypto(.protocolViolation, "\(direction) call") { try CallMedia.requireCallSections(withLine + opus + video, media: "video") }
+            expectCrypto(.protocolViolation, "\(direction) answer") { try CallMedia.requireAnswerSections(withLine + opus + video, offered: "video") }
+            expectCrypto(.protocolViolation, "\(direction) audio call") { try CallMedia.requireOneOpusAudioSection(withLine + opus) }
+        }
+        // `sendrecv` there is the default, and a one-way line after the first section is that section's own (the audio section's is not
+        // checked; the video section's is).
+        try CallMedia.requireUpdateSections(offer.replacingOccurrences(of: "a=group", with: "a=sendrecv\r\na=group") + opus + video, media: "video")
+    }
+
+    /// (§10.10 "Sections", "Changing a call") What an update's SDP may hold, rule by rule.
+    @Test func anUpdatesSdpHoldsOpusAudioAndAtMostOneAllowedVideoSectionAndNothingElse() throws {
+        let video = "m=video 9 UDP/TLS/RTP/SAVPF 96 97\r\na=rtpmap:96 VP8/90000\r\na=rtpmap:97 rtx/90000\r\n"
+        let rejected = "m=video 0 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n"
+        try CallMedia.requireUpdateSections(offer + opus, media: "audio")
+        try CallMedia.requireUpdateSections(offer + opus, media: "video")
+        try CallMedia.requireUpdateSections(offer + opus + video, media: "video")
+        try CallMedia.requireUpdateSections(offer + opus + rejected, media: "audio")
+        // What libwebrtc answers for a video section it rejects.
+        try CallMedia.requireUpdateSections(offer + opus + "m=video 0 UDP/TLS/RTP/SAVPF 0\r\na=inactive\r\n", media: "audio")
+        try CallMedia.requireUpdateSections((offer + opus + video).replacingOccurrences(of: "\r\n", with: "\n"), media: "video")
+        let bad: [(String, String)] = [
+            ("v=0\r\ns=-\r\n", "audio"), // no media
+            (offer + opus, "text"), // a media that is neither
+            (offer + opus + "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\n", "audio"), // a second audio section
+            (offer + opus + "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n", "audio"),
+            (offer + opus + video + "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n", "video"), // a third section
+            (offer + opus + video + video, "video"), // two video sections
+            (video + offer + opus, "video"), // video first
+            (offer + opus + video, "audio"), // an audio update with live video
+            (offer + opus + "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 AV1/90000\r\n", "video"), // a codec not allowed
+            (offer + opus + "m=video 9 UDP/TLS/RTP/SAVPF 96\r\n", "video"), // a payload type with no codec
+            (offer + opus + "m=video 0 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP9/90000\r\n", "audio"), // rejected, but a codec not allowed
+            (offer + opus + "m=video 0 UDP/TLS/RTP/SAVPF 96 0\r\na=rtpmap:96 AV1/90000\r\n", "audio"),
+            (offer + opus + video + "a=simulcast:send 1;2\r\n", "video"),
+            (offer + opus + "a=rtpmap:111 PCMU/8000\r\n", "audio"), // a payload type with two rtpmap lines
+            (offer + opus + video + "a=rtpmap:96 VP9/90000\r\n", "video"),
+            (offer + opus + video + "a=rtpmap:96 VP8/90000\r\n", "video"), // even with the same codec
+            (offer + opus + video + "a=rid:1 send\r\n", "video"),
+            (offer + "a=simulcast:send 1\r\n" + opus, "audio"),
+            (offer + "a=rtpmap:111 PCMU/8000\r\n", "audio"), // not Opus
+            ((offer + opus).replacingOccurrences(of: " 111\r\n", with: " 111 0\r\n"), "audio"), // Opus and something else
+        ]
+        for (sdp, media) in bad { expectCrypto(.protocolViolation, "\(sdp)") { try CallMedia.requireUpdateSections(sdp, media: media) } }
+        // A video codec list: H264, red and ulpfec are allowed too.
+        let more = "m=video 9 UDP/TLS/RTP/SAVPF 98 99 100\r\na=rtpmap:98 H264/90000\r\na=rtpmap:99 red/90000\r\na=rtpmap:100 ulpfec/90000\r\n"
+        try CallMedia.requireUpdateSections(offer + opus + more, media: "video")
+    }
+
+    /// (§10.10 "Sections") A call's own offer and its answer, by the signed `media`.
+    @Test func aCallsOfferAndAnswerHaveTheSectionsItsMediaAllows() throws {
+        let video = "m=video 9 UDP/TLS/RTP/SAVPF 96 97\r\na=rtpmap:96 VP8/90000\r\na=rtpmap:97 rtx/90000\r\n"
+        let rejected = "m=video 0 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n"
+        // An audio call has no video section in its offer, a video call has an open one, and nothing else.
+        try CallMedia.requireCallSections(offer + opus, media: "audio")
+        try CallMedia.requireCallSections(offer + opus + video, media: "video")
+        for (sdp, media) in [(offer + opus + video, "audio"), (offer + opus + rejected, "audio"), (offer + opus, "video"),
+                             (offer + opus + rejected, "video"), (offer + opus + video, "text")] {
+            expectCrypto(.protocolViolation, "\(sdp) \(media)") { try CallMedia.requireCallSections(sdp, media: media) }
+        }
+        // The answer: an audio offer is answered with one audio section; a video offer with both, the video one open or `port 0`.
+        try CallMedia.requireAnswerSections(offer + opus, offered: "audio")
+        try CallMedia.requireAnswerSections(offer + opus + video, offered: "video")
+        try CallMedia.requireAnswerSections(offer + opus + rejected, offered: "video")
+        for (sdp, offered) in [(offer + opus + video, "audio"), (offer + opus + rejected, "audio"), (offer + opus, "video")] {
+            expectCrypto(.protocolViolation, "\(sdp) \(offered)") { try CallMedia.requireAnswerSections(sdp, offered: offered) }
+        }
+        #expect(CallMedia.answeredMedia(offer + opus + video) == "video")
+        #expect(CallMedia.answeredMedia(offer + opus + rejected) == "audio")
+        #expect(CallMedia.answeredMedia(offer + opus) == "audio")
+    }
+
+    /// The signed media and the SDP agree: `video` has an open video section, `audio` has none or a rejected one.
+    @Test func theSignedMediaMustBeWhatTheSdpShows() throws {
+        let video = "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n"
+        let rejected = "m=video 0 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n"
+        try CallMedia.requireUpdateMedia(offer + opus, media: "audio")
+        try CallMedia.requireUpdateMedia(offer + opus + rejected, media: "audio")
+        try CallMedia.requireUpdateMedia(offer + opus + video, media: "video")
+        for (sdp, media) in [(offer + opus + rejected, "video"), (offer + opus, "video"), (offer + opus + video, "audio")] {
+            expectCrypto(.protocolViolation, "\(sdp) \(media)") { try CallMedia.requireUpdateMedia(sdp, media: media) }
+        }
+    }
+
     /// Media in a section the frame cryptors do not cover would play unencrypted.
     @Test func onlyOneAudioSectionWithOpusAloneIsACall() throws {
         try CallMedia.requireOneOpusAudioSection(offer + opus)

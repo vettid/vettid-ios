@@ -67,6 +67,44 @@ extension FakeVaultService {
         return .json(404, #"{"code":"not_found","message":""}"#)
     }
 
+    /// Holds each answer of `POST /api/vault/enroll/redeem` (as it is when asked) until ``releaseRedeems()``.
+    public func holdRedeems() { locked { redeemGateValue = FakeHTTPServer.Gate() } }
+
+    /// The redeem answers held now.
+    public var heldRedeems: Int { locked { redeemGateValue?.waiting ?? 0 } }
+
+    /// Lets the held redeem answers through, and every later one at once.
+    public func releaseRedeems() {
+        let gate: FakeHTTPServer.Gate? = locked {
+            defer { redeemGateValue = nil }
+            return redeemGateValue
+        }
+        gate?.open()
+    }
+
+    /// The next [count] descriptor fetches answer `503 release_starting` (the routed release starts, §11.10.5).
+    public func enclaveStarting(_ count: Int) {
+        locked { enclaveRefusals += Array(repeating: (503, #"{"error":"release_starting","retry_after":1}"#), count: count) }
+    }
+
+    /// A refused descriptor fetch's answer.
+    static func answer(_ refusal: (status: Int, body: String)) -> FakeHTTPServer.Answer { .json(refusal.status, refusal.body) }
+
+    /// Holds each answer of `GET /api/vault/enclave` (as it is when asked) until ``releaseEnclaveReads()``.
+    public func holdEnclaveReads() { locked { enclaveGateValue = FakeHTTPServer.Gate() } }
+
+    /// The `GET /api/vault/enclave` answers held now.
+    public var heldEnclaveReads: Int { locked { enclaveGateValue?.waiting ?? 0 } }
+
+    /// Lets the held answers of `GET /api/vault/enclave` through, and every later one at once.
+    public func releaseEnclaveReads() {
+        let gate: FakeHTTPServer.Gate? = locked {
+            defer { enclaveGateValue = nil }
+            return enclaveGateValue
+        }
+        gate?.open()
+    }
+
     /// Holds the device relay's `register` (a new device being made while a session opens) until ``releaseRegisters()``.
     public func holdRegisters() { locked { registerGateValue = FakeHTTPServer.Gate() } }
 
@@ -118,6 +156,11 @@ extension FakeVaultService {
         let id = transfer.collectSeq
         transfer.collecting.insert(id)
         defer { transfer.collecting.remove(id) }
+        // A long poll held out (``holdsLongPollsOfWait``) is answered, empty, when the hold is cleared: on a queue of its own, as
+        // every held answer is, not on the thread that serves the fake's other requests.
+        if let w = transfer.longPollHeldWait, let gate = transfer.longPollGate, r.query?.contains("wait=\(w)&") == true {
+            return .held(gate, .json(200, #"{"messages":[]}"#))
+        }
         // A `wait=0` collect answers at once, as the relay does: only a long poll waits for what comes.
         let deadline = Date().addingTimeInterval(r.query?.hasPrefix("wait=0&") == true ? 0 : Self.collectHold)
         requeueEndedLeases()
@@ -235,7 +278,28 @@ extension FakeVaultService {
             ?? Inner(id: Ulid.new(), type: type, ts: ts, re: re, status: re == nil ? nil : Inner.statusOK, body: Array(body.utf8))
         if let re { responses[re] = inner }
         if re != nil, answerLost(type) { return }
-        queue(try epoch.seal(inner))
+        answer(type, try epoch.seal(inner), isAnswer: re != nil)
+    }
+
+    /// [sealed] queued, or held when it answers a request of a type ``holdAnswers(to:)`` names. Callers hold ``cond``.
+    private func answer(_ type: String, _ sealed: [UInt8], isAnswer: Bool) {
+        if isAnswer, heldAnswerTypes.contains(type) { heldAnswersValue.append(sealed) } else { queue(sealed) }
+    }
+
+    /// From now on the answers to requests of [type] (an error too) wait until ``releaseHeldAnswers()``: a slow answer, which
+    /// the phone waits for (unlike ``holdMessages``, it is not one that may go unanswered).
+    public func holdAnswers(to type: String) { locked { _ = heldAnswerTypes.insert(type) } }
+
+    /// The answers held by ``holdAnswers(to:)`` now.
+    public var heldAnswers: Int { locked { heldAnswersValue.count } }
+
+    /// The held answers go out, in order, and every later one at once.
+    public func releaseHeldAnswers() {
+        locked {
+            heldAnswerTypes = []
+            for a in heldAnswersValue { queue(a) }
+            heldAnswersValue = []
+        }
     }
 
     /// [m] refused with [error] (its code and message) and [body]. Callers hold ``cond``.
@@ -243,7 +307,7 @@ extension FakeVaultService {
         guard let epoch = keyring.current() else { return }
         let inner = Inner(id: Ulid.new(), type: m.type, ts: stampNow, re: m.id, status: Inner.statusError, error: error, body: Array(body.utf8))
         responses[m.id] = inner
-        queue(try epoch.seal(inner))
+        answer(m.type, try epoch.seal(inner), isAnswer: true)
     }
 
     /// The requests of enrollment (§3.5.7, §10.6, §10.8), and those of Settings (``settingsRequest(_:_:)``). Callers hold
@@ -295,6 +359,12 @@ extension FakeVaultService {
         }
     }
 
+    /// The vault locks itself just as the next request of [type] arrives: its `vault.locking` goes out before that
+    /// request's answer (the request is then handled as any). Unlike ``lockOn``, the vault stays open: the request is
+    /// answered, not kept in the mailbox. Only a request that reaches ``refusal(_:)`` (not one kept in the mailbox, sent
+    /// again or expired, nor one ``refuseNext(_:code:message:body:)`` answers) fires it.
+    public func lockBefore(_ type: String) { locked { _ = lockBeforeTypes.insert(type) } }
+
     /// The vault opened: what waited in its mailbox is handled now, in order; a request whose `exp` has passed is dropped
     /// (§5.3). Callers hold ``cond``.
     func handleWhileLockedRequests() {
@@ -310,6 +380,7 @@ extension FakeVaultService {
     /// or, until the credential exists, everything but what creates it (§3.5.7, `credential_required`). Callers hold
     /// ``cond``.
     private func refusal(_ type: String) -> String? {
+        if lockBeforeTypes.remove(type) != nil { try? reply("vault.locking", #"{"reason":"test"}"#) }
         if failNextTypes.remove(type) != nil { return "retry" }
         if let r = refusedTypesValue[type], r.times > 0 {
             refusedTypesValue[type] = r.times > 1 ? (r.code, r.times - 1) : nil

@@ -5,20 +5,20 @@ import VettIDData
 import VettIDOnboarding
 import VettIDUI
 
-/// The update screen with its view model: "Update available" in Settings → Vault. Mirrors vettid-android's
-/// `releaseUpdateDestination`.
+/// The update screen with its view model: "Update available" in Settings → Vault, and the required update over the open
+/// vault (owner decision 2026-11-17), where it has no way back ([onBack] nil). Mirrors vettid-android's `releaseUpdateDestination`.
 public struct ReleaseUpdateRoute: View {
     private let updates: any ReleaseUpdateRepository
     private let ownerCheck: (any OwnerCheckRepository)?
     private let notes: any ReleaseNotesRepository
-    private let onBack: @MainActor () -> Void
+    private let onBack: (@MainActor () -> Void)?
     @State private var model: ReleaseUpdateViewModel?
 
     public init(
         updates: any ReleaseUpdateRepository,
         ownerCheck: (any OwnerCheckRepository)?,
         notes: any ReleaseNotesRepository,
-        onBack: @escaping @MainActor () -> Void
+        onBack: (@MainActor () -> Void)?
     ) {
         self.updates = updates
         self.ownerCheck = ownerCheck
@@ -48,13 +48,14 @@ public struct ReleaseUpdateContent: View {
     @Environment(\.vettIDTimeScale) private var timeScale
     let state: ReleaseUpdateState
     let onApprove: @MainActor (String) -> Bool
-    let onBack: @MainActor () -> Void
+    /// None when the update is required: the screen has no way back (owner decision 2026-11-17).
+    let onBack: (@MainActor () -> Void)?
     /// The first digit was typed into the empty keypad (``ReleaseUpdateViewModel/pinTypingStarted()``).
     let onTypingStarts: @MainActor () -> Void
     @State private var pin = PinBuffer()
 
     public init(
-        state: ReleaseUpdateState, onApprove: @escaping @MainActor (String) -> Bool, onBack: @escaping @MainActor () -> Void,
+        state: ReleaseUpdateState, onApprove: @escaping @MainActor (String) -> Bool, onBack: (@MainActor () -> Void)?,
         onTypingStarts: @escaping @MainActor () -> Void = {}
     ) {
         self.state = state
@@ -73,7 +74,7 @@ public struct ReleaseUpdateContent: View {
         FormScaffold(
             title: OnboardingStrings.releaseUpdateTitle,
             message: offer.map { OnboardingStrings.releaseUpdateBody(Int($0.target.number)) },
-            primaryLabel: offer != nil ? OnboardingStrings.releaseUpdateApprove : nil,
+            primaryLabel: offer != nil && !state.noUserGuid ? OnboardingStrings.releaseUpdateApprove : nil,
             primaryEnabled: state.submitAllowed(pinTyped: pin.count),
             busy: state.loading && offer == nil,
             onPrimary: approve,
@@ -99,8 +100,14 @@ public struct ReleaseUpdateContent: View {
                         )
                             .accessibilityIdentifier("release_update_change_unresolved")
                     }
-                    PinEntry(label: OnboardingStrings.unlockPinLabel, buffer: pin, identifier: "release_update_pin")
-                        .disabled(!state.pinAllowed)
+                    if state.noUserGuid {
+                        // §6.7.1: no update could reopen the vault; the unlock screen's words, and no PIN.
+                        NoticeCard(.urgent, title: OnboardingStrings.unlockStuckTitle, message: OnboardingStrings.unlockStuckBody)
+                            .accessibilityIdentifier("release_update_no_user_guid")
+                    } else {
+                        PinEntry(label: OnboardingStrings.unlockPinLabel, buffer: pin, identifier: "release_update_pin")
+                            .disabled(!state.pinAllowed)
+                    }
                 } else if state.loading {
                     CheckingLine(label: OnboardingStrings.unlockChecking)
                 } else {

@@ -30,6 +30,7 @@ enum VaultFailures {
         case let r as AltRefused: refused(r)
         case let t as TimeScaleRefused: VaultFailure(.timeScale, code: "time_scale", cause: t)
         case let a as AttestationError: VaultFailure(enclaveFailure(a), code: "enclave", cause: a)
+        case let l as ReleaseLogFailure: releaseLog(l)
         case let r as AltResultFailure: VaultFailure(.other, code: "unreadable_result", cause: r)
         case let c as AltChannelFailure: VaultFailure(.noResponse, cause: c)
         case let s as VaultStateError: VaultFailure(noResponse(s) ? .noResponse : .other, cause: s)
@@ -84,6 +85,14 @@ enum VaultFailures {
             guard r.status >= 400, r.status < 500, !r.code.hasPrefix("http_") else { return VaultFailure(.network, cause: r) }
             return VaultFailure(.relayRefused, code: r.code, cause: r)
         }
+    }
+
+    /// The code of a manifest refused by the release log check (VAULT-MESSAGING §11.10.1).
+    static let codeReleaseLog = "release_log"
+
+    /// A manifest refused by the release log check (§11.10.1): one of its two messages; nothing was sent.
+    static func releaseLog(_ l: ReleaseLogFailure) -> VaultFailure {
+        VaultFailure(l.message == .updateApp ? .releaseLogUpdateApp : .releaseLogFailed, code: codeReleaseLog, cause: l)
     }
 
     /// A refusal of the app's own rules before anything was sent (§11.10.6, §13.2).
@@ -266,6 +275,9 @@ enum ReleasePath {
 
     /// (0.83.3) Whether the vault lists `vote_rows`: only then are `other_rows` and `rows_unavailable` sent (§10.19.6 step 3).
     static func voteRows(_ capabilities: [String]) -> Bool { capabilities.contains(Capabilities.voteRows) }
+
+    /// Whether the vault lists `item_ways` (§11.10.9; ANDROID-PLAN decision 17): only then is anything of AA7 shown.
+    static func itemWays(_ capabilities: [String]) -> Bool { capabilities.contains(Capabilities.itemWays) }
 
     /// Whether recovery is offered: always for a release before R, else only with `recovery_offered`.
     static func recoveryOffered(_ capabilities: [String]) -> Bool {

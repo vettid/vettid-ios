@@ -34,6 +34,10 @@ public enum SetupStage: Equatable, Sendable, CaseIterable {
     case newVault
     /// The account has a vault this device does not hold (one app per vault, VAULT-MESSAGING §3.5.9).
     case vaultElsewhere
+    /// A transfer to this phone not finished (§6.7.1, §11.14.10 rule 5): waiting for the old phone, settling, stopped here
+    /// untold, or pinned with no start stored (one is written, and it is waited for). The transfer screen opens again
+    /// (``TransferInBackground/transferInWaiting()``), whether or not a setup code was redeemed.
+    case transferWaiting
     /// Enrolled and paired, but the Protean Credential is not created yet (§3.5.7).
     case needsCredential
     /// Everything done; the member has not left the final onboarding screen yet.
@@ -232,6 +236,12 @@ public enum UnlockAttempt: Equatable, Sendable {
     /// ``failed(_:code:retryAfterSeconds:)``'s code when this phone has no `user_guid` to unlock with: it was set up by
     /// a direct transfer from a vault release whose `device.paired` did not carry one (§6.7.1).
     public static let codeNoUserGuid = "no_user_guid"
+
+    /// The unlock's own guard refused for want of a usable `user_guid` (``codeNoUserGuid``): both the kind and the code,
+    /// nothing else. This phone can never unlock then. Mirrors vettid-android `isNoUserGuid`.
+    public static func isNoUserGuid(_ kind: FailureKind?, _ code: String?) -> Bool {
+        kind == .notSupported && code == codeNoUserGuid
+    }
 
     case success
     case badPin(retryAfterSeconds: Int64)

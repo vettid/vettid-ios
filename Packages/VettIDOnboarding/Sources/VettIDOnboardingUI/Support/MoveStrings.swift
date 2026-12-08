@@ -121,6 +121,30 @@ enum MoveStrings {
         String(localized: "transfer_in_cancel", defaultValue: "Cancel", bundle: .module)
     }
 
+    /// (ANDROID-PLAN 0.1.141) "Cancel the move?": Back or Cancel while the old phone may already have approved.
+    static var cancelMoveTitle: String {
+        String(localized: "transfer_in_cancel_title", defaultValue: "Cancel the move?", bundle: .module)
+    }
+
+    static var cancelMoveBody: String {
+        String(
+            localized: "transfer_in_cancel_body",
+            defaultValue: """
+                If you already approved the move on your old phone, don't cancel: your vault is moving to this phone, and \
+                canceling here loses it. Cancel only if you did not approve it.
+                """,
+            bundle: .module
+        )
+    }
+
+    static var cancelMoveKeep: String {
+        String(localized: "transfer_in_keep_waiting", defaultValue: "Keep waiting", bundle: .module)
+    }
+
+    static var cancelMoveConfirm: String {
+        String(localized: "transfer_in_cancel_confirm", defaultValue: "Cancel the move", bundle: .module)
+    }
+
     static var transferInRejectedTitle: String {
         String(localized: "transfer_in_rejected_title", defaultValue: "Rejected on your phone", bundle: .module)
     }
@@ -239,6 +263,24 @@ enum MoveStrings {
         )
     }
 
+    /// On the comparison: the confirmed cancel was refused, from minute 10 on (iOS only; VAULT-MESSAGING §11.14.10 rule 5).
+    static var transferInCancelRefused: String {
+        String(
+            localized: "ios_transfer_in_cancel_refused",
+            defaultValue: "The move can't be stopped now; it ends in a few minutes.",
+            bundle: .module
+        )
+    }
+
+    /// On the comparison: the confirmed cancel did not reach the vault, or could not be read back.
+    static var transferInCancelNotReached: String {
+        String(
+            localized: "ios_transfer_in_cancel_not_reached",
+            defaultValue: "Couldn't cancel the move. Check your connection and try again.",
+            bundle: .module
+        )
+    }
+
     /// After the deadline, while the vault is checked for an approval that came in time.
     static var transferInChecking: String {
         String(localized: "transfer_in_checking", defaultValue: "Checking whether your old phone approved in time…", bundle: .module)
@@ -280,18 +322,6 @@ enum MoveStrings {
             defaultValue: """
                 Your vault now works with the credential on this phone. Your old phone erases VettID as soon as it \
                 hears from your vault. Unlock with the same PIN and credential password as before.
-                """,
-            bundle: .module
-        )
-    }
-
-    static var onboardingMovedTransferredNoGuidBody: String {
-        String(
-            localized: "onboarding_moved_transferred_no_guid_body",
-            defaultValue: """
-                Your vault now works with the credential on this phone. Your old phone erases VettID as soon as it \
-                hears from your vault. Your vault runs an older release, so this phone cannot unlock it after it \
-                locks until your vault is updated.
                 """,
             bundle: .module
         )
