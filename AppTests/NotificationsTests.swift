@@ -28,17 +28,31 @@ struct NotificationsTests {
         #expect(n.taps.itemID == nil && n.previews.previews == .names)
     }
 
-    /// The system notification is presented as before (banner and sound), whatever the in-app banner shows.
-    @Test func aNotificationIsPresentedAsBeforeWhateverTheBannerShows() {
+    /// One banner per request (IOS-PLAN 0.1.94 §4.12): the request the in-app banner is for gets its sound and the list only;
+    /// another gets its banner; one held back gets nothing.
+    @Test func aRequestTheInAppBannerIsForGetsItsSoundAndTheListOnly() async {
         let n = AppNotifications()
+        n.requestBlocked = { false }
         let request = PendingApproval.authentication(AuthenticationRequest(
             requestID: "a1", connectionID: "c1", context: nil, receivedAt: Date(), exp: nil, purpose: .signin
         ))
         n.arrivals.arrived(kind: "connection.authenticate.requested", ref: "a1", itemID: "i1")
         n.arrivals.update(entries: [request], mayShow: true) { $0.key }
         #expect(n.arrivals.current != nil)
-        #expect(SystemNotificationPoster.presentation(.active) == [.banner, .list, .sound])
-        #expect(SystemNotificationPoster.presentation(.timeSensitive) == [.banner, .list, .sound])
+        let mark = RequestMark(kind: "connection.authenticate.requested", ref: "a1", connectionID: "c1")
+        #expect(await n.present(mark, id: "i1", level: .timeSensitive) == [.list, .sound])
+        let other = RequestMark(kind: "connection.authenticate.requested", ref: "a2", connectionID: "c1")
+        n.arrivals.choices.choose("auth:a2", .system)
+        #expect(await n.present(other, id: "i2", level: .timeSensitive) == [.banner, .list, .sound])
+        n.requestBlocked = { true }
+        #expect(await n.present(mark, id: "i1", level: .timeSensitive) == [])
+    }
+
+    @Test func eachAnswerHasItsOptions() {
+        #expect(AppNotifications.options(.inApp, level: .timeSensitive) == [.list, .sound])
+        #expect(AppNotifications.options(.usual, level: .active) == [.banner, .list, .sound])
+        #expect(AppNotifications.options(.usual, level: .passive) == [.list])
+        #expect(AppNotifications.options(.remove, level: .active) == [])
     }
 
     /// View on the app's banner reaches the notification inbox with the banner's key, which the shell's tap then opens.

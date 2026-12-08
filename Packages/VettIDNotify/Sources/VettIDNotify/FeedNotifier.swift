@@ -49,8 +49,8 @@ public final class FeedNotifier {
     /// The item notifications this process posted that may still show.
     private(set) var posted = Set<String>()
     /// The items whose latest arrival got an alerting (not passive) notification, until the in-app banner asks
-    /// (``takeAlerted(_:)``): an update of a batch's notification does not alert, and nothing is posted while notifications are
-    /// not allowed or the Notifications list is in front.
+    /// (``takeAlerted(_:)``) or the item's next arrival: an update of a batch's notification does not alert, and nothing is
+    /// posted while notifications are not allowed or the Notifications list is in front.
     private(set) var alerted = Set<String>()
     /// The items whose alerting notification is being added to the center, and the banner's asks waiting for the answer.
     private var adding: [String: Int] = [:]
@@ -109,29 +109,39 @@ public final class FeedNotifier {
         // Skipped (the Notifications list or its screen in front): the one posted stays as it is.
         guard NotificationMapping.category(item) != nil, notifiable(item) else { return }
         if posted.remove(item.itemID) != nil { poster.remove([item.itemID]) }
-        arrived(item)
+        arrive(item, replay: true)
     }
 
     /// A new or changed unread item (``FeedManager/onArrival``). A `vote.result` is the give-up item only by its vote's state
     /// in the list, and that list may be older than the item (a re-check's verdict, or the vault giving up on its own
     /// clock): the list is read again first, at most ``defaultVoteListWait``; if that does not go through, the generic
     /// "Vote results are out".
-    public func arrived(_ item: FeedItem) {
+    public func arrived(_ item: FeedItem) { arrive(item, replay: false) }
+
+    /// [replay]: a waiting ask replayed after a passed check, marked so in its notification (IOS-PLAN §6.7, 0.1.76).
+    private func arrive(_ item: FeedItem, replay: Bool) {
         // This arrival replaces the last one's mark.
         alerted.remove(item.itemID)
         guard NotificationMapping.category(item) != nil, notifiable(item) else { return }
-        guard item.kind == "vote.result", previews() != .nothing else { return deliver(item, votesFresh: true) }
+        guard item.kind == "vote.result", previews() != .nothing else { return deliver(item, votesFresh: true, replay: replay) }
         let refresh = refreshVotes
         let wait = voteListWait
         Task { [weak self] in
             let fresh = await Self.within(wait, refresh)
-            self?.deliver(item, votesFresh: fresh)
+            self?.deliver(item, votesFresh: fresh, replay: replay)
         }
     }
 
+    /// Removes the notification [id] (the app answered it with no presentation, IOS-PLAN 0.1.94 §4.12).
+    public func remove(_ id: String) {
+        posted.remove(id)
+        forget([id])
+        poster.remove([id])
+    }
+
     /// Whether the latest arrival of [itemID] got an alerting notification (a banner and a sound while the app is open), and
-    /// forgets it: asked once per arrival by the in-app banner, which speaks for itself only when the system notification did not
-    /// alert (chosen; not in the spec).
+    /// forgets it: asked by the in-app banner for a request arriving while another request's banner shows, which replaces that
+    /// banner only when its own notification shows none (IOS-PLAN 0.1.94 §4.12).
     /// "Alerting" means the center took the notification and the iPhone's settings let it show a banner now (read here), not
     /// that it was asked for; an add still under way is waited for.
     public func takeAlerted(_ itemID: String) async -> Bool {
@@ -193,7 +203,7 @@ public final class FeedNotifier {
         }
     }
 
-    private func deliver(_ item: FeedItem, votesFresh: Bool) {
+    private func deliver(_ item: FeedItem, votesFresh: Bool, replay: Bool) {
         // Looked at again: the item may have been read, or its screen opened, while the list was read.
         guard let category = NotificationMapping.category(item), notifiable(item) else { return }
         let p = previews()
@@ -206,6 +216,9 @@ public final class FeedNotifier {
         var names = p == .nothing ? FeedNames() : names()
         if !votesFresh { names.votesGaveUp = [] }
         var n = NotificationContent.of(item, category: category, previews: p, names: names, messageText: text)
+        if let ref = item.ref, FeedAsks.approvalKey(item.kind, ref: ref) != nil {
+            n.request = RequestMark(kind: item.kind, ref: ref, connectionID: item.connectionID, replay: replay)
+        }
         n.update = posted.contains(item.itemID)
         posted.insert(item.itemID)
         alerted.remove(item.itemID)

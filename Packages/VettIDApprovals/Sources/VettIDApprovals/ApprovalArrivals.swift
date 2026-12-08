@@ -129,15 +129,26 @@ public struct ApprovalArrivals: Equatable, Sendable {
     /// consumed and yields nothing. A batch change yields its connection's newest challenge entry not shown yet that came with
     /// the change; the older ones are not shown later.
     public mutating func take(_ entries: [PendingApproval], now: Date = Date()) -> [ApprovalArrival] {
+        takeAll(entries, now: now).arrivals
+    }
+
+    /// ``take(_:now:)``, with the keys of the arrivals whose entries came and that get no banner ([quiet]: an entry that is not
+    /// time-critical from arrival).
+    public mutating func takeAll(_ entries: [PendingApproval], now: Date = Date()) -> (arrivals: [ApprovalArrival], quiet: [String]) {
         waiting.removeAll { now.timeIntervalSince($0.at) > Self.waitingLife }
         batches.removeAll { now.timeIntervalSince($0.at) > Self.waitingLife }
-        guard isWaiting else { return [] }
+        guard isWaiting else { return ([], []) }
         let byKey = Dictionary(entries.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
         var out: [ApprovalArrival] = []
+        var quiet: [String] = []
         waiting.removeAll { w in
             guard let entry = byKey[w.key] else { return false }
-            if shown.insert(w.key).inserted, let kind = Self.kind(of: entry) {
-                out.append(ApprovalArrival(key: w.key, itemID: w.itemID, kind: kind, entry: entry))
+            if shown.insert(w.key).inserted {
+                if let kind = Self.kind(of: entry) {
+                    out.append(ApprovalArrival(key: w.key, itemID: w.itemID, kind: kind, entry: entry))
+                } else {
+                    quiet.append(w.key)
+                }
             }
             return true
         }
@@ -154,7 +165,7 @@ public struct ApprovalArrivals: Equatable, Sendable {
             return true
         }
         if shown.count > Self.shownLimit { shown.formIntersection(byKey.keys) }
-        return out
+        return (out, quiet)
     }
 
     /// The vault locked, a hold or the app lock began, or the app went to the background: what waits is forgotten (it would

@@ -177,6 +177,8 @@ import Testing
         #expect(ArrivalBanner.assistiveDuration > ArrivalBanner.shortDuration)
     }
 
+    /// A second request whose notification shows no banner (notifications not allowed, the banner style None, none posted)
+    /// replaces the banner showing (IOS-PLAN 0.1.94 §4.12).
     @Test func aNewerBannerTakesTheEarlierOnesPlaceWithItsOwnTime() async {
         let b = banner()
         Self.arrive(b)
@@ -185,7 +187,9 @@ import Testing
         let second = Samples.auth("a2", conn: "c1", purpose: .approval)
         Self.arrive(b, "a2", item: "item-2")
         b.update(entries: [Self.auth, second], mayShow: true, text: Self.text)
+        await settle()
         #expect(b.current?.arrival.key == "auth:a2")
+        #expect(b.choices.choices == ["auth:a1": .inApp, "auth:a2": .inApp])
         await clock.waitForAsks(2)
         // Each banner has its own ten seconds; the first one's ran out of its place when the second came.
         #expect(clock.asked == [.seconds(10), .seconds(10)] && b.current?.arrival.key == "auth:a2")
@@ -266,6 +270,7 @@ import Testing
         let second = Samples.auth("a2", conn: "c1", purpose: .approval)
         Self.arrive(b, "a2", item: "item-2")
         b.update(entries: [Self.auth, second], mayShow: true, text: Self.text)
+        await settle()
         #expect(b.current?.arrival.key == "auth:a2" && !b.armed)
         b.view()
         b.close()
@@ -392,66 +397,73 @@ import Testing
         b.update(entries: [Self.auth], mayShow: true, text: Self.text)
         #expect(b.current == nil)
     }
-    // The system notification alerts (a banner and a sound) for a first ask; the banner then stays silent. Otherwise it speaks.
-    /// Lets the banner's own tasks run: the answer of the notifier, then the announcement.
+    /// Lets the banner's own tasks run: the answer of the notifier, then a swap.
     func settle() async { for _ in 0..<50 { await Task.yield() } }
 
-    @Test func aFirstAskWithAnAlertingNotificationIsNotAnnouncedByTheBanner() async {
-        let b = banner()
-        alerting.withLock { _ = $0.insert("item-1") }
-        Self.arrive(b)
-        b.update(entries: [Self.auth], mayShow: true, text: Self.text)
-        await settle()
-        #expect(b.current != nil && spoken.withLock { $0 }.isEmpty)
+    // One banner per request (IOS-PLAN 0.1.94 §4.12): the request the banner is for gets no system banner, so the banner
+    // announces its text, once, whatever its notification did.
+    @Test func aBannerAnnouncesItsTextOnceWhateverItsNotificationDid() async {
+        for alerted in [false, true] {
+            spoken.withLock { $0 = [] }
+            let b = banner()
+            if alerted { alerting.withLock { _ = $0.insert("item-1") } }
+            Self.arrive(b)
+            b.update(entries: [Self.auth], mayShow: true, text: Self.text)
+            b.update(entries: [Self.auth], mayShow: true, text: Self.text)
+            await settle()
+            #expect(spoken.withLock { $0 } == ["T:auth:a1"], "alerted: \(alerted)")
+            #expect(b.choices.choices["auth:a1"] == .inApp)
+        }
     }
 
-    @Test func aBannerWithNoAlertingNotificationAnnouncesItsTextOnce() async {
-        // Notifications not allowed, banners off, the add failed, the Notifications screen in front: nothing alerted.
-        let b = banner()
-        Self.arrive(b)
-        b.update(entries: [Self.auth], mayShow: true, text: Self.text)
-        b.update(entries: [Self.auth], mayShow: true, text: Self.text)
-        await settle()
-        #expect(spoken.withLock { $0 } == ["T:auth:a1"])
-    }
-
-    @Test func aLaterAskInABatchIsAnnouncedWhenItsNotificationDidNotAlert() async {
+    @Test func aLaterAskInABatchIsAnnounced() async {
         let b = banner(now: Self.t)
         b.itemsChanged(Self.batch(nil))
-        alerting.withLock { _ = $0.insert("batch-1") }
         Self.arrive(b, item: "batch-1")
         b.update(entries: [Self.ask("a1")], mayShow: true, text: Self.text)
-        await settle()
-        #expect(spoken.withLock { $0 }.isEmpty, "the first ask alerted")
         b.dismiss()
-        // The batch grew with no alerting notification (an update, or the item was read).
         b.itemsChanged(Self.batch(2))
         b.update(entries: [Self.ask("a1"), Self.ask("a2")], mayShow: true, text: Self.text)
         await settle()
-        #expect(spoken.withLock { $0 } == ["T:auth:a2"])
+        #expect(spoken.withLock { $0 } == ["T:auth:a1", "T:auth:a2"])
     }
 
-    @Test func anArrivalUsedUpWhereTheGatesSayNoStillTakesItsMark() async {
+    /// A second request arriving while another's banner shows gets its system banner when its notification shows one: no
+    /// in-app banner, before or after the first closes, and the first stays (IOS-PLAN 0.1.94 §4.12, no queue).
+    @Test func aSecondRequestDuringABannerGetsItsSystemBannerAndNoInAppOne() async {
         let b = banner()
-        alerting.withLock { _ = $0.insert("item-1") }
+        Self.arrive(b)
+        b.update(entries: [Self.auth], mayShow: true, text: Self.text)
+        let second = Samples.auth("a2", conn: "c1", purpose: .approval)
+        alerting.withLock { _ = $0.insert("item-2") }
+        Self.arrive(b, "a2", item: "item-2")
+        b.update(entries: [Self.auth, second], mayShow: true, text: Self.text)
+        await settle()
+        #expect(b.current?.arrival.key == "auth:a1")
+        #expect(b.choices.choices == ["auth:a1": .inApp, "auth:a2": .system])
+        b.dismiss()
+        b.update(entries: [Self.auth, second], mayShow: true, text: Self.text)
+        await settle()
+        #expect(b.current == nil && spoken.withLock { $0 } == ["T:auth:a1"])
+    }
+
+    /// The gates saying no, or an entry that is not time-critical, choose the system banner as the entry is kept.
+    @Test func whereNoBannerCanShowTheSystemBannerIsChosen() {
+        let b = banner()
         Self.arrive(b)
         b.update(entries: [Self.auth], mayShow: false, text: Self.text)
-        await settle()
-        #expect(alerting.withLock { $0.isEmpty } && spoken.withLock { $0 }.isEmpty)
+        #expect(b.choices.choices["auth:a1"] == .system && b.choices.gatesOpen == false)
+        b.reset()
+        #expect(b.choices.gatesOpen == nil, "not known after a reset")
     }
 
-    /// Two asks of one item taken in one update share the one answer: the second does not read "not alerted" after the first
-    /// used the mark up.
-    @Test func twoArrivalsOfOneItemInOneUpdateAskOnce() async {
-        let b = banner(now: Self.t)
-        b.itemsChanged(Self.batch(nil))
-        alerting.withLock { _ = $0.insert("batch-1") }
-        Self.arrive(b, "a1", item: "batch-1")
-        b.itemsChanged(Self.batch(2))
-        b.update(entries: [Self.ask("a1"), Self.ask("a2")], mayShow: true, text: Self.text)
-        await settle()
-        #expect(b.current != nil && spoken.withLock { $0 }.isEmpty)
-        #expect(alerting.withLock { $0.isEmpty })
+    /// A notification whose wait ended with no entry chose the system banner: the entry, when it comes, gets no in-app one.
+    @Test func anEntryAfterItsNotificationsWaitEndedGetsNoBanner() {
+        let b = banner()
+        b.choices.choose("auth:a1", .system)
+        Self.arrive(b)
+        b.update(entries: [Self.auth], mayShow: true, text: Self.text)
+        #expect(b.current == nil)
     }
 
     /// Without the notifier's answer wired, the banner speaks rather than going silent.

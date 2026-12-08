@@ -4,11 +4,10 @@ import VettIDData
 
 /// The in-app banner for a new time-critical request (IOS-PLAN §4.12 and §14; ANDROID-PLAN §4 "The approvals indicator" 7):
 /// at most one at a time, shown while the shell says it may, put away after its duration and by **View**, which opens the
-/// banner's own request as a notification's tap does (the same inbox, so the same guards). The request's system notification is
-/// presented as before, with its banner and sound, and VoiceOver hears it; the banner announces its text politely only when no
-/// alerting notification was presented for the arrival (a later ask of a batch updates the notification without alerting, and
-/// there is none when notifications are not allowed or the Notifications screen is in front), so that it is heard once
-/// (chosen; not in the spec).
+/// banner's own request as a notification's tap does (the same inbox, so the same guards). One banner per request (IOS-PLAN
+/// 0.1.94 §4.12, ``BannerChoices``): the request the banner is for gets its notification's sound and no system banner, so the
+/// banner announces its text politely. There is no queue: a request arriving while another's banner shows gets its system
+/// banner, unless its notification will show none, and then its banner replaces the one showing.
 @MainActor
 @Observable
 public final class ArrivalBanner {
@@ -31,6 +30,8 @@ public final class ArrivalBanner {
     public private(set) var armed = false
     /// Counts the arrivals the feed has told of, so that the shell takes them up when one comes.
     public private(set) var revision = 0
+    /// Which banner each request gets (IOS-PLAN 0.1.94 §4.12), read by the notification center's delegate.
+    @ObservationIgnored public let choices: BannerChoices
 
     @ObservationIgnored private var arrivals = ApprovalArrivals()
     @ObservationIgnored private var timer: Task<Void, Never>?
@@ -41,13 +42,13 @@ public final class ArrivalBanner {
     @ObservationIgnored private let assistive: @MainActor () -> Bool
     @ObservationIgnored private let announce: @MainActor (String) -> Void
     @ObservationIgnored private let alerted: @MainActor (String) async -> Bool
-    @ObservationIgnored private var speaking: Task<Void, Never>?
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
 
     /// [taps]: where View goes (the notification's inbox). [assistive]: VoiceOver or Switch Control is running. [announce]:
-    /// speaks a text politely. [alerted]: whether an alerting system notification was presented for the item's latest arrival,
-    /// asked once per arrival taken (the notifier's `takeAlerted`). [covered]: the app lock covers the app now, read live (the
-    /// environment's value can lag the lock by an update). [sleep]: how time passes (a test's own).
+    /// speaks a text politely. [alerted]: whether the item's latest arrival got a notification that shows a banner (the
+    /// notifier's `takeAlerted`), asked for a request arriving while another's banner shows. [covered]: the app lock covers the
+    /// app now, read live (the environment's value can lag the lock by an update). [sleep]: how time passes (a test's own).
+    /// [choices]: the choices, with their own wait (by default over [now]).
     public init(
         taps: NotificationOpenInbox,
         assistive: @escaping @MainActor () -> Bool = { false },
@@ -55,8 +56,10 @@ public final class ArrivalBanner {
         alerted: @escaping @MainActor (String) async -> Bool = { _ in false },
         covered: @escaping @MainActor () -> Bool = { false },
         now: @escaping @MainActor () -> Date = { Date() },
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        choices: BannerChoices? = nil
     ) {
+        self.choices = choices ?? BannerChoices(now: now)
         self.taps = taps
         self.assistive = assistive
         self.announce = announce
@@ -87,31 +90,42 @@ public final class ArrivalBanner {
 
     /// Takes up the arrivals whose entries are in [entries]. [mayShow]: the member is on another screen and nothing holds the
     /// banner back (``ArrivalGates``); when it is false whatever shows goes and the arrivals are used up, so that they do not
-    /// show later. [text]: the line for an arrival. The newest of several shows.
-    public func update(entries: [PendingApproval], mayShow: Bool, text: (ApprovalArrival) -> String) {
-        let fresh = arrivals.take(entries, now: now())
-        // Asked for every item taken, shown or not, so that a mark of an arrival that is used up does not outlive it; arrivals of
-        // one item (a batch's asks in one update) share the one answer. A missing answer reads as "not alerted": it speaks.
-        var asked: [String: Task<Bool, Never>] = [:]
-        for f in fresh where asked[f.itemID] == nil {
-            let id = f.itemID
-            let ask = alerted
-            asked[id] = Task { await ask(id) }
+    /// show later. [forgets]: the approvals' drop count (``ApprovalsRepository/forgetCount``), which tells an entry answered or
+    /// expired from one dropped with the list. [text]: the line for an arrival. The newest of several shows; each arrival taken
+    /// gets its choice (``BannerChoices``), and one whose notification's wait already ended gets no banner.
+    public func update(entries: [PendingApproval], mayShow: Bool, forgets: Int = 0, text: (ApprovalArrival) -> String) {
+        let taken = arrivals.takeAll(entries, now: now())
+        choices.listed(entries, forgets: forgets)
+        let open = mayShow && !covered()
+        choices.gatesOpen = open
+        for k in taken.quiet { choices.choose(k, .system) }
+        guard open else {
+            for f in taken.arrivals { choices.choose(f.key, .system) }
+            return dismiss()
         }
-        guard mayShow, !covered() else { return dismiss() }
         if let c = current, !entries.contains(where: { $0.key == c.arrival.key }) { dismiss() }
-        if let last = fresh.last, let answer = asked[last.itemID] {
-            let s = Shown(arrival: last, text: text(last))
-            show(s)
-            speaking = Task { [weak self] in
-                guard await answer.value == false, !Task.isCancelled, self?.current == s else { return }
-                self?.announce(s.text)
-            }
+        let fresh = taken.arrivals.filter { choices.choices[$0.key] != .system }
+        guard let last = fresh.last else { return }
+        for f in fresh.dropLast() { choices.choose(f.key, .system) }
+        let s = Shown(arrival: last, text: text(last))
+        guard current != nil else { return show(s) }
+        // Another request's banner shows, and there is no queue: this one gets its system banner, unless its notification will
+        // show none (notifications not allowed, the banner style None, none posted); then its banner replaces the one showing.
+        // "Shows none" is the notifier's answer: not posted, or posted with the iPhone's banners off (chosen; not in the spec).
+        let ask = alerted
+        Task { [weak self] in
+            let banners = await ask(last.itemID)
+            guard let self else { return }
+            if !banners, choices.gatesOpen == true { show(s) } else { choices.choose(last.key, .system) }
         }
     }
 
     private func show(_ s: Shown) {
-        guard !covered() else { return dismiss() }
+        guard !covered() else {
+            choices.choose(s.arrival.key, .system)
+            return dismiss()
+        }
+        guard choices.choose(s.arrival.key, .inApp) == .inApp else { return }
         timer?.cancel()
         arming?.cancel()
         current = s
@@ -128,6 +142,8 @@ public final class ArrivalBanner {
             guard !Task.isCancelled else { return }
             self?.dismiss(ifKey: s.arrival.key)
         }
+        // Its notification shows no banner for VoiceOver to read.
+        announce(s.text)
     }
 
     /// **View**: the banner's own request opens as a notification tap opens it (the same guards and settling), by its key: the
@@ -146,8 +162,6 @@ public final class ArrivalBanner {
 
     /// The time, or a gate.
     public func dismiss() {
-        speaking?.cancel()
-        speaking = nil
         timer?.cancel()
         timer = nil
         arming?.cancel()
@@ -163,6 +177,7 @@ public final class ArrivalBanner {
     /// Nothing waiting and nothing showing (the app lock, a lock, the background).
     public func reset() {
         arrivals.reset()
+        choices.gatesOpen = nil
         dismiss()
     }
 }

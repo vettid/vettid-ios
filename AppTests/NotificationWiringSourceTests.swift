@@ -74,8 +74,8 @@ struct NotificationWiringSourceTests {
         ])
     }
 
-    /// The banner's speech depends on three lines: the real announcement, the notifier's answer for an alert, and the live
-    /// banner setting behind it. Without them the banner would be silent or speak twice.
+    /// The banner's speech and its replacement of another depend on three lines: the real announcement, the notifier's answer
+    /// for an alert, and the live banner setting behind it.
     @Test(.enabled(if: NotificationWiringSourceTests.onSimulator, "the sources are not on a phone"))
     func theBannersAnnouncementAndTheNotifiersAnswerAreWired() throws {
         try pinned("App/Composition/AppNotifications.swift", [
@@ -86,15 +86,23 @@ struct NotificationWiringSourceTests {
         ])
     }
 
-    /// A notification shown while the app is open is presented as `SystemNotificationPoster` says, whatever the in-app banner
-    /// shows: the presentation is that call alone, and no banner state is read in `willPresent`.
+    /// One banner per request (IOS-PLAN 0.1.94 §4.12): `willPresent` answers a request's notification by the banner's choices,
+    /// with the notifier's own rule for posting as what holds it back, removes it when the answer is none, and presents any
+    /// other notification as `SystemNotificationPoster` says.
     @Test(.enabled(if: NotificationWiringSourceTests.onSimulator, "the sources are not on a phone"))
-    func willPresentIsThePostersPresentationAlone() throws {
-        let code = try codeLines("App/Composition/AppNotifications.swift")
-        let start = try #require(code.firstIndex { $0.contains("willPresent notification: UNNotification") })
-        let body = Array(code[start...].prefix(5))
-        #expect(body.contains("SystemNotificationPoster.presentation(notification.request.content.interruptionLevel)"))
-        #expect(!body.contains { $0.contains("arrivals") || $0.contains("bannerShow") || $0.contains("[.list]") })
+    func willPresentAnswersARequestByTheBannersChoices() throws {
+        try pinned("App/Composition/AppNotifications.swift", [
+            "guard let request = SystemNotificationPoster.request(content.userInfo) else {",
+            "return SystemNotificationPoster.presentation(level)",
+            "return await present(request, id: notification.request.identifier, level: level)",
+            "let answer = await arrivals.choices.answer(",
+            "note, blocked: requestBlocked, active: { UIApplication.shared.applicationState == .active }",
+            "if answer == .remove { notifier?.remove(id) }",
+            "!Self.mayPost(covered: self?.appCovered() ?? true, shellOpen: Self.shellOpen(vault))",
+        ])
+        try pinned("Packages/VettIDShell/Sources/VettIDShellUI/AppShell+Arrivals.swift", [
+            "entries: approvals?.approvals ?? [], mayShow: currentArrivalGates.mayShow, forgets: approvals?.forgetCount ?? -1",
+        ])
     }
 
     @Test(.enabled(if: NotificationWiringSourceTests.onSimulator, "the sources are not on a phone"))

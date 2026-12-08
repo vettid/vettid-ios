@@ -15,6 +15,9 @@ public struct LocalNotification: Equatable, Sendable, CustomStringConvertible, C
     public var itemID: String?
     public var names = false
     public var update = false
+    /// A request's feed item: its kind, `ref` and connection, by which the app chooses its banner (IOS-PLAN 0.1.94 §4.12); nil
+    /// for any other item.
+    public var request: RequestMark?
 
     public init(
         id: String, category: NotifyCategory, title: String, body: String? = nil, publicTitle: String, itemID: String? = nil,
@@ -33,6 +36,22 @@ public struct LocalNotification: Equatable, Sendable, CustomStringConvertible, C
     public var description: String { "LocalNotification(\(category.rawValue))" }
     public var debugDescription: String { description }
     public var customMirror: Mirror { Mirror(self, children: [:]) }
+}
+
+/// What a request's notification carries for the choice of its banner (IOS-PLAN 0.1.94 §4.12): the feed item's kind, `ref`
+/// and connection, and whether it is §6.7's replay of a waiting ask (0.1.76).
+public struct RequestMark: Equatable, Sendable {
+    public var kind: String
+    public var ref: String
+    public var connectionID: String?
+    public var replay = false
+
+    public init(kind: String, ref: String, connectionID: String?, replay: Bool = false) {
+        self.kind = kind
+        self.ref = ref
+        self.connectionID = connectionID
+        self.replay = replay
+    }
 }
 
 /// What a feed item's notification says, by the member's choice of **Show in notifications** (ANDROID-PLAN §4
