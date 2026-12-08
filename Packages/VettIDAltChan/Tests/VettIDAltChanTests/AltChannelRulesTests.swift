@@ -107,7 +107,7 @@ struct ChainAttester: Attester {
         let (api, _, _) = try setUp()
         let canary = Canary(try api.served())
         let client = MemberApiClient(apiBase: api.server.baseURL, manifestURL: api.server.baseURL + MemberApiClient.manifestPath, transport: HTTPTransport(session: api.server.session, sleep: { _ in }), auth: .bearer("guid-1"), sleep: { _ in })
-        let f = AltChannelFlow(api: client, trust: AltTrust(nitroRoots: [], manifestKeys: [try api.manifestKey]), canary: canary)
+        let f = AltChannelFlow(api: client, trust: AltTrust(nitroRoots: [], manifestKeys: [try api.manifestKey], releaseLog: nil), canary: canary)
         api.manifestStatus = 404
         #expect(try await f.manifest(seen: 0).serial == 7)
         api.manifestStatus = 503
@@ -122,7 +122,7 @@ struct ChainAttester: Attester {
     @Test func theChainAndTheReleaseRules() throws {
         let e = try FakeEnclave("inst-a")
         let api = FakeAltAPI([e])
-        let m = try ManifestVerifier(pinned: [try api.manifestKey]).verify(try api.served())
+        let m = try ManifestVerifier(pinned: [try api.manifestKey], releaseLog: nil).verify(try api.served())
         let enclave = try e.verified(m)
         let ik = Ed25519PrivateKey.generate()
         func body(_ options: UnlockOptions, _ state: AltState = AltState()) throws -> JsonObject {

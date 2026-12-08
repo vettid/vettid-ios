@@ -89,7 +89,7 @@ final class RecordSink: EnclaveRecords, @unchecked Sendable {
         api.party = p
         api.start()
         let client = MemberApiClient(apiBase: api.server.baseURL, manifestURL: api.server.baseURL + MemberApiClient.manifestPath, transport: HTTPTransport(session: api.server.session, sleep: { _ in }), auth: .bearer("guid-1"), sleep: { _ in })
-        let f = AltChannelFlow(api: client, trust: AltTrust(nitroRoots: [], manifestKeys: [try api.manifestKey]), verifyEnclave: { _, _, _, _, _ in FakeEnclave.verification { throw AttestationError.chain } }, records: sink)
+        let f = AltChannelFlow(api: client, trust: AltTrust(nitroRoots: [], manifestKeys: [try api.manifestKey], releaseLog: nil), verifyEnclave: { _, _, _, _, _ in FakeEnclave.verification { throw AttestationError.chain } }, records: sink)
         await #expect(throws: AttestationError.chain) { _ = try await f.enroll(party: p, vaultID: vaultID, userGuid: "guid-1", pin: "246802", attester: SoftAttester()) }
         #expect(sink.all.count == 1)
         #expect(sink.last?.failed == .chain)
@@ -114,7 +114,7 @@ final class RecordSink: EnclaveRecords, @unchecked Sendable {
         let (api, p, _) = try AltChannelFlowTests().setUp()
         let client = MemberApiClient(apiBase: api.server.baseURL, manifestURL: api.server.baseURL + MemberApiClient.manifestPath, transport: HTTPTransport(session: api.server.session, sleep: { _ in }), auth: .bearer("guid-1"), sleep: { _ in })
         let other = try FakeEnclave("inst-z")
-        let f = AltChannelFlow(api: client, trust: AltTrust(nitroRoots: [], manifestKeys: [try api.manifestKey]), verifyEnclave: { _, _, m, _, _ in other.verification(m) }, records: sink)
+        let f = AltChannelFlow(api: client, trust: AltTrust(nitroRoots: [], manifestKeys: [try api.manifestKey], releaseLog: nil), verifyEnclave: { _, _, m, _, _ in other.verification(m) }, records: sink)
         await #expect(throws: AltChannelFailure.self) { _ = try await f.enroll(party: p, vaultID: vaultID, userGuid: "guid-1", pin: "246802", attester: SoftAttester()) }
         #expect(sink.all.count == 1)
         #expect(sink.last?.completed == true && sink.last?.refusal == .otherInstance)

@@ -11,11 +11,11 @@ public struct AltTrust: Sendable {
     /// The time scales this build accepts (STAGING-TIME-SCALE §4 item 4): production's (only 1) unless the build says.
     public let timeScales: TimeScalePolicy
     /// The release log check's pinned values (VAULT-MESSAGING §11.10.1, ``ReleaseLogPinned``); nil for a build that does
-    /// not check the log, which ignores `tlog`.
+    /// not check the log, which ignores `tlog`. No default: every caller says which.
     public let releaseLog: ReleaseLogPins?
 
     public init(
-        nitroRoots: [[UInt8]], manifestKeys: [ManifestKey], timeScales: TimeScalePolicy = .production, releaseLog: ReleaseLogPins? = nil
+        nitroRoots: [[UInt8]], manifestKeys: [ManifestKey], timeScales: TimeScalePolicy = .production, releaseLog: ReleaseLogPins?
     ) {
         self.nitroRoots = nitroRoots
         self.manifestKeys = manifestKeys

@@ -70,10 +70,12 @@ import VettIDData
         let doc = try [UInt8](Data(contentsOf: fixture))
         let release = try #require(AppEnvironment(infoDictionary: AppEnvironmentTests.production)).trust()
         #expect(throws: AttestationError.manifestKey) {
-            _ = try CanaryManifests.check(verifier: ManifestVerifier(pinned: release.manifestKeys), served: doc, seen: 0, published: nil)
+            let v = ManifestVerifier(pinned: release.manifestKeys, releaseLog: release.releaseLog)
+            _ = try CanaryManifests.check(verifier: v, served: doc, seen: 0, published: nil)
         }
         let debug = try AppEnvironment.current.trust()
-        let m = try CanaryManifests.check(verifier: ManifestVerifier(pinned: debug.manifestKeys), served: doc, seen: 0, published: nil)
+        let v = ManifestVerifier(pinned: debug.manifestKeys, releaseLog: debug.releaseLog)
+        let m = try CanaryManifests.check(verifier: v, served: doc, seen: 0, published: nil)
         #expect(m.serial == 17)
     }
 }

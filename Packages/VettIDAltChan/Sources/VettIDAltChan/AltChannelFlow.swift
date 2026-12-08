@@ -132,18 +132,24 @@ public struct AltChannelFlow: Sendable {
     /// canary one: a canary without a valid entry is retired and not used, and a published manifest without one is
     /// refused (line 2 failed), whatever canary is installed. A refusal is handled as a manifest whose signature fails:
     /// fetched once more, then thrown (``ReleaseLogFailure``), and nothing is sent.
+    /// A canary that was the only candidate (nothing published) and failed the log check throws its ``ReleaseLogFailure``.
     public func manifest(seen: UInt64, record: Bool = false) async throws -> ReleaseManifest {
         do {
             return try await fetchManifest(seen: seen, record: record)
-        } catch is ReleaseLogFailure {
-            return try await fetchManifest(seen: seen, record: record)
+        } catch let first as ReleaseLogFailure {
+            do {
+                return try await fetchManifest(seen: seen, record: record)
+            } catch let e as MemberApiError where e.code == MemberApiError.manifestUnavailable && (e.status == 404 || e.status == 0) {
+                throw first
+            }
         }
     }
 
     private func fetchManifest(seen: UInt64, record: Bool) async throws -> ReleaseManifest {
         let sink = record ? records : nil
         let canaryDoc = canary?.served()
-        let c = canaryDoc.flatMap(canaryManifest)
+        var canaryLogFailure: ReleaseLogFailure?
+        let c = canaryDoc.flatMap { canaryManifest($0, logFailure: &canaryLogFailure) }
         var published: ReleaseManifest?
         var publishedDoc: [UInt8] = []
         do {
@@ -156,6 +162,8 @@ public struct AltChannelFlow: Sendable {
                 throw error
             }
         } catch let e as MemberApiError {
+            // Nothing published: a canary refused by the log check says so, rather than that there is no manifest.
+            if c == nil, let canaryLogFailure, e.code == MemberApiError.manifestUnavailable, e.status == 404 { throw canaryLogFailure }
             guard c != nil, e.code == MemberApiError.manifestUnavailable, e.status == 404 else { throw e }
         }
         guard let m = CanaryManifests.choose(published: published, canary: c) else {
@@ -181,10 +189,14 @@ public struct AltChannelFlow: Sendable {
     }
 
     /// The installed canary manifest, verified again with its release log entry; one that no longer verifies, or no longer
-    /// has a valid entry, is retired and ignored.
-    private func canaryManifest(_ served: [UInt8]) -> ReleaseManifest? {
+    /// has a valid entry, is retired and ignored. A release log refusal is kept in [logFailure].
+    private func canaryManifest(_ served: [UInt8], logFailure: inout ReleaseLogFailure?) -> ReleaseManifest? {
         do {
             return try manifests.logged(try manifests.verify(served), served: served)
+        } catch let e as ReleaseLogFailure {
+            logFailure = e
+            canary?.retire(served)
+            return nil
         } catch {
             canary?.retire(served)
             return nil
@@ -197,6 +209,9 @@ public struct AltChannelFlow: Sendable {
     private func enclave(
         release: String?, manifest m: ReleaseManifest, enroll: Bool, onStarting: (@Sendable (Int) -> Void)? = nil
     ) async throws -> (EnclaveInfo, EnclaveVerification) {
+        // A build that checks the release log uses only a manifest that passed it (line 2, with its entry): never one
+        // that reached here by a path that skipped the check.
+        try Self.requireLogged(m, checksReleaseLog: manifests.checksReleaseLog)
         let info = try await api.enclaveWait(release: release, onStarting: onStarting)
         let v = verifyEnclave(info.descriptor, info.attestation, m, enroll, now())
         let e: VerifiedEnclave
@@ -217,6 +232,12 @@ public struct AltChannelFlow: Sendable {
             try timeScales.check(e.descriptor.timeScale)
         }
         return (info, v)
+    }
+
+    /// In a build that checks the release log, [m] must carry the entry its check verified (``ReleaseManifest/loggedEntry``);
+    /// one without it is refused as having no `tlog` (VAULT-MESSAGING §11.10.1), whatever path it came by.
+    static func requireLogged(_ m: ReleaseManifest, checksReleaseLog: Bool) throws(ReleaseLogFailure) {
+        if checksReleaseLog, m.loggedEntry == nil { throw .tlogMissing }
     }
 
     /// Records the verification of the instance a request goes to.

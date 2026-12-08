@@ -99,7 +99,7 @@ import VettIDCrypto
         let parts = v.file.split(separator: "/").map(String.init)
         let raw = try resource(Self.dir + "/" + parts.dropLast().joined(separator: "/"), try #require(parts.last))
         let served = try ServedManifest.parse(raw)
-        let manifest = try ManifestVerifier(pinned: keys).verify(served)
+        let manifest = try ManifestVerifier(pinned: keys, releaseLog: nil).verify(served)
         do {
             let entry = try check.check(served, manifest: manifest)
             #expect(v.pass, "\(v.file) passed; expected one of \(v.acceptable)")

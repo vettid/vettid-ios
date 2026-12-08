@@ -25,7 +25,7 @@ import VettIDCrypto
         ev = EnclaveVerifier(nitro: NitroVerifier(roots: [n.pki.root]))
         let r3 = ManifestSigner.entry(3, hexRep("ab"), "deprecated", endsAt: "2026-12-01T00:00:00Z")
         let r4 = ManifestSigner.entry(4, hexRep("cd"), "active")
-        m7 = try ManifestVerifier(pinned: [try signer.manifestKey]).verify(try signer.serve(ManifestSigner.manifest(7, r3, r4)))
+        m7 = try ManifestVerifier(pinned: [try signer.manifestKey], releaseLog: nil).verify(try signer.serve(ManifestSigner.manifest(7, r3, r4)))
         etk = try KemPrivateKey.generate().publicKey
         t0 = try date("2026-10-02T12:00:00Z")
     }

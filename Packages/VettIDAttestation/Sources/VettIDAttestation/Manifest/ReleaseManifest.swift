@@ -195,8 +195,9 @@ public struct ManifestVerifier: Sendable {
     private let releaseLog: ReleaseLogCheck?
 
     /// [releaseLog]: the build's pinned release log values (``ReleaseLogPinned``), nil for a build that does not check the
-    /// log (VAULT-MESSAGING §11.10.1: it ignores `tlog`).
-    public init(pinned: [ManifestKey], releaseLog: ReleaseLogPins? = nil) {
+    /// log (VAULT-MESSAGING §11.10.1: it ignores `tlog`). No default: every caller says which, so that no path skips the
+    /// check unnoticed.
+    public init(pinned: [ManifestKey], releaseLog: ReleaseLogPins?) {
         self.pinned = pinned
         self.releaseLog = releaseLog.map { ReleaseLogCheck(pins: $0, manifestKeys: pinned) }
     }
@@ -211,6 +212,8 @@ public struct ManifestVerifier: Sendable {
     public func logged(_ manifest: ReleaseManifest, served: [UInt8]) throws(ReleaseLogFailure) -> ReleaseManifest {
         guard let releaseLog else { return manifest }
         guard let s = try? ServedManifest.parse(served) else { throw .manifestMismatch }
+        // The document checked is the one [manifest] was verified from: the same key, as well as the same manifest.
+        guard let k = manifest.keyID, Bytes.constantTimeEquals(Array(k.utf8), Array(s.keyID.utf8)) else { throw .manifestMismatch }
         var m = manifest
         m.loggedEntry = try releaseLog.check(s, manifest: manifest)
         return m

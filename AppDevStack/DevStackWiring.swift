@@ -85,7 +85,7 @@ enum DevStackWiring {
         if let root = env[nitroRootName].flatMap({ Data(base64Encoded: $0) }), let keys = env[manifestKeysName] {
             do {
                 let parsed = try keys.split(separator: ",").map { try ManifestKey(base64: String($0)) }
-                fetched = AltTrust(nitroRoots: [Array(root)], manifestKeys: parsed)
+                fetched = AltTrust(nitroRoots: [Array(root)], manifestKeys: parsed, releaseLog: nil)
             } catch {
                 preconditionFailure("\(testOnlyMarker): \(manifestKeysName) does not parse")
             }
@@ -95,7 +95,9 @@ enum DevStackWiring {
             }
             fetched = asked
         }
-        return AltTrust(nitroRoots: fetched.nitroRoots, manifestKeys: fetched.manifestKeys, timeScales: environment.timeScales)
+        return AltTrust(
+            nitroRoots: fetched.nitroRoots, manifestKeys: fetched.manifestKeys, timeScales: environment.timeScales, releaseLog: nil
+        )
     }
 
     /// `GET /dev/trust`, waited for at launch (a development build started by hand).

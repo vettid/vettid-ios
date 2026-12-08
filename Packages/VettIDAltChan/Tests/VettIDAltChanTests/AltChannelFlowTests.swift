@@ -172,7 +172,7 @@ final class TestParty: AltParty, @unchecked Sendable {
             apiBase: api.server.baseURL, manifestURL: api.server.baseURL + MemberApiClient.manifestPath,
             transport: HTTPTransport(session: api.server.session, sleep: { _ in }), auth: .bearer("guid-1"), sleep: { _ in }
         )
-        let flow = AltChannelFlow(api: client, trust: AltTrust(nitroRoots: [], manifestKeys: [try api.manifestKey], timeScales: timeScales), verifyEnclave: { d, _, m, _, _ in
+        let flow = AltChannelFlow(api: client, trust: AltTrust(nitroRoots: [], manifestKeys: [try api.manifestKey], timeScales: timeScales, releaseLog: nil), verifyEnclave: { d, _, m, _, _ in
             FakeEnclave.verification {
                 guard let e = api.lock.withLock({ api.enclaves.first }), d == e.descriptor else { throw AttestationError.userData }
                 return try e.verified(m)
@@ -328,7 +328,7 @@ final class TestParty: AltParty, @unchecked Sendable {
         api.party = p
         api.start()
         let client = MemberApiClient(apiBase: api.server.baseURL, manifestURL: api.server.baseURL + MemberApiClient.manifestPath, transport: HTTPTransport(session: api.server.session, sleep: { _ in }), auth: .bearer("guid-1"), sleep: { _ in })
-        let f = AltChannelFlow(api: client, trust: AltTrust(nitroRoots: [], manifestKeys: [try api.manifestKey]), verifyEnclave: { _, _, _, _, _ in FakeEnclave.verification { throw AttestationError.chain } })
+        let f = AltChannelFlow(api: client, trust: AltTrust(nitroRoots: [], manifestKeys: [try api.manifestKey], releaseLog: nil), verifyEnclave: { _, _, _, _, _ in FakeEnclave.verification { throw AttestationError.chain } })
         await #expect(throws: AttestationError.chain) { _ = try await f.enroll(party: p, vaultID: "v", userGuid: "guid-1", pin: "246802", attester: SoftAttester()) }
         #expect(!api.requests.contains { $0.path == "/api/vault/enroll" })
     }
@@ -338,7 +338,7 @@ final class TestParty: AltParty, @unchecked Sendable {
         let (api, p, _) = try setUp()
         let client = MemberApiClient(apiBase: api.server.baseURL, manifestURL: api.server.baseURL + MemberApiClient.manifestPath, transport: HTTPTransport(session: api.server.session, sleep: { _ in }), auth: .bearer("guid-1"), sleep: { _ in })
         let other = try FakeEnclave("inst-z")
-        let f = AltChannelFlow(api: client, trust: AltTrust(nitroRoots: [], manifestKeys: [try api.manifestKey]), verifyEnclave: { _, _, m, _, _ in other.verification(m) })
+        let f = AltChannelFlow(api: client, trust: AltTrust(nitroRoots: [], manifestKeys: [try api.manifestKey], releaseLog: nil), verifyEnclave: { _, _, m, _, _ in other.verification(m) })
         await #expect(throws: AltChannelFailure.self) { _ = try await f.enroll(party: p, vaultID: "v", userGuid: "guid-1", pin: "246802", attester: SoftAttester()) }
     }
 

@@ -95,12 +95,20 @@ import VettIDTesting
         let withCanary = AltChannelFlow(api: Self.client(api), trust: AltTrust(nitroRoots: [], manifestKeys: [try api.manifestKey], releaseLog: try log.pins()), canary: canary)
         let m = try await withCanary.manifest(seen: 0)
         #expect(m.serial == 7 && m.loggedEntry != nil && canary.retired == 1)
-        // Nothing published (404): a canary without an entry is retired and nothing is used.
+        // Nothing published (404): a canary without an entry is retired and nothing is used; the refusal says why (its
+        // release log failure), not that no manifest is published, also after the fetch once more finds nothing.
         api.manifestStatus = 404
         let again = TestCanary(unlogged)
         let flow404 = AltChannelFlow(api: Self.client(api), trust: AltTrust(nitroRoots: [], manifestKeys: [try api.manifestKey], releaseLog: try log.pins()), canary: again)
-        await #expect(throws: MemberApiError.self) { _ = try await flow404.manifest(seen: 0) }
-        #expect(again.retired == 1)
+        await #expect(throws: ReleaseLogFailure.tlogMissing) { _ = try await flow404.manifest(seen: 0) }
+        #expect(again.retired == 1 && again.served() == nil)
+        // With the canary gone, nothing published is "manifest unavailable" again.
+        do {
+            _ = try await flow404.manifest(seen: 0)
+            Issue.record("a manifest with nothing published and no canary")
+        } catch let e as MemberApiError {
+            #expect(e.code == MemberApiError.manifestUnavailable)
+        }
         // With its entry, the canary is used while nothing is published.
         let good = TestCanary(logged)
         let flowGood = AltChannelFlow(api: Self.client(api), trust: AltTrust(nitroRoots: [], manifestKeys: [try api.manifestKey], releaseLog: try log.pins()), canary: good)
@@ -148,6 +156,71 @@ import VettIDTesting
         api.tlogServed = true
         let m = try await flow.manifest(seen: 0)
         #expect(m.serial == 8 && m.loggedEntry != nil && canary.retired == 1)
+    }
+
+    /// The serial rule comes before the release log check: a manifest both older than the serial seen and without a valid
+    /// entry is refused as older, at once (not fetched again as a log failure would be), and nothing is sent.
+    @Test func aManifestOlderThanSeenAndWithABadTlogIsRefusedAsOlder() async throws {
+        let log = TestReleaseLogServing()
+        let sink = RecordSink()
+        let (api, _, f) = try setUp(releaseLog: try log.pins(), serving: log, records: sink)
+        api.tlogServed = false
+        await #expect(throws: AltRefused.manifestOlder) { _ = try await f.manifest(seen: 8, record: true) }
+        #expect(manifestFetches(api) == 1)
+        #expect(sink.last?.failed == .manifest)
+        // Not older: the same document is refused by the log check, fetched once more.
+        await #expect(throws: ReleaseLogFailure.tlogMissing) { _ = try await f.manifest(seen: 7) }
+        #expect(manifestFetches(api) == 3)
+    }
+
+    /// A published manifest at or above the canary's serial but below the serial seen is refused as older, and the canary
+    /// stays installed: it is retired only by a published manifest that passed every check.
+    @Test func aPublishedManifestBelowSeenLeavesTheCanary() async throws {
+        let log = TestReleaseLogServing()
+        let (api, _, _) = try setUp(releaseLog: try log.pins(), serving: log)
+        for (published, canarySerial) in [(UInt64(8), UInt64(8)), (8, 7)] {
+            api.manifestSerial = canarySerial
+            let canary = TestCanary(try api.served(tlog: true))
+            api.manifestSerial = published
+            let flow = try canaryFlow(api, log, canary)
+            await #expect(throws: AltRefused.manifestOlder) { _ = try await flow.manifest(seen: 9) }
+            #expect(canary.retired == 0 && canary.served() != nil, "published \(published), canary \(canarySerial)")
+            // Once seen allows it, the published manifest retires the canary.
+            let m = try await flow.manifest(seen: published)
+            #expect(m.serial == published && canary.retired == 1)
+        }
+    }
+
+    /// The phone's clock set a year ahead or behind changes no result of the release log check in the flow: the same
+    /// manifest with the same entry, and the same refusal without one.
+    @Test func thePhoneClockAYearAheadOrBehindChangesNothing() async throws {
+        let log = TestReleaseLogServing()
+        let year: TimeInterval = 365 * 24 * 3600
+        let (api, _, _) = try setUp(releaseLog: try log.pins(), serving: log)
+        var entries: [LoggedEntry?] = []
+        for offset in [0, year, -year] {
+            let flow = AltChannelFlow(api: Self.client(api), trust: AltTrust(nitroRoots: [], manifestKeys: [try api.manifestKey], releaseLog: try log.pins()), now: { Date().addingTimeInterval(offset) })
+            api.tlogServed = true
+            entries.append(try await flow.manifest(seen: 0).loggedEntry)
+            api.tlogServed = false
+            await #expect(throws: ReleaseLogFailure.tlogMissing) { _ = try await flow.manifest(seen: 0) }
+        }
+        #expect(entries.count == 3 && entries.allSatisfy { $0 != nil && $0 == entries[0] })
+    }
+
+    /// A build that checks the release log sends nothing to an enclave for a manifest without its verified entry, whatever
+    /// path it came by; a build that does not check it does.
+    @Test func anEnclaveIsUsedOnlyWithALoggedManifestWhenTheLogIsChecked() throws {
+        let log = TestReleaseLogServing()
+        let (api, _, _) = try setUp(releaseLog: try log.pins(), serving: log)
+        let unlogged = try ManifestVerifier(pinned: [try api.manifestKey], releaseLog: nil).verify(try api.served(tlog: true))
+        #expect(unlogged.loggedEntry == nil)
+        #expect(throws: ReleaseLogFailure.tlogMissing) { try AltChannelFlow.requireLogged(unlogged, checksReleaseLog: true) }
+        try AltChannelFlow.requireLogged(unlogged, checksReleaseLog: false)
+        let v = ManifestVerifier(pinned: [try api.manifestKey], releaseLog: try log.pins())
+        let served = try api.served(tlog: true)
+        let logged = try v.logged(try v.verify(served), served: served)
+        try AltChannelFlow.requireLogged(logged, checksReleaseLog: true)
     }
 
     /// Production pins no release log values (``ReleaseLogPinned/production``): its manifests are used as before, `tlog`
