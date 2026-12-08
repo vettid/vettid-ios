@@ -182,21 +182,39 @@ public final class CanaryManifestManager: CanaryManifestRepository {
     /// The published manifest's serial; nil only when nothing is published yet (a 404, before a channel's first
     /// release). Any other failure to read it, or a published manifest that fails verification, refuses the
     /// installation ("It could not be checked. Try again."): the check is what keeps a stale canary out (the owner's
-    /// decision, vettid-ios #67; §11.10.1 would install, and vettid-android is changed to match).
+    /// decision, vettid-ios #67; §11.10.1 would install, and vettid-android is changed to match). A release log refusal
+    /// is handled as in the flows: fetched once more, which must pass (a 404 there refuses too), then refused.
     private func publishedSerial() async throws -> UInt64? {
+        do {
+            return try await fetchPublishedSerial(afterLogRefusal: false)
+        } catch is ReleaseLogFailure {
+            return try await fetchPublishedSerial(afterLogRefusal: true)
+        }
+    }
+
+    /// One fetch of the published manifest's serial; a release log refusal of the first fetch is thrown as it is, to
+    /// be fetched once more.
+    private func fetchPublishedSerial(afterLogRefusal: Bool) async throws -> UInt64? {
         let doc: [UInt8]
         do {
             doc = try await published()
-        } catch let e as MemberApiError where e.status == 404 && e.code == MemberApiError.manifestUnavailable {
+        } catch let e as MemberApiError where !afterLogRefusal && e.status == 404 && e.code == MemberApiError.manifestUnavailable {
             return nil
         } catch {
             throw Self.refused(CanaryManifestCodes.unchecked, cause: error)
         }
+        // A published manifest this build would refuse, its release log check included, refuses the installation: a
+        // canary never masks a failed served manifest (§11.10.1).
+        let m: ReleaseManifest
         do {
-            // A published manifest this build would refuse, its release log check included, refuses the installation: a
-            // canary never masks a failed served manifest (§11.10.1).
-            return try verifier.logged(try verifier.verify(doc), served: doc).serial
+            m = try verifier.verify(doc)
         } catch {
+            throw Self.refused(CanaryManifestCodes.unchecked, cause: error)
+        }
+        do {
+            return try verifier.logged(m, served: doc).serial
+        } catch {
+            if !afterLogRefusal { throw error }
             throw Self.refused(CanaryManifestCodes.unchecked, cause: error)
         }
     }

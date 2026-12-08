@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import Testing
 import VettIDAltChan
+import VettIDAltChanTesting
 import VettIDAttestation
 import VettIDCrypto
 @testable import VettIDData
@@ -79,6 +80,42 @@ import VettIDKeys
         #expect(canary.canaryManifest == nil)
     }
 
+    /// A published manifest refused by the release log check is fetched once more, as in the flows: a refetch that
+    /// passes lets the canary install; one that fails again, or finds nothing published (404), refuses it as "could not
+    /// be checked".
+    @Test func aPublishedLogRefusalIsFetchedOnceMore() async throws {
+        let service = try FakeVaultService()
+        let phone = try TestVaultPhone(service: service)
+        defer { phone.close() }
+        let key = P256.Signing.PrivateKey()
+        let log = TestReleaseLogServing()
+        let trust = AltTrust(nitroRoots: [], manifestKeys: [try ManifestKey(spki: Array(key.publicKey.derRepresentation))], releaseLog: try log.pins())
+        let logged = try log.logged(try service.servedManifest(serial: 7, signer: key), manifestKey: key)
+        let unlogged = try service.servedManifest(serial: 7, signer: key)
+        let canaryDoc = try log.logged(try service.canaryDocument(serial: 8, signer: key), manifestKey: key)
+        let notFound = MemberApiError(status: 404, code: MemberApiError.manifestUnavailable)
+        for (i, answers) in [[unlogged, logged], [unlogged, unlogged], [unlogged, nil]].enumerated() {
+            let served = PublishedAnswers(answers, notFound: notFound)
+            let store = CanaryManifestStore(file: EncryptedFileStore(
+                url: phone.directory.appendingPathComponent("canary-refetch-\(i)"), purpose: VaultFiles.canary, keys: phone.fileKeys,
+                protectedData: phone.protectedData
+            ))
+            let manager = CanaryManifestManager(store: store, trust: trust, seen: { 0 }, published: { try served.next() })
+            if i == 0 {
+                let v = try await manager.installCanaryManifest(canaryDoc)
+                #expect(v.serial == 8 && served.fetches == 2)
+                continue
+            }
+            do {
+                _ = try await manager.installCanaryManifest(canaryDoc)
+                Issue.record("installed after \(answers.count) fetches")
+            } catch let f as VaultFailure {
+                #expect(f.kind == .manifest && f.code == CanaryManifestCodes.unchecked, "case \(i)")
+            }
+            #expect(served.fetches == 2 && store.served() == nil, "case \(i)")
+        }
+    }
+
     /// An installed canary without a valid entry is dropped when it is read at the start and when it is read again: the
     /// release log check runs at every selection, not only at the installation.
     @Test func anInstalledCanaryWithoutAValidEntryIsDroppedWhenRead() async throws {
@@ -137,3 +174,28 @@ import VettIDKeys
 }
 
 // swiftlint:enable line_length
+
+/// The published manifest's answers, in order (nil: nothing published), counting the fetches.
+private final class PublishedAnswers: @unchecked Sendable {
+    private let lock = NSLock()
+    private var answers: [[UInt8]?]
+    private let notFound: MemberApiError
+    private var count = 0
+
+    init(_ answers: [[UInt8]?], notFound: MemberApiError) {
+        self.answers = answers
+        self.notFound = notFound
+    }
+
+    var fetches: Int { lock.withLock { count } }
+
+    func next() throws -> [UInt8] {
+        let a: [UInt8]? = try lock.withLock {
+            count += 1
+            guard !answers.isEmpty else { throw notFound }
+            return answers.removeFirst()
+        }
+        guard let a else { throw notFound }
+        return a
+    }
+}
