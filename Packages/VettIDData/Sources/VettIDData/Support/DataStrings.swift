@@ -362,7 +362,7 @@ enum DataStrings {
         )
     }
     /// The owner's approved text (2026-11-03), word for word the same as vettid-android's (#271); it gives no advice to unblock,
-    /// since the app has no block list.
+    /// since the app offers no unblocking, as Android's does not.
     static var failureBlocked: String {
         String(
             localized: "data_failure_blocked",
