@@ -403,12 +403,10 @@ extension FakeVaultRepository: AccountRepository {
         vaultDeletedNotice = false
     }
 
-    public func returnToPreviousReleaseRefusal() -> ReturnRefusal? { returnRefusal }
-
-    public func returnToPreviousRelease(pin: String) -> Bool {
+    public func returnToPreviousRelease(pin: String) -> ReturnRefusal? {
         calls.append("returnToPreviousRelease")
         returnPins.append(pin)
-        return returnStarts
+        return returnStarts ? nil : (returnRefusal ?? .nothingToReturnTo)
     }
 
     public func clearAppData() async -> Bool {

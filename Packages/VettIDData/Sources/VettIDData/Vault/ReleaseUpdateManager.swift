@@ -307,12 +307,15 @@ public final class ReleaseUpdateManager: ReleaseUpdateRepository {
         return nil
     }
 
-    public func returnToPrevious(pin: String, generation: Int?) -> Bool {
-        guard !pin.isEmpty, returnRefusal() == nil, let m = ops.unconfirmedMove() else { return false }
+    /// The way back, or why it did not start, read once with the decision (an empty PIN, which the screens never send,
+    /// starts nothing either).
+    public func returnToPrevious(pin: String, generation: Int?) -> ReturnRefusal? {
+        if let refusal = returnRefusal() { return refusal }
+        guard !pin.isEmpty, let m = ops.unconfirmedMove() else { return .nothingToReturnTo }
         progress = UpdateProgress(step: .abandoning, from: m.from, to: m.to, canAbandon: true)
         let pin = taken(pin, generation)
         launch { [self] in await wayBack(pin) }
-        return true
+        return nil
     }
 
     /// The way back (§11.10.4): `abandoned`, or N's `refused` `downgrade` (no move was pending any more), is back on

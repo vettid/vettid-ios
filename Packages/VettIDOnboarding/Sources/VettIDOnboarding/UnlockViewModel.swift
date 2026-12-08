@@ -378,8 +378,8 @@ public final class UnlockViewModel: UnlockActions {
         state.message = nil
         // Refused before anything was sent (an update running, the owner check or a change first): said with its own cause
         // (chosen; not in the spec; vettid-android shows its general message).
-        if !vault.returnToPreviousRelease(pin: pin) {
-            state.message = .returnRefused(vault.returnToPreviousReleaseRefusal() ?? .nothingToReturnTo)
+        if let refusal = vault.returnToPreviousRelease(pin: pin) {
+            state.message = .returnRefused(refusal)
         }
     }
 

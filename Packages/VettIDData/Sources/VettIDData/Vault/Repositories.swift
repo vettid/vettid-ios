@@ -310,9 +310,9 @@ public protocol VaultRepository:
     var unconfirmedMove: UnconfirmedMove? { get }
 
     /// (IOS-PLAN §4.3 point 3) "Return to release N", confirmed on the unlock screen, with its PIN: the release update's way
-    /// back, shown over every phase. False when it did not start (why: ``returnToPreviousReleaseRefusal()``). Default: false.
-    func returnToPreviousRelease(pin: String) -> Bool
-    func returnToPreviousReleaseRefusal() -> ReturnRefusal?
+    /// back, shown over every phase. Nil when it started; else why it did not, read once with the decision. Default:
+    /// ``ReturnRefusal/nothingToReturnTo``.
+    func returnToPreviousRelease(pin: String) -> ReturnRefusal?
 
     /// (iPhone, IOS-PLAN §6.3 item 5) The earlier-secret step, only on the member's tap: an unlock with [pin] and each
     /// replaced record of the phone secret, newest first, each once. Default: ``FailureKind/notSupported``.

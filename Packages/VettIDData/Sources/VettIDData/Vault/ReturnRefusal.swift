@@ -13,6 +13,5 @@ public enum ReturnRefusal: Equatable, Sendable {
 }
 
 public extension VaultRepository {
-    func returnToPreviousRelease(pin: String) -> Bool { false }
-    func returnToPreviousReleaseRefusal() -> ReturnRefusal? { nil }
+    func returnToPreviousRelease(pin: String) -> ReturnRefusal? { .nothingToReturnTo }
 }
