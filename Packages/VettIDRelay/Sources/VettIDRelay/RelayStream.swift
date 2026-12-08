@@ -109,12 +109,15 @@ public final class RelayStream: CollectStream, @unchecked Sendable {
 
     public func close() { task.cancel(with: .normalClosure, reason: nil) }
 
-    /// Whether a keepalive tick came [elapsed] after the one before late enough that the app was suspended in between: a
-    /// whole interval more than it slept (chosen; not in the spec). Its unanswered ping says nothing of the network.
-    static func tickIsLate(_ elapsed: Duration) -> Bool { elapsed >= .seconds(2 * pingInterval) }
+    /// Whether a keepalive tick came [elapsed] after the one before late enough that the app was suspended in between: more
+    /// than ``lateTick`` over the interval it slept (chosen; not in the spec). Its unanswered ping says nothing of the network.
+    static func tickIsLate(_ elapsed: Duration) -> Bool { elapsed > .seconds(pingInterval + lateTick) }
 
-    /// What a session that ended with close [code] reports: nothing for a normal closure, a relay going away (1001) or a
-    /// session closed to back off (1013), `mailbox_unknown` for 4404, a
+    /// How much later than its interval a keepalive tick may come and still be on time.
+    static let lateTick: TimeInterval = 5
+
+    /// What a session that ended with close [code] reports: nothing for a normal closure, ``RelayError/closedByRelay(_:)``
+    /// for a relay going away (1001) or a session closed to back off (1013), `mailbox_unknown` for 4404, a
     /// refused upgrade ([upgradeStatus] ≥ 400) as the relay's error parser reads its status and headers (`Retry-After`,
     /// RELAY-PROTOCOL §7.2; the body of a refused upgrade is not available to `URLSessionWebSocketTask`, so the code is
     /// `http_<status>`), a transport error otherwise.
@@ -132,10 +135,12 @@ public final class RelayStream: CollectStream, @unchecked Sendable {
             return RelayError(status: 503, code: pingLate ? RelayError.pingLate : "http_ping", message: "ping unanswered")
         }
         switch code {
+        case normalClosure: return nil
         // A relay that restarts closes with 1001 and one that sheds a session with 1013: both are collected by long-poll for
         // the jittered pause of a normal close (``MailboxCollector/closedNormally(lasted:refusals:)``), so that the phones
-        // of a restarting relay don't all reopen together.
-        case normalClosure, goingAway, tryAgainLater: return nil
+        // of a restarting relay don't all reopen together. They are told as failed rounds all the same: the relay may have
+        // leased a frame it never wrote before it closed, which comes back only when its lease ends.
+        case goingAway, tryAgainLater: return RelayError.closedByRelay(code)
         default:
             if upgradeStatus >= 400 { return RelayClient.error(HTTPAnswer(status: upgradeStatus, headers: upgradeHeaders, body: [])) }
             return code == 0 ? (error as? URLError) ?? URLError(.networkConnectionLost) : URLError(.networkConnectionLost)
@@ -305,12 +310,15 @@ public struct MailboxCollector: Sendable {
             let started = now()
             do {
                 try await round(useSocket: useSocket, handle)
-                let lasted = now().timeIntervalSince(started)
-                if useSocket { pollUntil = closedNormally(lasted: lasted, refusals: &socketRefusals) }
-                // A session the relay closes at once is no connection: the relay isn't back.
-                if useSocket, lasted < Self.minSession { continue }
-                if failures > 0 { onRecovered() }
-                failures = 0
+                if useSocket {
+                    pollUntil = socketClosed(since: started, refusals: &socketRefusals, failures: &failures)
+                } else {
+                    recovered(&failures)
+                }
+            } catch let e as RelayError where useSocket && e.isClosedByRelay {
+                // A session the relay closed going away or to back off: told as failed (``round(useSocket:_:)``), then
+                // paused as a normal close is, and no failure of the path (chosen; not in the spec).
+                pollUntil = socketClosed(since: started, refusals: &socketRefusals, failures: &failures)
             } catch let e as RelayError {
                 // An upgrade the relay refused (its code is the status's, not a relay code: 4404 is `mailbox_unknown`) is
                 // collected by long-poll for the pause, whatever its status: the long-poll then meets the refusal's real
@@ -343,6 +351,22 @@ public struct MailboxCollector: Sendable {
                 try await sleep(retryDelay(failures, 0))
             }
         }
+    }
+
+    /// A socket session begun at [started] that the relay closed (normally, going away or to back off): until when it is
+    /// collected by long-poll (``closedNormally(lasted:refusals:)``). A session the relay closes at once is no connection:
+    /// the relay isn't back, so [failures] stand.
+    private func socketClosed(since started: Date, refusals: inout Int, failures: inout Int) -> Date {
+        let lasted = now().timeIntervalSince(started)
+        let until = closedNormally(lasted: lasted, refusals: &refusals)
+        if lasted >= Self.minSession { recovered(&failures) }
+        return until
+    }
+
+    /// A round that reached the relay: [failures] in a row end, told once.
+    private func recovered(_ failures: inout Int) {
+        if failures > 0 { onRecovered() }
+        failures = 0
     }
 
     /// Until when a session the relay closed normally after [lasted] is collected by long-poll; [refusals] is the count of
@@ -452,4 +476,14 @@ extension RelayError {
     /// The code of a socket this side ended for a ping left unanswered across a suspension (``RelayStream/tickIsLate(_:)``):
     /// no relay code, and no refusal in a row.
     static let pingLate = "http_ping_late"
+
+    /// The end of a socket the relay closed with [code], 1001 (going away) or 1013 (back off): `closed_<code>`, no relay
+    /// code and no refused upgrade.
+    static func closedByRelay(_ code: Int) -> RelayError {
+        RelayError(status: 503, code: "\(closedPrefix)\(code)", message: "closed by the relay")
+    }
+
+    static let closedPrefix = "closed_"
+
+    var isClosedByRelay: Bool { code.hasPrefix(Self.closedPrefix) }
 }

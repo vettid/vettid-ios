@@ -137,13 +137,67 @@ extension MailboxCollectorTests {
     @Test func aRelayGoingAwayTakesTheJitteredPause() async throws {
         let lost = URLError(.networkConnectionLost)
         for code in [RelayStream.goingAway, RelayStream.tryAgainLater] {
-            #expect(RelayStream.closeError(code: code, error: lost) == nil, "\(code)")
+            let e = RelayStream.closeError(code: code, error: lost) as? RelayError
+            #expect(e?.code == "closed_\(code)" && e?.isClosedByRelay == true && e?.retryable == true, "\(code)")
         }
+        #expect(RelayStream.closeError(code: RelayStream.normalClosure, error: lost) == nil)
         let ownEnd = RelayStream.closeError(code: RelayStream.goingAway, endedByPing: true, error: lost) as? RelayError
         #expect(ownEnd?.code == "http_ping", "this side's own ping end still wins")
         let end = RelayStream.closeError(code: RelayStream.goingAway, error: lost)
         let gaps = await socketGaps(sessions: 3, held: 60, end: end, fullJitter: true)
         #expect(gaps.count == 2 && gaps.allSatisfy { $0 > 6.25 && $0 <= 7.25 }, "5 s and 1.25 s of jitter each time: \(gaps)")
+    }
+
+    /// A session the relay closed going away (1001) or to back off (1013) is told as a failed round (`onFailed`), so that
+    /// what the relay leased and never wrote is counted as cut; a normal close (1000) is not. Neither is a failure of the
+    /// path: the long-poll that follows is not held back by a retry delay.
+    @Test func aRelayCloseIsToldAsAFailedRound() async throws {
+        let lost = URLError(.networkConnectionLost)
+        for code in [RelayStream.goingAway, RelayStream.tryAgainLater, RelayStream.normalClosure] {
+            let clock = PauseClock()
+            let failed = Recorder<String>()
+            let slept = Recorder<TimeInterval>()
+            let recovered = Recorder<Int>()
+            let end = RelayStream.closeError(code: code, error: lost)
+            let src = FakeSource([.messages([Self.msg("01P")])], stream: FakeStream([Self.msg("01S")], end: end))
+            await #expect(throws: RelayError.self) {
+                try await MailboxCollector(
+                    source: src, mode: .webSocket, now: { clock.value }, sleep: { slept.add($0); clock.advance($0) },
+                    random: { $0.lowerBound }, onRecovered: { recovered.add(1) },
+                    onFailed: { e, _ in failed.add((e as? RelayError)?.code ?? "\(e)") }
+                ).run { if $0.msgID == "01S" { clock.advance(60) } }
+            }
+            let told = failed.all.filter { $0.hasPrefix(RelayError.closedPrefix) }
+            #expect(told == (code == RelayStream.normalClosure ? [] : ["closed_\(code)"]), "\(code): \(failed.all)")
+            #expect(slept.all.isEmpty, "\(code): no retry delay before the long-poll: \(slept.all)")
+            #expect(recovered.all.isEmpty, "\(code): no failure of the path to recover from")
+        }
+    }
+
+    /// A socket the relay closes at once, normally or going away, is no sign the relay is back: after a transport failure
+    /// the recovery is told only once a round got through, not at that close.
+    @Test func aSocketClosedAtOnceIsNoRecovery() async throws {
+        let lost = URLError(.networkConnectionLost)
+        for end in [nil, RelayStream.closeError(code: RelayStream.goingAway, error: lost)] {
+            let clock = PauseClock()
+            let events = Recorder<String>()
+            let first = FakeStream([], end: lost)
+            let src = FakeSource([.messages([Self.msg("01P")])], stream: first, later: [FakeStream([Self.msg("01S")], end: end)])
+            await #expect(throws: RelayError.self) {
+                try await MailboxCollector(
+                    source: src, mode: .webSocket, fallback: 8, now: { clock.value }, sleep: { _ in clock.advance(10) },
+                    random: { $0.lowerBound }, onRecovered: { events.add("recovered") }
+                ).run { events.add($0.msgID) }
+            }
+            #expect(events.all == ["01S", "01P", "recovered"], "\(String(describing: end)): \(events.all)")
+        }
+    }
+
+    /// A relay that keeps closing with 1001 every few seconds backs off as one that closes normally does.
+    @Test func aRelayThatKeepsGoingAwayBacksOff() async throws {
+        let end = RelayStream.closeError(code: RelayStream.goingAway, error: URLError(.networkConnectionLost))
+        let gaps = await socketGaps(sessions: 4, held: 3, end: end)
+        #expect(gaps.count == 3 && gaps[0] > 5 && gaps[0] <= 6 && gaps[1] > 10 && gaps[1] <= 11 && gaps[2] > 20 && gaps[2] <= 21, "\(gaps)")
     }
 
     /// A transport failure (a relay gone without a close frame) pauses the socket for the fallback period and the jitter.
@@ -153,12 +207,12 @@ extension MailboxCollectorTests {
         #expect(MailboxCollector(source: FakeSource([]), fallback: 8, random: { $0.upperBound }).transportPause() == 10)
     }
 
-    /// A tick a whole interval late (the app was suspended) ends the socket as late, and that end does not add to the
+    /// A tick more than 5 s late (the app was suspended) ends the socket as late, and that end does not add to the
     /// pauses in a row: sessions of a minute each ended so pause 5 s each time, not 5 s, 10 s, 20 s.
     @Test func aLateTickPingEndDoesNotAddToThePauses() async throws {
         #expect(!RelayStream.tickIsLate(.seconds(RelayStream.pingInterval)))
-        #expect(!RelayStream.tickIsLate(.seconds(2 * RelayStream.pingInterval) - .milliseconds(1)))
-        #expect(RelayStream.tickIsLate(.seconds(2 * RelayStream.pingInterval)))
+        #expect(!RelayStream.tickIsLate(.seconds(RelayStream.pingInterval + RelayStream.lateTick)))
+        #expect(RelayStream.tickIsLate(.seconds(RelayStream.pingInterval + RelayStream.lateTick) + .milliseconds(1)))
         let lost = URLError(.networkConnectionLost)
         let late = RelayStream.closeError(code: 0, endedByPing: true, pingLate: true, error: lost)
         #expect((late as? RelayError)?.code == RelayError.pingLate)
