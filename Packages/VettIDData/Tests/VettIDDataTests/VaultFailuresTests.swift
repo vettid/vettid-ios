@@ -113,6 +113,10 @@ import VettIDRelay
         #expect(weak.kind == .weakPassword && weak.weakPasswordReason == "common")
         #expect((VaultFailures.map(op("backoff", #"{"retry_after":42}"#)) as? VaultFailure)?.retryAfterSeconds == 42)
         #expect((VaultFailures.map(op("backoff", #"{"retry_after":"30"}"#)) as? VaultFailure)?.retryAfterSeconds == 0)
+        // An oversized wait is capped at a day, as the relay's and the member API's are.
+        #expect((VaultFailures.map(op("rate_limited", #"{"retry_after":31536000000}"#)) as? VaultFailure)?.retryAfterSeconds == 86_400)
+        #expect((VaultFailures.map(op("backoff", #"{"retry_after":86401}"#)) as? VaultFailure)?.retryAfterSeconds == 86_400)
+        #expect((VaultFailures.map(op("backoff", #"{"retry_after":86400}"#)) as? VaultFailure)?.retryAfterSeconds == 86_400)
         #expect((VaultFailures.map(op("backoff", #"{"retry_after":-1}"#)) as? VaultFailure)?.retryAfterSeconds == 0)
         #expect((VaultFailures.map(op("backoff")) as? VaultFailure)?.retryAfterSeconds == 0)
         let limit = (VaultFailures.map(op("limit", #"{"limit":"items","max":500}"#)) as? VaultFailure)?.limit

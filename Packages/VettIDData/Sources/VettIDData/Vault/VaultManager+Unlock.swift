@@ -420,7 +420,8 @@ extension VaultManager {
 
     /// A sealed refusal (§11.4) as the screens see it.
     static func refusal(_ r: UnlockResult) -> UnlockAttempt { // swiftlint:disable:this cyclomatic_complexity
-        let wait = Int64(clamping: r.retryAfterSeconds)
+        // At most a day, as an error's `retry_after` (``VaultFailures/maxRetryAfterSeconds``). (chosen; not in the spec)
+        let wait = min(Int64(clamping: r.retryAfterSeconds), VaultFailures.maxRetryAfterSeconds)
         return switch r.code {
         case "bad_pin": .badPin(retryAfterSeconds: wait)
         case "backoff": .backoff(retryAfterSeconds: wait)

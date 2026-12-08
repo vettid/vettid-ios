@@ -122,6 +122,15 @@ import VettIDRelay
         let unknown = VaultManager.refusal(UnlockResult(ok: false, code: "some_new_code"))
         #expect(unknown == .failed(.vaultCode("some_new_code"), code: "some_new_code"))
         #expect(VaultManager.refusal(UnlockResult(ok: false, code: nil)) == .failed(.vaultCode("unknown"), code: nil))
+        // A sealed refusal's wait is capped at a day, as an error's `retry_after` is.
+        var huge = UnlockResult(ok: false, code: "backoff")
+        huge.retryAfterSeconds = UInt64.max
+        #expect(VaultManager.refusal(huge) == .backoff(retryAfterSeconds: 86_400))
+        huge.code = "bad_pin"
+        huge.retryAfterSeconds = 86_401
+        #expect(VaultManager.refusal(huge) == .badPin(retryAfterSeconds: 86_400))
+        huge.retryAfterSeconds = 30
+        #expect(VaultManager.refusal(huge) == .badPin(retryAfterSeconds: 30))
         #expect(VaultFailures.enrollFailure("Odd Code") == .vaultCode("unknown"))
         #expect(VaultFailures.enrollFailure("new_one") == .vaultCode("new_one"))
         #expect(VaultFailures.enrollFailure(nil) == .other)
