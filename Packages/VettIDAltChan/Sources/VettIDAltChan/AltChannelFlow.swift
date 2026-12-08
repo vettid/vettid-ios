@@ -131,21 +131,22 @@ public struct AltChannelFlow: Sendable {
     /// Then the release log check of a build that pins it (VAULT-MESSAGING §11.10.1), of the published manifest and of the
     /// canary one: a canary without a valid entry is retired and not used, and a published manifest without one is
     /// refused (line 2 failed), whatever canary is installed. A refusal is handled as a manifest whose signature fails:
-    /// fetched once more, then thrown (``ReleaseLogFailure``), and nothing is sent.
+    /// fetched once more, which must pass (a 404 there throws the first refusal: no canary), then thrown
+    /// (``ReleaseLogFailure``), and nothing is sent.
     /// A canary that was the only candidate (nothing published) and failed the log check throws its ``ReleaseLogFailure``.
     public func manifest(seen: UInt64, record: Bool = false) async throws -> ReleaseManifest {
         do {
             return try await fetchManifest(seen: seen, record: record)
         } catch let first as ReleaseLogFailure {
             do {
-                return try await fetchManifest(seen: seen, record: record)
+                return try await fetchManifest(seen: seen, record: record, afterLogRefusal: true)
             } catch let e as MemberApiError where e.code == MemberApiError.manifestUnavailable && (e.status == 404 || e.status == 0) {
                 throw first
             }
         }
     }
 
-    private func fetchManifest(seen: UInt64, record: Bool) async throws -> ReleaseManifest {
+    private func fetchManifest(seen: UInt64, record: Bool, afterLogRefusal: Bool = false) async throws -> ReleaseManifest {
         let sink = record ? records : nil
         let canaryDoc = canary?.served()
         var canaryLogFailure: ReleaseLogFailure?
@@ -162,6 +163,7 @@ public struct AltChannelFlow: Sendable {
                 throw error
             }
         } catch let e as MemberApiError {
+            if afterLogRefusal { throw e } // The fetch once more after a log refusal: a 404 is no pass, and no canary.
             // Nothing published: a canary refused by the log check says so, rather than that there is no manifest.
             if c == nil, let canaryLogFailure, e.code == MemberApiError.manifestUnavailable, e.status == 404 { throw canaryLogFailure }
             guard c != nil, e.code == MemberApiError.manifestUnavailable, e.status == 404 else { throw e }

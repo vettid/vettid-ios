@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import VettIDAltChan
+import VettIDAltChanTesting
 import VettIDAttestation
 import VettIDCrypto
 import VettIDRelay
@@ -139,6 +140,25 @@ import VettIDTesting
         api.tlogServed = true
         let m = try await flow.manifest(seen: 0)
         #expect(m.serial == 8 && m.loggedEntry != nil && canary.retired == 0)
+    }
+
+    /// A published manifest refused by the log check, then nothing published (404) on the fetch once more: refused with
+    /// the log failure, and the installed canary is not used, though a first fetch's 404 would use it.
+    @Test func aRefetchAfterALogRefusalThatFindsNothingPublishedRefusesAndSkipsTheCanary() async throws {
+        let log = TestReleaseLogServing()
+        let (api, _, _) = try setUp(releaseLog: try log.pins(), serving: log)
+        api.manifestSerial = 8
+        let canary = TestCanary(try api.served(tlog: true))
+        api.manifestSerial = 7
+        api.tlogServed = false
+        api.manifestStatuses = [nil, 404]
+        let flow = try canaryFlow(api, log, canary)
+        await #expect(throws: ReleaseLogFailure.tlogMissing) { _ = try await flow.manifest(seen: 0) }
+        #expect(manifestFetches(api) == 2 && canary.retired == 0 && canary.served() != nil)
+        // A first fetch's 404 still uses the canary.
+        api.manifestStatuses = [404]
+        let m = try await flow.manifest(seen: 0)
+        #expect(m.serial == 8 && m.loggedEntry != nil && manifestFetches(api) == 3)
     }
 
     /// The canary is retired only once the published manifest that reached its serial passed the release log check.

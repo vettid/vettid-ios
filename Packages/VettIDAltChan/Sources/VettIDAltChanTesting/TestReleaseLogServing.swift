@@ -5,20 +5,22 @@ import VettIDCrypto
 
 // swiftlint:disable line_length
 
-/// TEST ONLY: a synthetic Rekor v1 log of one entry for the flows' tests (VAULT-MESSAGING §11.10.1): its TrustedRoot,
+/// TEST ONLY: a synthetic Rekor v1 log of one entry for the flows' and the phone's tests (VAULT-MESSAGING §11.10.1): its TrustedRoot,
 /// pinned as a channel's values are, and the `tlog` bundle of a manifest signed by [manifestKey]: a DSSE envelope over
 /// the manifest bytes, its `dsse` 0.0.1 entry as the only leaf of the tree, the checkpoint and the signed entry timestamp.
 /// Its keys are made by the test; nothing here is a Sigstore or VettID key. VettIDAttestation's tests cover each failure.
-struct TestReleaseLogServing {
-    let logKey = P256.Signing.PrivateKey()
-    let host = "rekor.sigstage.dev"
-    let logIndex: UInt64 = 987_654_321
-    let integratedTime: UInt64 = 1_796_000_000
-    static let payloadType = "application/vnd.vettid.pcr-manifest+json"
+public struct TestReleaseLogServing: Sendable {
+    public let logKey = P256.Signing.PrivateKey()
+    public let host = "rekor.sigstage.dev"
+    public let logIndex: UInt64 = 987_654_321
+    public let integratedTime: UInt64 = 1_796_000_000
+    public static let payloadType = "application/vnd.vettid.pcr-manifest+json"
 
-    var logID: [UInt8] { Bytes.sha256(Array(logKey.publicKey.derRepresentation)) }
+    public init() {}
 
-    func pins(fromSerial: UInt64 = 1) throws -> ReleaseLogPins {
+    public var logID: [UInt8] { Bytes.sha256(Array(logKey.publicKey.derRepresentation)) }
+
+    public func pins(fromSerial: UInt64 = 1) throws -> ReleaseLogPins {
         let root = """
         {"mediaType":"\(ReleaseLogRoot.mediaType)","tlogs":[{"baseUrl":"https://\(host)","hashAlgorithm":"SHA2_256","publicKey":{"rawBytes":"\(Base64s.encodeStd(Array(logKey.publicKey.derRepresentation)))","keyDetails":"PKIX_ECDSA_P256_SHA_256","validFor":{"start":"2021-01-01T00:00:00Z"}},"logId":{"keyId":"\(Base64s.encodeStd(logID))"}}],"ctlogs":[],"certificateAuthorities":[],"timestampAuthorities":[]}
         """
@@ -26,7 +28,7 @@ struct TestReleaseLogServing {
     }
 
     /// The `tlog` bundle of [manifest] signed by [manifestKey].
-    func bundle(_ manifest: [UInt8], manifestKey: P256.Signing.PrivateKey) throws -> [UInt8] {
+    public func bundle(_ manifest: [UInt8], manifestKey: P256.Signing.PrivateKey) throws -> [UInt8] {
         let pae = Array("DSSEv1 \(Self.payloadType.utf8.count) \(Self.payloadType) \(manifest.count) ".utf8) + manifest
         let envSig = Self.der(Self.lowS(Array(try manifestKey.signature(for: pae).rawRepresentation)))
         let pem = Self.pem(Array(manifestKey.publicKey.derRepresentation))
@@ -49,6 +51,14 @@ struct TestReleaseLogServing {
         """.utf8)
     }
 
+    /// [served] (`manifest`, `sig`, `key_id`, signed by [manifestKey]) as served with this log's `tlog`, its signature
+    /// made low-s.
+    public func logged(_ served: [UInt8], manifestKey: P256.Signing.PrivateKey) throws -> [UInt8] {
+        let s = try ServedManifest.parse(served)
+        let tlog = try bundle(s.manifestBytes, manifestKey: manifestKey)
+        return JsonBuilder().base64("manifest", s.manifestBytes).base64("sig", Self.lowS(s.sig)).string("key_id", s.keyID).base64("tlog", tlog).bytes()
+    }
+
     // MARK: Helpers
 
     /// P-256's group order n.
@@ -58,7 +68,7 @@ struct TestReleaseLogServing {
     ]
 
     /// r || s with s ≤ n/2 (n − s otherwise).
-    static func lowS(_ raw: [UInt8]) -> [UInt8] {
+    public static func lowS(_ raw: [UInt8]) -> [UInt8] {
         let s = Array(raw[32...])
         // s ≤ n/2 ⇔ 2s ≤ n.
         var doubled = [UInt8](repeating: 0, count: 33)

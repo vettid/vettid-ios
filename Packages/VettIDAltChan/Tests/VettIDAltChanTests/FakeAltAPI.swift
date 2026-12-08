@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import Testing
 @testable import VettIDAltChan
+import VettIDAltChanTesting
 import VettIDAttestation
 import VettIDCrypto
 import VettIDRelay
@@ -30,6 +31,8 @@ final class FakeAltAPI: @unchecked Sendable {
     var slotCode: String?
     /// The manifest route answers this status instead of the manifest.
     var manifestStatus: Int?
+    /// The next manifest fetches, in order, answer these statuses (nil: the manifest) instead of [manifestStatus].
+    var manifestStatuses: [Int?] = []
     /// The served manifest carries this log's `tlog` (and a low-s `sig`) while [tlogServed].
     var releaseLog: TestReleaseLogServing?
     var tlogServed = true
@@ -59,7 +62,8 @@ final class FakeAltAPI: @unchecked Sendable {
         lock.withLock {
             requests.append((r.path, r.body))
             if r.path == MemberApiClient.manifestPath {
-                if let s = manifestStatus { return .json(s, #"{"error":"x"}"#) }
+                let status = manifestStatuses.isEmpty ? manifestStatus : manifestStatuses.removeFirst()
+                if let s = status { return .json(s, #"{"error":"x"}"#) }
                 let withTlog = tlogServed && tlogMissingFetches == 0
                 tlogMissingFetches = max(0, tlogMissingFetches - 1)
                 return (try? served(tlog: withTlog)).map { .bytes(200, $0) } ?? .empty(500)
