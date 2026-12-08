@@ -288,9 +288,11 @@ public struct OwnerCheckScreen: View {
     /// The keypad (above the buttons, or in the form: ``keypadFixed``; no notice pushes its keys past the edge), with a wrong
     /// password said over it: the PIN was taken, so the member is back here (§3.6.5 keeps neither entry). Not in the
     /// password step, after an unlock that kept the PIN, once the vault locked or is probably locked, or while the check or
-    /// a lock is sent (its dimmed keys would be read by VoiceOver; it comes back with the answer).
+    /// a lock is sent (its dimmed keys would be read by VoiceOver; it comes back with the answer), nor under "Checking with
+    /// your vault…" while a check whose answer is dropped is still out after a failed Lock vault.
     static func keypadShown(_ state: OwnerCheckScreenState, passwordStep: Bool) -> Bool {
         !state.locked && state.watch == .none && !state.pinKept && !passwordStep && !state.busy && !state.locking
+            && !state.checking
     }
 
     @ViewBuilder private var keypad: some View {

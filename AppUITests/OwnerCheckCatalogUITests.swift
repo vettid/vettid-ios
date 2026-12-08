@@ -29,6 +29,8 @@ final class OwnerCheckCatalogUITests: XCTestCase {
         XCTAssertTrue(lockFailed.descendants(matching: .any)["owner_check_failed"].exists, "the lock's failure is shown")
         XCTAssertTrue(lockFailed.buttons["form_secondary"].isEnabled, "Lock vault, again")
         XCTAssertFalse(lockFailed.buttons["form_primary"].exists, "no Check")
+        XCTAssertFalse(lockFailed.descendants(matching: .any)["owner_check_pin"].exists, "no keypad")
+        for d in 0...9 { XCTAssertFalse(lockFailed.buttons["pin_\(d)"].exists, "no key \(d)") }
 
         let passed = open("passed", until: "owner_check_passed_text", screen: "owner_check_passed")
         XCTAssertTrue(passed.staticTexts["Check passed"].exists)

@@ -82,6 +82,10 @@ import VettIDUI
         s.busy = false
         s.locking = true
         #expect(!OwnerCheckScreen.keypadShown(s, passwordStep: false))
+        // A failed Lock vault while the dropped check is still out: "Checking with your vault…", no keypad under it.
+        s.locking = false
+        s.awaitingDropped = true
+        #expect(s.checking && !OwnerCheckScreen.keypadShown(s, passwordStep: false))
     }
 
     /// "Next" only on the keypad's step with nothing under way: while Lock vault is sent the button keeps the check's own
