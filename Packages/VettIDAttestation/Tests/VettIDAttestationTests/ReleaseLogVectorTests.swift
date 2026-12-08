@@ -23,8 +23,11 @@ import VettIDCrypto
     static let vectors: [Vector] = {
         guard let o = try? resourceObject(dir + "/mutation", "expected.json"), let list = try? o.array("vectors") else { return [] }
         return list.compactMap { v -> Vector? in
-            guard let e = try? v.asObject(), let file = try? e.string("file"), let result = try? e.string("result") else { return nil }
-            let acceptable = ((try? e.array("acceptable_reasons")) ?? []).compactMap { try? $0.asString() }
+            guard let e = try? v.asObject(), let file = try? e.string("file"), let result = try? e.string("result"),
+                  result == "pass" || result == "fail", let reasons = try? e.array("acceptable_reasons")
+            else { return nil }
+            let acceptable = reasons.compactMap { try? $0.asString() }
+            guard acceptable.count == reasons.count else { return nil }
             let line = (try? e.uint("attestation_line", min: 1, max: 2)).map(Int.init)
             return Vector(file: file, pass: result == "pass", acceptable: acceptable, message: try? e.string("message"), line: line)
         }
@@ -46,15 +49,15 @@ import VettIDCrypto
         return (ReleaseLogCheck(pins: pins, manifestKeys: keys), keys)
     }
 
-    /// The vectors' name for each of this check's reasons (SOURCE.md "Expected results"). The line-1 failures have no
-    /// vector and no name there.
-    static func reason(_ f: ReleaseLogFailure) -> String {
+    /// The vectors' name for each of this check's reasons (SOURCE.md "Expected results"; the line-1 failures as the
+    /// reference check `scripts/release-log/vectors_test.go` names them).
+    static func reason(_ f: ReleaseLogFailure) -> String { // swiftlint:disable:this cyclomatic_complexity
         switch f {
         case .serialBelowCutover: "serial_below_cutover"
-        case .manifestSigHighS, .manifestKeyUnknown, .manifestMismatch: "line1_\(f)"
+        case .manifestSigHighS, .manifestKeyUnknown, .manifestMismatch: "line1"
         case .tlogMissing: "tlog_missing"
         case .tlogTooLarge: "tlog_too_large"
-        case .bundleMalformed, .bundleHasCertificates, .entryCount, .bodyMalformed: "bundle_malformed"
+        case .bundleMalformed, .bundleHasCertificates, .entryCount: "bundle_malformed"
         case .payloadNotEmpty: "payload_not_empty"
         case .payloadType: "envelope_payload_type"
         case .envelopeSignatureCount: "envelope_signature_count"

@@ -45,6 +45,7 @@ struct TestReleaseLog {
         var payloadHashOf: [UInt8]?
         var verifierPem: [UInt8]?
         var bodySigs: (([UInt8]) -> [[UInt8]])?
+        var editBody: ((String) -> String)? // the body's JSON text, edited before it is logged
         // The tree and proof.
         var leaves = 11
         var index: UInt64 = 5
@@ -123,9 +124,10 @@ struct TestReleaseLog {
         let pem = s.verifierPem ?? Self.pem(Array(signer.key.publicKey.derRepresentation))
         let bodySigs = s.bodySigs?(envSigs[0]) ?? [envSigs[0]]
         let sigsJson = bodySigs.map { "{\"signature\":\"\(Base64s.encodeStd($0))\",\"verifier\":\"\(Base64s.encodeStd(pem))\"}" }.joined(separator: ",")
-        let body = Array("""
+        let bodyText = """
         {"apiVersion":"\(s.apiVersion)","kind":"\(s.kind)","spec":{"envelopeHash":{"algorithm":"sha256","value":"\(String(repeating: "0", count: 64))"},"payloadHash":{"algorithm":"sha256","value":"\(Bytes.hex(Bytes.sha256(s.payloadHashOf ?? m)))"},"signatures":[\(sigsJson)]}}
-        """.utf8)
+        """
+        let body = Array((s.editBody?(bodyText) ?? bodyText).utf8)
         // The tree: leaf [index] is the body, the others filler.
         let size = s.proofTreeSize ?? UInt64(s.leaves)
         let leaves = (0..<Int(size)).map { i in i == Int(s.index) ? Merkle.leafHash(body) : Merkle.leafHash(Array("leaf \(i)".utf8)) }

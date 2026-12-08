@@ -33,7 +33,6 @@ public enum ReleaseLogFailure: Error, Sendable, Equatable {
     case envelopeSignatureHighS
     case envelopeSignatureInvalid
     // 4. The entry.
-    case bodyMalformed
     case entryKind
     case entryApiVersion
     case payloadHash

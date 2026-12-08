@@ -119,36 +119,22 @@ public struct ReleaseLogCheck: Sendable {
     private static func checkBody(
         _ e: LogBundle.Entry, manifest: [UInt8], key: ManifestKey, envelopeSignature: [UInt8]
     ) throws(ReleaseLogFailure) {
-        let body: JsonObject
-        let kind: String
-        let apiVersion: String
-        do {
-            body = try StrictJson.parseObject(e.body)
-            kind = try body.string("kind")
-            apiVersion = try body.string("apiVersion")
-        } catch { throw .bodyMalformed }
-        guard kind == "dsse" else { throw .entryKind }
-        guard apiVersion == "0.0.1" else { throw .entryApiVersion }
-        guard e.kind == kind, e.version == apiVersion else { throw .bodyMalformed }
+        // Each fault is named as the reference check of vettid.org `testdata/release-log/` names it: a body that is not
+        // a JSON object of kind `dsse` is the entry's kind; a missing part of `spec` is that part's own failure.
+        guard let body = try? StrictJson.parseObject(e.body), (try? body.string("kind")) == "dsse" else { throw .entryKind }
+        guard (try? body.string("apiVersion")) == "0.0.1" else { throw .entryApiVersion }
+        // The bundle's own `kindVersion` names the body's kind and version (a strict v0.3 bundle, step 2).
+        guard e.kind == "dsse", e.version == "0.0.1" else { throw .bundleMalformed }
 
-        let hash: (algorithm: String, value: String)
-        let sigs: [JsonValue]
-        do {
-            let spec = try body.obj("spec")
-            let ph = try spec.obj("payloadHash")
-            hash = (try ph.string("algorithm"), try ph.string("value"))
-            sigs = try spec.array("signatures")
-        } catch { throw .bodyMalformed }
-        guard hash.algorithm == "sha256", hash.value == Bytes.hex(Bytes.sha256(manifest)) else { throw .payloadHash }
-        guard sigs.count == 1 else { throw .bodySignatureCount }
+        let spec = try? body.obj("spec")
+        guard let ph = try? spec?.obj("payloadHash"), (try? ph.string("algorithm")) == "sha256",
+              (try? ph.string("value")) == Bytes.hex(Bytes.sha256(manifest))
+        else { throw .payloadHash }
+        guard let sigs = try? spec?.array("signatures"), sigs.count == 1 else { throw .bodySignatureCount }
 
-        let verifier: [UInt8]
-        let signature: [UInt8]
-        do {
-            let s = try sigs[0].asObject()
-            verifier = try s.base64("verifier")
-            signature = try s.base64("signature")
-        } catch { throw .bodyMalformed }
+        let s = try? sigs[0].asObject()
+        guard let verifier = try? s?.base64("verifier") else { throw .verifierKey }
+        guard let signature = try? s?.base64("signature") else { throw .bodySignature }
         guard pemPublicKey(verifier) == key.spki else { throw .verifierKey }
         guard EcdsaDer.raw(signature) != nil, signature == envelopeSignature else { throw .bodySignature }
     }

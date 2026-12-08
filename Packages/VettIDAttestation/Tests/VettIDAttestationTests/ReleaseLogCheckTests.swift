@@ -142,7 +142,14 @@ import VettIDCrypto
         #expect(ReleaseLogFailure.entryApiVersion.message == .updateApp)
     }
 
-    @Test func aKindVersionUnlikeTheBodyFails() throws { try expectFailure(.bodyMalformed) { $0.kindVersion = ("dsse", "0.0.2") } }
+    /// A body with a part missing fails as the reference check names it (vettid.org `scripts/release-log`).
+    @Test func aBodyThatIsNotJsonIsTheEntrysKind() throws { try expectFailure(.entryKind) { $0.editBody = { _ in "not json" } } }
+    @Test func aBodyWithoutAnApiVersionFails() throws { try expectFailure(.entryApiVersion) { $0.editBody = { $0.replacingOccurrences(of: "\"apiVersion\":\"0.0.1\",", with: "") } } }
+    @Test func aBodyWithoutAPayloadHashFails() throws { try expectFailure(.payloadHash) { $0.editBody = { $0.replacingOccurrences(of: "\"payloadHash\"", with: "\"payloadHashX\"") } } }
+    @Test func aBodyWithoutSignaturesFails() throws { try expectFailure(.bodySignatureCount) { $0.editBody = { $0.replacingOccurrences(of: "\"signatures\"", with: "\"signaturesX\"") } } }
+    @Test func aVerifierThatIsNotBase64Fails() throws { try expectFailure(.verifierKey) { $0.editBody = { $0.replacingOccurrences(of: "\"verifier\":\"", with: "\"verifier\":\"!") } } }
+    @Test func aBodySignatureThatIsNotBase64Fails() throws { try expectFailure(.bodySignature) { $0.editBody = { $0.replacingOccurrences(of: "\"signature\":\"", with: "\"signature\":\"!") } } }
+    @Test func aKindVersionUnlikeTheBodyFails() throws { try expectFailure(.bundleMalformed) { $0.kindVersion = ("dsse", "0.0.2") } }
     @Test func aPayloadHashOfOtherBytesFails() throws { try expectFailure(.payloadHash) { $0.payloadHashOf = Array("other".utf8) } }
     @Test func twoBodySignaturesFail() throws { try expectFailure(.bodySignatureCount) { $0.bodySigs = { [$0, $0] } } }
     @Test func anotherVerifierKeyFails() throws { try expectFailure(.verifierKey) { $0.verifierPem = TestReleaseLog.pem(Array(P256.Signing.PrivateKey().publicKey.derRepresentation)) } }
@@ -240,7 +247,7 @@ import VettIDCrypto
         let all: [ReleaseLogFailure] = [
             .serialBelowCutover, .manifestSigHighS, .manifestKeyUnknown, .manifestMismatch, .tlogMissing, .tlogTooLarge, .bundleMalformed, .payloadNotEmpty,
             .bundleHasCertificates, .entryCount, .payloadType, .envelopeSignatureCount, .envelopeSignatureEncoding, .envelopeSignatureHighS,
-            .envelopeSignatureInvalid, .bodyMalformed, .entryKind, .entryApiVersion, .payloadHash, .bodySignatureCount, .verifierKey,
+            .envelopeSignatureInvalid, .entryKind, .entryApiVersion, .payloadHash, .bodySignatureCount, .verifierKey,
             .bodySignature, .logUnknown, .logNotAccepted, .logKeyUnsupported, .inclusionProof, .checkpointMalformed, .checkpointMismatch, .checkpointOrigin,
             .checkpointKeyID, .checkpointTwoSignatures, .checkpointSignature, .signedEntryTimestamp, .logKeyNotValidAtTime,
         ]
