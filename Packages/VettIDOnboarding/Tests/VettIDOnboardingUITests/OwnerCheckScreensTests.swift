@@ -84,6 +84,20 @@ import VettIDUI
         #expect(!OwnerCheckScreen.keypadShown(s, passwordStep: false))
     }
 
+    /// "Next" only on the keypad's step with nothing under way: while Lock vault is sent the button keeps the check's own
+    /// label (with the lock's spinner), never "Next" over a keypad that is gone.
+    @Test func noNextWhileTheLockIsSent() {
+        var s = held
+        let typed = OwnerCheckScreenState.minPin
+        #expect(OwnerCheckScreen.asksNext(s, steps: PinThenPassword(), digits: typed))
+        #expect(!OwnerCheckScreen.asksNext(s, steps: PinThenPassword(pinDone: true), digits: typed), "the password step")
+        s.locking = true
+        #expect(!OwnerCheckScreen.asksNext(s, steps: PinThenPassword(), digits: typed), "Lock vault sent")
+        s.locking = false
+        s.busy = true
+        #expect(!OwnerCheckScreen.asksNext(s, steps: PinThenPassword(), digits: typed), "the check sent")
+    }
+
     /// Release L (§3.6.8): the held and daily-check screens say when the vault locks itself, while that time is ahead.
     @Test func theIdleLockTimeIsSaidOnTheGatedCheckOnly() {
         let at = now.addingTimeInterval(3_600)
