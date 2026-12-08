@@ -18,8 +18,10 @@
 # document type a canary manifest is opened with, or its configuration's app
 # icon or the privacy manifest (what App Store Connect needs), or has another
 # bundle id,
-# or is not signed for App Attest's production environment. Neither app may
-# hold the release log check's synthetic TEST material (IOS-PLAN §4.22): the synthetic TrustedRoot's bytes, or any synthetic public key as raw bytes, SubjectPublicKeyInfo
+# or is not signed for App Attest's production environment, or does not say
+# its own environment (VettIDEnvironment production in Release, staging in
+# Staging). Neither app may hold the release log check's synthetic TEST
+# material (IOS-PLAN §4.22): the synthetic TrustedRoot's bytes, or any synthetic public key as raw bytes, SubjectPublicKeyInfo
 # DER, base64 or hex (scripts/synthetic-scan.py derives the patterns, as the check runs, from the vectors' synthetic/
 # directory in VettIDAttestation's test resources, which no app bundles). The archives
 # must hold the VettID app alone; the VettID and VettIDStagingUITests
@@ -209,6 +211,18 @@ check_votes_host() {
   echo "${app}: VettIDVotesHost ${expected}"
 }
 
+# check_environment <app> <expected>: the environment the app says it is (VettIDEnvironment, from the configuration's
+# VETTID_ENVIRONMENT) is the archive's own.
+check_environment() {
+  local app=$1 expected=$2 actual
+  actual=$(/usr/libexec/PlistBuddy -c 'Print :VettIDEnvironment' "${app}/Info.plist" 2>/dev/null || true)
+  if [[ "${actual}" != "${expected}" ]]; then
+    echo "${app}: VettIDEnvironment '${actual}', expected ${expected}" >&2
+    return 1
+  fi
+  echo "${app}: VettIDEnvironment ${expected}"
+}
+
 # The release log check's synthetic TEST material (IOS-PLAN §4.22): the vectors' synthetic/ directory, the scan's only
 # pattern source (in the test target's resources, never in an app: the scan itself refuses an app that holds them).
 SYNTHETIC_DIR=Packages/VettIDAttestation/Tests/VettIDAttestationTests/Resources/releaselog-vectors/synthetic
@@ -223,7 +237,8 @@ check_release() {
   local ALLOWED_TEXTS=
   check_app "$1" com.vettid.app "${PRODUCTION_HOSTS[@]}" "${HARDWARE_KEYS[@]}" "${DOCUMENT_TYPES[@]}" \
     -- "${TEST_MARKERS[@]}" "${DEV_ONLY[@]}" "${STAGING_HOSTS[@]}" "${STAGING_KEYS[@]}" "${TEST_MANIFEST_KEY[@]}" &&
-    check_votes_host "$1" votes.vettid.org
+    check_votes_host "$1" votes.vettid.org &&
+    check_environment "$1" production
 }
 
 # The two owner-approved texts of the Votes screens that name the production site for the member (vote_checking_list and
@@ -236,7 +251,8 @@ check_staging() {
   ALLOWED_TEXTS="${STAGING_ALLOWED_TEXTS}" check_app "$1" com.vettid.app.staging "${STAGING_REQUIRED_HOSTS[@]}" "${HARDWARE_KEYS[@]}" "${DOCUMENT_TYPES[@]}" \
     -- "${TEST_MARKERS[@]}" "${DEV_ONLY[@]}" "${PRODUCTION_HOSTS[@]}" "https://votes.vettid.org" "<string>votes.vettid.org</string>" \
     "${TEST_MANIFEST_KEY[@]}" &&
-    check_votes_host "$1" votes.staging.vettid.org
+    check_votes_host "$1" votes.staging.vettid.org &&
+    check_environment "$1" staging
 }
 
 app_of() { echo "${OUT}/$1.xcarchive/Products/Applications/VettID.app"; }
@@ -671,6 +687,28 @@ if [[ ${SELF_TEST} -eq 1 ]]; then
   plant_votes_host Release check_release "votes.staging.vettid.org"
   plant_votes_host Staging check_staging ""
   plant_votes_host Staging check_staging "votes.vettid.org"
+  # plant_environment <config> <checker> <value>: the check must refuse a copy of the app whose VettIDEnvironment is <value>
+  # ("-" removes the key), for that reason.
+  plant_environment() {
+    local config=$1 checker=$2 value=$3 errors
+    local copy="${OUT}/planted/${config}/VettID.app"
+    rm -rf "${OUT}/planted/${config}"
+    mkdir -p "$(dirname "${copy}")"
+    cp -R "$(app_of "${config}")" "${copy}"
+    if [[ "${value}" == - ]]; then
+      /usr/libexec/PlistBuddy -c 'Delete :VettIDEnvironment' "${copy}/Info.plist"
+    else
+      /usr/libexec/PlistBuddy -c "Set :VettIDEnvironment ${value}" "${copy}/Info.plist"
+    fi
+    if errors=$("${checker}" "${copy}" 2>&1 >/dev/null); then
+      echo "self-test FAILED: ${config} accepted VettIDEnvironment '${value}'" >&2
+      exit 1
+    fi
+    grep -qF 'VettIDEnvironment' <<<"${errors}" || { echo "self-test FAILED: ${config} refused VettIDEnvironment '${value}' for another reason: ${errors}" >&2; exit 1; }
+    echo "self-test: ${config} refuses VettIDEnvironment '${value}'"
+  }
+  for value in staging debug devstack "" -; do plant_environment Release check_release "${value}"; done
+  for value in production debug devstack "" -; do plant_environment Staging check_staging "${value}"; done
   # The synthetic release log material: each app passes the scan as built, and a copy with the synthetic root, or with a
   # synthetic key in each encoding, is refused for it. The planted bytes are made here with base64, tail and xxd from the
   # synthetic files, independently of scripts/synthetic-scan.py's own derivation; the raw and DER forms are appended to the
