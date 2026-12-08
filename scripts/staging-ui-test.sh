@@ -424,6 +424,7 @@ xcodebuild test-without-building \
     }
     if (/ARRIVAL_ROWS: ([0-9]{1,2})\s*$/) { $_ = "ARRIVAL_ROWS: $1\n"; next }
     if (/ARRIVAL_BANNER_SECONDS: ([0-9]{1,3}|stayed)\s*$/) { $_ = "ARRIVAL_BANNER_SECONDS: $1\n"; next }
+    if (/ARRIVAL_VIEW_TAPPED_AT: ([0-9]{1,3}\.[0-9]|none)\s*$/) { $_ = "ARRIVAL_VIEW_TAPPED_AT: $1\n"; next }
     if (/ROTATE_STATE: (done|failed|none)\s*$/) { $_ = "ROTATE_STATE: $1\n"; next }
     if (/CALL_STATE: (waiting|answered|microphone|microphone_blocked|calling|ringing|connecting|reconnecting|active|ended|failed|(?:held|dropped) [0-9]+)\s*$/) {
       $_ = "CALL_STATE: $1\n"; next

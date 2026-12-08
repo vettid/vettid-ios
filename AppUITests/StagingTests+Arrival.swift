@@ -53,29 +53,29 @@ extension StagingTests {
             fail(app, "No banner within 3 minutes of the sign-in.")
             return false
         }
-        snap(app, "banner")
-        let texts = banner.descendants(matching: .staticText).allElementsBoundByIndex.map(\.label)
-        let signIn = ([banner.label] + texts).contains { $0.contains("Sign in to ") }
+        // With View, the tap comes first, about 1.2 s after the banner appears: the reads before it (one snapshot of the
+        // banner) are quick, and the screenshot and the pill are taken after it. Slower reads first could put the tap at
+        // the banner's own close, 10 s after it appeared, on a slower phone.
         let view = app.buttons["View"].firstMatch
-        print("ARRIVAL_BANNER_TEXT: \(signIn ? "sign_in" : "other")")
-        print("ARRIVAL_BANNER_VIEW: \(view.exists ? "yes" : "no")")
-        if !signIn { fail(app, "The banner does not read \"Sign in to …?\".") }
-        if !view.exists { fail(app, "The banner has no View.") }
-        expectPendingPill(app, "ARRIVAL_INDICATOR_WITH_BANNER")
+        let labels = (try? banner.snapshot()).map { ordered(under: $0).map(\.label) } ?? [banner.label]
+        let signIn = labels.contains { $0.contains("Sign in to ") }
+        let hasView = view.exists
         if viewMode {
-            _ = waitUntil(timeout: 3) { view.exists && view.isEnabled }
-            Thread.sleep(forTimeInterval: 1.2) // the banner takes no tap for its first second
-            tap(view)
-            let opened = waitForAny(app, ["approval_detail"], timeout: 15) != nil
-            let title = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Sign in to '")).firstMatch.exists
-            let state = opened ? (title ? "opened_sign_in" : "opened_other") : "not_opened"
-            print("ARRIVAL_VIEW: \(state)")
-            print("ARRIVAL_BANNER_AFTER_VIEW: \(banner.exists ? "still" : "gone")")
-            snap(app, "after_view")
-            if state != "opened_sign_in" { fail(app, "View did not open the sign-in request: \(state).") }
-            if banner.exists { fail(app, "The banner stayed after View.") }
-            if app.buttons["top_bar_back"].exists { tap(app.buttons["top_bar_back"].firstMatch) }
+            let wait = 1.2 - Date().timeIntervalSince(shownAt) // the banner takes no tap for its first second
+            if wait > 0 { Thread.sleep(forTimeInterval: wait) }
+            if hasView { tap(view) }
+            print("ARRIVAL_VIEW_TAPPED_AT: \(hasView ? String(format: "%.1f", Date().timeIntervalSince(shownAt)) : "none")")
         } else {
+            snap(app, "banner")
+        }
+        print("ARRIVAL_BANNER_TEXT: \(signIn ? "sign_in" : "other")")
+        print("ARRIVAL_BANNER_VIEW: \(hasView ? "yes" : "no")")
+        if !signIn { fail(app, "The banner does not read \"Sign in to …?\".") }
+        if !hasView { fail(app, "The banner has no View.") }
+        if viewMode {
+            arrivalViewOpened(app, banner: banner)
+        } else {
+            expectPendingPill(app, "ARRIVAL_INDICATOR_WITH_BANNER")
             let left = waitUntil(timeout: 60) { !banner.exists }
             let seconds = Int(Date().timeIntervalSince(shownAt).rounded())
             print("ARRIVAL_BANNER_SECONDS: \(left ? String(seconds) : "stayed")")
@@ -84,6 +84,20 @@ extension StagingTests {
         expectPendingPill(app, "ARRIVAL_INDICATOR")
         snap(app, "indicator")
         return true
+    }
+
+    /// After View: the sign-in request opens and the banner is gone; then back.
+    @MainActor
+    private func arrivalViewOpened(_ app: XCUIApplication, banner: XCUIElement) {
+        let opened = waitForAny(app, ["approval_detail"], timeout: 15) != nil
+        let title = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Sign in to '")).firstMatch.exists
+        let state = opened ? (title ? "opened_sign_in" : "opened_other") : "not_opened"
+        print("ARRIVAL_VIEW: \(state)")
+        print("ARRIVAL_BANNER_AFTER_VIEW: \(banner.exists ? "still" : "gone")")
+        snap(app, "after_view")
+        if state != "opened_sign_in" { fail(app, "View did not open the sign-in request: \(state).") }
+        if banner.exists { fail(app, "The banner stayed after View.") }
+        if app.buttons["top_bar_back"].exists { tap(app.buttons["top_bar_back"].firstMatch) }
     }
 
     /// Approvals, opened by tapping the indicator: the rows, the first one and its countdown; then back to Messages,
