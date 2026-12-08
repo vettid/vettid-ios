@@ -117,6 +117,41 @@ extension UnlockScreensTests {
         #expect(late.all == [nil, nil, .keypad], "the older move never lands")
     }
 
+    /// The longest PIN (``PinBuffer/maxDigits``) fits the width of a narrow iPhone on both steps: its dots shrink to the
+    /// width offered (at full size they would need about 820 points), so the screen stays within the window, and with it
+    /// its button ("Next", "Unlock", "Check"), pinned under the scroll at the screen's full width; a PIN that fits keeps
+    /// its dots' own size.
+    @Test func theLongestPinFitsTheWidth() {
+        func fitted(_ view: some View, _ size: CGSize) -> CGSize {
+            UIHostingController(rootView: view.vettIDTheme()).sizeThatFits(in: size)
+        }
+        let row = CGSize(width: 300, height: 100)
+        #expect(fitted(PinDots(count: PinBuffer.maxDigits), row).width <= 300)
+        #expect(fitted(PinDots(count: 6), row) == fitted(PinDots(count: 6), CGSize(width: 1_000, height: 100)), "unchanged")
+
+        var due = ok
+        due.checkDue = true
+        due.password = "pw"
+        var check = OwnerCheckScreenState()
+        check.password = "pw"
+        // An iPhone SE (the keypad in the scroll) and an iPhone 15 (the keypad fixed above the button).
+        for size in [CGSize(width: 375, height: 667), CGSize(width: 393, height: 852)] {
+            for pinDone in [false, true] {
+                let step = pinDone ? "password step" : "keypad"
+                let unlock = UnlockScreen(
+                    state: due, actions: NoUnlockActions(), pin: typed(PinBuffer.maxDigits), steps: PinThenPassword(pinDone: pinDone)
+                )
+                let owner = OwnerCheckScreen(
+                    state: check, actions: NoOwnerCheckActions(), now: Date(), pin: typed(PinBuffer.maxDigits),
+                    steps: PinThenPassword(pinDone: pinDone)
+                )
+                // Within a point: the screen's own rounding to the display's pixels.
+                #expect(fitted(unlock, size).width <= size.width + 1, "unlock, \(step), \(size)")
+                #expect(fitted(owner, size).width <= size.width + 1, "owner check, \(step), \(size)")
+            }
+        }
+    }
+
     /// "Unlock" needs the whole PIN, and the password with a check due; a return to the previous release takes the PIN only,
     /// check due or not (its keypad shows no password, so asking for one would leave the button off for good).
     @Test func aReturnToThePreviousReleaseNeedsNoPassword() {
