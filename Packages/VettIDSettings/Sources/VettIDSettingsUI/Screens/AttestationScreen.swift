@@ -223,6 +223,14 @@ private struct ChecksSection: View {
                 if c == .manifest, AttestationDetail.manifestShown(record), let k = record.manifestKeyID, let s = record.manifestSerial {
                     SubLine(text: AttestationStrings.manifestKey(k, Int(clamping: s)), identifier: "attestation_manifest_key")
                 }
+                if c == .log, let e = AttestationDetail.logShown(record) {
+                    SubLine(
+                        text: "\(AttestationStrings.logIndex)\n\(AttestationDetail.logIndexValue(e))", identifier: "attestation_log_index"
+                    )
+                    SubLine(
+                        text: "\(AttestationStrings.loggedAt)\n\(SettingsTimes.full(e.integratedTime))", identifier: "attestation_logged_at"
+                    )
+                }
                 if c == .chain {
                     SubLine(text: "\(AttestationStrings.rootFingerprint)\n\(root)", identifier: "attestation_root_fingerprint", mono: true)
                 }
@@ -280,7 +288,7 @@ struct CheckLine: View {
     }
 }
 
-/// A line under a check: the manifest's key and serial, the root's fingerprint.
+/// A line under a check: the manifest's key and serial, the release log entry, the root's fingerprint.
 private struct SubLine: View {
     @Environment(\.vettIDColors) private var colors
     /// Under the line's text, past its glyph, at any text size.

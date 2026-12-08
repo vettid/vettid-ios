@@ -128,6 +128,11 @@ enum AttestationStrings {
         String(localized: "settings_attestation_check_manifest", defaultValue: "Release list signed by VettID", bundle: .module)
     }
 
+    /// Line 2 (ANDROID-PLAN 0.1.151).
+    static var checkLog: String {
+        String(localized: "settings_attestation_check_log", defaultValue: "Logged publicly", bundle: .module)
+    }
+
     static var checkChain: String {
         String(localized: "settings_attestation_check_chain", defaultValue: "Certificate chain to the AWS Nitro root", bundle: .module)
     }
@@ -158,6 +163,14 @@ enum AttestationStrings {
 
     static var checkMatch: String {
         String(localized: "settings_attestation_check_match", defaultValue: "Measurements match a signed release", bundle: .module)
+    }
+
+    static var logIndex: String {
+        String(localized: "settings_attestation_log_index", defaultValue: "Log index", bundle: .module)
+    }
+
+    static var loggedAt: String {
+        String(localized: "settings_attestation_logged_at", defaultValue: "Logged at", bundle: .module)
     }
 
     static var rootFingerprint: String {

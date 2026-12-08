@@ -85,4 +85,18 @@ struct AppEnvironmentTests {
         dev["VettIDEnvironment"] = "devstack"
         #expect(try #require(AppEnvironment(infoDictionary: dev)).timeScales == .development)
     }
+
+    /// IOS-PLAN §4.22: the release log values are VettIDAttestation's per channel, never the Info.plist's. Production has
+    /// no TrustedRoot yet and staging no cutover serial, so no build pins them: each ignores `tlog`, and its attestation
+    /// screen shows line 2 "Not checked", never "Passed". Debug and the dev stack never pin them.
+    @Test func noBuildPinsTheReleaseLogYet() throws {
+        for kind in ["production", "staging", "debug", "devstack"] {
+            var info = Self.production
+            info["VettIDEnvironment"] = kind
+            let env = try #require(AppEnvironment(infoDictionary: info))
+            #expect(env.releaseLog == nil && (try env.trust()).releaseLog == nil, "\(kind)")
+        }
+        #expect(AltTrust.production.releaseLog == nil && ReleaseLogPinned.production == nil && ReleaseLogPinned.staging == nil)
+        #expect((try AppEnvironment.current.trust()).releaseLog == nil)
+    }
 }

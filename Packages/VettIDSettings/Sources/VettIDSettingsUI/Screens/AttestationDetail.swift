@@ -18,6 +18,13 @@ enum AttestationDetail {
     /// "Release" (in the Enclave section) and the Release section: only once "Measurements match a signed release" passed.
     static func releaseShown(_ r: EnclaveRecord) -> Bool { r.verified(.match) && r.releaseNumber != nil }
 
+    /// The release log entry under line 2 (its log's host and index, and when it was logged): only once it passed, which
+    /// it does only with the entry (a build that does not check the log shows "Not checked" and no entry).
+    static func logShown(_ r: EnclaveRecord) -> LoggedEntry? { r.verified(.log) ? r.loggedEntry : nil }
+
+    /// "Log index": the log's host and the entry's index.
+    static func logIndexValue(_ e: LoggedEntry) -> String { "\(e.host) · \(e.logIndex)" }
+
     /// The manifest's key id and serial under line 1: only once it passed.
     static func manifestShown(_ r: EnclaveRecord) -> Bool {
         r.verified(.manifest) && r.manifestKeyID != nil && r.manifestSerial != nil
@@ -50,6 +57,7 @@ enum AttestationDetail {
     static func checkLabel(_ c: AttestationCheck) -> String {
         switch c {
         case .manifest: AttestationStrings.checkManifest
+        case .log: AttestationStrings.checkLog
         case .chain: AttestationStrings.checkChain
         case .signature: AttestationStrings.checkSignature
         case .key: AttestationStrings.checkKey
@@ -118,6 +126,7 @@ enum AttestationDetail {
     private static func checkEnglish(_ c: AttestationCheck) -> String {
         switch c {
         case .manifest: "Release list signed by VettID"
+        case .log: "Logged publicly"
         case .chain: "Certificate chain to the AWS Nitro root"
         case .signature: "Signed by AWS Nitro hardware"
         case .key: "Covers the key this phone encrypts to"
@@ -168,6 +177,10 @@ enum AttestationDetail {
             lines.append("\(checkEnglish(c)): \(resultEnglish(r.result(c)))")
             if c == .manifest, manifestShown(r), let k = r.manifestKeyID, let s = r.manifestSerial {
                 lines.append("  Key \(k) · serial \(s)")
+            }
+            if c == .log, let e = logShown(r) {
+                lines.append("  Log index: \(logIndexValue(e))")
+                lines.append("  Logged at: \(iso(e.integratedTime))")
             }
             if c == .chain { lines.append("  Root fingerprint (SHA-256): \(root)") }
         }
