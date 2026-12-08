@@ -60,13 +60,13 @@ import VettIDDataTesting
     /// The extra read for an ask made during a read happens only while the phase is still unread, and for the member always.
     /// Each step waits for the read to have begun (entry) and for the ask to have joined it (join), so a reader that read
     /// beside a read under way fails here for certain, whatever the order the tasks run in.
-    @Test func theExtraReadFollowsTheAsker() async {
+    @Test func theExtraReadFollowsTheAsker() async throws {
         let reads = Reads()
         let r = reads.reader()
         let first = Task { await r.ask() }
-        #expect(await eventually { reads.count == 1 }, "entry: the first read began")
+        try #require(await eventually { reads.count == 1 }, "entry: the first read began")
         let foreground = Task { await r.ask() }
-        #expect(await eventually { r.joined == 1 }, "join: the second ask joined the read under way")
+        try #require(await eventually { r.joined == 1 }, "join: the second ask joined the read under way")
         #expect(reads.count == 1 && reads.most == 1)
         reads.value = .locked // the first read ended on a known phase
         reads.gates[0].complete(())
@@ -78,12 +78,12 @@ import VettIDDataTesting
         member.value = .locked
         let r2 = member.reader()
         let again = Task { await r2.tryAgain() }
-        #expect(await eventually { member.count == 1 })
+        try #require(await eventually { member.count == 1 })
         let tap = Task { await r2.tryAgain() }
-        #expect(await eventually { r2.joined == 1 })
+        try #require(await eventually { r2.joined == 1 })
         #expect(member.count == 1)
         member.gates[0].complete(())
-        #expect(await eventually { member.count == 2 })
+        try #require(await eventually { member.count == 2 })
         #expect(member.most == 1, "the extra read runs after the first, never beside it")
         member.gates[1].complete(())
         await again.value
@@ -92,16 +92,16 @@ import VettIDDataTesting
     }
 
     /// Many asks during a read: each joins it, none reads beside it, and one more read follows.
-    @Test func manyAsksDuringAReadAreOneMoreRead() async {
+    @Test func manyAsksDuringAReadAreOneMoreRead() async throws {
         let reads = Reads()
         let r = reads.reader()
         let first = Task { await r.ask() }
-        #expect(await eventually { reads.count == 1 })
+        try #require(await eventually { reads.count == 1 })
         let asks = (0..<3).map { _ in Task { await r.ask() } }
-        #expect(await eventually { r.joined == 3 })
+        try #require(await eventually { r.joined == 3 })
         #expect(reads.count == 1 && reads.most == 1)
         reads.gates[0].complete(())
-        #expect(await eventually { reads.count == 2 })
+        try #require(await eventually { reads.count == 2 })
         reads.gates[1].complete(())
         await first.value
         for ask in asks { await ask.value }

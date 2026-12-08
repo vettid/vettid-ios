@@ -67,16 +67,16 @@ import VettIDDataTesting
     }
 
     /// "Try again" joined to a read already under way stays busy until that read ends.
-    @Test func tryAgainStaysBusyWhileAReadAlreadyRuns() async {
+    @Test func tryAgainStaysBusyWhileAReadAlreadyRuns() async throws {
         let reads = SingleFlight()
         let gate = TestDeferred<Void>()
         let reread: @MainActor () async -> Void = { await reads.run { try? await gate.value() } }
         let foreground = Task { await reread() }
-        #expect(await eventually { reads.running }, "the foreground read began")
+        try #require(await eventually { reads.running }, "the foreground read began")
         let vm = StartingViewModel(stuckAfter: .zero, sleep: { _ in }, reread: reread)
         await vm.watch()
         vm.retry()
-        #expect(await eventually { reads.joined == 1 }, "\"Try again\" joined the read under way")
+        try #require(await eventually { reads.joined == 1 }, "\"Try again\" joined the read under way")
         #expect(vm.retrying)
         gate.complete(())
         await foreground.value

@@ -54,7 +54,7 @@ import VettIDDataTesting
         #expect(started.count == 3)
     }
 
-    @Test func aSingleFlightRunsOneJobAtATime() async {
+    @Test func aSingleFlightRunsOneJobAtATime() async throws {
         let flight = SingleFlight()
         let gate = TestDeferred<Void>()
         let ran = Counter()
@@ -66,7 +66,7 @@ import VettIDDataTesting
             done.count += 1
             return result
         }
-        #expect(await eventually { flight.joined == 1 }, "the second ask joined the run under way")
+        try #require(await eventually { flight.joined == 1 }, "the second ask joined the run under way")
         #expect(done.count == 0 && ran.count == 1, "the second ask waits for the run under way")
         gate.complete(())
         #expect(await first.value)
@@ -76,7 +76,7 @@ import VettIDDataTesting
     }
 
     /// Many asks during one run give one more run, not many; no ask gives none; the waiters return after the extra run.
-    @Test func manyAsksDuringARunGiveOneExtraRun() async {
+    @Test func manyAsksDuringARunGiveOneExtraRun() async throws {
         let flight = SingleFlight()
         let gate = TestDeferred<Void>()
         let ran = Counter()
@@ -89,7 +89,7 @@ import VettIDDataTesting
                 returned.count += 1
             }
         }
-        #expect(await eventually { flight.joined == 5 })
+        try #require(await eventually { flight.joined == 5 })
         #expect(ran.count == 1 && returned.count == 0)
         gate.complete(())
         _ = await first.value
