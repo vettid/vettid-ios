@@ -154,6 +154,20 @@ import VettIDVault
         #expect(FeedSections.dayTitle(day, today: today, calendar: Self.utc, locale: Locale(identifier: "en_GB")) == "Mon 2 Nov")
     }
 
+    /// The title is the day in the calendar's own time zone, not the formatter's default: late in the evening in Los
+    /// Angeles it is already the next day in UTC (and on most other clocks east of it), the next year on New Year's Eve.
+    @Test func aDayTitleIsTheDayInTheCalendarsTimeZone() throws {
+        var la = Calendar(identifier: .gregorian)
+        la.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        let us = Locale(identifier: "en_US")
+        let evening = try #require(la.date(from: DateComponents(year: 2026, month: 10, day: 5, hour: 23, minute: 30)))
+        let today = try #require(la.date(from: DateComponents(year: 2026, month: 10, day: 20)))
+        #expect(FeedSections.dayTitle(evening, today: today, calendar: la, locale: us) == "Mon, Oct 5")
+        let newYearsEve = try #require(la.date(from: DateComponents(year: 2025, month: 12, day: 31, hour: 23, minute: 30)))
+        let january = try #require(la.date(from: DateComponents(year: 2026, month: 1, day: 10)))
+        #expect(FeedSections.dayTitle(newYearsEve, today: january, calendar: la, locale: us) == "Wed, Dec 31, 2025")
+    }
+
     @Test func aFeedNotReadIsReadOnceAndAFailureShows() async {
         feed.load = .notLoaded
         feed.fail["refresh"] = VaultFailure(.network)
