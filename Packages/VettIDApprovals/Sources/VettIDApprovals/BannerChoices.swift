@@ -122,9 +122,15 @@ public final class BannerChoices {
     }
 
     /// Makes [choice] for [key] unless one was made, and returns the choice that holds. A notification waiting for it is answered.
+    /// A wait for [key] whose deadline has passed, its timer not run yet, ended first: it is decided now, before [choice].
     @discardableResult
     public func choose(_ key: String, _ choice: Choice) -> Choice {
         if let made = choices[key] { return made }
+        if let list = waiters[key] {
+            let t = instant()
+            for w in list where w.deadline <= t { w.end(.timedOut) }
+            if let made = choices[key] { return made }
+        }
         choices[key] = choice
         chosen.append(key)
         trimUnlisted()
@@ -238,9 +244,11 @@ public final class BannerChoices {
     /// one the banner cannot show for with none made gets the usual options; otherwise the notification waits for its entry
     /// at most ``wait``, and then, if nothing blocks and it is still posted, answers by the choice made, or, the scene still
     /// active, with the usual options (and the request gets no in-app banner later). A batch's later ask is judged by its own
-    /// ask (``laterSeen(_:)``). A call cancelled during its wait records nothing.
+    /// ask (``laterSeen(_:)``). The end of a wait is decided at once, as it ends, on the main actor: the gates are read then
+    /// (also for a call cancelled during its wait, which records nothing).
     public func answer(
-        _ note: Note, blocked: () -> Bool, active: () -> Bool, posted: () -> Bool = { true }
+        _ note: Note, blocked: @escaping @MainActor () -> Bool, active: @escaping @MainActor () -> Bool,
+        posted: @escaping @MainActor () -> Bool = { true }
     ) async -> Answer {
         guard let key = note.key else { return .usual }
         if let count = note.laterAsk, let item = note.itemID {
@@ -258,17 +266,21 @@ public final class BannerChoices {
         if let c = choices[key] { return Self.answer(c) }
         // A batch's first ask that ended while a later one is open: no entry comes for it.
         if known(key) { return .usual }
-        if await waitForChoice(key) == .cancelled { return choices[key].map(Self.answer) ?? .usual }
-        if blocked() || ended(note, key) || !posted() { return .remove }
-        return settle(key, active: active)
+        return await wait(for: key) { [weak self] how in
+            guard let self else { return .usual }
+            if blocked() || ended(note, key) || !posted() { return .remove }
+            return settle(key, how, active: active)
+        }
     }
 
-    /// After a wait: the choice made as the entry was kept during it answers, even with the scene no longer active (the entry
-    /// came, so the request has its banner; chosen; not in the spec: IOS-PLAN 0.1.95 §4.12 removes a notification whose wait
-    /// ends with the scene inactive, which left no banner at all when the entry was kept while the scene was inactive). With
-    /// no choice: removed when the scene is not active, else the usual options, kept as the system banner.
-    private func settle(_ key: String, active: () -> Bool) -> Answer {
+    /// The end of a wait, once the gates let it through: the choice made as the entry was kept during it answers, even with
+    /// the scene no longer active (the entry came, so the request has its banner; chosen; not in the spec: IOS-PLAN 0.1.95
+    /// §4.12 removes a notification whose wait ends with the scene inactive, which left no banner at all when the entry was
+    /// kept while the scene was inactive). With no choice: a cancelled call gets the usual options and records nothing
+    /// (chosen; not in the spec); else removed when the scene is not active, or the usual options, kept as the system banner.
+    private func settle(_ key: String, _ how: WaitEnd, active: () -> Bool) -> Answer {
         if let c = choices[key] { return Self.answer(c) }
+        if how == .cancelled { return .usual }
         if !active() { return .remove }
         return Self.answer(choose(key, .system))
     }
@@ -283,18 +295,19 @@ public final class BannerChoices {
     /// records nothing. Before its ask is kept the app does not know its kind, so any later ask not linked yet waits (chosen;
     /// not in the spec).
     private func answerLater(
-        _ note: Note, id: String, blocked: () -> Bool, active: () -> Bool, posted: () -> Bool
+        _ note: Note, id: String, blocked: @escaping @MainActor () -> Bool, active: @escaping @MainActor () -> Bool,
+        posted: @escaping @MainActor () -> Bool
     ) async -> Answer {
         if blocked() || laterEnded(note, id) { return .remove }
         if note.replay || note.update { return .usual }
         if let a = laterKnown(id) { return a }
         let claim = Self.claimKey(id)
-        if await waitForChoice(laters[id] ?? claim) == .cancelled {
-            return choices[laters[id] ?? claim].map(Self.answer) ?? .usual
+        return await wait(for: laters[id] ?? claim) { [weak self] how in
+            guard let self else { return .usual }
+            if blocked() || laterEnded(note, id) || !posted() { return .remove }
+            if let k = laters[id], !Self.critical(k) { return .usual }
+            return settle(laters[id] ?? claim, how, active: active)
         }
-        if blocked() || laterEnded(note, id) || !posted() { return .remove }
-        if let k = laters[id], !Self.critical(k) { return .usual }
-        return settle(laters[id] ?? claim, active: active)
     }
 
     /// A later ask's answer before its wait, when one is known: its ask is not time-critical, or has a choice, or is known as
@@ -348,14 +361,15 @@ public final class BannerChoices {
     }
 
     /// Returns when [key]'s choice is made, its deadline (``wait`` after now, fixed here) has passed, or the call is
-    /// cancelled, whichever is first: the three settle once, on the main actor.
-    private func waitForChoice(_ key: String) async -> WaitEnd {
-        if Task.isCancelled { return .cancelled }
+    /// cancelled, whichever is first, with [decide]'s answer for that end: the three settle once, on the main actor, and the
+    /// answer is decided in the same step as the end (a choice made after it cannot change it).
+    private func wait(for key: String, decide: @escaping @MainActor (WaitEnd) -> Answer) async -> Answer {
+        if Task.isCancelled { return decide(.cancelled) }
         let deadline = instant().advanced(by: Self.wait)
-        let w = Waiter(key: key)
+        let w = Waiter(key: key, deadline: deadline, decide: decide)
         let sleepUntil = sleepUntil
         return await withTaskCancellationHandler {
-            await withCheckedContinuation { (continuation: CheckedContinuation<WaitEnd, Never>) in
+            await withCheckedContinuation { (continuation: CheckedContinuation<Answer, Never>) in
                 w.continuation = continuation
                 w.onEnd = { [weak self] w in self?.drop(w) }
                 waiters[key, default: []].append(w)
@@ -376,24 +390,34 @@ public final class BannerChoices {
         waiters[w.key] = list.isEmpty ? nil : list
     }
 
-    /// A wait, ended once: by the choice, by the time, or by a cancellation.
+    /// A wait, ended once: by the choice, by the time, or by a cancellation. Its answer is decided as it ends, after it left
+    /// its key's waiters.
     @MainActor
     private final class Waiter {
         /// The key it waits for (it may move to a later ask's key, ``laterAsk(itemID:count:key:)``).
         var key: String
-        var continuation: CheckedContinuation<WaitEnd, Never>?
+        let deadline: ContinuousClock.Instant
+        var decide: ((WaitEnd) -> Answer)?
+        var continuation: CheckedContinuation<Answer, Never>?
         var timer: Task<Void, Never>?
         var onEnd: ((Waiter) -> Void)?
 
-        init(key: String) { self.key = key }
+        init(key: String, deadline: ContinuousClock.Instant, decide: @escaping (WaitEnd) -> Answer) {
+            self.key = key
+            self.deadline = deadline
+            self.decide = decide
+        }
 
         func end(_ how: WaitEnd) {
             guard let continuation else { return }
             self.continuation = nil
             timer?.cancel()
+            timer = nil
             onEnd?(self)
             onEnd = nil
-            continuation.resume(returning: how)
+            let answer = decide?(how) ?? .usual
+            decide = nil
+            continuation.resume(returning: answer)
         }
     }
 }

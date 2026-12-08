@@ -43,7 +43,7 @@ import Testing
         BannerChoices.Note(kind: signin, ref: ref, connectionID: connection)
     }
 
-    static func answer(_ b: ArrivalBanner, _ n: BannerChoices.Note, active: @escaping () -> Bool = { true }) async
+    static func answer(_ b: ArrivalBanner, _ n: BannerChoices.Note, active: @escaping @MainActor () -> Bool = { true }) async
         -> BannerChoices.Answer {
         await b.choices.answer(n, blocked: { false }, active: active)
     }
