@@ -52,7 +52,8 @@ extension VaultManagerTransferInTests {
         phone.windowPauses.release()
     }
 
-    /// A collector round answered 503 is a cut; a 4xx the relay answered handed nothing out, and is none.
+    /// A collector round answered 503 is a cut; a 4xx the relay answered handed nothing out, and is none; a socket the relay
+    /// closed with 1001 or 1013 is one (what it leased may not have been written).
     @Test func aCollectorRoundAnswered5xxIsACut() async throws {
         defer { phone.close() }
         _ = try await scanned()
@@ -65,6 +66,9 @@ extension VaultManagerTransferInTests {
         #expect(d.collectorCuts.count == before + 1, "a 4xx is no cut")
         d.collectorFailed(URLError(.networkConnectionLost), of: d.collectRound)
         #expect(d.collectorCuts.count == before + 2, "a transport loss is one")
+        d.collectorFailed(RelayError.closedByRelay(RelayStream.goingAway), of: d.collectRound)
+        d.collectorFailed(RelayError.closedByRelay(RelayStream.tryAgainLater), of: d.collectRound)
+        #expect(d.collectorCuts.count == before + 4, "a socket the relay closed going away or to back off is one")
     }
 
     /// The collector cut by a background 20 s after the first end, the pairing leased for the visibility timeout: the end
