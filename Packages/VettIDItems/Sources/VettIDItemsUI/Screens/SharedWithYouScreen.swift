@@ -187,7 +187,7 @@ struct ReceivedCard: View {
                     .accessibilityIdentifier("received_fields_\(id)")
             }
             if let why = state.refused[id] {
-                Text([ItemsText.refusal(why, name: name), state.retryAt[id].map { ItemsText.retry(until: $0) }]
+                Text([ItemsText.refusal(why, name: name), state.retrySeconds[id].map { ItemsText.retry(seconds: $0) }]
                     .compactMap { $0 }.joined(separator: " "))
                     .vettIDFont(.bodyMedium)
                     .foregroundStyle(colors.error)
