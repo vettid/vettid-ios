@@ -1,4 +1,9 @@
 extension BannerChoices {
+    /// Time-critical from arrival by its key (ANDROID-PLAN §4 "The approvals indicator" 5 (a)): a challenge, a session request
+    /// or an `approval.pending` request. An entry of these that is not (``ApprovalArrivals/kind(of:)``) is chosen
+    /// ``Choice/system`` when it is kept.
+    static func critical(_ key: String) -> Bool { key.hasPrefix("auth:") || key.hasPrefix("device:") }
+
     /// The key of a batch change's count: its item and the count.
     static func laterID(_ itemID: String, _ count: Int) -> String { "\(itemID)#\(count)" }
 

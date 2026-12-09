@@ -39,6 +39,7 @@ public final class ArrivalBanner {
     @ObservationIgnored public let choices: BannerChoices
 
     @ObservationIgnored private var arrivals = ApprovalArrivals()
+    @ObservationIgnored private var skipped: [Shown] = []
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var arming: Task<Void, Never>?
     @ObservationIgnored private let now: @MainActor () -> Date
@@ -82,6 +83,7 @@ public final class ArrivalBanner {
         self.blocked = blocked
         self.now = now
         self.sleep = sleep
+        self.choices.onRelease = { [weak self] in self?.offerAgain($0) }
     }
 
     /// The feed's new item (``FeedManager/onArrival``); a replayed waiting ask is never passed here.
@@ -100,6 +102,7 @@ public final class ArrivalBanner {
     /// The feed was cleared: its batch changes go with their counts, in the choices too.
     public func feedCleared() {
         arrivals.forgetFeed()
+        skipped = []
         choices.feedCleared()
         dismiss()
     }
@@ -131,6 +134,7 @@ public final class ArrivalBanner {
         }
         if let c = current, !entries.contains(where: { $0.key == c.arrival.key }) { dismiss() }
         let fresh = taken.arrivals.filter { choices.choices[$0.key] != .system }
+        for f in taken.arrivals where choices.choices[f.key] == .system { usedUp(Shown(arrival: f, text: text(f))) }
         guard let last = fresh.last else { return }
         for f in fresh.dropLast() { choices.choose(f.key, .system) }
         let s = Shown(arrival: last, text: text(last))
@@ -155,6 +159,28 @@ public final class ArrivalBanner {
                 choices.choose(last.key, .system, listOnly: choices.gatesOpen != true)
             }
         }
+    }
+
+    /// An arrival used up with no in-app banner because its request had a system choice: kept, at most ``usedUpLimit``,
+    /// should that choice be released (``offerAgain(_:)``).
+    private func usedUp(_ s: Shown) {
+        skipped.removeAll { $0.arrival.key == s.arrival.key }
+        skipped.append(s)
+        if skipped.count > Self.usedUpLimit { skipped.removeFirst(skipped.count - Self.usedUpLimit) }
+    }
+
+    /// The arrivals kept by ``usedUp(_:)`` (chosen; not in the spec).
+    static let usedUpLimit = 64
+
+    /// [key]'s system choice was released (its notification's presentation abandoned before any banner showed): an arrival
+    /// of it used up with no banner is offered its in-app banner again, read live as a new one is: still open, the gates open
+    /// (not covered, no sheet, not on the Approvals list or a request), and as it shows not blocked and not expired. Never
+    /// beside a system choice made since.
+    private func offerAgain(_ key: String) {
+        guard let i = skipped.firstIndex(where: { $0.arrival.key == key }) else { return }
+        let s = skipped.remove(at: i)
+        guard choices.choices[key] == nil, choices.isOpen(key), choices.gatesOpen == true else { return }
+        show(s)
     }
 
     /// A batch's changes taken, each with the ask whose banner answers for its notification, or none.
@@ -231,6 +257,7 @@ public final class ArrivalBanner {
     /// Nothing waiting and nothing showing (the app lock, a lock, the background).
     public func reset() {
         arrivals.reset()
+        skipped = []
         choices.gatesOpen = nil
         dismiss()
     }

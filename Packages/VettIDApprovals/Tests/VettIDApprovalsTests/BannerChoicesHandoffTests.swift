@@ -256,6 +256,41 @@ import Testing
         #expect(c.choices["auth:a1"] == nil)
     }
 
+    /// Two counts linked to one ask: count 2's notification waits with its claim not delivered, count 3's showed its system
+    /// banner; count 2 is taken first, then count 3, and count 2's presentation is abandoned: a banner was delivered for the
+    /// ask, whose choice stays.
+    @Test func linksMeetingAtOneAskKeepItsDeliveredMark() async {
+        let c = choices()
+        c.laterSeen(Self.change(2...2))
+        c.laterSeen(Self.change(3...3))
+        #expect(await answerNow(c, Self.later(3, update: false)) == .usual, "a banner shown for count 3")
+        let reads = Reads(2)
+        let first = Task {
+            await c.answer(Self.later(2, update: false), blocked: { false }, active: { true }, posted: { reads.posted() })
+        }
+        await clock.waitForAsks(2)
+        c.choose("later:batch-1#2", .system)
+        c.laterTaken(Self.change(2...2), banner: "auth:a2")
+        c.laterTaken(Self.change(3...3), banner: "auth:a2")
+        #expect(await first.value == .remove)
+        #expect(c.choices["auth:a2"] == .system)
+        clock.pass(BannerChoices.wait)
+    }
+
+    /// A count's delivered system banner moves to its ask while the choices for keys never listed are at their cap (the
+    /// take's choice trims the oldest of them): the delivered mark moves with it, and an abandoned update keeps the choice.
+    @Test func aDeliveredMarkSurvivesATrimDuringTheTake() async {
+        let c = choices()
+        for i in 0..<BannerChoices.unlistedLimit { c.choose("auth:x\(i)", .system) }
+        c.laterSeen(Self.change(2...2))
+        #expect(await answerNow(c, Self.later(2, update: false)) == .usual, "a banner shown for count 2")
+        c.laterTaken(Self.change(2...2), banner: "auth:a2")
+        let reads = Reads(1)
+        let update = await c.answer(Self.later(2, update: true), blocked: { false }, active: { true }, posted: { reads.posted() })
+        #expect(update == .remove)
+        #expect(c.choices["auth:a2"] == .system)
+    }
+
     // MARK: - The timeout against a take
 
     /// The wait of an update in place has passed its deadline, its timer not run yet, when its count is taken with an ask: it

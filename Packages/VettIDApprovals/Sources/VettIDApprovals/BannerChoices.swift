@@ -184,6 +184,9 @@ public final class BannerChoices {
         return choice
     }
 
+    /// Called with each approval key whose system choice was released (``ArrivalBanner`` offers its in-app banner again).
+    public var onRelease: @MainActor (String) -> Void = { _ in }
+
     /// A presentation relying on [key]'s system choice was handed over: with a banner it keeps the choice (delivered);
     /// abandoned ([shown] false: its notification replaced or removed), it releases the choice unless a banner was delivered
     /// for it, so that it does not keep the in-app banner from its request (at worst a second banner, never none).
@@ -194,12 +197,15 @@ public final class BannerChoices {
             return
         }
         guard !delivered.contains(r) else { return }
+        var released: [String] = []
         for (k, kr) in reservations where kr == r {
             choices[k] = nil
             reservations[k] = nil
             chosen.removeAll { $0 == k }
             listOnly.remove(k)
+            released.append(k)
         }
+        for k in released where Self.critical(k) { onRelease(k) }
     }
 
     /// A batch change was seen (``ApprovalArrivals/itemsChanged(_:at:)``): a notification of it is a later ask's, answered by
@@ -243,17 +249,20 @@ public final class BannerChoices {
         let claims = key == nil ? [] : choices.keys.filter { Self.claim($0, in: change) }
         let gated = claims.contains { listOnly.contains($0) }
         let carried = claims.compactMap { reservations[$0] }
-        for claim in claims {
-            choices[claim] = nil
-            reservations[claim] = nil
-            chosen.removeAll { $0 == claim }
-        }
+        // The claims go only once the ask holds their reservation, so that no prune in between drops a delivered mark.
         if !claims.isEmpty, let key, choices[key] == nil, let r = carried.first(where: delivered.contains) ?? carried.first {
             // The ask takes the claim's reservation: an abandoned presentation releases it there.
             choose(key, .system, listOnly: gated)
             reservations[key] = r
         } else if !claims.isEmpty, let key {
             choose(key, .system, listOnly: gated)
+            // Links that meet at one ask: a banner delivered for any of them was delivered for the ask.
+            if carried.contains(where: delivered.contains), let r = reservations[key] { delivered.insert(r) }
+        }
+        for claim in claims {
+            choices[claim] = nil
+            reservations[claim] = nil
+            chosen.removeAll { $0 == claim }
         }
         for claim in waiters.keys.filter({ Self.claim($0, in: change) }) {
             let moved = waiters.removeValue(forKey: claim) ?? []
@@ -539,11 +548,6 @@ public final class BannerChoices {
         guard let k = laterKey(itemID, count) else { return false }
         return ended(note, k)
     }
-
-    /// Time-critical from arrival by its key (ANDROID-PLAN §4 "The approvals indicator" 5 (a)): a challenge, a session request
-    /// or an `approval.pending` request. An entry of these that is not (``ApprovalArrivals/kind(of:)``) is chosen
-    /// ``Choice/system`` when it is kept.
-    static func critical(_ key: String) -> Bool { key.hasPrefix("auth:") || key.hasPrefix("device:") }
 
     private static func answer(_ c: Choice) -> Answer { c == .inApp ? .inApp : .usual }
 

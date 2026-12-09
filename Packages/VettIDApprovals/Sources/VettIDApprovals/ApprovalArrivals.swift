@@ -266,9 +266,9 @@ public struct ApprovalArrivals: Equatable, Sendable {
         var over = listedOrder.count - Self.listedLimit
         if over > 0 {
             // Oldest first, never a key listed now.
-            let now = Set(entries.map(\.key))
+            let listedNow = Set(entries.map(\.key))
             listedOrder.removeAll { k in
-                guard over > 0, !now.contains(k) else { return false }
+                guard over > 0, !listedNow.contains(k) else { return false }
                 firstListed[k] = nil
                 over -= 1
                 return true
