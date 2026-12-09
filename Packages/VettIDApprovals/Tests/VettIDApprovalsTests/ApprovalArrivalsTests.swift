@@ -47,6 +47,21 @@ import Testing
         #expect(a.takeAll(new, now: later).links.map(\.key) == ["auth:a2"])
     }
 
+    /// The first listings are capped oldest first: a listing that leaves out a recent ask (a lock, a short list) does not lose
+    /// it, and an old one listed again is still not new.
+    @Test func firstListingsAreCappedOldestFirst() {
+        var a = ApprovalArrivals()
+        let t0 = Samples.t0
+        _ = a.takeAll((0..<100).map { Samples.grant("a\($0)") }, now: t0)
+        _ = a.takeAll([Samples.auth("old", purpose: .signin)], now: t0)
+        _ = a.takeAll((0..<(ApprovalArrivals.listedLimit - 60)).map { Samples.grant("b\($0)") }, now: t0)
+        _ = a.takeAll([], now: t0)
+        let later = t0.addingTimeInterval(600)
+        a.itemsChanged(Self.batch(nil), at: later)
+        a.itemsChanged(Self.batch(2), at: later)
+        #expect(a.takeAll([Samples.auth("old", at: later, purpose: .signin)], now: later).links.isEmpty)
+    }
+
     /// An ask whose own arrival waits (held while the scene is only inactive) is not taken as a batch's new ask.
     @Test func anAskWithItsOwnArrivalWaitingIsNotABatchsAsk() {
         var a = ApprovalArrivals()

@@ -48,6 +48,8 @@ public final class SystemNotificationPoster: NotificationPoster {
     public nonisolated static let connectionKey = "vettid.connection"
     public nonisolated static let replayKey = "vettid.replay"
     public nonisolated static let laterAskKey = "vettid.later_ask"
+    /// The posting a request's notification is (``LocalNotification/posting``).
+    public nonisolated static let postingKey = "vettid.posting"
 
     private struct Add {
         let token: Int
@@ -92,10 +94,14 @@ public final class SystemNotificationPoster: NotificationPoster {
         )
     }
 
-    /// The `userInfo` of [n]: its item, and for a request what ``request(_:)`` reads.
+    /// The posting a delivered notification is (``LocalNotification/posting``); nil when it carries none.
+    public nonisolated static func posting(_ userInfo: [AnyHashable: Any]) -> Int? { userInfo[postingKey] as? Int }
+
+    /// The `userInfo` of [n]: its item, its posting, and for a request what ``request(_:)`` reads.
     nonisolated static func userInfo(_ n: LocalNotification) -> [AnyHashable: Any] {
         var info: [AnyHashable: Any] = [:]
         if let item = n.itemID { info[itemKey] = item }
+        if let p = n.posting { info[postingKey] = p }
         if let r = n.request {
             info[kindKey] = r.kind
             info[refKey] = r.ref

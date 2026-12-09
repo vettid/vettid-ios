@@ -250,17 +250,21 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         guard let request = SystemNotificationPoster.request(content.userInfo) else {
             return SystemNotificationPoster.presentation(level)
         }
-        return await present(request, id: notification.request.identifier, level: level)
+        return await present(
+            request, id: notification.request.identifier, level: level, posting: SystemNotificationPoster.posting(content.userInfo)
+        )
     }
 
     /// The presentation of the request [mark]'s notification [id], after its wait for the entry if it has one.
-    func present(_ mark: RequestMark, id: String, level: UNNotificationInterruptionLevel) async -> UNNotificationPresentationOptions {
+    /// [posting]: the posting the notification carries; one that is not the notifier's current posting of [id] (replaced in
+    /// place since, or from before) is answered with none, and nothing is removed for it.
+    func present(
+        _ mark: RequestMark, id: String, level: UNNotificationInterruptionLevel, posting current: Int?
+    ) async -> UNNotificationPresentationOptions {
         let note = BannerChoices.Note(
             kind: mark.kind, ref: mark.ref, connectionID: mark.connectionID, replay: mark.replay, update: level == .passive,
             itemID: id, laterAsk: mark.laterAsk
         )
-        // The notification this answers: one replaced in place during the wait is no longer it, and is not removed for it.
-        let current = posting(id)
         let answer = await arrivals.choices.answer(
             note, blocked: requestBlocked, active: { UIApplication.shared.applicationState == .active },
             posted: { [weak self] in current != nil && self?.posting(id) == current }

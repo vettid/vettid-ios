@@ -18,6 +18,9 @@ public struct LocalNotification: Equatable, Sendable, CustomStringConvertible, C
     /// A request's feed item: its kind, `ref` and connection, by which the app chooses its banner (IOS-PLAN 0.1.95 §4.12); nil
     /// for any other item.
     public var request: RequestMark?
+    /// This process's posting of the item's notification (``FeedNotifier/posting(_:)``), carried with it so that an answer
+    /// for it is never taken for a later posting that replaced it in place; nil when not set.
+    public var posting: Int?
 
     public init(
         id: String, category: NotifyCategory, title: String, body: String? = nil, publicTitle: String, itemID: String? = nil,

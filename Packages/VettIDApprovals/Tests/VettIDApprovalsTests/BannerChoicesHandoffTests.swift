@@ -59,6 +59,43 @@ import Testing
         clock.pass(BannerChoices.wait)
     }
 
+    /// Counts the readings of a notification's posting: posted for the first [reads], replaced after.
+    final class Reads: @unchecked Sendable {
+        var left: Int
+        init(_ reads: Int) { left = reads }
+        func posted() -> Bool {
+            left -= 1
+            return left >= 0
+        }
+    }
+
+    /// A wait that ran out (the system banner kept for the request), and the notification replaced before the answer is
+    /// handed over: none, and the system choice that presentation made is undone, so the request can still get its in-app
+    /// banner.
+    @Test func anAbandonedHandoffReleasesItsChoice() async {
+        let c = choices()
+        let reads = Reads(2)
+        let task = Task { await c.answer(Self.note(), blocked: { false }, active: { true }, posted: { reads.posted() }) }
+        await clock.waitForAsks(1)
+        clock.pass(BannerChoices.wait)
+        #expect(await task.value == .remove)
+        #expect(c.choices["auth:a1"] == nil, "the choice is released")
+        #expect(c.choose("auth:a1", .inApp) == .inApp)
+    }
+
+    /// A choice that another notification of the same request was answered by is not undone with an abandoned one.
+    @Test func aChoiceAnotherNotificationGotIsKept() async {
+        let c = choices()
+        let other = Task { await answer(c, Self.note()) }
+        await clock.waitForAsks(1)
+        c.gatesOpen = false
+        let reads = Reads(1)
+        #expect(await c.answer(Self.note(), blocked: { false }, active: { true }, posted: { reads.posted() }) == .remove)
+        #expect(await other.value == .usual)
+        #expect(c.choices["auth:a1"] == .system)
+        clock.pass(BannerChoices.wait)
+    }
+
     /// An answer given with no wait reads the posting too: a notification no longer posted gets none.
     @Test func anImmediateAnswerReadsThePosting() async {
         let c = choices()

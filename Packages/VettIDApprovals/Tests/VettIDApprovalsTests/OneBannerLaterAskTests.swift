@@ -310,6 +310,32 @@ import Testing
         #expect(b.current?.arrival.key == "auth:a3")
     }
 
+    /// A grant takes a count first, then that count's new notification shows its system banner, then a sign-in reopens the
+    /// count: the sign-in gets no in-app banner beside that system banner.
+    @Test func aNewNotificationAfterAGrantTookItsCountKeepsTheSignInToOneBanner() async {
+        let b = firstAskClosed()
+        b.itemsChanged(Self.batch(2))
+        b.update(entries: [Self.a1, Self.g2], mayShow: true, text: { $0.key })
+        await settle()
+        #expect(await answerNow(b, Self.later(2)) == .usual)
+        #expect(clock.asked.isEmpty, "no wait")
+        b.update(entries: [Self.a1, Self.g2, Self.a3], mayShow: true, text: { $0.key })
+        await settle()
+        #expect(b.current == nil && b.choices.choices["auth:a3"] == .system)
+    }
+
+    /// The same with an update in place, which shows no banner: the sign-in still gets its in-app banner.
+    @Test func anUpdateAfterAGrantTookItsCountLeavesTheSignInsBanner() async {
+        let b = firstAskClosed()
+        b.itemsChanged(Self.batch(2))
+        b.update(entries: [Self.a1, Self.g2], mayShow: true, text: { $0.key })
+        await settle()
+        #expect(await answerNow(b, Self.later(2, update: true)) == .usual)
+        b.update(entries: [Self.a1, Self.g2, Self.a3], mayShow: true, text: { $0.key })
+        await settle()
+        #expect(b.current?.arrival.key == "auth:a3")
+    }
+
     /// A count whose new notification already ran out (the system banner), taken by a grant, then reopened by a sign-in: the
     /// sign-in gets no in-app banner beside that system banner.
     @Test func aReopenedCountKeepsTheSystemBannerItHad() async {

@@ -48,11 +48,22 @@ struct NotificationsTests {
         let current = Posting()
         n.posting = { _ in current.value }
         let mark = RequestMark(kind: "connection.authenticate.requested", ref: "a1", connectionID: "c1")
-        let task = Task { await n.present(mark, id: "i1", level: .timeSensitive) }
+        let task = Task { await n.present(mark, id: "i1", level: .timeSensitive, posting: 1) }
         for _ in 0..<200 { await Task.yield() }
         current.value = 2
         n.arrivals.choices.choose("auth:a1", .inApp)
         #expect(await task.value == [])
+    }
+
+    /// A request's notification whose `willPresent` comes after it was replaced in place: it carries the old posting, and is
+    /// answered with none, and the replacement is not removed for it.
+    @Test func aReplacementBeforeTheCallbackIsNotAnsweredForTheOldOne() async {
+        let n = Self.live()
+        n.posting = { _ in 2 }
+        n.arrivals.choices.choose("auth:a1", .inApp)
+        let mark = RequestMark(kind: "connection.authenticate.requested", ref: "a1", connectionID: "c1")
+        #expect(await n.present(mark, id: "i1", level: .timeSensitive, posting: 1) == [])
+        #expect(await n.present(mark, id: "i1", level: .timeSensitive, posting: 2) == [.list, .sound])
     }
 
     /// A request's notification that is no longer posted as it is answered (its item read or the feed cleared), answered at
@@ -62,7 +73,7 @@ struct NotificationsTests {
         n.posting = { _ in nil }
         n.arrivals.choices.choose("auth:a1", .inApp)
         let mark = RequestMark(kind: "connection.authenticate.requested", ref: "a1", connectionID: "c1")
-        #expect(await n.present(mark, id: "i1", level: .timeSensitive) == [])
+        #expect(await n.present(mark, id: "i1", level: .timeSensitive, posting: 1) == [])
     }
 
     /// Unwired, nothing shows: the vault is taken as locked.
@@ -90,7 +101,7 @@ struct NotificationsTests {
         n.arrivals.update(entries: [Self.signIn("a1")], mayShow: true) { $0.key }
         #expect(n.arrivals.current == nil)
         let mark = RequestMark(kind: "connection.authenticate.requested", ref: "a1", connectionID: "c1")
-        #expect(await n.present(mark, id: "i1", level: .timeSensitive) == [.banner, .list, .sound])
+        #expect(await n.present(mark, id: "i1", level: .timeSensitive, posting: 1) == [.banner, .list, .sound])
     }
 
     /// What counts as presented over the shell: a view controller presented from the root of a window at the normal level.
@@ -120,16 +131,16 @@ struct NotificationsTests {
         n.arrivals.update(entries: [request], mayShow: true) { $0.key }
         #expect(n.arrivals.current != nil)
         let mark = RequestMark(kind: "connection.authenticate.requested", ref: "a1", connectionID: "c1")
-        #expect(await n.present(mark, id: "i1", level: .timeSensitive) == [.list, .sound])
+        #expect(await n.present(mark, id: "i1", level: .timeSensitive, posting: 1) == [.list, .sound])
         let other = RequestMark(kind: "connection.authenticate.requested", ref: "a2", connectionID: "c1")
         n.arrivals.choices.choose("auth:a2", .system)
-        #expect(await n.present(other, id: "i2", level: .timeSensitive) == [.banner, .list, .sound])
+        #expect(await n.present(other, id: "i2", level: .timeSensitive, posting: 1) == [.banner, .list, .sound])
         // The residual (one of the tests `OneBannerPerRequestTests` names): the other request's system banner may cover
         // View, and the first keeps its banner, its place in the open list and its options.
         #expect(n.arrivals.current?.arrival.key == "auth:a1" && n.arrivals.choices.isOpen("auth:a1"))
-        #expect(await n.present(mark, id: "i1", level: .timeSensitive) == [.list, .sound])
+        #expect(await n.present(mark, id: "i1", level: .timeSensitive, posting: 1) == [.list, .sound])
         n.requestBlocked = { true }
-        #expect(await n.present(mark, id: "i1", level: .timeSensitive) == [])
+        #expect(await n.present(mark, id: "i1", level: .timeSensitive, posting: 1) == [])
     }
 
     /// IOS-PLAN 0.1.95 §4.12: a batch's later ask is judged by its own ask, not by its batch item's `ref` (the first ask's,
@@ -153,10 +164,10 @@ struct NotificationsTests {
         n.arrivals.update(entries: [ask("a1"), ask("a2")], mayShow: true) { $0.key }
         #expect(n.arrivals.current?.arrival.key == "auth:a2")
         let later = RequestMark(kind: kind, ref: "a1", connectionID: "c1", laterAsk: 2)
-        #expect(await n.present(later, id: "batch-1", level: .timeSensitive) == [.list, .sound])
-        #expect(await n.present(later, id: "batch-1", level: .passive) == [.list])
+        #expect(await n.present(later, id: "batch-1", level: .timeSensitive, posting: 1) == [.list, .sound])
+        #expect(await n.present(later, id: "batch-1", level: .passive, posting: 1) == [.list])
         let first = RequestMark(kind: kind, ref: "a1", connectionID: "c1")
-        #expect(await n.present(first, id: "batch-1", level: .timeSensitive) == [.banner, .list, .sound])
+        #expect(await n.present(first, id: "batch-1", level: .timeSensitive, posting: 1) == [.banner, .list, .sound])
     }
 
     @Test func eachAnswerHasItsOptions() {

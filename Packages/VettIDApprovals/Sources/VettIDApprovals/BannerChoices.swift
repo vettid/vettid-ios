@@ -153,9 +153,20 @@ public final class BannerChoices {
 
     /// Makes [choice] for [key] unless one was made, and returns the choice that holds. A notification waiting for it is answered.
     /// A wait for [key] whose deadline has passed, its timer not run yet, ended first: it is decided now, before [choice].
-    /// [listOnly]: a system choice made because a gate of the banner said no.
+    /// [listOnly]: a system choice made because a gate of the banner said no. [made]: the presentation that makes it, which
+    /// may release it (``answer(_:blocked:active:posted:)``) unless another notification was answered by it.
     @discardableResult
     public func choose(_ key: String, _ choice: Choice, listOnly gated: Bool = false) -> Choice {
+        choose(key, choice, listOnly: gated, made: nil)
+    }
+
+    /// The choices one presentation made.
+    private final class Made {
+        var keys: [String] = []
+    }
+
+    @discardableResult
+    private func choose(_ key: String, _ choice: Choice, listOnly gated: Bool, made: Made?) -> Choice {
         if let made = choices[key] {
             // A gate that says no later still keeps an update in place list only.
             if gated, made == .system { listOnly.insert(key) }
@@ -170,8 +181,20 @@ public final class BannerChoices {
         if gated, choice == .system { listOnly.insert(key) }
         chosen.append(key)
         trimUnlisted()
-        for w in waiters.removeValue(forKey: key) ?? [] { w.end(.chosen) }
+        let others = waiters.removeValue(forKey: key) ?? []
+        if others.isEmpty { made?.keys.append(key) }
+        for w in others { w.end(.chosen) }
         return choice
+    }
+
+    /// Undoes the choices [made] by a presentation that was abandoned as it was handed over (its notification replaced or
+    /// removed), so that they do not keep the in-app banner from its request.
+    private func release(_ made: Made) {
+        for k in made.keys where choices[k] != nil {
+            choices[k] = nil
+            chosen.removeAll { $0 == k }
+            listOnly.remove(k)
+        }
     }
 
     /// A batch change was seen (``ApprovalArrivals/itemsChanged(_:at:)``): a notification of it is a later ask's, answered by
@@ -349,8 +372,11 @@ public final class BannerChoices {
         _ note: Note, blocked: @escaping @MainActor () -> Bool, active: @escaping @MainActor () -> Bool,
         posted: @escaping @MainActor () -> Bool = { true }
     ) async -> Answer {
-        let decided = await decide(note, blocked: blocked, active: active, posted: posted)
-        return handoff(decided, note, blocked: blocked, posted: posted)
+        let made = Made()
+        let decided = await decide(note, blocked: blocked, active: active, posted: posted, made: made)
+        let handed = handoff(decided, note, blocked: blocked, posted: posted)
+        if handed == .remove { release(made) }
+        return handed
     }
 
     /// The answer as it is handed to `willPresent`, read again in the same turn: a wait's answer was decided on an earlier
@@ -375,27 +401,27 @@ public final class BannerChoices {
 
     private func decide(
         _ note: Note, blocked: @escaping @MainActor () -> Bool, active: @escaping @MainActor () -> Bool,
-        posted: @escaping @MainActor () -> Bool
+        posted: @escaping @MainActor () -> Bool, made: Made
     ) async -> Answer {
         guard let key = note.key else { return .usual }
         // Not posted any more: nothing is chosen for it.
         if !posted() { return .remove }
         if let count = note.laterAsk, let item = note.itemID, laterState(item, count) != nil {
-            return await answerLater(note, blocked: blocked, active: active, posted: posted)
+            return await answerLater(note, blocked: blocked, active: active, posted: posted, made: made)
         }
         // No change seen for this count: the item was first seen at it (a catch-up), and its first ask's arrival is the one
         // this notification announces, judged by that ask's key.
         if blocked() || ended(note, key) { return .remove }
         if note.replay || note.update || !Self.critical(key) { return .usual }
         // A choice already made holds "however the banner closed"; only a request with none gets the system banner here.
-        if gatesOpen == false { return Self.answer(choose(key, .system)) }
+        if gatesOpen == false { return Self.answer(choose(key, .system, listOnly: false, made: made)) }
         if let c = choices[key] { return Self.answer(c) }
         // A batch's first ask that ended while a later one is open: no entry comes for it.
         if known(key) { return .usual }
         return await wait(for: key) { [weak self] how in
             guard let self else { return .usual }
             if blocked() || ended(note, key) || !posted() { return .remove }
-            return settle(key, how, active: active)
+            return settle(key, how, active: active, made: made)
         }
     }
 
@@ -404,11 +430,11 @@ public final class BannerChoices {
     /// §4.12 removes a notification whose wait ends with the scene inactive, which left no banner at all when the entry was
     /// kept while the scene was inactive). With no choice: a cancelled call gets the usual options and records nothing
     /// (chosen; not in the spec); else removed when the scene is not active, or the usual options, kept as the system banner.
-    private func settle(_ key: String, _ how: WaitEnd, active: () -> Bool) -> Answer {
+    private func settle(_ key: String, _ how: WaitEnd, active: () -> Bool, made: Made) -> Answer {
         if let c = choices[key] { return Self.answer(c) }
         if how == .cancelled { return .usual }
         if !active() { return .remove }
-        return Self.answer(choose(key, .system))
+        return Self.answer(choose(key, .system, listOnly: false, made: made))
     }
 
     /// A batch's later ask (IOS-PLAN 0.1.95 §4.12). Its notification names its change, not its ask, so it is answered by the
@@ -425,32 +451,33 @@ public final class BannerChoices {
     /// whose ask is not known yet records nothing, so the ask can still get its in-app banner).
     private func answerLater(
         _ note: Note, blocked: @escaping @MainActor () -> Bool, active: @escaping @MainActor () -> Bool,
-        posted: @escaping @MainActor () -> Bool
+        posted: @escaping @MainActor () -> Bool, made: Made
     ) async -> Answer {
         guard let item = note.itemID, let count = note.laterAsk else { return .usual }
         if blocked() || laterEnded(note, item, count) { return .remove }
         if note.replay { return .usual }
-        if let a = laterKnown(note, item, count) { return a }
+        if let a = laterKnown(note, item, count, made) { return a }
         let claim = Self.claimKey(Self.laterID(item, count))
-        if gatesOpen == false { return ranOut(note, item, count, claim, listOnly: true) }
+        if gatesOpen == false { return ranOut(note, item, count, listOnly: true, made: made) }
         return await wait(for: laterKey(item, count) ?? claim) { [weak self] how in
             guard let self else { return .usual }
             if blocked() || laterEnded(note, item, count) || !posted() { return .remove }
-            if let a = laterKnown(note, item, count) { return a }
+            if let a = laterKnown(note, item, count, made) { return a }
             if how == .cancelled { return .usual }
             if !active() { return .remove }
-            return ranOut(note, item, count, claim, listOnly: false)
+            return ranOut(note, item, count, listOnly: false, made: made)
         }
     }
 
     /// A later ask with no in-app banner chosen for it: a new notification gets the system banner, kept for its ask (or the
     /// change's count); an update in place records nothing unless its time-critical ask is known, which then gets the system
     /// banner (so it gets no in-app banner beside it).
-    private func ranOut(_ note: Note, _ item: String, _ count: Int, _ claim: String, listOnly: Bool) -> Answer {
+    private func ranOut(_ note: Note, _ item: String, _ count: Int, listOnly: Bool, made: Made) -> Answer {
         let k = laterKey(item, count)
-        guard note.update else { return later(choose(k ?? claim, .system, listOnly: listOnly), note, k) }
+        let claim = Self.claimKey(Self.laterID(item, count))
+        guard note.update else { return later(choose(k ?? claim, .system, listOnly: listOnly, made: made), note, k) }
         guard let k, !listOnly else { return .usual }
-        return later(choose(k, .system), note, k)
+        return later(choose(k, .system, listOnly: false, made: made), note, k)
     }
 
     /// The ask whose banner answers for the change of [itemID] at [count], once the change is taken with one.
@@ -461,9 +488,14 @@ public final class BannerChoices {
 
     /// A later ask's answer when it is known: its change was taken with no banner ask, or dropped; its banner ask has a choice,
     /// or is known as answered or expired; or a wait for its count ran out.
-    private func laterKnown(_ note: Note, _ itemID: String, _ count: Int) -> Answer? {
+    private func laterKnown(_ note: Note, _ itemID: String, _ count: Int, _ made: Made) -> Answer? {
         switch laterState(itemID, count) {
-        case .taken(nil), .dropped: return .usual
+        case .taken(nil):
+            // A new notification shows its system banner: kept for the count, so that an ask that takes it later (reopened)
+            // gets no in-app banner beside it. An update in place shows none, and leaves that banner open.
+            if !note.update { choose(Self.claimKey(Self.laterID(itemID, count)), .system, listOnly: false, made: made) }
+            return .usual
+        case .dropped: return .usual
         case .taken(let k?):
             if let c = choices[k] { return later(c, note, k) }
             if known(k) { return .usual }
@@ -547,36 +579,5 @@ public final class BannerChoices {
         guard var list = waiters[w.key] else { return }
         list.removeAll { $0 === w }
         waiters[w.key] = list.isEmpty ? nil : list
-    }
-
-    /// A wait, ended once: by the choice, by the time, or by a cancellation. Its answer is decided as it ends, after it left
-    /// its key's waiters.
-    @MainActor
-    private final class Waiter {
-        /// The key it waits for (it may move to the key of the ask whose banner answers for a batch change, ``laterTaken(_:banner:)``).
-        var key: String
-        let deadline: ContinuousClock.Instant
-        var decide: ((WaitEnd) -> Answer)?
-        var continuation: CheckedContinuation<Answer, Never>?
-        var timer: Task<Void, Never>?
-        var onEnd: ((Waiter) -> Void)?
-
-        init(key: String, deadline: ContinuousClock.Instant, decide: @escaping (WaitEnd) -> Answer) {
-            self.key = key
-            self.deadline = deadline
-            self.decide = decide
-        }
-
-        func end(_ how: WaitEnd) {
-            guard let continuation else { return }
-            self.continuation = nil
-            timer?.cancel()
-            timer = nil
-            onEnd?(self)
-            onEnd = nil
-            let answer = decide?(how) ?? .usual
-            decide = nil
-            continuation.resume(returning: answer)
-        }
     }
 }

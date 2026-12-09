@@ -148,8 +148,11 @@ public struct ApprovalArrivals: Equatable, Sendable {
     private var counts: [String: Int] = [:]
     private var shown: Set<String> = []
     /// When each key was first listed here: a list read stamps every open ask as received now, so this, kept across
-    /// ``reset()``, tells a new ask from an old one listed again (an unlock).
+    /// ``reset()``, tells a new ask from an old one listed again (an unlock). At most ``listedLimit`` keys, oldest first out.
     private var firstListed: [String: Date] = [:]
+    private var listedOrder: [String] = []
+    /// How many first listings are kept (chosen; not in the spec).
+    static let listedLimit = 512
 
     public init() {}
 
@@ -255,10 +258,14 @@ public struct ApprovalArrivals: Equatable, Sendable {
 
     /// Notes when [entries] were first listed, and lets what waits, not held by the last take, run out.
     private mutating func age(_ entries: [PendingApproval], now: Date) {
-        for e in entries where firstListed[e.key] == nil { firstListed[e.key] = now }
-        if firstListed.count > Self.shownLimit * 2 {
-            let keys = Set(entries.map(\.key))
-            firstListed = firstListed.filter { keys.contains($0.key) }
+        for e in entries where firstListed[e.key] == nil {
+            firstListed[e.key] = now
+            listedOrder.append(e.key)
+        }
+        let over = listedOrder.count - Self.listedLimit
+        if over > 0 {
+            for k in listedOrder.prefix(over) { firstListed[k] = nil }
+            listedOrder.removeFirst(over)
         }
         waiting.removeAll { !$0.held && now.timeIntervalSince($0.at) > Self.waitingLife }
         batches.removeAll { !$0.held && now.timeIntervalSince($0.at) > Self.waitingLife }

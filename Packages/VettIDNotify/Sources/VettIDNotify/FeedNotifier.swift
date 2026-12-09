@@ -246,6 +246,7 @@ public final class FeedNotifier {
         posted.insert(item.itemID)
         postingCount += 1
         postings[item.itemID] = postingCount
+        n.posting = postingCount
         if postings.count > posted.count * 2 + 64 { postings = postings.filter { posted.contains($0.key) } }
         // An update in place shows no banner (IOS-PLAN 0.1.95 §4.12): an earlier alerting add of the item still under way no
         // longer tells the in-app banner that its notification shows one.

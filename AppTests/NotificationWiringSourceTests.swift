@@ -94,10 +94,9 @@ struct NotificationWiringSourceTests {
         try pinned("App/Composition/AppNotifications.swift", [
             "guard let request = SystemNotificationPoster.request(content.userInfo) else {",
             "return SystemNotificationPoster.presentation(level)",
-            "return await present(request, id: notification.request.identifier, level: level)",
+            "request, id: notification.request.identifier, level: level, posting: SystemNotificationPoster.posting(content.userInfo)",
             "let answer = await arrivals.choices.answer(",
             "note, blocked: requestBlocked, active: { UIApplication.shared.applicationState == .active },",
-            "let current = posting(id)",
             "posted: { [weak self] in current != nil && self?.posting(id) == current }",
             "posting = { [weak notifier] in notifier?.posting($0) }",
             "if answer == .remove, let current { notifier?.remove(id, posting: current) }",

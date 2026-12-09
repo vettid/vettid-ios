@@ -78,12 +78,26 @@ import VettIDVault
         let w = World()
         w.arrive(item("b1", kind: ask, ref: "a1"))
         let old = w.notifier.posting("b1")
+        #expect(w.poster.shown["b1"]?.posting == old, "the posting goes with the notification")
         w.arrive(item("b1", kind: ask, count: 2, ref: "a1"))
         let new = w.notifier.posting("b1")
         #expect(old != nil && new != nil && old != new)
+        #expect(w.poster.shown["b1"]?.posting == new)
         w.notifier.remove("b1", posting: old ?? 0)
         #expect(w.notifier.isPosted("b1") && w.poster.shown["b1"] != nil, "the new posting stays")
         w.notifier.remove("b1", posting: new ?? 0)
         #expect(!w.notifier.isPosted("b1"))
     }
 }
+
+#if os(iOS)
+/// A notification's posting goes in its `userInfo` and is read back from it.
+@Suite struct NotificationPostingInfoTests {
+    @Test func thePostingTravelsInUserInfo() {
+        var n = LocalNotification(id: "f1", category: .requests, title: "t", publicTitle: "p", itemID: "f1")
+        #expect(SystemNotificationPoster.posting(SystemNotificationPoster.userInfo(n)) == nil)
+        n.posting = 7
+        #expect(SystemNotificationPoster.posting(SystemNotificationPoster.userInfo(n)) == 7)
+    }
+}
+#endif
