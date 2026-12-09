@@ -22,7 +22,8 @@ public extension View {
 /// own dismissal changes nothing.
 struct CanaryManifestDialog: ViewModifier {
     /// The prompt drawn: none while the vault is not open, so the frame in which a lock lands, before the view model is told,
-    /// shows no manifest over the lock.
+    /// shows no manifest over the lock. The alert's own dismissal animation may still fade over the lock screen for about
+    /// 0.2 s; it takes no input.
     let prompt: CanaryManifestPrompt?
     let onConfirm: @MainActor () -> Void
     let onDismiss: @MainActor () -> Void
@@ -81,12 +82,12 @@ public struct CanaryManifestHost<Content: View>: View {
     private let ready: Bool
     @State private var model: CanaryManifestViewModel?
 
-    /// [ready]: the vault is open. A document handed to the app before that waits in the inbox (and a dialog open at a lock
+    /// [ready]: the vault is open (``CanaryManifestViewModel/vaultOpen(phase:finishingMove:)``). A document handed to the app before that waits in the inbox (and a dialog open at a lock
     /// closes, nothing installed), as an invitation waits: the dialog is never over onboarding or the unlock (chosen; not in
     /// the spec). An installation already confirmed when the vault locks says its result once the vault is open again
     /// (``CanaryManifestViewModel/closeForLock()``).
     public init(
-        inbox: CanaryManifestInbox, repo: any CanaryManifestRepository, ready: Bool = true, @ViewBuilder content: () -> Content
+        inbox: CanaryManifestInbox, repo: any CanaryManifestRepository, ready: Bool, @ViewBuilder content: () -> Content
     ) {
         self.inbox = inbox
         self.repo = repo
@@ -108,9 +109,6 @@ public struct CanaryManifestHost<Content: View>: View {
             .onChange(of: inbox.unreadable) { _, _ in follow() }
     }
 
-    /// The inbox is read while the vault is open; when it is not, a dialog closes.
-    private func follow() {
-        if ready { model?.inboxChanged() } else { model?.closeForLock() }
-    }
+    private func follow() { model?.follow(ready: ready) }
 }
 #endif
