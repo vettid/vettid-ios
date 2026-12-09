@@ -3,8 +3,9 @@ import VettIDData
 
 // A backoff's countdown (VAULT-MESSAGING §3.6.5): counted on the wait's deadline (``WaitDeadline``), one tick at a time.
 extension OwnerCheckViewModel {
+    /// Counts a backoff of [seconds] down; none once the vault locked (the lock text stands alone).
     func startBackoff(_ seconds: Int64) {
-        guard seconds > 0 else { return }
+        guard seconds > 0, !state.locked else { return }
         ticker?.cancel()
         state.waitSeconds = seconds
         let tick = tick

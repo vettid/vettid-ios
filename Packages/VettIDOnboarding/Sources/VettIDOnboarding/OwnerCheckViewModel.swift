@@ -351,6 +351,10 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
         stopReads()
         state.watch = .none
         state.locked = true
+        // No "Try again in …" beside the lock: a backoff's countdown ends with it (``startBackoff(_:)`` starts none while
+        // locked).
+        ticker?.cancel()
+        state.waitSeconds = 0
         // Nothing passed is left to go on from: the presence notice and a held pass go with the lock.
         state.passedUnrecorded = false
         state.passedLockFailed = false
