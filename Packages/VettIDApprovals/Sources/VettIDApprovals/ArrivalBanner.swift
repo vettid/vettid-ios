@@ -39,7 +39,17 @@ public final class ArrivalBanner {
     @ObservationIgnored public let choices: BannerChoices
 
     @ObservationIgnored private var arrivals = ApprovalArrivals()
-    @ObservationIgnored private var skipped: [Shown] = []
+    /// An arrival whose request got a system choice from the banner with no banner delivered for it yet (its fallback):
+    /// should that choice be released (its notification's presentation abandoned), the arrival is offered its in-app banner
+    /// at the next ``update(entries:mayShow:onlyInactive:forgets:text:)`` (chosen; not in the spec).
+    private struct Fallback {
+        let shown: Shown
+        var released = false
+        var key: String { shown.arrival.key }
+    }
+
+    /// The fallbacks, oldest first, at most ``fallbackLimit``.
+    @ObservationIgnored private var fallbacks: [Fallback] = []
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var arming: Task<Void, Never>?
     @ObservationIgnored private let now: @MainActor () -> Date
@@ -83,7 +93,7 @@ public final class ArrivalBanner {
         self.blocked = blocked
         self.now = now
         self.sleep = sleep
-        self.choices.onRelease = { [weak self] in self?.offerAgain($0) }
+        self.choices.onRelease = { [weak self] in self?.released($0) }
     }
 
     /// The feed's new item (``FeedManager/onArrival``); a replayed waiting ask is never passed here.
@@ -102,7 +112,7 @@ public final class ArrivalBanner {
     /// The feed was cleared: its batch changes go with their counts, in the choices too.
     public func feedCleared() {
         arrivals.forgetFeed()
-        skipped = []
+        fallbacks = []
         choices.feedCleared()
         dismiss()
     }
@@ -111,7 +121,9 @@ public final class ArrivalBanner {
     /// banner back (``ArrivalGates``); when it is false whatever shows goes and the arrivals are used up, so that they do not
     /// show later. [forgets]: the approvals' drop count (``ApprovalsRepository/forgetCount``), which tells an entry answered or
     /// expired from one dropped with the list. [text]: the line for an arrival. The newest of several shows; each arrival taken
-    /// gets its choice (``BannerChoices``), and one whose notification's wait already ended gets no banner. A sheet, a cover or
+    /// gets its choice (``BannerChoices``), and one whose notification's wait already ended gets no banner. An arrival whose
+    /// system choice from the banner was released since is offered its in-app banner here, once (``reoffer(open:hold:)``;
+    /// chosen; not in the spec). A sheet, a cover or
     /// an alert presented over the shell, read live here and again as a banner shows, counts as a gate that says no.
     /// [onlyInactive]: the one gate that says no is the scene not being active. Then an arrival whose key has no choice is not
     /// used up: it stays waiting, and shows when the scene is active again, within the time an arrival waits (chosen; not in
@@ -128,15 +140,16 @@ public final class ArrivalBanner {
         laterAsksTaken(taken)
         choices.gatesOpen = open
         for k in taken.quiet { choices.choose(k, .system) }
+        let offered = reoffer(open: open, hold: hold)
         guard open else {
-            for f in taken.arrivals { choices.choose(f.key, .system, listOnly: true) }
+            for f in taken.arrivals { system(Shown(arrival: f, text: text(f)), listOnly: true) }
             return dismiss()
         }
-        if let c = current, !entries.contains(where: { $0.key == c.arrival.key }) { dismiss() }
+        refresh(entries, offered: offered)
         let fresh = taken.arrivals.filter { choices.choices[$0.key] != .system }
-        for f in taken.arrivals where choices.choices[f.key] == .system { usedUp(Shown(arrival: f, text: text(f))) }
+        for f in taken.arrivals where choices.choices[f.key] == .system { keep(Shown(arrival: f, text: text(f))) }
         guard let last = fresh.last else { return }
-        for f in fresh.dropLast() { choices.choose(f.key, .system) }
+        for f in fresh.dropLast() { system(Shown(arrival: f, text: text(f))) }
         let s = Shown(arrival: last, text: text(last))
         guard current != nil else { return show(s) }
         // Another request's banner shows, and there is no queue: this one gets its system banner, unless its notification will
@@ -156,32 +169,78 @@ public final class ArrivalBanner {
             if !banners, choices.gatesOpen == true {
                 show(s)
             } else {
-                choices.choose(last.key, .system, listOnly: choices.gatesOpen != true)
+                system(s, listOnly: choices.gatesOpen != true)
             }
         }
     }
 
-    /// An arrival used up with no in-app banner because its request had a system choice: kept, at most ``usedUpLimit``,
-    /// should that choice be released (``offerAgain(_:)``).
-    private func usedUp(_ s: Shown) {
-        skipped.removeAll { $0.arrival.key == s.arrival.key }
-        skipped.append(s)
-        if skipped.count > Self.usedUpLimit { skipped.removeFirst(skipped.count - Self.usedUpLimit) }
+    /// The gates open: the banner showing goes if its request left the list, and a released fallback offered shows.
+    private func refresh(_ entries: [PendingApproval], offered: Shown?) {
+        if let c = current, !entries.contains(where: { $0.key == c.arrival.key }) { dismiss() }
+        if let offered { show(offered) }
     }
 
-    /// The arrivals kept by ``usedUp(_:)`` (chosen; not in the spec).
-    static let usedUpLimit = 64
-
-    /// [key]'s system choice was released (its notification's presentation abandoned before any banner showed): an arrival
-    /// of it used up with no banner is offered its in-app banner again, read live as a new one is: still open, the gates open
-    /// (not covered, no sheet, not on the Approvals list or a request), and as it shows not blocked and not expired. Never
-    /// beside a system choice made since.
-    private func offerAgain(_ key: String) {
-        guard let i = skipped.firstIndex(where: { $0.arrival.key == key }) else { return }
-        let s = skipped.remove(at: i)
-        guard choices.choices[key] == nil, choices.isOpen(key), choices.gatesOpen == true else { return }
-        show(s)
+    /// [s]'s request gets the system banner, and [s] is kept as its fallback.
+    private func system(_ s: Shown, listOnly: Bool = false) {
+        choices.choose(s.arrival.key, .system, listOnly: listOnly)
+        keep(s)
     }
+
+    /// Keeps [s] as its request's fallback while the request's choice is an undelivered system one. At ``fallbackLimit``
+    /// the oldest goes, and its request's system choice is kept for good rather than dropped silently: its notification,
+    /// presented again, gets the usual options (its system banner), and otherwise the request stays in the list only; no
+    /// later take gives it the in-app banner.
+    private func keep(_ s: Shown) {
+        let key = s.arrival.key
+        fallbacks.removeAll { $0.key == key }
+        guard choices.choices[key] == .system, !choices.isDelivered(key) else { return }
+        fallbacks.removeAll { choices.isDelivered($0.key) }
+        fallbacks.append(Fallback(shown: s))
+        while fallbacks.count > Self.fallbackLimit { keepForGood(fallbacks.removeFirst().key) }
+    }
+
+    /// [key]'s system choice is made and kept for good (a released one has none).
+    private func keepForGood(_ key: String) {
+        choices.choose(key, .system)
+        choices.keepForGood(key)
+    }
+
+    /// The most fallbacks kept (chosen; not in the spec).
+    static let fallbackLimit = 64
+
+    /// [key]'s system choice was released (its notification's presentation abandoned before any banner showed): its fallback
+    /// waits for the next update, which the shell makes as ``revision`` changes.
+    private func released(_ key: String) {
+        guard let i = fallbacks.firstIndex(where: { $0.key == key }) else { return }
+        fallbacks[i].released = true
+        revision += 1
+    }
+
+    /// The fallbacks against this update's open list and gates. One whose request left the list or had its banner delivered
+    /// goes; a released one whose request got a choice since is a fallback again if that is an undelivered system choice, and
+    /// otherwise goes. A released one is offered once: with the gates open, the newest is returned to show (replacing the
+    /// banner showing, even a newer request's), and the others keep their system choice for good; with only the scene not
+    /// active it waits for the update that opens the gates; with another gate closed (the Approvals list or a request in
+    /// front, a sheet, the app lock) it goes, its request listed only (all chosen; not in the spec).
+    private func reoffer(open: Bool, hold: Bool) -> Shown? {
+        fallbacks = fallbacks.compactMap { f in
+            guard choices.isOpen(f.key), !choices.isDelivered(f.key) else { return nil }
+            guard let c = choices.choices[f.key] else { return f.released ? f : nil }
+            return c == .system ? Fallback(shown: f.shown) : nil
+        }
+        let released = fallbacks.filter(\.released)
+        guard !released.isEmpty, !hold else { return nil }
+        fallbacks.removeAll(where: \.released)
+        guard open, let newest = released.last else {
+            for f in released { choices.choose(f.key, .system, listOnly: true) }
+            return nil
+        }
+        for f in released.dropLast() { keepForGood(f.key) }
+        return newest.shown
+    }
+
+    /// The fallbacks' keys, oldest first (tests).
+    var fallbackKeys: [String] { fallbacks.map(\.key) }
 
     /// A batch's changes taken, each with the ask whose banner answers for its notification, or none.
     private func laterAsksTaken(_ taken: ApprovalArrivals.Taken) {
@@ -193,19 +252,14 @@ public final class ArrivalBanner {
     /// the clock. Otherwise it gets the system banner.
     private func show(_ s: Shown) {
         guard !covered(), !presented() else {
-            choices.choose(s.arrival.key, .system, listOnly: true)
+            system(s, listOnly: true)
             return dismiss()
         }
-        guard !blocked() else {
-            choices.choose(s.arrival.key, .system)
-            return
-        }
+        guard !blocked() else { return system(s) }
         // An expired request never gives a batch's update in place the system banner.
-        guard s.arrival.entry.exp.map({ $0 > now() }) ?? true else {
-            choices.choose(s.arrival.key, .system, listOnly: true)
-            return
-        }
-        guard choices.choose(s.arrival.key, .inApp) == .inApp else { return }
+        guard s.arrival.entry.exp.map({ $0 > now() }) ?? true else { return system(s, listOnly: true) }
+        // A wait past its deadline, its timer not run yet, ends first: its system choice keeps this arrival as its fallback.
+        guard choices.choose(s.arrival.key, .inApp) == .inApp else { return keep(s) }
         timer?.cancel()
         arming?.cancel()
         current = s
@@ -257,7 +311,7 @@ public final class ArrivalBanner {
     /// Nothing waiting and nothing showing (the app lock, a lock, the background).
     public func reset() {
         arrivals.reset()
-        skipped = []
+        fallbacks = []
         choices.gatesOpen = nil
         dismiss()
     }

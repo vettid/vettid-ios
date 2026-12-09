@@ -1,4 +1,36 @@
+import VettIDData
+
 extension BannerChoices {
+    /// What a request's notification carries: the feed item's kind, `ref` and connection, the replay mark of IOS-PLAN §6.7
+    /// (0.1.76), and whether it is passive (an update in place). [itemID] and [laterAsk]: a batch's later ask, by its feed item
+    /// and the item's `count` that brought it. Before phase P the item names no later ask, so the count is never linked to one:
+    /// it is answered by the in-app banner it got when it was taken with its connection's new asks (``laterTaken(_:banner:)``).
+    public struct Note: Equatable, Sendable {
+        public var kind: String
+        public var ref: String?
+        public var connectionID: String?
+        public var replay: Bool
+        public var update: Bool
+        public var itemID: String?
+        public var laterAsk: Int?
+
+        public init(
+            kind: String, ref: String?, connectionID: String? = nil, replay: Bool = false, update: Bool = false,
+            itemID: String? = nil, laterAsk: Int? = nil
+        ) {
+            self.kind = kind
+            self.ref = ref
+            self.connectionID = connectionID
+            self.replay = replay
+            self.update = update
+            self.itemID = itemID
+            self.laterAsk = laterAsk
+        }
+
+        /// The Approvals entry's key; nil for a notification that is not a request's.
+        public var key: String? { FeedAsks.approvalKey(kind, ref: ref) }
+    }
+
     /// Time-critical from arrival by its key (ANDROID-PLAN §4 "The approvals indicator" 5 (a)): a challenge, a session request
     /// or an `approval.pending` request. An entry of these that is not (``ApprovalArrivals/kind(of:)``) is chosen
     /// ``Choice/system`` when it is kept.

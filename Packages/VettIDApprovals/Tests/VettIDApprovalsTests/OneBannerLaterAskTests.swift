@@ -26,12 +26,13 @@ import Testing
 
     final class Flag: @unchecked Sendable { var on = false }
 
-    /// [sheet]: a sheet is presented over the shell while it is on.
-    func banner(sheet: Flag = Flag()) -> ArrivalBanner {
+    /// [sheet]: a sheet is presented over the shell while it is on. [locked]: the app lock covers the app while it is on.
+    func banner(sheet: Flag = Flag(), locked: Flag = Flag()) -> ArrivalBanner {
         let clock = clock
         let alerting = alerting
         return ArrivalBanner(
-            taps: taps, alerted: { id in alerting.withLock { $0.remove(id) != nil } }, presented: { sheet.on },
+            taps: taps, alerted: { id in alerting.withLock { $0.remove(id) != nil } }, covered: { locked.on },
+            presented: { sheet.on },
             now: { Samples.t0 }, sleep: { try await clock.sleep($0) }, choices: BannerChoices(sleep: { try await clock.sleep($0) })
         )
     }

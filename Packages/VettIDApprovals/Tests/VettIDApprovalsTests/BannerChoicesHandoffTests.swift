@@ -284,9 +284,10 @@ import Testing
         clock.pass(BannerChoices.wait)
     }
 
-    /// A count's delivered system banner moves to its ask while the choices for keys never listed are at their cap (the
-    /// take's choice trims the oldest of them): the delivered mark moves with it, and an abandoned update keeps the choice.
-    @Test func aDeliveredMarkSurvivesATrimDuringTheTake() async {
+    /// A count's delivered system banner moves to its ask, with the choices for keys not listed at their cap: the take's
+    /// choice for the ask trims the oldest of them, and the delivered mark still moves with the reservation, so an abandoned
+    /// update of the count keeps the ask's choice.
+    @Test func aDeliveredMarkMovesToItsAskWithTheUnlistedChoicesAtTheirCap() async {
         let c = choices()
         for i in 0..<BannerChoices.unlistedLimit { c.choose("auth:x\(i)", .system) }
         c.laterSeen(Self.change(2...2))
