@@ -193,6 +193,30 @@ import VettIDUI
         #expect(OnboardingStrings.appLockLockedOut == "Unlock your iPhone with its passcode, then try again.")
     }
 
+    /// A failure shows at once, a backoff counting down included: a Lock vault that failed during it is not hidden until
+    /// the countdown ends.
+    @Test func aFailureShowsBesideARunningBackoff() {
+        var s = held
+        s.waitSeconds = 30
+        s.message = .failed(.network, code: nil)
+        let lines = OwnerCheckMessageView.lines(s)
+        #expect(lines.wait == 30 && lines.failure == .network)
+        s.waitSeconds = 0
+        #expect(OwnerCheckMessageView.lines(s).failure == .network && OwnerCheckMessageView.lines(s).wait == nil)
+        s.message = .backoff
+        #expect(OwnerCheckMessageView.lines(s).backoff && OwnerCheckMessageView.lines(s).failure == nil)
+    }
+
+    /// The held failure after a dropped pass shows no checks left: the vault recorded the pass.
+    @Test func theHeldFailureShowsNoChecksLeft() {
+        var s = held
+        s.message = .failed(.network, code: nil)
+        #expect(OwnerCheckMessageView.lines(s).checksLeft == 8, "the vault's count, before")
+        s.passedLockFailed = true
+        #expect(OwnerCheckMessageView.lines(s).checksLeft == nil)
+        #expect(height(OwnerCheckScreen(state: s, actions: NoOwnerCheckActions(), now: now)) > 0)
+    }
+
     /// `vault.held`'s counts as the held screen shows them: unknown is never "nothing new"; the hold's note.
     @Test func theWaitingCardSaysWhatWaits() {
         #expect(WaitingCard.text(WaitingCardModel(counts: WaitingCounts(messages: 3, calls: 1), held: true))

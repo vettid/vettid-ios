@@ -63,6 +63,23 @@ extension OwnerCheckProgressTests {
         #expect(vm.state.message == nil && !vm.state.locking, "not this screen's lock")
     }
 
+    /// The held failure says no checks left: the vault recorded the pass, so a count (from a read made before it that
+    /// landed after) is stale.
+    @Test func theHeldFailureSaysNoChecksLeft() async {
+        vault.fail["lock"] = FakeVaultRepository.failure(.network)
+        let vm = await vm()
+        await sendHeld(vm)
+        vm.lockVault()
+        for _ in 0..<200 where vm.state.locking { await Task.yield() }
+        answer.complete(())
+        await vm.settle()
+        expectHeldFailure(vm)
+        vault.ownerCheck = OwnerCheckView(state: .held, deadline: Date().addingTimeInterval(-600), failures: 4)
+        for _ in 0..<200 where vm.state.view?.failures != 4 { await Task.yield() }
+        #expect(vm.state.view?.failures == 4)
+        #expect(vm.state.checksLeft == nil, "no count beside the held failure")
+    }
+
     /// The vault locks (the tenth failed check, seen by the repository) while the held failure shows: the lock text in its
     /// place, nothing held to go on from.
     @Test func aLockTakesTheHeldFailureAway() async {

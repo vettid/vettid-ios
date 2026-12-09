@@ -181,11 +181,13 @@ public struct OwnerCheckScreenState: Equatable, Sendable, CustomStringConvertibl
 
     public var submitAllowed: Bool { entriesAllowed && !locked && pin.count >= Self.minPin && !password.isEmpty }
 
-    /// The checks left before the vault locks, to show: from the last answer, else from what the vault said.
+    /// The checks left before the vault locks, to show: from the last answer, else from what the vault said. None on the held
+    /// failure after a dropped pass (``passedLockFailed``): the vault recorded that pass, so a count is from before it.
     public var checksLeft: Int? {
+        if passedLockFailed { return nil }
         switch message {
-        case .badPin(let left), .badPassword(let left): left
-        default: view.flatMap { $0.failures > 0 ? $0.checksLeft : nil }
+        case .badPin(let left), .badPassword(let left): return left
+        default: return view.flatMap { $0.failures > 0 ? $0.checksLeft : nil }
         }
     }
 
