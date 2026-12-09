@@ -135,8 +135,6 @@ import VettIDDataTesting
         #expect(m.prompt == nil && repo.installed.count == 2)
     }
 
-    /// An installation runs, a second document arrives and is being checked, and the vault locks: nothing is shown over the
-    /// lock, and the second document is never asked about (so never installed) without the member seeing it again.
     /// "Finish the move" (VAULT-MESSAGING §11.14.10): its lock takes the real phase to locked while the root keeps showing the
     /// open app. The dialog follows the real phase: the document asked about closes, and after the unlock it is gone and
     /// nothing can be confirmed.
@@ -163,8 +161,12 @@ import VettIDDataTesting
         await m.settle()
         #expect(m.prompt == nil && repo.installed.isEmpty)
         #expect(!CanaryManifestViewModel.vaultOpen(phase: .locked, finishingMove: false))
+        #expect(!CanaryManifestViewModel.vaultOpen(phase: .unlocked, finishingMove: true))
+        #expect(CanaryManifestViewModel.vaultOpen(phase: .unlocked, finishingMove: false))
     }
 
+    /// An installation runs, a second document arrives and is being checked, and the vault locks: nothing is shown over the
+    /// lock, and the second document is never asked about (so never installed) without the member seeing it again.
     @Test func aSecondDocumentsCheckIsNotShownOverTheLock() async {
         let gate = TestDeferred<Void>()
         repo.installGate = gate
