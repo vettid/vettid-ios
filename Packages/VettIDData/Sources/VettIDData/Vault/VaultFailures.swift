@@ -246,10 +246,15 @@ enum VaultFailures {
         return e.isManifest ? .manifest : .enclave
     }
 
-    /// A vault error's `retry_after` (§10.1, 0.17.0): 0 when absent or not a positive integer.
+    /// The longest wait taken from a vault's `retry_after`, as the relay and the member API cap theirs (one day). A larger
+    /// value waits this long. (chosen; not in the spec)
+    public static let maxRetryAfterSeconds: Int64 = 86_400
+
+    /// A vault error's `retry_after` (§10.1, 0.17.0): 0 when absent or not a positive integer, at most
+    /// ``maxRetryAfterSeconds``.
     static func retryAfter(_ e: VaultOpError) -> Int64 {
         guard let body = e.body, let n = VaultJSON.int(VaultJSON.object(body), "retry_after"), n > 0 else { return 0 }
-        return n
+        return min(n, maxRetryAfterSeconds)
     }
 
     /// A `limit` error's limit (§10.1, 0.21.0: `{limit, max, size?}`); nil for another error or a body without a name.

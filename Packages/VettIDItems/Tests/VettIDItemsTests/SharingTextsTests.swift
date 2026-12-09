@@ -94,9 +94,9 @@ import VettIDData
         let g = GrantView(grantID: "g6", connectionID: "c1", direction: .received, itemRef: "x2", name: "Card", category: "insurance", perHour: 5, perDay: 1)
         let label = ItemsText.receivedLabel(g, category: nil, name: "Dana Lee")
         #expect(label.contains("shared by") && label.contains("up to 5 times an hour · up to 1 time a day"))
-        let now = Date(timeIntervalSince1970: 1_791_384_000)
-        #expect(ItemsText.retry(until: now.addingTimeInterval(11 * 60 + 30), now: now) == "Try again in 12 minutes.")
-        #expect(ItemsText.retry(until: now.addingTimeInterval(2 * 3_600), now: now) == "Try again in 2 hours.")
+        let now = ContinuousClock.now
+        #expect(ItemsText.retry(until: WaitDeadline(seconds: 11 * 60 + 30, now: now), now: now) == "Try again in 12 minutes.")
+        #expect(ItemsText.retry(until: WaitDeadline(seconds: 2 * 3_600, now: now), now: now) == "Try again in 2 hours.")
         #expect(ItemsText.refusal("rate_limited", name: "Dana Lee").contains("Dana Lee"))
     }
 

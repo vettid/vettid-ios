@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Testing
+import VettIDOnboarding
 import VettIDAltChan
 import VettIDData
 import VettIDKeys
@@ -22,14 +23,14 @@ import VettIDTesting
     /// A start that could not read this phone's state (the iPhone locked) is read again when the app becomes active or
     /// protected data becomes available; no other phase is.
     @Test func onlyAStartThatReadNothingIsReadAgain() {
-        #expect(AppRoot.readsAgain(.starting))
-        #expect(AppRoot.readsAgain(.unreachable(.phoneLocked)))
-        #expect(AppRoot.readsAgain(.unreachable(.phoneLocked, longUnreachable: true)))
+        #expect(PhaseReader.readsAgain(.starting))
+        #expect(PhaseReader.readsAgain(.unreachable(.phoneLocked)))
+        #expect(PhaseReader.readsAgain(.unreachable(.phoneLocked, longUnreachable: true)))
         // A start that found no network is read again too, on return to the foreground and when a network comes back.
-        #expect(AppRoot.readsAgain(.unreachable(.network)))
-        #expect(AppRoot.readsAgain(.unreachable(.offline)))
+        #expect(PhaseReader.readsAgain(.unreachable(.network)))
+        #expect(PhaseReader.readsAgain(.unreachable(.offline)))
         for p: AppPhase in [.signedOut, .setup(.newVault), .locked, .unlocked, .unreachable(.clock)] {
-            #expect(!AppRoot.readsAgain(p), "\(p)")
+            #expect(!PhaseReader.readsAgain(p), "\(p)")
         }
     }
 

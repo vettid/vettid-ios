@@ -227,6 +227,17 @@ import VettIDDataTesting
         #expect(m.state.check == nil && m.state.current.isEmpty && m.state.pin == "59173048")
     }
 
+    /// A refusal decided later with a wait (`retry_after`) counts it down and holds the send, as the request's own does.
+    @Test func aLaterRefusalWithAWaitCountsItDown() async {
+        repo.fail["changePin"] = FakeVaultRepository.failure(.changeUnresolved, code: VaultManager.codeChangeUnresolved)
+        repo.changeCheck = ChangeCheck(.pin, .checking)
+        let m = ChangePinViewModel(vault: repo)
+        await send(m)
+        repo.changeCheck = ChangeCheck(.pin, .refused(.backoff, code: "backoff", retryAfterSeconds: 30))
+        #expect(await until { m.state.error == .backoff })
+        #expect(m.state.errorRetryAt?.isRunning() == true)
+    }
+
     /// A decision reached while the screen was closed is the shell's notice: a screen opened later does not show it, nor
     /// acknowledge it.
     @Test func aDecisionReachedElsewhereIsNotShownHere() async {

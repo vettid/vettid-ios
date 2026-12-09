@@ -465,3 +465,25 @@ final class StepTicker {
         await settle()
     }
 }
+
+extension ReleaseUpdateViewModelTests {
+    /// The countdown follows the wait's deadline on a monotonic clock, not a count of ticks: when a tick comes ten seconds of
+    /// that clock late (the app was suspended), the wait shows ten seconds less, and it ends when the deadline passes.
+    @Test func theBackoffFollowsItsDeadline() async {
+        let updates = FakeReleaseUpdates(offer: offer)
+        let ticker = StepTicker()
+        let wait = FakeWaitClock()
+        let step = ticker.tick
+        let vm = ReleaseUpdateFlowViewModel(
+            updates: updates, tick: { try await step(); wait.advance(seconds: 10) }, waitNow: { wait.now() }
+        )
+        updates.progress = UpdateProgress(step: .badPin, from: rel(4), to: rel(5), failure: .backoff, waitSeconds: 30)
+        await ticker.settle()
+        #expect(vm.state.waitSeconds == 30)
+        await ticker.advance()
+        #expect(vm.state.waitSeconds == 20)
+        await ticker.advance()
+        await ticker.advance()
+        #expect(vm.state.waitSeconds == 0)
+    }
+}

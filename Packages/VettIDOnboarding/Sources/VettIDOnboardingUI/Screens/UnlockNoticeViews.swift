@@ -161,10 +161,10 @@ struct UnlockMessageNotice: View {
         case .moveBackFailed:
             NoticeCard(.urgent, title: OnboardingStrings.moveDidntFinish, message: OnboardingStrings.moveBackFailed, announce: .assertive)
                 .accessibilityIdentifier("move_back_failed")
-        case .updateRefused(let code):
+        case .updateRefused(let code, let release):
             NoticeCard(
-                .warning, title: OnboardingStrings.unlockTitle, message: OnboardingStrings.unlockUpdateRefused(code),
-                announce: .assertive
+                .warning, title: OnboardingStrings.unlockTitle,
+                message: OnboardingStrings.unlockUpdateRefusedText(code: code, release: release), announce: .assertive
             )
         case .failed:
             if let c = Self.failedCard(state) {

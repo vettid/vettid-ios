@@ -208,8 +208,6 @@ public struct ApprovalDetailRoute: View {
         a.onApprove = { m.approve(shown: shown, held: held, session: session) }
         a.onChooseSeconds = { m.chooseSeconds($0) }
         a.onDeny = { m.deny(shown: shown) }
-        a.onAskBlock = { m.askBlock($0) }
-        a.onBlock = { m.block() }
         a.onAskMute = { m.askMute($0) }
         a.onMute = { m.mute() }
         a.onToggleShareItem = { m.toggleShareItem($0) }
@@ -238,8 +236,6 @@ public struct ApprovalDetailRoute: View {
         let live: @MainActor () -> Bool = { settle?.settling != true }
         g.onApprove = { if live() { a.onApprove() } }
         g.onDeny = { if live() { a.onDeny() } }
-        g.onAskBlock = { if !$0 || live() { a.onAskBlock($0) } }
-        g.onBlock = { if live() { a.onBlock() } }
         g.onAskMute = { if !$0 || live() { a.onAskMute($0) } }
         g.onMute = { if live() { a.onMute() } }
         g.onToggleShareItem = { if live() { a.onToggleShareItem($0) } }

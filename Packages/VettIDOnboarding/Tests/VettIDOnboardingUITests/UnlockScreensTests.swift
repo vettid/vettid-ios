@@ -61,10 +61,12 @@ import VettIDUI
         for (name, s) in recoverOnly {
             #expect(s.recoverOnly, "\(name)")
             #expect(!s.eraseOffered, "\(name): no erase")
+            // The release check can be run again, except for a rollback of the vault's state.
+            #expect(s.recheckOffered == (name != "state rollback"), "\(name)")
         }
         #expect(keysGone.eraseOffered && !keysGone.recoverOnly)
         for (name, s) in ordinary {
-            #expect(!s.recoverOnly && !s.eraseOffered, "\(name)")
+            #expect(!s.recoverOnly && !s.eraseOffered && !s.recheckOffered, "\(name)")
         }
     }
 
@@ -227,7 +229,8 @@ import VettIDUI
             .stuckWords: height(StuckWordsNotice(onRecover: {})),
             .recoverBesideMove: height(RecoverLink(onRecover: {})),
             .notRecognised: height(NotRecognisedNotice(erasing: false, onErase: {})),
-            .recoverOnly: height(RecoverOnlyNotice(onRecover: {}, contactSupport: { _ in })),
+            // An ended release offers "Try again" (the release check again) beside Recover and Contact support.
+            .recoverOnly: height(RecoverOnlyNotice(onRecover: {}, contactSupport: { _ in }, onCheckAgain: {})),
             .none: 0,
         ]
         #expect(Set(expected.values).count == expected.count, "each way forward is told apart: \(expected)")

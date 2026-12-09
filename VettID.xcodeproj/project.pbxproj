@@ -47,6 +47,7 @@
 		3038151F076162BD2127BC3F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AB0B96F2AA5C25C8DBAE14D6 /* Assets.xcassets */; };
 		34D5AD803AA496D57470232B /* VaultUITestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 461CF475BEF16D6D464D6ECE /* VaultUITestCase.swift */; };
 		39B37FECFC4A4C167B610AFD /* AppNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = D699240BD1D9309A3E11DD26 /* AppNotifications.swift */; };
+		3BD41C42921CAB7D8EE4AACC /* AppRoot+Phases.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0C727B416BCA092434EE72E /* AppRoot+Phases.swift */; };
 		3BDC50D1B60B3C9D8BFF60CF /* OnboardingCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = F75EB86F0AEDA6ABA253BBC1 /* OnboardingCatalog.swift */; };
 		3DA939459B79AF971E911C98 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18D27D877D6472CB1E622763 /* AppDelegate.swift */; };
 		3E536FB22BDF591219171CB0 /* StagingTests+ReleaseGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24559846CBCA58120178ADCA /* StagingTests+ReleaseGate.swift */; };
@@ -59,6 +60,7 @@
 		518BE854550899264F951BA4 /* VettIDVault in Frameworks */ = {isa = PBXBuildFile; productRef = F31EB6E3CE01034FEB597AE6 /* VettIDVault */; };
 		5395E0025FC61CCE44A33E9D /* AppNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = D699240BD1D9309A3E11DD26 /* AppNotifications.swift */; };
 		5666BA5A8AADFFA6771708DC /* NotificationWiringSourceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D514812201A5DEC43CCCEEAD /* NotificationWiringSourceTests.swift */; };
+		56B6A96A726162A0B54F06D0 /* AppRoot+Phases.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0C727B416BCA092434EE72E /* AppRoot+Phases.swift */; };
 		56E730CA2E4280BD26BA2CBF /* VettIDRelay in Frameworks */ = {isa = PBXBuildFile; productRef = 2373D4A3A26B7B0852A64CED /* VettIDRelay */; };
 		57980359429661BC8F1B2A55 /* UnlockCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA46D6F62E13C2404BDC26A2 /* UnlockCatalog.swift */; };
 		5FBFB663688197A814401138 /* PasscodeChangeDeviceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82E1E00285D9A5B5B9B19A72 /* PasscodeChangeDeviceTests.swift */; };
@@ -291,6 +293,7 @@
 		D7BCCA07A6EB68F91B7BAD23 /* VettIDDevices */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VettIDDevices; path = Packages/VettIDDevices; sourceTree = SOURCE_ROOT; };
 		DF184030262E43FB151252EE /* DevStackWiring.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevStackWiring.swift; sourceTree = "<group>"; };
 		E07961C2D265B2A813664FD6 /* LockedPhoneDeviceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockedPhoneDeviceTests.swift; sourceTree = "<group>"; };
+		E0C727B416BCA092434EE72E /* AppRoot+Phases.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppRoot+Phases.swift"; sourceTree = "<group>"; };
 		E19B16C3C80D7D44FEA75D72 /* InstalledFromBuild.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InstalledFromBuild.swift; sourceTree = "<group>"; };
 		E2C4EF17933B13C37D62C1ED /* ShellCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellCatalog.swift; sourceTree = "<group>"; };
 		E451C8CC6F4F55D59ED2CB9D /* VettIDMedia */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VettIDMedia; path = Packages/VettIDMedia; sourceTree = SOURCE_ROOT; };
@@ -518,6 +521,7 @@
 				18D27D877D6472CB1E622763 /* AppDelegate.swift */,
 				412ACBC39A6E3761D83FDE48 /* AppEnvironment.swift */,
 				5CBB4C9A8E482B333CED7362 /* AppLockGate.swift */,
+				E0C727B416BCA092434EE72E /* AppRoot+Phases.swift */,
 				AB0B96F2AA5C25C8DBAE14D6 /* Assets.xcassets */,
 				0A179D7136DE7C03261D8D10 /* CallsConversation.swift */,
 				7F2EA67554B107444FF813EF /* CanaryManifestFiles.swift */,
@@ -873,6 +877,7 @@
 				CFBE64FEEE60DFB5A0D4D48D /* AppEnvironment.swift in Sources */,
 				F21B6E1EA994ED4C1AC65DEE /* AppLockGate.swift in Sources */,
 				5395E0025FC61CCE44A33E9D /* AppNotifications.swift in Sources */,
+				56B6A96A726162A0B54F06D0 /* AppRoot+Phases.swift in Sources */,
 				732235F0D7CDBADC340E6D41 /* AppWipeTargets.swift in Sources */,
 				D92A272A8A2F2BEF0E89BF6A /* CallsCatalog.swift in Sources */,
 				49D20571E632272EE61727C4 /* CallsConversation.swift in Sources */,
@@ -951,6 +956,7 @@
 				1FD9FB481111790D7463CEB0 /* AppEnvironment.swift in Sources */,
 				4458E614973C93BE7AB0089C /* AppLockGate.swift in Sources */,
 				39B37FECFC4A4C167B610AFD /* AppNotifications.swift in Sources */,
+				3BD41C42921CAB7D8EE4AACC /* AppRoot+Phases.swift in Sources */,
 				AE4084C7B01741C3B0050BA5 /* AppWipeTargets.swift in Sources */,
 				80917292E1FA6C377B2456F2 /* CallsCatalog.swift in Sources */,
 				2E655CEAFBD69FACAAAD4381 /* CallsConversation.swift in Sources */,

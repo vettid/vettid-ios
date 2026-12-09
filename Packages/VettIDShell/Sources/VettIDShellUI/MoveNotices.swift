@@ -20,13 +20,19 @@ public struct MoveNotices: View {
     @State private var finishMoveOpen: Bool
     /// Told whether the sheet is presented, for ``MoveHoldScope``.
     private let sheetUp: Binding<Bool>?
+    /// A setup link was opened on a phone that already has a vault (chosen; not in the spec): said once, with "OK".
+    @Binding private var setupLinkIgnored: Bool
 
     /// [sheetOpen]: the sheet starts open (the tests'). [sheetUp]: set to whether the sheet is presented.
-    public init(vault: any VaultRepository, phase: AppPhase, sheetOpen: Bool = false, sheetUp: Binding<Bool>? = nil) {
+    public init(
+        vault: any VaultRepository, phase: AppPhase, sheetOpen: Bool = false, sheetUp: Binding<Bool>? = nil,
+        setupLinkIgnored: Binding<Bool> = .constant(false)
+    ) {
         self.vault = vault
         self.phase = phase
         _finishMoveOpen = State(initialValue: sheetOpen)
         self.sheetUp = sheetUp
+        _setupLinkIgnored = setupLinkIgnored
     }
 
     private var sheetPresented: Bool { finishMoveOpen && showsSheet && !covered }
@@ -69,6 +75,13 @@ public struct MoveNotices: View {
                     onAction: { vault.acknowledgeMovedAway() }
                 )
                 .accessibilityIdentifier("moved_away_banner")
+            }
+            if setupLinkIgnored {
+                InfoBanner(
+                    ShellMoveStrings.rootSetupLinkIgnored, actionLabel: ShellStrings.ownerCheckNoticeOk,
+                    onAction: { setupLinkIgnored = false }
+                )
+                .accessibilityIdentifier("setup_link_ignored_banner")
             }
         }
         .onChange(of: sheetPresented, initial: true) { _, up in sheetUp?.wrappedValue = up }

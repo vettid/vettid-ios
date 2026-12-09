@@ -81,6 +81,8 @@ extension TransferInViewModel {
     /// Cancel on the comparison, or Back there: before minute 10 it asks "Cancel the move?" first (ANDROID-PLAN 0.1.141); the
     /// abandon is ``confirmCancel()``'s. While a code is connecting, nothing was shown or approved yet: it is dropped.
     public func cancel() {
+        // A cancel forgets the code the camera last read, as opening the scan again does.
+        lastScan = nil
         // No abandon from the end of the vault's 10 minutes (§11.14.10 rule 5): the button is gone then.
         guard !closesNow, !state.abandoning, !state.confirmCancel else { return }
         switch state.step {

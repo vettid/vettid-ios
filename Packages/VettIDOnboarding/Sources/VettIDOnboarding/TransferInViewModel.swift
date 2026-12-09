@@ -27,6 +27,9 @@ public final class TransferInViewModel: TransferInActions {
     @ObservationIgnored let work = Work()
     @ObservationIgnored var waiter: Task<Void, Never>?
     @ObservationIgnored var ticker: Task<Void, Never>?
+    /// The scanned text last tried (chosen; not in the spec): the camera keeps reading a QR left in front of it, so a
+    /// refused or failed code is not sent again until the member opens the scan screen anew.
+    @ObservationIgnored var lastScan: String?
     /// The take-up of a transfer not finished as the screen opens (``resume()``).
     @ObservationIgnored private var resumer: Task<Void, Never>?
     /// Follows the end of a transfer waited for in the background (``TransferEndNotice/transferEnd``), from after the start.
@@ -120,12 +123,14 @@ public final class TransferInViewModel: TransferInActions {
     }
 
     public func scan() {
+        lastScan = nil
         state.step = .scan
         state.inputProblem = nil
         state.error = nil
     }
 
     public func paste() {
+        lastScan = nil
         state.step = .paste
         state.inputProblem = nil
         state.error = nil
@@ -137,6 +142,7 @@ public final class TransferInViewModel: TransferInActions {
         if state.confirmCancel || state.abandoning { return true }
         switch state.step {
         case .scan, .paste:
+            lastScan = nil
             state.step = .intro
             state.inputProblem = nil
             return true
@@ -153,7 +159,8 @@ public final class TransferInViewModel: TransferInActions {
 
     public func scanned(_ text: String) {
         // A repeated camera frame while a code is checked, or while it waits behind "Cancel the move?".
-        guard state.step == .scan, !state.busy, !state.confirmCancel else { return }
+        guard state.step == .scan, !state.busy, !state.confirmCancel, text != lastScan else { return }
+        lastScan = text
         start(text)
     }
 
@@ -384,7 +391,6 @@ public final class TransferInViewModel: TransferInActions {
         return left > 0
     }
 
-    /// Leaves a transfer in progress: nothing was approved, so nothing changes; the handshake state is dropped.
     /// No abandon now (§11.14.10 rule 5), as the repository decides it (``TransferInBackground/abandonClosed``): the
     /// ticker's ``TransferInState/closing`` only hides the button.
     public var closesNow: Bool { state.step == .compare && move.abandonClosed }
@@ -403,11 +409,28 @@ public final class TransferInViewModel: TransferInActions {
     }
 
     public func again() {
+        lastScan = nil
         state = TransferInState(step: .scan)
     }
 
     public func finish() {
-        work.launch { [vault] in try? await vault.finishSetup() }
+        guard !state.busy else { return }
+        state.busy = true
+        state.error = nil
+        state.errorCode = nil
+        // The phase changes when it works; a failure is said on the screen and "Go" tries again.
+        work.launch { [weak self, vault] in
+            do {
+                try await vault.finishSetup()
+                self?.state.busy = false
+            } catch {
+                guard let self else { return }
+                let f = Self.failure(of: error)
+                state.busy = false
+                state.error = f.kind
+                state.errorCode = f.code
+            }
+        }
     }
 
     /// TEST ONLY: returns once what the model started has run as far as it can without a wait of the repository's or the

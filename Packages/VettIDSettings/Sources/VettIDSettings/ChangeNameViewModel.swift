@@ -112,6 +112,8 @@ public final class ChangeNameViewModel {
     @ObservationIgnored private let profiles: any ProfileRepository
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private let tick: @Sendable () async throws -> Void
+    /// The monotonic clock a wait's countdown reads (``WaitDeadline``); tests move it.
+    @ObservationIgnored private let waitNow: @Sendable () -> ContinuousClock.Instant
     @ObservationIgnored private let work = Work()
     @ObservationIgnored private let followers = TaskBag()
     @ObservationIgnored private var ticker: Task<Void, Never>?
@@ -122,12 +124,14 @@ public final class ChangeNameViewModel {
         accounts: any AccountRepository,
         profiles: any ProfileRepository,
         now: @escaping @Sendable () -> Date = { Date() },
-        tick: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(1)) }
+        tick: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(1)) },
+        waitNow: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
         self.accounts = accounts
         self.profiles = profiles
         self.now = now
         self.tick = tick
+        self.waitNow = waitNow
         local = ChangeNameState(account: accounts.account)
         followers.add(follow(self, read: { $0.accounts.account.shownInShell == nil }, apply: { m, closed in
             if closed { m.dropDrafts() }
@@ -271,6 +275,8 @@ public final class ChangeNameViewModel {
         ticker?.cancel()
         local.waitSeconds = seconds
         let tick = tick
+        let waitNow = waitNow
+        let deadline = WaitDeadline(seconds: seconds, now: waitNow())
         ticker = Task { @MainActor [weak self] in
             while (self?.local.waitSeconds ?? 0) > 0 {
                 do {
@@ -279,7 +285,7 @@ public final class ChangeNameViewModel {
                     return
                 }
                 guard let self else { return }
-                local.waitSeconds = max(local.waitSeconds - 1, 0)
+                local.waitSeconds = deadline.left(after: local.waitSeconds, now: waitNow())
             }
         }
     }

@@ -7,9 +7,8 @@ import Foundation
 enum DecisionActionNames {
     /// The decisions (and the controls that shape one): refused while settling (``ApprovalDetailRoute/guarded(_:by:)``).
     static let guarded: Set<String> = [
-        "onApprove", "onDeny", "onAskBlock", "onBlock", "onAskMute", "onMute", "onToggleShareItem", "onToggleGrant", "onAnswerGrant",
-        "onGrantUses", "onGrantExpiresIn", "onAskEndAccess", "onEndAccess", "onRetryDocument", "onRetryItems", "onRetryCwd",
-        "onChooseSeconds",
+        "onApprove", "onDeny", "onAskMute", "onMute", "onToggleShareItem", "onToggleGrant", "onAnswerGrant", "onGrantUses",
+        "onGrantExpiresIn", "onAskEndAccess", "onEndAccess", "onRetryDocument", "onRetryItems", "onRetryCwd", "onChooseSeconds",
     ]
 
     /// Not decisions: Back and the screen's own closing, a result's Finish, the typing of the password, the dismissals of a

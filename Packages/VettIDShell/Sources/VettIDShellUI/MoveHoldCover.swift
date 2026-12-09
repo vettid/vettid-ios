@@ -22,19 +22,24 @@ public struct MoveHoldScope<Content: View>: View {
     private let vault: any VaultRepository
     private let phase: AppPhase
     private let sheetOpen: Bool
+    private let setupLinkIgnored: Binding<Bool>
     private let content: Content
     @State private var sheetUp = false
 
-    public init(vault: any VaultRepository, phase: AppPhase, sheetOpen: Bool = false, @ViewBuilder content: () -> Content) {
+    public init(
+        vault: any VaultRepository, phase: AppPhase, sheetOpen: Bool = false, setupLinkIgnored: Binding<Bool> = .constant(false),
+        @ViewBuilder content: () -> Content
+    ) {
         self.vault = vault
         self.phase = phase
         self.sheetOpen = sheetOpen
+        self.setupLinkIgnored = setupLinkIgnored
         self.content = content()
     }
 
     public var body: some View {
         VStack(spacing: 0) {
-            MoveNotices(vault: vault, phase: phase, sheetOpen: sheetOpen, sheetUp: $sheetUp)
+            MoveNotices(vault: vault, phase: phase, sheetOpen: sheetOpen, sheetUp: $sheetUp, setupLinkIgnored: setupLinkIgnored)
             content
         }
         .modifier(MoveHoldCover(holding: vault.finishingMove || sheetUp))

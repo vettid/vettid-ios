@@ -138,7 +138,7 @@ public struct UnlockScreen: View {
 
     /// What the move's notice offers: the check-first text instead of the link while the check gates the way back; the
     /// link otherwise, with the refusal when the last return was refused before anything was sent.
-    enum WayBack: Equatable { case checkFirst, offered(refused: Bool) }
+    enum WayBack: Equatable { case checkFirst, offered(refused: ReturnRefusal?) }
 
     static func wayBack(_ state: UnlockState) -> WayBack {
         returnWaitsForCheck(state) ? .checkFirst : .offered(refused: state.returnRefused)
@@ -505,11 +505,11 @@ struct UnlockNotices: View {
                         .announcedOnce(OnboardingStrings.releaseUpdateCheckFirstBody)
                         .accessibilityIdentifier("unlock_return_check_first")
                 case .offered(let refused):
-                    if refused {
+                    if let refused {
                         // Here rather than under the keypad, which may close with the refusal.
-                        Text(FailureKind.other.message(timeScale: state.timeScale))
+                        Text(OnboardingStrings.returnRefused(refused))
                             .vettIDFont(.bodyMedium)
-                            .announcedOnce(FailureKind.other.message(timeScale: state.timeScale), .assertive)
+                            .announcedOnce(OnboardingStrings.returnRefused(refused), .assertive)
                             .accessibilityIdentifier("unlock_return_refused")
                     }
                     TextLink(OnboardingStrings.releaseUpdateReturn(from)) { actions.askReturn() }

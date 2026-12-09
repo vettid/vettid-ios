@@ -81,8 +81,10 @@ import VettIDDataTesting
         #expect(m.unconfirmedMove?.failed == true)
         let updatesBefore = service.releaseUpdates.count
         #expect(service.releaseUpdates.count == updatesBefore, "nothing sent to release 3 before the tap")
-        #expect(m.returnToPreviousRelease(pin: pin))
+        #expect(m.returnToPreviousRelease(pin: pin) == nil)
         #expect(m.releaseUpdate.progress?.step == .abandoning)
+        // A second tap while it runs is refused, with its cause from the same call.
+        #expect(m.returnToPreviousRelease(pin: pin) == .updateRunning)
         await m.releaseUpdate.settle()
         #expect(m.releaseUpdate.progress?.step == .abandoned)
         let back = try #require(service.releaseUpdates.last)
@@ -96,7 +98,7 @@ import VettIDDataTesting
         defer { phone.close() }
         try await moved()
         let updatesBefore = service.releaseUpdates.count
-        #expect(!m.returnToPreviousRelease(pin: pin))
+        #expect(m.returnToPreviousRelease(pin: pin) == .nothingToReturnTo)
         #expect(m.releaseUpdate.progress == nil && service.releaseUpdates.count == updatesBefore)
     }
 
@@ -106,7 +108,7 @@ import VettIDDataTesting
         try await moved()
         service.unlockAnswers(.sealed("retry"), .sealed("wrong_release"))
         _ = try await m.unlock(pin: pin)
-        #expect(m.returnToPreviousRelease(pin: pin))
+        #expect(m.returnToPreviousRelease(pin: pin) == nil)
         await m.releaseUpdate.settle()
         let p = try #require(m.releaseUpdate.progress)
         #expect(p.step == .returnEnded && p.failureCode == VaultManager.codeReturnConfirmed)
@@ -120,7 +122,7 @@ import VettIDDataTesting
         service.unlockAnswers(.sealed("retry"))
         _ = try await m.unlock(pin: pin)
         service.askedReleaseUnavailable = true
-        #expect(m.returnToPreviousRelease(pin: pin))
+        #expect(m.returnToPreviousRelease(pin: pin) == nil)
         await m.releaseUpdate.settle()
         let p = try #require(m.releaseUpdate.progress)
         #expect(p.step == .returnEnded && p.failureCode == VaultManager.codeReturnUnavailable)

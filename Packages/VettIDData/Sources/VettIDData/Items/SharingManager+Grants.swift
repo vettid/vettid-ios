@@ -35,7 +35,9 @@ extension SharingManager {
 
     public func fetchShared(_ grantID: String) async throws -> FetchOutcome {
         let r = try await run { try await ops().grantFetch(grantID) }
-        if let e = r.error { return .refused(e, retryAfter: r.retryAfter.flatMap { $0 > 0 ? $0 : nil }) }
+        // A wait of at most a day, as an error's `retry_after` (``VaultFailures/maxRetryAfterSeconds``). (chosen; not in the spec)
+        let wait = r.retryAfter.flatMap { $0 > 0 ? min(Int64($0), VaultFailures.maxRetryAfterSeconds) : nil }
+        if let e = r.error { return .refused(e, retryAfter: wait) }
         guard var pt = r.takeContent() else { return .refused("unavailable") }
         defer { Bytes.wipe(&pt) }
         return .shared(try SharedContent.of(pt, usesLeft: r.usesLeft))

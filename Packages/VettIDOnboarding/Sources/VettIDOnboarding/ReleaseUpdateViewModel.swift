@@ -169,16 +169,20 @@ public final class ReleaseUpdateFlowViewModel {
     @ObservationIgnored private let updates: any ReleaseUpdateRepository
     @ObservationIgnored private let keypad = KeypadReading()
     @ObservationIgnored private let tick: @Sendable () async throws -> Void
+    /// The monotonic clock a wait's countdown reads (``WaitDeadline``); tests move it.
+    @ObservationIgnored private let waitNow: @Sendable () -> ContinuousClock.Instant
     @ObservationIgnored private let followers = TaskBag()
     @ObservationIgnored private var ticker: Task<Void, Never>?
     @ObservationIgnored private var last: UpdateProgress?
 
     public init(
         updates: any ReleaseUpdateRepository,
-        tick: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(1)) }
+        tick: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(1)) },
+        waitNow: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
         self.updates = updates
         self.tick = tick
+        self.waitNow = waitNow
         state = ReleaseUpdateFlowState(progress: updates.progress, noUserGuid: !updates.userGuidUsable)
         state.required = updates.required
         keypad.follow(state.pinAllowed, updates)
@@ -235,6 +239,8 @@ public final class ReleaseUpdateFlowViewModel {
         ticker?.cancel()
         state.waitSeconds = seconds
         let tick = tick
+        let waitNow = waitNow
+        let deadline = WaitDeadline(seconds: seconds, now: waitNow())
         ticker = Task { [weak self] in
             while let s = self, s.state.waitSeconds > 0 {
                 do {
@@ -243,7 +249,7 @@ public final class ReleaseUpdateFlowViewModel {
                     return
                 }
                 guard let s = self else { return }
-                s.state.waitSeconds = max(s.state.waitSeconds - 1, 0)
+                s.state.waitSeconds = deadline.left(after: s.state.waitSeconds, now: waitNow())
             }
         }
     }

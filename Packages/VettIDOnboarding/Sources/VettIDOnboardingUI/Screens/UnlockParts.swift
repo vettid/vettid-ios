@@ -33,13 +33,25 @@ struct PreflightNotices: View {
             .accessibilityIdentifier("software_updated")
         }
         if p.routed.status == "deprecated" || p.routed.status == "retired" {
-            NoticeCard(
-                p.routed.status == "retired" ? .urgent : .warning,
-                title: OnboardingStrings.unlockStatusTitle(Int(p.routed.number), p.routed.status),
-                message: p.routed.endsAt.map { OnboardingStrings.unlockStatusBodyEnds($0.formatted(date: .abbreviated, time: .omitted)) }
-                    ?? OnboardingStrings.unlockStatusBody
-            )
+            NoticeCard(statusKind, title: statusTitle, message: statusMessage)
         }
+    }
+
+    // The status notice's parts, each built on its own with its type spelled out (little left to infer in `body`).
+
+    private var statusKind: NoticeKind {
+        preflight.routed.status == "retired" ? NoticeKind.urgent : NoticeKind.warning
+    }
+
+    private var statusTitle: String {
+        let number: Int = Int(preflight.routed.number)
+        return OnboardingStrings.releaseStatusTitle(number, preflight.routed.status)
+    }
+
+    private var statusMessage: String {
+        guard let endsAt: Date = preflight.routed.endsAt else { return OnboardingStrings.unlockStatusBody }
+        let date: String = endsAt.formatted(date: .abbreviated, time: .omitted)
+        return OnboardingStrings.unlockStatusBodyEnds(date)
     }
 }
 
@@ -123,14 +135,23 @@ struct ReleaseOfferNotice: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(colors.surfaceContainer, in: VettIDShape.card)
         .onChange(of: offer) { _, now in notesOpenFor = Self.stillOpen(notesOpenFor, offer: now) }
-        .sheet(isPresented: uncovered(
-            Binding(get: { Self.isOpen(notesOpenFor, offer: offer) }, set: { notesOpenFor = $0 ? offer : nil }), covered: covered
-        )) {
+        .sheet(isPresented: notesShown) {
             WhatsNewSheet(
                 offer: offer, routed: preflight.routed.number, notes: state.notes, onClose: { notesOpenFor = nil }
             )
             .presentationDetents([.medium, .large])
         }
+    }
+
+    /// Whether the notes sheet is shown: open for this offer, and never under a cover. (Built on its own, with its types
+    /// spelled out, so the type checker has little to infer in `body`.)
+    private var notesShown: Binding<Bool> {
+        let offer: ReleaseView = offer
+        let open: Binding<Bool> = Binding<Bool>(
+            get: { Self.isOpen(notesOpenFor, offer: offer) },
+            set: { (shown: Bool) in notesOpenFor = shown ? offer : nil }
+        )
+        return uncovered(open, covered: covered)
     }
 
     /// The one release-log line. Its height is reserved for the tallest of the progress line, "Release notes unavailable"
@@ -315,21 +336,53 @@ struct UnlockWayForward: View {
     var body: some View {
         switch UnlockScreen.wayForward(state) {
         case .recoverOnly:
-            RecoverOnlyNotice(onRecover: onRecover, contactSupport: contactSupport)
+            recoverOnlyNotice
         case .notRecognised:
-            NotRecognisedNotice(erasing: state.erasing, onErase: { actions.askErase() })
+            notRecognisedNotice
         case .stuckWords:
             StuckWordsNotice(onRecover: onRecover)
         case .recoverBesideMove:
             RecoverLink(onRecover: onRecover)
         case .stuck:
-            StuckNotice(
-                erasing: state.erasing, earlierSecret: state.earlierSecretOffered, pinReady: pinReady,
-                onErase: { actions.askErase() }, onRecover: onRecover, onEarlierSecret: onEarlierSecret
-            )
+            stuckNotice
         case .none:
             EmptyView()
         }
+    }
+
+    // Each piece below is built on its own, with its types spelled out, so the type checker has little to infer in
+    // `body`.
+
+    /// "Try again": the release check again, where a new check can change the answer (nil: not offered).
+    private var checkAgain: (@MainActor () -> Void)? {
+        guard state.recheckOffered else { return nil }
+        let actions: any UnlockActions = actions
+        return { actions.retryPreflight() }
+    }
+
+    private var askErase: @MainActor () -> Void {
+        let actions: any UnlockActions = actions
+        return { actions.askErase() }
+    }
+
+    private var recoverOnlyNotice: RecoverOnlyNotice {
+        RecoverOnlyNotice(
+            onRecover: onRecover, contactSupport: contactSupport, onCheckAgain: checkAgain,
+            checkAgainEnabled: state.retryAllowed
+        )
+    }
+
+    private var notRecognisedNotice: NotRecognisedNotice {
+        NotRecognisedNotice(erasing: state.erasing, onErase: askErase)
+    }
+
+    private var stuckNotice: StuckNotice {
+        let erasing: Bool = state.erasing
+        let earlierSecret: Bool = state.earlierSecretOffered
+        return StuckNotice(
+            erasing: erasing, earlierSecret: earlierSecret, pinReady: pinReady, onErase: askErase, onRecover: onRecover,
+            onEarlierSecret: onEarlierSecret
+        )
     }
 }
 
@@ -360,6 +413,9 @@ struct RecoverLink: View {
 struct RecoverOnlyNotice: View {
     let onRecover: @MainActor () -> Void
     let contactSupport: @MainActor (_ done: @escaping @MainActor (Bool) -> Void) -> Void
+    /// Runs the release check again (nil: not offered).
+    var onCheckAgain: (@MainActor () -> Void)?
+    var checkAgainEnabled = true
     @State private var noMailApp = false
 
     var body: some View {
@@ -371,6 +427,9 @@ struct RecoverOnlyNotice: View {
                 TextLink(OnboardingStrings.unlockRecover, identifier: "recover_vault", action: onRecover)
                 TextLink(OnboardingStrings.unlockContactSupport, identifier: "contact_support") {
                     contactSupport { accepted in noMailApp = !accepted }
+                }
+                if let onCheckAgain {
+                    TextLink(OnboardingStrings.unlockRetry, identifier: "unlock_recheck", action: onCheckAgain).disabled(!checkAgainEnabled)
                 }
             }
         }

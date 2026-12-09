@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import VettIDData
 import VettIDDataTesting
-import VettIDVault
+@testable import VettIDVault
 
 /// A lost answer to `pin.change` and `credential.password.change` (VAULT-MESSAGING §11.14.9 "A lost answer", IOS-PLAN
 /// §6.3, ANDROID-PLAN 0.1.45) end to end against ``FakeVaultService``, which drops an expired request unanswered and
@@ -569,5 +569,17 @@ import VettIDVault
         try m.phoneSecrets.clearUnresolved(id: first.id)
         try m.phoneSecrets.setUnresolved(second)
         #expect(try m.phoneSecrets.unresolvedChange() == second)
+    }
+}
+
+extension VaultManagerLostAnswerTests {
+    /// A resend refused with a wait (`backoff`, `retry_after`): the decision keeps the wait for the screen to count down.
+    @Test func aRefusedResendKeepsItsWait() async throws {
+        defer { phone.close() }
+        try await setUp()
+        let marker = UnresolvedChange(type: .pin, id: "change-1", version: 1, exp: Date())
+        let body = Array(#"{"retry_after":30}"#.utf8)
+        m.refused(marker, VaultOpError(type: "pin.change", code: "backoff", detail: "", body: body))
+        #expect(m.changeCheck == ChangeCheck(.pin, .refused(.backoff, code: "backoff", retryAfterSeconds: 30)))
     }
 }

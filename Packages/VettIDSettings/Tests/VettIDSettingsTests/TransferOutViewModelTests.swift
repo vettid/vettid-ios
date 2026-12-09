@@ -290,14 +290,14 @@ import VettIDDataTesting
         #expect(vm.state.step == .intro && vm.state.errorCode == "exists" && !vm.state.busy)
     }
 
-    /// The pending's failure ends the code's wait: expired, with the failure said.
+    /// The pending's failure ends the code's wait: back at the start with the failure said, not as an expired code.
     @Test func aFailureWhileWaitingForTheScanEndsTheCode() async {
         let vm = model()
         vm.create()
         await clock.runCurrent()
         vault.pendingTransfer.fail(FakeVaultRepository.failure(.network))
         await clock.runCurrent()
-        #expect(vm.state.step == .expired && vm.state.error == .network)
+        #expect(vm.state.step == .intro && vm.state.error == .network && vm.state.offer == nil && !vm.state.busy)
     }
 
     /// Leaving while `device.transfer.create` is on its way: the late offer does not bring the code back.
@@ -364,6 +364,30 @@ import VettIDDataTesting
         type(vm, pin: "975310", password: "correct horse battery")
         let text = "\(vm.state) \(String(reflecting: vm.state))"
         #expect(!text.contains("975310") && !text.contains("correct horse") && !text.contains("042817"))
+        vm.leave()
+    }
+}
+
+extension TransferOutViewModelTests {
+    /// The countdown follows the wait's deadline on a monotonic clock, not a count of ticks: when each second comes ten
+    /// seconds of that clock late (the app was suspended), a 30-second wait is over within three seconds.
+    @Test func aWrongPinsWaitFollowsItsDeadline() async {
+        let wait = FakeWaitClock()
+        let sleep = clock.sleep
+        let vm = TransferOutViewModel(
+            move: vault, vault: vault, now: clock.now, sleep: { try await sleep($0); wait.advance(seconds: 10) },
+            waitNow: { wait.now() }
+        )
+        await atCompare(vm, pending)
+        vm.codesMatch()
+        type(vm, pin: "111111", password: "pw")
+        vault.fail["transferApprove"] = FakeVaultRepository.failure(.badPin, code: "bad_pin", retry: 30)
+        vm.approve()
+        await clock.runCurrent()
+        #expect(vm.state.error == .badPin && vm.state.waitSeconds == 30)
+        await clock.advance(seconds: 3)
+        // A count of ticks would still show 27.
+        #expect(vm.state.waitSeconds == 0)
         vm.leave()
     }
 }

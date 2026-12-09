@@ -4,7 +4,8 @@ import VettIDData
 /// A message under the PIN. Mirrors vettid-android `UnlockMessage`.
 public enum UnlockMessage: Equatable, Sendable {
     case badPin
-    case updateRefused(code: String)
+    /// The update the unlock asked to approve was refused; [release] is that update's own release number.
+    case updateRefused(code: String, release: Int?)
     case failed(FailureKind, code: String?)
     /// (Release R, §11.14.10) "The move didn't finish" failed: this old phone could not open the vault with its own keys
     /// after approving a transfer.
@@ -121,8 +122,9 @@ public struct UnlockState: Equatable, Sendable, CustomStringConvertible, CustomD
     /// sends it to the way back.
     public var returnAsksPin = false
     /// The way back was refused before anything was sent, not by the owner check (an update running, a change first):
-    /// said in the move's notice, which stays when the keypad that asked for the PIN closes.
-    public var returnRefused = false
+    /// said in the move's notice, which stays when the keypad that asked for the PIN closes, with its own cause (chosen;
+    /// not in the spec; vettid-android shows its general message).
+    public var returnRefused: ReturnRefusal?
 
     public init(loading: Bool = true, email: String? = nil, phoneSecret: Bool = false) {
         self.loading = loading
@@ -152,6 +154,10 @@ public struct UnlockState: Equatable, Sendable, CustomStringConvertible, CustomD
     /// The vault cannot be opened from here and erasing this phone would not help: an ended release, or a rollback of
     /// the release or of the vault's state. "Recover your vault" and support only.
     public var recoverOnly: Bool { preflightError == .releaseEnded || preflight?.rollback == true || stateRollback }
+
+    /// "Try again" is offered on a ``recoverOnly`` screen: the release check can be run again (an ended release, or a rollback
+    /// the check found), not for a rollback of the vault's state, which a new check of the release does not clear.
+    public var recheckOffered: Bool { recoverOnly && !stateRollback }
 
     /// "Erase VettID from this phone" is offered: never on a ``recoverOnly`` screen, which wins.
     public var eraseOffered: Bool { eraseReady && !recoverOnly && (notRecognised || keysGone) }

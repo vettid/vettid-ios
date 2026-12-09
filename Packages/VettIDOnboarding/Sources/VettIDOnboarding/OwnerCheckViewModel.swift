@@ -256,6 +256,8 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
     @ObservationIgnored private let vault: any VaultRepository
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private let tick: @Sendable () async throws -> Void
+    /// The monotonic clock a wait's countdown reads (``WaitDeadline``); tests move it.
+    @ObservationIgnored private let waitNow: @Sendable () -> ContinuousClock.Instant
     @ObservationIgnored private let followers = TaskBag()
     @ObservationIgnored var ticker: Task<Void, Never>?
     @ObservationIgnored private var work: [Int: Task<Void, Never>] = [:]
@@ -296,13 +298,15 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
         vault: any VaultRepository,
         now: @escaping @Sendable () -> Date = { Date() },
         tick: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(1)) },
-        readWait: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        readWait: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        waitNow: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
         self.repo = repo
         self.vault = vault
         self.now = now
         self.tick = tick
         self.readWait = readWait
+        self.waitNow = waitNow
         state = OwnerCheckScreenState(view: repo.ownerCheck, timeScale: repo.timeScale)
         followers.add(follow(self, read: { $0.repo.ownerCheck }, apply: { $0.state.view = $1 }))
         followers.add(follow(self, read: { $0.repo.presenceUnrecorded }, apply: { $0.state.presenceUnrecorded = $1 }))
@@ -576,6 +580,8 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
         ticker?.cancel()
         state.waitSeconds = seconds
         let tick = tick
+        let waitNow = waitNow
+        let deadline = WaitDeadline(seconds: seconds, now: waitNow())
         ticker = Task { @MainActor [weak self] in
             while (self?.state.waitSeconds ?? 0) > 0 {
                 do {
@@ -584,7 +590,7 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
                     return
                 }
                 guard let self else { return }
-                state.waitSeconds = max(state.waitSeconds - 1, 0)
+                state.waitSeconds = deadline.left(after: state.waitSeconds, now: waitNow())
             }
         }
     }

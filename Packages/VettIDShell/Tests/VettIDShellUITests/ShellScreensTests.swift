@@ -29,7 +29,7 @@ import VettIDVault
             .appendingPathComponent("Sources/VettIDShellUI/Resources/Localizable.xcstrings")
         let doc = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         let keys = try #require((doc["strings"] as? [String: Any])?.keys)
-        #expect(keys.count == 89)
+        #expect(keys.count == 90)
         let missing = "\u{0}missing"
         for key in keys {
             let text = Bundle.module.localizedString(forKey: key, value: missing, table: nil)
@@ -40,6 +40,22 @@ import VettIDVault
             ]
             #expect(prefixes.contains { key.hasPrefix($0) }, "\(key)")
         }
+    }
+
+    /// While a banner's action runs, only the buttons that run one ("OK" on the notices, "Turn on") are held; "Check now"
+    /// stays available, and the banners as a whole are not disabled.
+    @Test func onlyTheBannerActionsThatRunAreHeldWhileOneRuns() throws {
+        #expect(OwnerCheckBanners.held(.dismissNotices, busy: true) && OwnerCheckBanners.held(.holdOn, busy: true))
+        #expect(!OwnerCheckBanners.held(.checkNow, busy: true) && !OwnerCheckBanners.held(.clearError, busy: true))
+        #expect(OwnerCheckBanners.Action.allCases.allSatisfy { !OwnerCheckBanners.held($0, busy: false) })
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/VettIDShellUI/OwnerCheckBanners.swift")
+        let code = try String(contentsOf: url, encoding: .utf8).split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.hasPrefix("//") && !$0.hasPrefix("///") }
+        #expect(!code.contains(".disabled(busy)"), "the banners are not disabled as a whole")
+        #expect(code.filter { $0 == ".disabled(Self.held(.dismissNotices, busy: busy))" }.count == 2)
+        #expect(code.filter { $0 == ".disabled(Self.held(.holdOn, busy: busy))" }.count == 1)
     }
 
     /// The notices of a move (release R, §11.14.10): the old phone's three are each told once; none shows nothing.

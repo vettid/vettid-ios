@@ -21,6 +21,7 @@ public struct AttestationContent: View {
     let canary: CanaryManifestView?
     let onRemoveCanary: @MainActor () -> Void
     let onLoadCanary: (@MainActor () -> Void)?
+    let onRetry: (@MainActor () -> Void)?
     let record: EnclaveRecord?
     let copy: @MainActor (String) -> Void
     /// What was copied last ("PCR0", "all"), for its "Copied".
@@ -32,6 +33,7 @@ public struct AttestationContent: View {
         canary: CanaryManifestView? = nil,
         onRemoveCanary: @escaping @MainActor () -> Void = {},
         onLoadCanary: (@MainActor () -> Void)? = nil,
+        onRetry: (@MainActor () -> Void)? = nil,
         record: EnclaveRecord? = nil,
         copy: (@MainActor (String) -> Void)? = nil
     ) {
@@ -40,6 +42,7 @@ public struct AttestationContent: View {
         self.canary = canary
         self.onRemoveCanary = onRemoveCanary
         self.onLoadCanary = onLoadCanary
+        self.onRetry = onRetry
         self.record = record
         self.copy = copy ?? { SecurePasteboard.copy($0) }
     }
@@ -59,7 +62,7 @@ public struct AttestationContent: View {
                     } else if let a = state.value {
                         loaded(a)
                     } else {
-                        LoadFailure(error: state.error ?? .other)
+                        LoadFailure(error: state.error ?? .other, retry: onRetry)
                     }
                 }
             }

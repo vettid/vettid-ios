@@ -19,8 +19,12 @@ public final class UnlockViewModel: UnlockActions {
     @ObservationIgnored let account: any AccountRepository
     @ObservationIgnored private let releaseNotes: (any ReleaseNotesRepository)?
     @ObservationIgnored private var notesTask: Task<Void, Never>?
+    /// The release the last unlock asked to approve: what a refusal of it is about.
+    @ObservationIgnored private var approvedRelease: Int?
     /// One second of a countdown (a virtual clock in the tests).
     @ObservationIgnored private let tick: @Sendable () async throws -> Void
+    /// The monotonic clock a wait's countdown reads (``WaitDeadline``); tests move it.
+    @ObservationIgnored private let waitNow: @Sendable () -> ContinuousClock.Instant
     /// The wall clock the owner check's times are judged against (a virtual one in the tests).
     @ObservationIgnored let now: @Sendable () -> Date
     /// A wait of the given length before the owner check's times are judged again (a virtual clock in the tests).
@@ -68,7 +72,8 @@ public final class UnlockViewModel: UnlockActions {
         slowAfter: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(10)) },
         preflightDeadline: @escaping @Sendable () async throws -> Void = {
             try await Task.sleep(for: .seconds(UnlockViewModel.preflightDeadlineSeconds))
-        }
+        },
+        waitNow: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
         self.slowAfter = slowAfter
         self.preflightDeadline = preflightDeadline
@@ -76,6 +81,7 @@ public final class UnlockViewModel: UnlockActions {
         self.account = account
         self.releaseNotes = releaseNotes
         self.tick = tick
+        self.waitNow = waitNow
         self.now = now
         self.recheck = recheck
         ownerRepo = ownerCheck
@@ -127,7 +133,7 @@ public final class UnlockViewModel: UnlockActions {
         state.idleLocked = idleLocked
         // Gated: an earlier refusal of the way back is no longer what stops it (and does not come back when the gate
         // clears).
-        if state.returnGated { state.returnRefused = false }
+        if state.returnGated { state.returnRefused = nil }
         // Gated while the way back was being asked for: its keypad and question close, the PIN typed for it goes.
         if state.returnGated, state.returnAsksPin || state.returnConfirm {
             state.returnAsksPin = false
@@ -351,7 +357,7 @@ public final class UnlockViewModel: UnlockActions {
 
     public func askReturn() {
         if state.returnOffered && !state.busy && !state.returnGated {
-            state.returnRefused = false
+            state.returnRefused = nil
             state.returnConfirm = true
         }
     }
@@ -398,14 +404,13 @@ public final class UnlockViewModel: UnlockActions {
         }
         state.returnAsksPin = false
         state.message = nil
-        // Refused before anything was sent (an update running, the owner check or a change first). The gate is read again
-        // first: it may have turned on since the last read (every 15 s), and then the notice says the check comes first.
-        guard !vault.returnToPreviousRelease(pin: pin) else { return }
+        // Refused before anything was sent: the gate is read again first (it may have turned on since the last 15 s read).
+        guard let refusal = vault.returnToPreviousRelease(pin: pin) else { return }
         let at = now()
         if let repo = ownerRepo, repo.ownerCheck?.gated(at) == true || repo.lockedByChecks {
             ownerCheck(due: repo.ownerCheck?.gated(at) == true, lockedByChecks: repo.lockedByChecks, idleLocked: repo.idleLockedNow(at))
         } else {
-            state.returnRefused = true
+            state.returnRefused = refusal
         }
     }
 
@@ -469,6 +474,7 @@ public final class UnlockViewModel: UnlockActions {
     private func send(_ kind: Kind, _ s: UnlockState) async -> UnlockAttempt {
         // (§11.14.9; chosen; not in the spec) No approval while a PIN or password change is undecided.
         let offer = s.approveOffer && !vault.releaseUpdateHeld ? s.preflight?.offer : nil
+        approvedRelease = offer.map { Int($0.number) }
         do {
             switch kind {
             case .earlierSecret:
@@ -512,7 +518,7 @@ public final class UnlockViewModel: UnlockActions {
         case .success:
             state.pin = ""
             state.recoveryPending = false
-            state.returnRefused = false
+            state.returnRefused = nil
             state.cancelPinWrong = false
             state.cancelPinTyped = false
         // §11.14.9 step 5: the vault holds the PIN change's candidate; the new PIN is asked for (nothing was counted).
@@ -531,7 +537,7 @@ public final class UnlockViewModel: UnlockActions {
             state.stateRollback = true
         case .updateRefused(let code):
             state.pin = ""
-            state.message = .updateRefused(code: code)
+            state.message = .updateRefused(code: code, release: approvedRelease)
         case .failed(let kind, let code, let wait):
             state.pin = ""
             state.message = UnlockMessage.of(kind, code: code, keptTransfer: keptTransfer)
@@ -575,6 +581,8 @@ public final class UnlockViewModel: UnlockActions {
 
     private func countdown(_ field: WritableKeyPath<UnlockState, Int64> & Sendable) -> Task<Void, Never> {
         let tick = tick
+        let waitNow = waitNow
+        let deadline = WaitDeadline(seconds: state[keyPath: field], now: waitNow())
         let task = Task { @MainActor [weak self] in
             while (self?.state[keyPath: field] ?? 0) > 0 {
                 do {
@@ -583,7 +591,7 @@ public final class UnlockViewModel: UnlockActions {
                     return
                 }
                 guard let self else { return }
-                state[keyPath: field] = max(state[keyPath: field] - 1, 0)
+                state[keyPath: field] = deadline.left(after: state[keyPath: field], now: waitNow())
             }
         }
         countdowns.add(task)

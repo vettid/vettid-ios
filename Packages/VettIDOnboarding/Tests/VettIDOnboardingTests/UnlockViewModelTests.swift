@@ -529,3 +529,23 @@ import VettIDDataTesting
         #expect(!vm.state.description.contains("4028"))
     }
 }
+
+extension UnlockViewModelTests {
+    /// The countdown follows the wait's deadline on a monotonic clock, not a count of ticks: when a tick comes ten seconds of
+    /// that clock late (the app was suspended), the wait shows ten seconds less, and it ends when the deadline passes.
+    @Test func theBackoffFollowsItsDeadline() async {
+        vault.unlockResults = [.badPin(retryAfterSeconds: 30)]
+        let wait = FakeWaitClock()
+        let step = ticker.tick
+        let vm = UnlockViewModel(
+            vault: vault, account: vault, tick: { try await step(); wait.advance(seconds: 10) }, waitNow: { wait.now() }
+        )
+        await vm.settle()
+        await submit(vm, "11112222")
+        #expect(vm.state.waitSeconds == 30)
+        await ticker.advance(1, vm)
+        #expect(vm.state.waitSeconds == 20)
+        await ticker.advance(2, vm)
+        #expect(vm.state.waitSeconds == 0 && vm.state.pinAllowed)
+    }
+}

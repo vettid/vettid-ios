@@ -227,7 +227,7 @@ enum ItemsCatalog {
                     return g
                 }
                 $0.refused = ["g6": "rate_limited"]
-                $0.retryAt = ["g6": Date().addingTimeInterval(12 * 60)]
+                $0.retryAt = ["g6": WaitDeadline(seconds: 12 * 60)]
             })),
             Entry(id: "shared_with_you_empty", title: "Shared with you: nothing yet", screen: .shared(shared())),
             Entry(id: "shared_asked", title: "Shared with you: asks made", screen: .shared(shared {

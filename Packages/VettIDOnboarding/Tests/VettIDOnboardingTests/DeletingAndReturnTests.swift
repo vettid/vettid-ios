@@ -125,9 +125,9 @@ import VettIDDataTesting
         vm.askReturn()
         vm.setPin("402817")
         vm.confirmReturn()
-        #expect(vault.returnPins.count == 1 && vm.state.returnRefused && vm.state.message == nil, "not gated: in the move's notice")
+        #expect(vault.returnPins.count == 1 && vm.state.returnRefused != nil && vm.state.message == nil, "not gated: in the move's notice")
         vm.askReturn()
-        #expect(!vm.state.returnRefused, "asked again: the refusal goes")
+        #expect(vm.state.returnRefused == nil, "asked again: the refusal goes")
         vm.dismissReturn()
 
         // The check came due since the last read (every 15 s): the notice, never a failure.
@@ -137,7 +137,7 @@ import VettIDDataTesting
         vm.confirmReturn()
         #expect(vault.returnPins.count == 2)
         #expect(vm.state.returnGated && vm.state.checkDue && vm.state.message == nil && !vm.state.returnAsksPin)
-        #expect(!vm.state.returnRefused, "gated: the check-first text, not a refusal")
+        #expect(vm.state.returnRefused == nil, "gated: the check-first text, not a refusal")
         #expect(!vault.calls.contains("unlock"))
     }
 
@@ -150,19 +150,19 @@ import VettIDDataTesting
         vm.askReturn()
         vm.setPin("402817")
         vm.confirmReturn()
-        #expect(vm.state.returnRefused)
+        #expect(vm.state.returnRefused != nil)
         vm.ownerCheck(due: true, lockedByChecks: false)
         vm.ownerCheck(due: false, lockedByChecks: false)
-        #expect(!vm.state.returnRefused, "the gate on and off again: no old refusal")
+        #expect(vm.state.returnRefused == nil, "the gate on and off again: no old refusal")
 
         vm.askReturn()
         vm.setPin("402817")
         vm.confirmReturn()
-        #expect(vm.state.returnRefused)
+        #expect(vm.state.returnRefused != nil)
         vm.setPin("402817")
         vm.submit()
         await vm.settle()
-        #expect(vault.calls.contains("unlock") && !vm.state.returnRefused, "unlocked: the refusal goes")
+        #expect(vault.calls.contains("unlock") && vm.state.returnRefused == nil, "unlocked: the refusal goes")
     }
 
     /// Check again: "not finished yet" while listed, the unreachable text, nothing once gone; the bound's state followed.
@@ -263,5 +263,20 @@ import VettIDDataTesting
         vm.setPin("402817")
         vm.confirmReturn()
         #expect(vm.state.returnAsksPin && vault.returnPins.isEmpty && vm.state.pin.isEmpty)
+    }
+
+    /// A way back refused before anything was sent says its own local cause, not a service that is busy.
+    @Test func aRefusedWayBackSaysWhy() async {
+        vault.unconfirmedMove = Self.move(failed: true)
+        vault.returnStarts = false
+        for why in [ReturnRefusal.updateRunning, .ownerCheckFirst, .changeHeld, .nothingToReturnTo] {
+            vault.returnRefusal = why
+            let vm = UnlockViewModel(vault: vault, account: vault, tick: { try await Task.sleep(for: .seconds(3600)) })
+            await vm.settle()
+            vm.askReturn()
+            vm.setPin("402817")
+            vm.confirmReturn()
+            #expect(vm.state.returnRefused == why && vm.state.message == nil, "\(why)")
+        }
     }
 }

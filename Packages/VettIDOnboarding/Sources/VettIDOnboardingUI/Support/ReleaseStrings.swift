@@ -1,5 +1,6 @@
 #if os(iOS)
 import Foundation
+import VettIDData
 
 // The release update's and What's new's texts: vettid-android's `release_update_*` and `release_notes_*`, word for word.
 extension OnboardingStrings {
@@ -45,6 +46,11 @@ extension OnboardingStrings {
     }
     static var releaseUpdateTitle: String {
         String(localized: "release_update_title", defaultValue: "Update your vault", bundle: .module)
+    }
+    /// "Release N is deprecated / retired" for the two statuses the vault has; any other word is not shown as it came, and the
+    /// title is the general "Update your vault" (chosen; not in the spec).
+    static func releaseStatusTitle(_ release: Int, _ status: String) -> String {
+        ["deprecated", "retired"].contains(status) ? unlockStatusTitle(release, status) : releaseUpdateTitle
     }
     static func releaseUpdateBody(_ release: Int) -> String {
         String(
@@ -211,7 +217,11 @@ extension OnboardingStrings {
         )
     }
     static func releaseUpdateRefusedOther(_ code: String) -> String {
-        String(localized: "release_update_refused_other", defaultValue: "Your vault did not move (\(code)).", bundle: .module)
+        String(
+            localized: "release_update_refused_other",
+            defaultValue: "Your vault did not move (\(FailureKind.shownCode(code))).",
+            bundle: .module
+        )
     }
     static var releaseUpdateFailedTitle: String {
         String(localized: "release_update_failed_title", defaultValue: "The update did not go through", bundle: .module)

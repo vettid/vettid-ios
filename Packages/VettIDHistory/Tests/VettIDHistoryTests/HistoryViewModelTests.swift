@@ -168,6 +168,131 @@ import VettIDVault
         #expect(m.state.entries.map(\.seq) == [58, 57] + Array((7...56).reversed()) && !m.state.chainBroken)
     }
 
+    /// "Try again" on the "does not match" banner reads the list afresh (it does not just load more); the banner stays up
+    /// while it reads and after, since the chain still does not check out. Once the log chains, the read clears it.
+    @Test func theBannersTryAgainReadsAfresh() async {
+        var entries = FakeAuditLog.chain(10, newest: Self.t0)
+        entries[4].kind = "vault.locked"
+        let log = FakeAuditLog(entries)
+        let m = await model(log, connectionID: nil)
+        #expect(m.state.chainBroken)
+        let reads = log.calls.count
+        m.retry()
+        #expect(m.state.chainBroken && m.state.entries.isEmpty && m.state.loading)
+        await m.settle()
+        #expect(log.calls.count == reads + 1 && m.state.chainBroken && !m.state.entries.isEmpty)
+        log.entries = FakeAuditLog.chain(10, newest: Self.t0)
+        m.retry()
+        await m.settle()
+        #expect(!m.state.chainBroken && m.state.end)
+    }
+
+    /// A break in an older page: "Try again" reads only the newest page, which does not reach the break, so the banner
+    /// stays; it clears only once an unfiltered read that checks out goes past where the break was.
+    @Test func aBreakInAnOlderPageStaysUntilReadPast() async {
+        var entries = FakeAuditLog.chain(120, newest: Self.t0)
+        entries[4].kind = "vault.locked"
+        let log = FakeAuditLog(entries)
+        let m = await model(log, connectionID: nil)
+        #expect(!m.state.chainBroken)
+        m.loadMore()
+        await m.settle()
+        m.loadMore()
+        await m.settle()
+        #expect(m.state.chainBroken && m.state.end)
+        m.retry()
+        await m.settle()
+        #expect(m.state.entries.count == 50 && !m.state.end && m.state.chainBroken)
+        // The log now chains: the newest pages still do not reach the break, the last one does.
+        log.entries = FakeAuditLog.chain(120, newest: Self.t0)
+        m.retry()
+        await m.settle()
+        #expect(m.state.chainBroken)
+        m.loadMore()
+        await m.settle()
+        #expect(m.state.chainBroken && !m.state.end)
+        m.loadMore()
+        await m.settle()
+        #expect(!m.state.chainBroken && m.state.end)
+    }
+
+    /// Under a filter nothing is chain-checked: "Try again" on the banner reads the filtered list and the banner stays.
+    @Test func aFilteredTryAgainKeepsTheBanner() async {
+        var entries = FakeAuditLog.chain(10, newest: Self.t0)
+        entries[4].kind = "vault.locked"
+        let log = FakeAuditLog(entries)
+        let m = await model(log, connectionID: nil)
+        #expect(m.state.chainBroken)
+        log.entries = FakeAuditLog.chain(10, newest: Self.t0)
+        m.setCategory(.vaultAccess)
+        await m.settle()
+        #expect(m.state.chainBroken && !m.state.filter.isEmpty)
+        let reads = log.calls.count
+        m.retry()
+        await m.settle()
+        #expect(log.calls.count == reads + 1 && m.state.chainBroken && m.state.error == nil)
+        m.setCategory(nil)
+        await m.settle()
+        #expect(!m.state.chainBroken)
+    }
+
+    /// A log that now reads empty, or ends above where the break was, proves nothing: the banner stays.
+    @Test func aShorterLogKeepsTheBanner() async {
+        var entries = FakeAuditLog.chain(10, newest: Self.t0)
+        entries[4].kind = "vault.locked"
+        let log = FakeAuditLog(entries)
+        let m = await model(log, connectionID: nil)
+        #expect(m.state.chainBroken)
+        // Truncated: only the newest five, which chain, and end above the break.
+        log.entries = Array(FakeAuditLog.chain(10, newest: Self.t0).suffix(5))
+        m.retry()
+        await m.settle()
+        #expect(m.state.end && m.state.entries.map(\.seq) == [10, 9, 8, 7, 6] && m.state.chainBroken)
+        // Empty.
+        log.entries = []
+        m.retry()
+        await m.settle()
+        #expect(m.state.end && m.state.entries.isEmpty && m.state.chainBroken)
+    }
+
+    /// Two breaks: one in the newest page, one deeper. The newest page read again does not clear the banner; only a read
+    /// down past the deeper break does.
+    @Test func theDeeperOfTwoBreaksKeepsTheBanner() async {
+        var entries = FakeAuditLog.chain(120, newest: Self.t0)
+        entries[100].kind = "vault.locked"
+        entries[4].kind = "vault.locked"
+        let log = FakeAuditLog(entries)
+        let m = await model(log, connectionID: nil)
+        #expect(m.state.chainBroken && m.state.entries.count == 50)
+        m.loadMore()
+        await m.settle()
+        m.loadMore()
+        await m.settle()
+        #expect(m.state.end && m.state.chainBroken)
+        log.entries = FakeAuditLog.chain(120, newest: Self.t0)
+        m.retry()
+        await m.settle()
+        #expect(m.state.entries.count == 50 && m.state.chainBroken)
+        m.loadMore()
+        await m.settle()
+        m.loadMore()
+        await m.settle()
+        #expect(m.state.end && !m.state.chainBroken)
+    }
+
+    /// A "Try again" whose read fails leaves the banner up beside the failure.
+    @Test func aFailedTryAgainKeepsTheBanner() async {
+        var entries = FakeAuditLog.chain(10, newest: Self.t0)
+        entries[4].kind = "vault.locked"
+        let log = FakeAuditLog(entries)
+        let m = await model(log, connectionID: nil)
+        #expect(m.state.chainBroken)
+        log.script([{ throw VaultFailure(.vaultCode("internal"), code: "internal") }])
+        m.retry()
+        await m.settle()
+        #expect(m.state.error != nil && m.state.chainBroken)
+    }
+
     /// Two quick refreshes chain; the first one ending does not let a page load run beside the second on the same pager.
     @Test func aPageIsNotLoadedWhileASecondRefreshRuns() async {
         let log = FakeAuditLog(FakeAuditLog.chain(120, newest: Self.t0))

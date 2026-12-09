@@ -77,9 +77,9 @@ extension UnlockScreensTests {
             to: ReleaseView(number: 4, pcr0: String(repeating: "a4", count: 48), status: "", endsAt: nil, notes: ""),
             failed: true
         )
-        #expect(s.returnOffered && UnlockScreen.wayBack(s) == .offered(refused: false), "the link")
-        s.returnRefused = true
-        #expect(UnlockScreen.wayBack(s) == .offered(refused: true), "the link, with the refusal")
+        #expect(s.returnOffered && UnlockScreen.wayBack(s) == .offered(refused: nil), "the link")
+        s.returnRefused = .updateRunning
+        #expect(UnlockScreen.wayBack(s) == .offered(refused: .updateRunning), "the link, with its refusal")
         #expect(height(UnlockScreen(state: s, actions: NoUnlockActions())) > 0)
         s.returnGated = true
         s.checkDue = true

@@ -216,3 +216,26 @@ import VettIDDataTesting
         #expect(OwnerCheckGate.of(nil, now: now, notices: [notice]).bannerShown)
     }
 }
+
+extension OwnerCheckViewModelTests {
+    /// The countdown follows the wait's deadline on a monotonic clock, not a count of ticks: when a tick comes ten seconds of
+    /// that clock late (the app was suspended), the wait shows ten seconds less, and it ends when the deadline passes.
+    @Test func aBackoffFollowsItsDeadline() async {
+        vault.checkResults = [.backoff(retryAfterSeconds: 30)]
+        let wait = FakeWaitClock()
+        let step = ticker.tick
+        let vm = OwnerCheckViewModel(
+            repo: vault, vault: vault, tick: { try await step(); wait.advance(seconds: 10) }, waitNow: { wait.now() }
+        )
+        vm.start(.gated)
+        await vm.settle()
+        enter(vm)
+        vm.submit()
+        await vm.settle()
+        #expect(vm.state.waitSeconds == 30)
+        await ticker.advance(1, vm)
+        #expect(vm.state.waitSeconds == 20)
+        await ticker.advance(2, vm)
+        #expect(vm.state.waitSeconds == 0)
+    }
+}

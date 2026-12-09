@@ -190,6 +190,18 @@ import VettIDDataTesting
         #expect(m.state.error == .badPassword && m.state.check == nil && m.state.current.isEmpty)
     }
 
+    /// A refusal decided later with a wait (`retry_after`) counts it down, as the request's own does.
+    @Test func aLaterRefusalWithAWaitCountsItDown() async {
+        repo.phoneSecret = true
+        repo.fail["changePassword"] = FakeVaultRepository.failure(.changeUnresolved, code: VaultManager.codeChangeUnresolved)
+        repo.changeCheck = ChangeCheck(.password, .checking)
+        let m = ChangePasswordViewModel(repo: repo, vault: repo)
+        await sendPassword(m)
+        repo.changeCheck = ChangeCheck(.password, .refused(.backoff, code: "backoff", retryAfterSeconds: 30))
+        #expect(await eventually { m.state.error != nil })
+        #expect(m.state.error == .backoff && m.state.errorRetryAt?.isRunning() == true)
+    }
+
     /// §11.14.9 step 4: a wrong PIN clears the PIN and keeps the passwords.
     @Test func aWrongPinClearsThePin() async {
         repo.phoneSecret = true

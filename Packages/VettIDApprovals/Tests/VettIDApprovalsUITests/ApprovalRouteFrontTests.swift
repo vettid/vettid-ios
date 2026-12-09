@@ -68,16 +68,28 @@ private struct StackHarness: View {
     let wait = ManualWait()
     let flags = FrontFlags()
 
-    private func model() async -> ApprovalDetailViewModel {
-        fake.listed = [.connection(Samples.incoming())]
-        let m = ApprovalDetailViewModel(key: "connection:p1", approvals: fake, connections: FakeConnections(), vault: FakeItems())
+    /// An incoming connection request; with [question], a renewal request instead, whose "Deny and end access now" opens a
+    /// question (``ApprovalDetailViewModel/askEndAccess()``).
+    private func model(question: Bool = false) async -> ApprovalDetailViewModel {
+        let a: PendingApproval
+        if question {
+            a = .device(DeviceRequest(
+                type: "device.session.pending", id: "s1", deviceName: "Laptop", role: "desktop", requestType: nil, receivedAt: Date(),
+                exp: nil, deviceID: "dev1"
+            ))
+            fake.deviceSessions = ["dev1": Date().addingTimeInterval(3_600)]
+        } else {
+            a = .connection(Samples.incoming())
+        }
+        fake.listed = [a]
+        let m = ApprovalDetailViewModel(key: a.key, approvals: fake, connections: FakeConnections(), vault: FakeItems())
         await m.settle()
         return m
     }
 
     private func host(_ settle: DecisionSettle, _ m: ApprovalDetailViewModel) -> UIWindow {
         let route = ApprovalDetailRoute(
-            "connection:p1", swapped: true, approvals: fake, connections: FakeConnections(), host: ApprovalsHost(), settle: settle, model: m
+            m.state.key, swapped: true, approvals: fake, connections: FakeConnections(), host: ApprovalsHost(), settle: settle, model: m
         )
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.rootViewController = UIHostingController(rootView: FrontHarness(flags: flags, route: route))
@@ -100,7 +112,7 @@ private struct StackHarness: View {
 
     private func route(_ s: DecisionSettle, _ m: ApprovalDetailViewModel) -> ApprovalDetailRoute {
         ApprovalDetailRoute(
-            "connection:p1", swapped: s.swapped, approvals: fake, connections: FakeConnections(), host: ApprovalsHost(), settle: s,
+            m.state.key, swapped: s.swapped, approvals: fake, connections: FakeConnections(), host: ApprovalsHost(), settle: s,
             model: m
         )
     }
@@ -153,29 +165,29 @@ private struct StackHarness: View {
         #expect(await eventually(within: .seconds(10)) { wait.started == 1 })
     }
 
-    /// A question left open (Block) closes when the swapped-in screen leaves the front, so nothing destructive is drawn live
+    /// A question left open (End access) closes when the swapped-in screen leaves the front, so nothing destructive is drawn live
     /// over decisions that wait again; a screen that was not swapped in keeps its question while it is shown (see below).
     @Test func aQuestionOpenWhenTheScreenLeavesTheFrontIsClosed() async {
         let s = settle()
-        let m = await model()
+        let m = await model(question: true)
         let window = host(s, m)
         defer { window.isHidden = true }
         #expect(await eventually(within: .seconds(10)) { wait.started == 1 })
         wait.advance()
         #expect(await eventually(within: .seconds(10)) { !s.settling })
-        m.askBlock(true)
+        m.askEndAccess()
         m.askMute(true)
-        #expect(m.state.confirmBlock)
+        #expect(m.state.confirmEnd)
         flags.call = true
-        #expect(await eventually(within: .seconds(10)) { !m.state.confirmBlock && !m.state.confirmMute && !m.state.confirmEnd })
+        #expect(await eventually(within: .seconds(10)) { !m.state.confirmMute && !m.state.confirmEnd })
     }
 
     @Test func closingTheQuestionsClosesEveryOne() async {
-        let m = await model()
-        m.askBlock(true)
+        let m = await model(question: true)
+        m.askEndAccess()
         m.askMute(true)
         m.closeQuestions()
-        #expect(!m.state.confirmBlock && !m.state.confirmMute && !m.state.confirmEnd)
+        #expect(!m.state.confirmMute && !m.state.confirmEnd)
     }
 
     /// CallKit's system screen makes the scene inactive: the decisions go at once and a new second counts when it is active.
@@ -241,31 +253,31 @@ private struct StackHarness: View {
     /// A screen not swapped in keeps an open question through a plain background (no cover shown).
     @Test func aScreenNotSwappedInKeepsItsQuestionThroughThePlainBackground() async {
         let s = settle(swapped: false)
-        let m = await model()
+        let m = await model(question: true)
         let window = hostInStack(route(s, m))
         defer { window.isHidden = true }
         #expect(await eventually(within: .seconds(10)) { s.inFront }, "shown and in front")
-        m.askBlock(true)
+        m.askEndAccess()
         flags.phase = .background
         #expect(await eventually(within: .seconds(10)) { !s.inFront })
         for _ in 0..<50 { await Task.yield() }
-        #expect(m.state.confirmBlock, "the background leaves the question")
+        #expect(m.state.confirmEnd, "the background leaves the question")
         flags.phase = .active
         #expect(await eventually(within: .seconds(10)) { s.inFront })
-        #expect(m.state.confirmBlock)
+        #expect(m.state.confirmEnd)
     }
 
     /// A cover that arms the screen closes the question: its confirm would do nothing while the screen settles.
     @Test(arguments: ["the app lock", "the daily check past the deadline", "the member-asked daily check"])
     func aCoverComingUpClosesTheQuestionOfAScreenNotSwappedIn(cover: String) async {
         let s = settle(swapped: false)
-        let m = await model()
+        let m = await model(question: true)
         let window = hostInStack(route(s, m))
         defer { window.isHidden = true }
         #expect(await eventually(within: .seconds(10)) { s.inFront })
-        m.askBlock(true)
+        m.askEndAccess()
         m.askMute(true)
-        #expect(m.state.confirmBlock, "open before the cover (Mute is offered only on a withdrawn request of a service)")
+        #expect(m.state.confirmEnd, "open before the cover (Mute is offered only on a withdrawn request of a service)")
         switch cover {
         case "the app lock": flags.locked = true
         case "the daily check past the deadline": flags.covered = true
@@ -273,34 +285,34 @@ private struct StackHarness: View {
             flags.checkAsked = true
             flags.overlaid = true
         }
-        #expect(await eventually(within: .seconds(10)) { !m.state.confirmBlock && !m.state.confirmMute }, "\(cover) closes it")
+        #expect(await eventually(within: .seconds(10)) { !m.state.confirmEnd && !m.state.confirmMute }, "\(cover) closes it")
     }
 
     /// And closes it once the screen is no longer shown (another screen pushed over it).
     @Test func aScreenNotSwappedInClosesItsQuestionWhenNoLongerShown() async {
         let s = settle(swapped: false)
-        let m = await model()
+        let m = await model(question: true)
         let window = hostInStack(route(s, m))
         defer { window.isHidden = true }
         #expect(await eventually(within: .seconds(10)) { s.inFront }, "shown and in front")
-        m.askBlock(true)
+        m.askEndAccess()
         flags.pushedOver = true
-        #expect(await eventually(within: .seconds(10)) { !m.state.confirmBlock }, "no longer shown: closed")
+        #expect(await eventually(within: .seconds(10)) { !m.state.confirmEnd }, "no longer shown: closed")
     }
 
     /// The same for a swapped-in screen: a question open on it does not stay over the request pushed over it.
     @Test func aSwappedScreenPushedOverClosesItsQuestions() async {
         let s = settle()
-        let m = await model()
+        let m = await model(question: true)
         let window = hostInStack(route(s, m))
         defer { window.isHidden = true }
         #expect(await eventually(within: .seconds(10)) { wait.started == 1 })
         wait.advance()
         #expect(await eventually(within: .seconds(10)) { !s.settling })
-        m.askBlock(true)
+        m.askEndAccess()
         m.askMute(true)
         flags.pushedOver = true
-        #expect(await eventually(within: .seconds(10)) { !m.state.confirmBlock && !m.state.confirmMute && !m.state.confirmEnd })
+        #expect(await eventually(within: .seconds(10)) { !m.state.confirmMute && !m.state.confirmEnd })
     }
 
     // MARK: A cover going away over an open screen
@@ -359,26 +371,26 @@ private struct StackHarness: View {
     /// that the first frame after the window closes is settling, and live after the second.
     @Test func aCallWindowOverAScreenNotSwappedInSettlesItAfterItCloses() async {
         let s = settle(swapped: false)
-        let m = await model()
+        let m = await model(question: true)
         let window = hostInStack(route(s, m))
         defer { window.isHidden = true }
         #expect(await eventually(within: .seconds(10)) { s.inFront })
         #expect(!s.settling && wait.started == 0, "live at once")
-        m.askBlock(true)
+        m.askEndAccess()
         flags.call = true
         #expect(await eventually(within: .seconds(10)) { !s.inFront })
         #expect(s.settling, "armed as the window comes up")
-        #expect(await eventually(within: .seconds(10)) { !m.state.confirmBlock }, "its question closed when the window came up")
+        #expect(await eventually(within: .seconds(10)) { !m.state.confirmEnd }, "its question closed when the window came up")
         flags.call = false
         // The first frame after the window closes: a decision asked then is refused.
-        ApprovalDetailRoute.actions(m, host: ApprovalsHost(), settle: s).onAskBlock(true)
-        #expect(!m.state.confirmBlock, "settling in the first frame after the window closes")
+        ApprovalDetailRoute.actions(m, host: ApprovalsHost(), settle: s).onAskEndAccess()
+        #expect(!m.state.confirmEnd, "settling in the first frame after the window closes")
         #expect(await eventually(within: .seconds(10)) { wait.started == 1 })
         #expect(s.settling && wait.durations == [DecisionSettle.delay])
         wait.advance()
         #expect(await eventually(within: .seconds(10)) { !s.settling }, "live after the second")
-        ApprovalDetailRoute.actions(m, host: ApprovalsHost(), settle: s).onAskBlock(true)
-        #expect(m.state.confirmBlock, "and a decision asked then goes through")
+        ApprovalDetailRoute.actions(m, host: ApprovalsHost(), settle: s).onAskEndAccess()
+        #expect(m.state.confirmEnd, "and a decision asked then goes through")
     }
 
     /// The request on top answered and closed, revealing this screen, which the shell counts (``ApprovalsHost/revealed``): the screen not swapped
@@ -387,17 +399,17 @@ private struct StackHarness: View {
     @Test(arguments: ["an overlay", "in front"])
     func aScreenRevealedByTheRequestOnTopClosingSettlesForASecond(how: String) async {
         let s = settle(swapped: false)
-        let m = await model()
+        let m = await model(question: true)
         var host = ApprovalsHost()
         let flags = flags
         host.revealed = { flags.revealed }
         let window = hostInStack(ApprovalDetailRoute(
-            "connection:p1", swapped: false, approvals: fake, connections: FakeConnections(), host: host, settle: s, model: m
+            m.state.key, swapped: false, approvals: fake, connections: FakeConnections(), host: host, settle: s, model: m
         ))
         defer { window.isHidden = true }
         #expect(await eventually(within: .seconds(10)) { s.inFront })
         #expect(!s.settling && wait.started == 0, "live at once")
-        m.askBlock(true)
+        m.askEndAccess()
         switch how {
         case "an overlay":
             // Off the front with nothing that arms it, as the screen is under the one that closed.
@@ -411,7 +423,7 @@ private struct StackHarness: View {
             flags.revealed += 1
         }
         #expect(await eventually(within: .seconds(10)) { s.settling }, "marked: settling")
-        #expect(await eventually(within: .seconds(10)) { !m.state.confirmBlock }, "its question closed")
+        #expect(await eventually(within: .seconds(10)) { !m.state.confirmEnd }, "its question closed")
         #expect(await eventually(within: .seconds(10)) { s.inFront }, "in front again")
         #expect(await eventually(within: .seconds(10)) { wait.started == 1 }, "a second counts in front")
         wait.advance()
@@ -428,7 +440,7 @@ private struct StackHarness: View {
         host.revealed = { 2 }
         host.revealedBase = { missed ? 1 : 2 }
         let window = hostInStack(ApprovalDetailRoute(
-            "connection:p1", swapped: false, approvals: fake, connections: FakeConnections(), host: host, settle: s, model: m
+            m.state.key, swapped: false, approvals: fake, connections: FakeConnections(), host: host, settle: s, model: m
         ))
         defer { window.isHidden = true }
         #expect(await eventually(within: .seconds(10)) { s.inFront })
@@ -446,20 +458,20 @@ private struct StackHarness: View {
     @Test(arguments: ["the move's hold", "an outer lock"])
     func aCoverThatCountsNoSecondSettlesAScreenNotSwappedIn(cover: String) async {
         let s = settle(swapped: false)
-        let m = await model()
+        let m = await model(question: true)
         let window = hostInStack(route(s, m))
         defer { window.isHidden = true }
         #expect(await eventually(within: .seconds(10)) { s.inFront })
         #expect(!s.settling && wait.started == 0, "live at once")
-        m.askBlock(true)
+        m.askEndAccess()
         if cover == "an outer lock" { flags.locked = true } else { flags.moveHold = true }
         #expect(await eventually(within: .seconds(10)) { !s.inFront && s.settling })
-        #expect(await eventually(within: .seconds(10)) { !m.state.confirmBlock }, "its question closed")
+        #expect(await eventually(within: .seconds(10)) { !m.state.confirmEnd }, "its question closed")
         for _ in 0..<50 { await Task.yield() }
         #expect(wait.started == 0, "no second counts under it")
         if cover == "an outer lock" { flags.locked = false } else { flags.moveHold = false }
-        ApprovalDetailRoute.actions(m, host: ApprovalsHost(), settle: s).onAskBlock(true)
-        #expect(!m.state.confirmBlock, "the first frame after it is settling")
+        ApprovalDetailRoute.actions(m, host: ApprovalsHost(), settle: s).onAskEndAccess()
+        #expect(!m.state.confirmEnd, "the first frame after it is settling")
         #expect(await eventually(within: .seconds(10)) { wait.started == 1 })
         wait.advance()
         #expect(await eventually(within: .seconds(10)) { !s.settling }, "live after the second")
@@ -499,7 +511,7 @@ private struct StackHarness: View {
         let flags = flags
         host.revealed = { flags.revealed }
         let window = hostInStack(ApprovalDetailRoute(
-            "connection:p1", swapped: false, approvals: fake, connections: FakeConnections(), host: host, settle: s, model: m
+            m.state.key, swapped: false, approvals: fake, connections: FakeConnections(), host: host, settle: s, model: m
         ))
         defer { window.isHidden = true }
         #expect(await eventually(within: .seconds(10)) { s.inFront })

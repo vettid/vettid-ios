@@ -57,10 +57,8 @@ import VettIDDataTesting
         a.onApprove()
         a.onDeny()
         a.onToggleShareItem("s1")
-        a.onAskBlock(true)
         a.onAskMute(true)
         a.onMute()
-        a.onBlock()
         a.onAskEndAccess()
         a.onEndAccess()
         a.onToggleGrant(0)
@@ -70,10 +68,9 @@ import VettIDDataTesting
         a.onRetryItems()
         a.onRetryDocument()
         a.onRetryCwd()
-        #expect(fake.calls.isEmpty && m.state.shareExcluded.isEmpty && !m.state.confirmBlock && !m.state.confirmMute && !m.state.confirmEnd)
+        #expect(fake.calls.isEmpty && m.state.shareExcluded.isEmpty && !m.state.confirmMute && !m.state.confirmEnd)
         #expect(m.state.grantUses == nil && m.state.grantExpiresIn == nil)
         // The settling screen takes the answer of a question already open only to close it.
-        a.onAskBlock(false)
         a.onAskMute(false)
         #expect(await eventually { wait.started == 1 })
         wait.advance()
@@ -81,9 +78,6 @@ import VettIDDataTesting
         let live = ApprovalDetailRoute.actions(m, host: ApprovalsHost(), settle: s)
         live.onToggleShareItem("s1")
         #expect(m.state.shareExcluded == ["s1"])
-        live.onAskBlock(true)
-        #expect(m.state.confirmBlock)
-        live.onAskBlock(false)
         live.onDeny()
         await m.settle()
         #expect(!fake.calls.isEmpty, "a decision after the second")
@@ -98,8 +92,6 @@ import VettIDDataTesting
             var a = DecisionActions()
             a.onApprove = { self.hit("onApprove") }
             a.onDeny = { self.hit("onDeny") }
-            a.onAskBlock = { self.hit($0 ? "onAskBlock" : "onAskBlock(false)") }
-            a.onBlock = { self.hit("onBlock") }
             a.onAskMute = { self.hit($0 ? "onAskMute" : "onAskMute(false)") }
             a.onMute = { self.hit("onMute") }
             a.onToggleShareItem = { _ in self.hit("onToggleShareItem") }
@@ -119,9 +111,6 @@ import VettIDDataTesting
         static func press(_ a: DecisionActions) {
             a.onApprove()
             a.onDeny()
-            a.onAskBlock(true)
-            a.onAskBlock(false)
-            a.onBlock()
             a.onAskMute(true)
             a.onAskMute(false)
             a.onMute()
@@ -148,7 +137,7 @@ import VettIDDataTesting
         let spy = Spy()
         Spy.press(ApprovalDetailRoute.guarded(spy.actions, by: s))
         #expect(spy.seen[name] == nil, "\(name) while settling")
-        #expect(spy.seen["onAskBlock(false)"] == 1 && spy.seen["onAskMute(false)"] == 1, "closing a question is not a decision")
+        #expect(spy.seen["onAskMute(false)"] == 1, "closing a question is not a decision")
         #expect(await eventually { wait.started == 1 })
         wait.advance()
         #expect(await eventually { !s.settling })
@@ -246,7 +235,7 @@ import VettIDDataTesting
     }
 
     /// Each kind of request screen, with where its decisions are: the buttons at the bottom, and (when there are any) the
-    /// controls in the middle (none: the sign-in's and the critical use's password field takes typing while the screen settles) (a toggle, a choice, "Block this request", "Deny and end access now", the mute).
+    /// controls in the middle (none: the sign-in's and the critical use's password field takes typing while the screen settles) (a toggle, a choice, "Deny and end access now", the mute).
     private struct Kind {
         let name: String
         let state: ApprovalDetailState
@@ -293,7 +282,7 @@ import VettIDDataTesting
             // A request that left, whose failed end offers Try again: Back (its button) stays.
             Kind("gone", gone, primary: false, secondary: false, true),
             Kind("not held", notHeld, primary: false, secondary: false, true),
-            Kind("connection", state(.connection(Samples.incoming())), primary: true, secondary: true, true),
+            Kind("connection", state(.connection(Samples.incoming())), primary: true, secondary: true, false),
             Kind("sign-in", state(Samples.auth()), primary: false, secondary: true, false),
             Kind("grant", state(Samples.grant()), primary: true, secondary: true, true),
             Kind("critical", state(Samples.critical()), primary: false, secondary: true, false),

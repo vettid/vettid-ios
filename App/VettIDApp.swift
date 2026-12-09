@@ -5,6 +5,7 @@ import VettIDAltChan
 import VettIDCalls
 import VettIDCallsUI
 import VettIDCallsWebRTC
+import VettIDConnections
 import VettIDData
 import VettIDOnboarding
 import VettIDOnboardingUI
@@ -97,18 +98,14 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
             composition.startAppLock()
         }
-        // A network that comes back reads a phase that could not be read for want of one (IOS-PLAN §6.6).
-        .onChange(of: composition.network?.restoreCount) {
-            guard AppRoot.readsAgain(composition.vault.phase) else { return }
-            Task { try? await composition.vault.refresh() }
-        }
     }
 
     private var appRoot: some View {
         AppRoot(
             environment: environment, vault: composition.vault, inbox: composition.inbox, canaryInbox: composition.canaryInbox,
             appLock: composition.appLock, releaseNotes: composition.releaseNotes, releaseInbox: composition.releaseInbox,
-            inviteInbox: composition.inviteInbox, notifications: composition.notifications, calls: composition.calls
+            inviteInbox: composition.inviteInbox, notifications: composition.notifications, calls: composition.calls,
+            networkRestores: composition.network?.restoreCount
         )
     }
 }
@@ -130,12 +127,19 @@ struct AppRoot: View {
     let notifications: AppNotifications?
     /// Calls over the open vault: the Call button of a connection's page; nil in the debug catalog's previews.
     let calls: CallsHost?
+    /// How many times a network came back (nil without a network monitor): each time, a phase that could not be read for want
+    /// of one is read again.
+    let networkRestores: Int?
     /// Where the member is in the open app, kept while the check past the deadline covers it.
     @State private var shell: ShellModel
     /// The last phase shown before "Finish the move" began (``RootHold``).
     @State private var held: AppPhase
     /// The banner areas (the move notices, the shell's banners) share a third of the screen.
     @State private var banners = BannerBudget()
+    /// A setup link was opened on a phone that already has a vault: said once.
+    @State private var setupLinkIgnored = false
+    /// The one read of the phase at a time, whoever asks.
+    @State private var reader: PhaseReader
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     /// "Allow screenshots" (IOS-PLAN §4): it ends when the vault is no longer open, and after its hour.
@@ -144,8 +148,9 @@ struct AppRoot: View {
     init(
         environment: AppEnvironment, vault: VaultManager, inbox: SetupLinkInbox, canaryInbox: CanaryManifestInbox, appLock: AppLock,
         releaseNotes: any ReleaseNotesRepository, releaseInbox: ReleaseUpdateInbox, inviteInbox: InviteLinkInbox,
-        notifications: AppNotifications? = nil, calls: CallsHost? = nil
+        notifications: AppNotifications? = nil, calls: CallsHost? = nil, networkRestores: Int? = nil
     ) {
+        self.networkRestores = networkRestores
         self.environment = environment
         self.vault = vault
         self.inbox = inbox
@@ -157,16 +162,17 @@ struct AppRoot: View {
         self.notifications = notifications
         self.calls = calls
         _held = State(initialValue: vault.phase)
+        _reader = State(initialValue: PhaseReader(phase: { vault.phase }, refresh: { try? await vault.refresh() }))
         _shell = State(initialValue: ShellModel(account: vault, vault: vault, ownerChecks: vault.ownerChecks))
     }
 
     var body: some View {
         // A canary manifest handed to the app is asked about over whatever is shown (VAULT-RELEASES §10.1 step 9).
-        CanaryManifestHost(inbox: canaryInbox, repo: vault.canary) {
+        CanaryManifestHost(inbox: canaryInbox, repo: vault.canary, ready: shownPhase == .unlocked) {
             // IOS-PLAN §4.4 (1): the vault does not count this phone as its credential's holder; over whatever sent the
             // request, which stays. Nothing is erased.
             // The notices of a move are the root's, above every phase (vettid-android `VettIdApp`).
-            MoveHoldScope(vault: vault, phase: vault.phase) {
+            MoveHoldScope(vault: vault, phase: vault.phase, setupLinkIgnored: $setupLinkIgnored) {
                 content.credentialRequiredCover(
                     vault.credentialRequired, onRetry: { vault.credentialRequiredTryAgain() },
                     onLock: { Task { try? await vault.lock() } }
@@ -179,8 +185,14 @@ struct AppRoot: View {
             // The vault's time scale for every failure text below (STAGING-TIME-SCALE §5.2).
             .environment(\.vettIDTimeScale, vault.timeScale)
             // The daily check covering the shell closes the root's own presentations too (the move's sheet, the canary alert).
-            .environment(\.vettIDCovered, shownPhase == .unlocked && shell.checkCovers)
-            .task { try? await vault.refresh() }
+            // The same for the credential-required cover: the root's presentations (the move's sheet, the canary alert) are
+            // outside the subtree it covers, so they close for it here.
+            .environment(\.vettIDCovered, (shownPhase == .unlocked && shell.checkCovers) || vault.credentialRequired)
+            // The launch read goes through the same guard as "Try again" and the foreground: one read at a time.
+            .task { await reader.ask() }
+            // A network that comes back reads a phase that could not be read for want of one (IOS-PLAN §6.6): through the same
+            // reader, so it never runs beside another read.
+            .onChange(of: networkRestores) { Task { await reader.ask() } }
             // A start before the first unlock (or while the iPhone was locked) read nothing: read again once the app is
             // active and protected data is available (IOS-PLAN §6.1, §6.3).
             .onChange(of: scenePhase) { _, now in
@@ -206,6 +218,7 @@ struct AppRoot: View {
                 // "Finish the move" locks and unlocks the vault under the screen that asked: the root stays as it was until the
                 // outcome (vettid-android `holdsRoot`).
                 if !vault.finishingMove { held = now }
+                if Self.dropSetupLink(phase: now, inbox: inbox) { setupLinkIgnored = true }
                 closeIfNotOpen()
             }
             .onChange(of: vault.finishingMove) { _, finishing in
@@ -216,7 +229,10 @@ struct AppRoot: View {
                 // An invitation is kept until the vault is open (``OpenedLink``).
                 switch OpenedLink.route(url) {
                 case .invite(let link): inviteInbox.offer(link)
-                case .setup(let link): inbox.offer(link)
+                case .setup(let link):
+                    // A phone with a vault has no use for a setup link: said, not kept for a later setup.
+                    inbox.offer(link)
+                    if Self.dropSetupLink(phase: vault.phase, inbox: inbox) { setupLinkIgnored = true }
                 case .other: openFile(url)
                 }
             }
@@ -238,6 +254,9 @@ struct AppRoot: View {
         }
         guard vault.phase != .unlocked, !RootHold.holds(phase: vault.phase, finishingMove: vault.finishingMove) else { return }
         shell.reset()
+        AcceptedScans.reset()
+        // A wait the vault asked for outlives a screen and a lock; it ends at a wipe, `.signedOut` (chosen; not in the spec).
+        if Self.waitsEnd(with: vault.phase) { WaitRegistry.shared.clearAll() }
         // The vault is no longer open (locked, signed out, unreachable): the allowance ends.
         screenshots.vaultClosed()
     }
@@ -246,6 +265,9 @@ struct AppRoot: View {
         if let doc = CanaryManifestFiles.receive(url) {
             // A file opened with VettID: only verified and shown; nothing is installed before the member confirms.
             canaryInbox.offer(doc)
+        } else if url.isFileURL {
+            // A file that cannot be read is said so, as Settings' "Load a manifest" does ("It could not be checked").
+            canaryInbox.offerUnreadable()
         }
     }
 
@@ -253,17 +275,8 @@ struct AppRoot: View {
         NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)
     }
 
-    /// Whether [phase] is a start that could not read this phone's state yet.
-    static func readsAgain(_ phase: AppPhase) -> Bool {
-        switch phase {
-        case .starting, .unreachable(.phoneLocked, _), .unreachable(.network, _), .unreachable(.offline, _): true
-        default: false
-        }
-    }
-
     private func retryRefresh() {
-        guard Self.readsAgain(vault.phase) else { return }
-        Task { try? await vault.refresh() }
+        Task { await reader.ask() }
     }
 
     /// IOS-PLAN §6.6: what is in flight (a lock's first attempt, the outbox, a vote window's lock) is finished in a
@@ -323,9 +336,9 @@ struct AppRoot: View {
         case .signedOut, .setup:
             OnboardingFlow(account: vault, vault: vault, inbox: inbox, routes: onboardingRoutes) { openPortal() }
         case .starting:
-            StartingScreen()
+            StartingScreen(reread: Self.tryAgain(reader))
         case .unreachable:
-            UnreachableFlow(account: vault, timeScale: vault.timeScale) { openPortal() }
+            UnreachableFlow(account: vault, timeScale: vault.timeScale, reread: Self.tryAgain(reader)) { openPortal() }
         case .locked:
             UnlockFlow(vault: vault, account: vault, ownerCheck: vault.ownerChecks, releaseNotes: releaseNotes) { openPortal() }
         case .deleting:
@@ -376,20 +389,6 @@ struct AppRoot: View {
                 }
             }
         }
-    }
-}
-
-/// What the open vault shows (owner decision 2026-11-17): the release gate with the update while the vault is behind its
-/// release, with "Checking your vault's software" while its release is read (again, until that succeeds), and the shell
-/// otherwise.
-enum OpenAppScreen: Equatable {
-    case releaseGate
-    case releaseCheck
-    case shell
-
-    static func of(behind: Bool, checking: Bool) -> OpenAppScreen {
-        if behind { return .releaseGate }
-        return checking ? .releaseCheck : .shell
     }
 }
 

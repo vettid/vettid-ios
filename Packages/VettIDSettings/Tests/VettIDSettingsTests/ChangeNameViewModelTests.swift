@@ -301,3 +301,27 @@ final class TickGate: @unchecked Sendable {
 
     func next() async { _ = await iterator.next() }
 }
+
+extension ChangeNameViewModelTests {
+    /// The countdown follows the wait's deadline on a monotonic clock, not a count of ticks: when a tick comes ten seconds of
+    /// that clock late (the app was suspended), the wait shows ten seconds less, and it ends when the deadline passes.
+    @Test func aBackoffFollowsItsDeadline() async {
+        repo.nameResults = [.backoff(retryAfterSeconds: 30)]
+        let gate = AsyncStream<Void>.makeStream()
+        let ticks = TickGate(gate.stream)
+        let wait = FakeWaitClock()
+        let m = ChangeNameViewModel(
+            accounts: repo, profiles: repo, tick: { await ticks.next(); wait.advance(seconds: 10) }, waitNow: { wait.now() }
+        )
+        atConfirm(m)
+        m.submit()
+        await m.settle()
+        #expect(m.state.waitSeconds == 30)
+        gate.continuation.yield()
+        #expect(await eventually(within: .seconds(3)) { m.state.waitSeconds == 20 })
+        gate.continuation.yield()
+        gate.continuation.yield()
+        #expect(await eventually(within: .seconds(3)) { m.state.waitSeconds == 0 })
+        gate.continuation.finish()
+    }
+}

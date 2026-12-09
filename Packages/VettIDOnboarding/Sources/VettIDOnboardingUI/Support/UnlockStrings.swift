@@ -146,15 +146,6 @@ extension OnboardingStrings {
             bundle: .module
         )
     }
-    static func unlockUpdateRefused(_ code: String) -> String {
-        String(
-            localized: "unlock_update_refused",
-            defaultValue: """
-                The update was refused (\(code)). Your vault stayed on its current release.
-                """,
-            bundle: .module
-        )
-    }
     static var unlockUnreadable: String {
         String(
             localized: "unlock_unreadable",

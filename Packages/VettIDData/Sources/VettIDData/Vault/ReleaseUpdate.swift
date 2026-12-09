@@ -307,8 +307,9 @@ public protocol ReleaseUpdateRepository: AnyObject, Observable, Sendable {
     func abandon(pin: String, generation: Int?)
 
     /// (IOS-PLAN §4.3 point 3) "Return to release N" from the unlock screen while the unconfirmed move's marker has
-    /// `failed`: the same way back, its progress and outcome shown over every phase. False when it cannot start.
-    func returnToPrevious(pin: String, generation: Int?) -> Bool
+    /// `failed`: the same way back, its progress and outcome shown over every phase. Nil when it started; else why it did
+    /// not.
+    func returnToPrevious(pin: String, generation: Int?) -> ReturnRefusal?
 
     /// Leaves the outcome (or gives up): the app follows the vault's phase again. Ignored while a step runs.
     func finish()
@@ -319,7 +320,7 @@ public extension ReleaseUpdateRepository {
 
     var required: Bool { false }
 
-    func returnToPrevious(pin: String, generation: Int?) -> Bool { false }
+    func returnToPrevious(pin: String, generation: Int?) -> ReturnRefusal? { .nothingToReturnTo }
 
     /// The PIN's generation read as it is handed over (no keypad reading).
     func start(pin: String, offer: ReleaseUpdateOffer) -> Bool { start(pin: pin, offer: offer, generation: nil) }

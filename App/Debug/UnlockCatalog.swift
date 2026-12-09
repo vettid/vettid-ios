@@ -124,7 +124,7 @@ enum UnlockCatalog {
             s.signerRefused = true
             s.signerHelp = true
         }
-        add("update_refused", "The update was refused") { $0.message = .updateRefused(code: "target") }
+        add("update_refused", "The update was refused") { $0.message = .updateRefused(code: "target", release: 5) }
         add("previous_pin", "A PIN change got no answer: the previous PIN") { $0.pinStep = .previous }
         add("new_pin", "A PIN change got no answer: the new PIN") { $0.pinStep = .new }
         add("not_recognised", "Not recognized: erase offered") { s in
@@ -157,7 +157,7 @@ enum UnlockCatalog {
         add("return_offered", "The new release failed: return offered") { $0.moveUnconfirmed = failedMove }
         add("return_refused", "Return refused before it was sent") { s in
             s.moveUnconfirmed = failedMove
-            s.returnRefused = true
+            s.returnRefused = .updateRunning
         }
         add("return_check_first", "Return waits for the check") { s in
             s.moveUnconfirmed = failedMove

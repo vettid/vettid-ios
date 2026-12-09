@@ -298,14 +298,24 @@ public final class ReleaseUpdateManager: ReleaseUpdateRepository {
         launch { [self] in await wayBack(pin) }
     }
 
-    public func returnToPrevious(pin: String, generation: Int?) -> Bool {
-        guard !running, !pin.isEmpty, let m = ops.unconfirmedMove(), m.failed, !ops.ownerCheckDue(), ops.changeHold() == nil else {
-            return false
-        }
+    /// Why ``returnToPrevious(pin:generation:)`` would not start now, or nil when it would (no PIN is looked at).
+    public func returnRefusal() -> ReturnRefusal? {
+        if running { return .updateRunning }
+        guard let m = ops.unconfirmedMove(), m.failed else { return .nothingToReturnTo }
+        if ops.ownerCheckDue() { return .ownerCheckFirst }
+        if ops.changeHold() != nil { return .changeHeld }
+        return nil
+    }
+
+    /// The way back, or why it did not start, read once with the decision (an empty PIN, which the screens never send,
+    /// starts nothing either).
+    public func returnToPrevious(pin: String, generation: Int?) -> ReturnRefusal? {
+        if let refusal = returnRefusal() { return refusal }
+        guard !pin.isEmpty, let m = ops.unconfirmedMove() else { return .nothingToReturnTo }
         progress = UpdateProgress(step: .abandoning, from: m.from, to: m.to, canAbandon: true)
         let pin = taken(pin, generation)
         launch { [self] in await wayBack(pin) }
-        return true
+        return nil
     }
 
     /// The way back (§11.10.4): `abandoned`, or N's `refused` `downgrade` (no move was pending any more), is back on
