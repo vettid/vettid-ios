@@ -213,6 +213,8 @@ public final class FakeVaultRepository: CustomStringConvertible {
     public var probeResults: [VaultProbe] = []
     /// A test's hook: what happens while the member's lock is on its way.
     public var onLock: (@MainActor () async -> Void)?
+    /// A test's hook: the member's lock fails with this once ``onLock`` has returned (a lock that fails late), once.
+    public var lockFailsAfterHook: VaultFailure?
     /// A test's hook: what happens while a read of the vault's state is on its way.
     public var onProbe: (@MainActor () async -> Void)?
     /// The most reads of the vault's state that ran at once.

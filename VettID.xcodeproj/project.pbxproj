@@ -25,6 +25,7 @@
 		12C9FFD09BFCEEF0B69132C9 /* vettid_message.caf in Resources */ = {isa = PBXBuildFile; fileRef = E6B395AB586511F6FD05BFC0 /* vettid_message.caf */; };
 		154378D4143FFC3C81EFB544 /* CanaryManifestFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F2EA67554B107444FF813EF /* CanaryManifestFiles.swift */; };
 		16CC7F1AD834271FC0C79440 /* StagingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A34C0ED8CB57521C8F3EF6D6 /* StagingTests.swift */; };
+		18FFB0CAFA34956EF5D9D1D1 /* OwnerCheckCatalogUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 315C075B82D0070840AA3DE0 /* OwnerCheckCatalogUITests.swift */; };
 		1A8FFBAE4AB255DD0DAA926C /* ItemsCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDD69AF1283FBA35B9C2E65B /* ItemsCatalog.swift */; };
 		1AD4A3C73EBCF4A4AB0D09B2 /* vettid_general.caf in Resources */ = {isa = PBXBuildFile; fileRef = 1E1921FE67777CBB6E43F45E /* vettid_general.caf */; };
 		1CC08682E5472A741A8D68B7 /* VettIDApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5C81B56C71C53452A052D2A /* VettIDApp.swift */; };
@@ -69,6 +70,7 @@
 		64016D067065EDB4EED2E91C /* VettIDVotes in Frameworks */ = {isa = PBXBuildFile; productRef = D157B4A9F06A2D360AD96B71 /* VettIDVotes */; };
 		65086DDF33F9D356B8748B74 /* OpenedLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 651F1FB251573B18571FE4F0 /* OpenedLinks.swift */; };
 		654547B4EC49A73319C61AD0 /* VettIDAltChan in Frameworks */ = {isa = PBXBuildFile; productRef = BBA89661E15D4F545B0FEB9B /* VettIDAltChan */; };
+		67C38A8AA448545310796AAF /* OwnerCheckDeferral.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F6186A3A8FB23316632B0B8 /* OwnerCheckDeferral.swift */; };
 		68135D0309F1923CA882D031 /* StagingTests+Arrival.swift in Sources */ = {isa = PBXBuildFile; fileRef = F403B022453B1A36F94183F8 /* StagingTests+Arrival.swift */; };
 		6C78BEF34322DEFA23FAF443 /* SecureInputTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27784FA957AF2CC5794ED472 /* SecureInputTests.swift */; };
 		732235F0D7CDBADC340E6D41 /* AppWipeTargets.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDBF1FF3D70DF0D8E826048E /* AppWipeTargets.swift */; };
@@ -125,6 +127,7 @@
 		B08D183DB53F898A53BB256A /* vettid_general.caf in Resources */ = {isa = PBXBuildFile; fileRef = 1E1921FE67777CBB6E43F45E /* vettid_general.caf */; };
 		B2675BEF10177187CB6F6F9E /* GalleryScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FA837F1B3F48BDD0B340707 /* GalleryScreen.swift */; };
 		B50130497163FB4B3BF29F45 /* VettIDData in Frameworks */ = {isa = PBXBuildFile; productRef = 84E4992E2D7CA65376E82527 /* VettIDData */; };
+		B73B29F14239181C7E948FD3 /* OwnerCheckDeferral.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F6186A3A8FB23316632B0B8 /* OwnerCheckDeferral.swift */; };
 		B80076DE16F2BEDB9AC3AE54 /* SecureEnclaveDeviceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0D14B2DBE5EF0620ED73CEC /* SecureEnclaveDeviceTests.swift */; };
 		B8FE96EB5C7249F6899AE2E2 /* VettIDAttestation in Frameworks */ = {isa = PBXBuildFile; productRef = 83E6F916B2AD81D983010440 /* VettIDAttestation */; };
 		BB5A5073F54CB1B3491349D9 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18D27D877D6472CB1E622763 /* AppDelegate.swift */; };
@@ -214,6 +217,7 @@
 		2B11C310596A4F2C26AACAFC /* DevStack.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = DevStack.xcconfig; sourceTree = "<group>"; };
 		2D4DA90211D97D9417FAC02C /* StagingTests+Messages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StagingTests+Messages.swift"; sourceTree = "<group>"; };
 		2EAA1051D68BE8B6888B7634 /* VettIDVault */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VettIDVault; path = Packages/VettIDVault; sourceTree = SOURCE_ROOT; };
+		315C075B82D0070840AA3DE0 /* OwnerCheckCatalogUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OwnerCheckCatalogUITests.swift; sourceTree = "<group>"; };
 		379BF99947832400DA30D6DC /* ApprovalDocumentDrawingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApprovalDocumentDrawingTests.swift; sourceTree = "<group>"; };
 		39A6F272A462838C1C0D7D29 /* VettIDHistory */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VettIDHistory; path = Packages/VettIDHistory; sourceTree = SOURCE_ROOT; };
 		412ACBC39A6E3761D83FDE48 /* AppEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppEnvironment.swift; sourceTree = "<group>"; };
@@ -232,6 +236,7 @@
 		5EBB51B3CAEFFF548475E972 /* CompositionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompositionTests.swift; sourceTree = "<group>"; };
 		5ED10BF94762CACAFBE88704 /* VettIDAltChan */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VettIDAltChan; path = Packages/VettIDAltChan; sourceTree = SOURCE_ROOT; };
 		5F57613ACE3212B660AA6DDD /* VettIDCallsWebRTC */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VettIDCallsWebRTC; path = Packages/VettIDCallsWebRTC; sourceTree = SOURCE_ROOT; };
+		5F6186A3A8FB23316632B0B8 /* OwnerCheckDeferral.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OwnerCheckDeferral.swift; sourceTree = "<group>"; };
 		6026316F2864710BB7DFBBCB /* CanaryManifestFilesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanaryManifestFilesTests.swift; sourceTree = "<group>"; };
 		6267FF9D6FABF958007A6A90 /* VettIDItems */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VettIDItems; path = Packages/VettIDItems; sourceTree = SOURCE_ROOT; };
 		651F1FB251573B18571FE4F0 /* OpenedLinks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenedLinks.swift; sourceTree = "<group>"; };
@@ -413,6 +418,7 @@
 				EF1B951337F93E1A73F8EF1C /* CallsCatalogUITests.swift */,
 				F2BB9E7DE7EE3AE9D616DC88 /* DebugUITests.xctestplan */,
 				CEAFD630960C3CA7D7885DEB /* GalleryScreenshots.swift */,
+				315C075B82D0070840AA3DE0 /* OwnerCheckCatalogUITests.swift */,
 				A34C0ED8CB57521C8F3EF6D6 /* StagingTests.swift */,
 				F403B022453B1A36F94183F8 /* StagingTests+Arrival.swift */,
 				0410842ACE2A2F25A7F065F9 /* StagingTests+Calls.swift */,
@@ -521,6 +527,7 @@
 				7F2EA67554B107444FF813EF /* CanaryManifestFiles.swift */,
 				E19B16C3C80D7D44FEA75D72 /* InstalledFromBuild.swift */,
 				651F1FB251573B18571FE4F0 /* OpenedLinks.swift */,
+				5F6186A3A8FB23316632B0B8 /* OwnerCheckDeferral.swift */,
 				5419A46086305A3A71AFECC8 /* PrivacyInfo.xcprivacy */,
 				B5C81B56C71C53452A052D2A /* VettIDApp.swift */,
 			);
@@ -885,6 +892,7 @@
 				BE1A5C782200D278726FE11A /* OnboardingCatalogScreen.swift in Sources */,
 				D39F8F4D752750849F93CF4F /* OpenedLinks.swift in Sources */,
 				9AFDE19700D4376ECAACFF6B /* OwnerCheckCatalog.swift in Sources */,
+				B73B29F14239181C7E948FD3 /* OwnerCheckDeferral.swift in Sources */,
 				8B8F2AA1918860F59C8A5EAF /* SecretFieldsCatalog.swift in Sources */,
 				73BB80548EC5E12691B5059B /* SecureHardware.swift in Sources */,
 				2B7C58D7CD92999F58FB865D /* SettingsFlowsCatalog.swift in Sources */,
@@ -964,6 +972,7 @@
 				0E4B145E2620EAAB01C19410 /* OnboardingCatalogScreen.swift in Sources */,
 				65086DDF33F9D356B8748B74 /* OpenedLinks.swift in Sources */,
 				24E37CE5B67EBE2441B36FFE /* OwnerCheckCatalog.swift in Sources */,
+				67C38A8AA448545310796AAF /* OwnerCheckDeferral.swift in Sources */,
 				CAF876EB1323DED3CF2DA236 /* SecretFieldsCatalog.swift in Sources */,
 				4790B24DD7B2AF69BB6923F1 /* SecureHardware.swift in Sources */,
 				8A1371DFC969D905FB2C31BA /* SettingsFlowsCatalog.swift in Sources */,
@@ -980,6 +989,7 @@
 				78B69B5985C2A90BE9CDE2E3 /* AutofillUITests.swift in Sources */,
 				28D9D7D72D09CA06F5EFEC00 /* CallsCatalogUITests.swift in Sources */,
 				91EB5DA7D60B53E6CE50FCE0 /* GalleryScreenshots.swift in Sources */,
+				18FFB0CAFA34956EF5D9D1D1 /* OwnerCheckCatalogUITests.swift in Sources */,
 				68135D0309F1923CA882D031 /* StagingTests+Arrival.swift in Sources */,
 				EFDA92E72F1C8EA5E1A396D4 /* StagingTests+Calls.swift in Sources */,
 				27B46D91B919FFCEA4228483 /* StagingTests+Connect.swift in Sources */,
