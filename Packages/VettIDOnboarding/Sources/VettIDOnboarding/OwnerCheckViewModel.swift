@@ -407,10 +407,11 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
     /// Opens the screen for [mode], with nothing entered; a check sent right after an unlock says how it went.
     /// [carried]: the last answer of the check the member had asked for, which this gated one replaced while it was out
     /// (said here, since the asked screen that would have said it is gone).
-    /// [wait]: the seconds left of a backoff the asked check ran into, on the same deadline (the shell keeps it on the
-    /// monotonic clock): the gated check counts down from there rather than from zero. (chosen; not in the spec: how the
-    /// iPhone's two flows keep Android's one view model's backoff)
-    public func start(_ mode: OwnerCheckMode, carried: OwnerCheckMessage? = nil, wait: Int64 = 0) {
+    /// [wait]: the deadline of a backoff the asked check ran into (the shell keeps it on the monotonic clock): the gated
+    /// check counts down to the same moment rather than from zero, however late it appears; at most
+    /// ``VaultFailures/maxRetryAfterSeconds`` from now. (chosen; not in the spec: how the iPhone's two flows keep Android's
+    /// one view model's backoff)
+    public func start(_ mode: OwnerCheckMode, carried: OwnerCheckMessage? = nil, wait: WaitDeadline? = nil) {
         // A check sent before this start is not this screen's any more: its answer is dropped.
         checkSeq += 1
         lockSeq += 1
@@ -441,10 +442,10 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
             if after != nil { state.pinKept = true }
             enterLocked()
         }
-        if case .backoff(let wait)? = after {
-            startBackoff(wait)
-        } else if !state.locked {
-            startBackoff(wait)
+        if case .backoff(let seconds)? = after {
+            startBackoff(seconds)
+        } else if let wait {
+            startBackoff(until: wait)
         }
         if mode == .gated, let after { followUp(after) }
         launch { [repo] in try? await repo.refreshOwnerCheck() }

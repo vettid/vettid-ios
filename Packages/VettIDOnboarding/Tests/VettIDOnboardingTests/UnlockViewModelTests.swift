@@ -548,4 +548,21 @@ extension UnlockViewModelTests {
         await ticker.advance(2, vm)
         #expect(vm.state.waitSeconds == 0 && vm.state.pinAllowed)
     }
+
+    /// A paused service's wait follows its deadline too: a tick ten seconds of that clock late shows ten seconds less.
+    @Test func aPausedServicesWaitFollowsItsDeadline() async {
+        vault.unlockResults = [.failed(.servicePaused, code: "vault_unavailable", retryAfterSeconds: 30)]
+        let wait = FakeWaitClock()
+        let step = ticker.tick
+        let vm = UnlockViewModel(
+            vault: vault, account: vault, tick: { try await step(); wait.advance(seconds: 10) }, waitNow: { wait.now() }
+        )
+        await vm.settle()
+        await submit(vm, "11112222")
+        #expect(vm.state.serviceWaitSeconds == 30)
+        await ticker.advance(1, vm)
+        #expect(vm.state.serviceWaitSeconds == 20)
+        await ticker.advance(2, vm)
+        #expect(vm.state.serviceWaitSeconds == 0 && vm.state.pinAllowed)
+    }
 }

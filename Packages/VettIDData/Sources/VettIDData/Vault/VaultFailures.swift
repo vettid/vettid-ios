@@ -8,7 +8,7 @@ import VettIDVault
 
 /// Turns every failure of the layers below into a ``VaultFailure`` for the screens. Mirrors vettid-android `vaultGuard`
 /// and `VaultManager`'s `memberFailure`, `opFailure` and `enrollFailure`.
-enum VaultFailures {
+public enum VaultFailures {
     /// The code of a failure of this phone's stored keys or files: what it stores for the vault could not be read (the
     /// root screen says ``FailureKind/localState``).
     static let codeKeystore = "keystore"

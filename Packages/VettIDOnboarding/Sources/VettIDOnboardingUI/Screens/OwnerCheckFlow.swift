@@ -17,7 +17,7 @@ public struct OwnerCheckFlow: View {
     private let onOut: @MainActor (Bool, OwnerCheckMessage?, Int64) -> Void
     private let onGone: @MainActor () -> Void
     private let carried: OwnerCheckMessage?
-    private let carriedWait: Int64
+    private let carriedWait: WaitDeadline?
     /// Whether VoiceOver is on, for how long the tick is held (``passedTickHold(voiceOver:)``); tests set it.
     private let voiceOver: @MainActor () -> Bool
     /// The model to use instead of one made on appear (tests).
@@ -32,7 +32,7 @@ public struct OwnerCheckFlow: View {
         onDone: @escaping @MainActor () -> Void = {},
         onCancel: @escaping @MainActor () -> Void = {},
         carried: OwnerCheckMessage? = nil,
-        carriedWait: Int64 = 0,
+        carriedWait: WaitDeadline? = nil,
         onOut: @escaping @MainActor (Bool, OwnerCheckMessage?, Int64) -> Void = { _, _, _ in },
         onGone: @escaping @MainActor () -> Void = {}
     ) {
@@ -42,7 +42,7 @@ public struct OwnerCheckFlow: View {
         )
     }
 
-    /// [carried], [carriedWait]: the last answer of an asked check this gated one replaced, and the seconds left of its
+    /// [carried], [carriedWait]: the last answer of an asked check this gated one replaced, and the deadline of its
     /// backoff (``OwnerCheckViewModel/start(_:carried:wait:)``). [onOut]: whether a check is out or its tick shows, as it
     /// changes, with the message and the backoff's seconds when none is out (``OwnerCheckViewModel/onOut``). [onGone]: the
     /// screen went; nothing more is told of it, a check answered after it included.
@@ -54,7 +54,7 @@ public struct OwnerCheckFlow: View {
         onDone: @escaping @MainActor () -> Void = {},
         onCancel: @escaping @MainActor () -> Void = {},
         carried: OwnerCheckMessage? = nil,
-        carriedWait: Int64 = 0,
+        carriedWait: WaitDeadline? = nil,
         onOut: @escaping @MainActor (Bool, OwnerCheckMessage?, Int64) -> Void = { _, _, _ in },
         onGone: @escaping @MainActor () -> Void = {},
         voiceOver: @escaping @MainActor () -> Bool = { UIAccessibility.isVoiceOverRunning }

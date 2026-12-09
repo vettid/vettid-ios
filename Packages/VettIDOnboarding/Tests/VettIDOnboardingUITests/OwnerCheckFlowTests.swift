@@ -155,12 +155,12 @@ import VettIDUI
         #expect(told.done == 0 && !vm.state.passed, "the hold's end closed nothing")
     }
 
-    /// End to end: a gated flow opened with an asked check's backoff still running (the shell's ``carriedWait``) counts
+    /// End to end: a gated flow opened with an asked check's backoff still running (the shell's ``carriedDeadline``) counts
     /// down from what is left, with Check off.
     @Test func aGatedFlowCountsDownTheCarriedBackoff() async {
         vault.ownerCheck = OwnerCheckView(state: .held, deadline: Date().addingTimeInterval(-600), failures: 1)
         let vm = OwnerCheckViewModel(repo: vault, vault: vault, tick: { try await Task.sleep(for: .seconds(100)) })
-        let flow = OwnerCheckFlow(mode: .gated, repo: vault, vault: vault, model: vm, carriedWait: 20)
+        let flow = OwnerCheckFlow(mode: .gated, repo: vault, vault: vault, model: vm, carriedWait: WaitDeadline(seconds: 20))
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.rootViewController = UIHostingController(rootView: flow.vettIDTheme())
         window.isHidden = false

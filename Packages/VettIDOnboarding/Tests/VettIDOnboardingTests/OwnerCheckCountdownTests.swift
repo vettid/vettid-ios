@@ -11,7 +11,7 @@ extension OwnerCheckViewModelTests {
     /// down: the countdown ends, and only the lock text shows.
     @Test func aLockDuringACarriedWaitEndsTheCountdown() async {
         let vm = OwnerCheckViewModel(repo: vault, vault: vault, tick: ticker.tick)
-        vm.start(.gated, wait: 20)
+        vm.start(.gated, wait: WaitDeadline(seconds: 20))
         await vm.settle()
         #expect(vm.state.waitSeconds == 20)
         await ticker.advance(1, vm)
@@ -32,8 +32,40 @@ extension OwnerCheckViewModelTests {
         vm.start(.gated)
         await vm.settle()
         #expect(vm.state.locked && vm.state.waitSeconds == 0, "the saved backoff")
-        vm.start(.gated, wait: 20)
+        vm.start(.gated, wait: WaitDeadline(seconds: 20))
         await vm.settle()
         #expect(vm.state.locked && vm.state.waitSeconds == 0, "the carried wait")
+    }
+
+    /// The carried deadline itself, not the seconds left when the shell was asked: a gated check that appears 10 s after the
+    /// asked check's 30 s backoff began shows 20 s, and Check comes back at the vault's moment, not a second later.
+    @Test func aCarriedDeadlineCountsToTheSameMoment() async {
+        let clock = FakeWaitClock()
+        let deadline = WaitDeadline(seconds: 30, now: clock.now())
+        clock.advance(seconds: 10)
+        let step = ticker.tick
+        let vm = OwnerCheckViewModel(
+            repo: vault, vault: vault, tick: { try await step(); clock.advance(seconds: 1) }, waitNow: { clock.now() }
+        )
+        vm.start(.gated, wait: deadline)
+        await vm.settle()
+        #expect(vm.state.waitSeconds == 20)
+        await ticker.advance(19, vm)
+        #expect(vm.state.waitSeconds == 1)
+        await ticker.advance(1, vm)
+        #expect(vm.state.waitSeconds == 0, "over at the deadline")
+    }
+
+    /// (chosen; not in the spec) A carried wait is at most a day (``VaultFailures/maxRetryAfterSeconds``), as the vault's own
+    /// `retry_after`, and the countdown ends a day from the start.
+    @Test func aCarriedWaitIsAtMostADay() async {
+        let clock = FakeWaitClock()
+        let vm = OwnerCheckViewModel(repo: vault, vault: vault, tick: ticker.tick, waitNow: { clock.now() })
+        vm.start(.gated, wait: WaitDeadline(seconds: 3 * VaultFailures.maxRetryAfterSeconds, now: clock.now()))
+        await vm.settle()
+        #expect(vm.state.waitSeconds == VaultFailures.maxRetryAfterSeconds)
+        clock.advance(seconds: VaultFailures.maxRetryAfterSeconds)
+        await ticker.advance(1, vm)
+        #expect(vm.state.waitSeconds == 0, "the capped moment")
     }
 }

@@ -415,7 +415,7 @@ import VettIDDataTesting
     /// A gated check opened with the asked check's backoff still running counts down from what is left, not from zero.
     @Test func aCarriedBackoffCountsDown() async {
         let vm = OwnerCheckViewModel(repo: vault, vault: vault, tick: { try await Task.sleep(for: .seconds(100)) })
-        vm.start(.gated, wait: 20)
+        vm.start(.gated, wait: WaitDeadline(seconds: 20))
         await vm.settle()
         #expect(vm.state.waitSeconds == 20 && !vm.state.entriesAllowed)
         vm.setPin("975310")

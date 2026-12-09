@@ -31,8 +31,8 @@ public final class ShellModel {
     /// its check is back, so an older one is not this answer's.
     public static let carriedFailureLife: Duration = .seconds(60)
     /// When the backoff the asked check was answered ends, on the monotonic clock: a gated check taking its place counts
-    /// down to the same moment (``carriedWait(now:)``), rather than offering Check at once.
-    private var askedBackoffUntil: ContinuousClock.Instant?
+    /// down to the same moment (``carriedDeadline(now:)``), rather than offering Check at once.
+    private var askedBackoff: WaitDeadline?
     /// The daily check covers the shell (``shown()``'s case): the shell is not in front for a notification's tap, and the
     /// root's own presentations close.
     public var checkCovers = false
@@ -357,7 +357,7 @@ public final class ShellModel {
     public func ownerCheck(holdOff: Bool) {
         asked = holdOff ? .holdOff : .voluntary
         askedFailure = nil
-        askedBackoffUntil = nil
+        askedBackoff = nil
         showAccount = false
         drawerOpen = false
     }
@@ -367,7 +367,7 @@ public final class ShellModel {
         asked = nil
         askedOut = false
         askedFailure = nil
-        askedBackoffUntil = nil
+        askedBackoff = nil
     }
 
     /// The asked check's check went out ([out]) or came back, or its message changed while none is out ([message]: what it
@@ -382,9 +382,9 @@ public final class ShellModel {
         askedFailureAt = askedFailure == nil ? nil : now
         // A backoff's end, set when it is answered: told again while it runs, it keeps that moment.
         if out || wait <= 0 {
-            askedBackoffUntil = nil
-        } else if askedBackoffUntil == nil {
-            askedBackoffUntil = now.advanced(by: .seconds(wait))
+            askedBackoff = nil
+        } else if askedBackoff == nil {
+            askedBackoff = WaitDeadline(seconds: wait, now: now)
         }
     }
 
@@ -401,12 +401,12 @@ public final class ShellModel {
         return askedFailure
     }
 
-    /// The seconds left at [now] of the asked check's backoff, for a gated check opening then (rounded up: Check is never on
-    /// before the vault's moment); 0 when none runs.
-    public func carriedWait(now: ContinuousClock.Instant = .now) -> Int64 {
-        guard let until = askedBackoffUntil, until > now else { return 0 }
-        let left = (until - now).components
-        return left.seconds + (left.attoseconds > 0 ? 1 : 0)
+    /// The deadline of the asked check's backoff, for a gated check opening at [now]; nil when none runs. The deadline
+    /// itself, not the seconds left: a gated check that appears a moment later counts down to the same moment (it rounds
+    /// only what it shows).
+    public func carriedDeadline(now: ContinuousClock.Instant = .now) -> WaitDeadline? {
+        guard let askedBackoff, askedBackoff.isRunning(now: now) else { return nil }
+        return askedBackoff
     }
 
     /// The asked check's screen went: its check no longer holds a due one back. Its failure stays for the gated check that
@@ -417,7 +417,7 @@ public final class ShellModel {
     public func gatedCheckDone() {
         askedFailure = nil
         askedFailureAt = nil
-        askedBackoffUntil = nil
+        askedBackoff = nil
     }
 
     /// The check past the deadline took the shell's place: nothing the shell had open (the drawer, the sheet, an asked
@@ -433,7 +433,7 @@ public final class ShellModel {
     public func reset() {
         shown()
         askedFailure = nil
-        askedBackoffUntil = nil
+        askedBackoff = nil
         checkCovers = false
         // A banner action's failure is not kept across a lock and unlock.
         bannerGeneration += 1
