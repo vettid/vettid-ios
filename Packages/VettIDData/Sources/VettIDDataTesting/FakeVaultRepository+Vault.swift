@@ -151,6 +151,10 @@ extension FakeVaultRepository: VaultRepository {
     public func lock() async throws {
         try call("lock")
         await onLock?()
+        if let late = lockFailsAfterHook {
+            lockFailsAfterHook = nil
+            throw late
+        }
         phase = .locked
     }
 
