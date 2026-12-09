@@ -30,7 +30,9 @@ public struct SharedWithYouState: Equatable, Sendable, Failing, CustomStringConv
     public var refused: [String: String] = [:]
     /// A `rate_limited` refusal's end (0.23.0 §10.12 `retry_after`), by grant id, on a monotonic clock: "Try again in …".
     public var retryAt: [String: WaitDeadline] = [:]
-    /// The seconds left of each ``retryAt``, counted down once a second to its deadline; a wait that ended is removed.
+    /// The seconds left of each ``retryAt`` as of the last change of its "Try again in …": read from its deadline once a
+    /// second and written only when the words change, so the screen is not drawn again every second. A wait that ended is
+    /// removed.
     public var retrySeconds: [String: Int64] = [:]
     public var fetching: String?
     public var loading = true
@@ -79,6 +81,8 @@ public final class SharedWithYouViewModel {
     @ObservationIgnored private let tick: @Sendable () async throws -> Void
     /// Counts the waits of ``SharedWithYouState/retrySeconds`` down while any is left.
     @ObservationIgnored private var ticker: Task<Void, Never>?
+    /// Counts the tickers started: a ticker that ends clears ``ticker`` only while it is still the current one.
+    @ObservationIgnored private var tickers = 0
     @ObservationIgnored let work = Work()
 
     /// [ask]: opens the "ask for something" form at once (the connection's screen "Ask for something"). [now]: the clock for a
@@ -177,28 +181,41 @@ public final class SharedWithYouViewModel {
         }
     }
 
-    /// Counts the refusals' waits down to their deadlines (``WaitDeadline``), one tick at a time, while any is left; a wait
-    /// that ended leaves the refusal without its "Try again in …" (chosen; not in the spec).
+    /// Counts the refusals' waits down to their deadlines (``WaitDeadline``), one tick at a time for every grant, while any
+    /// is left; a wait that ended leaves the refusal without its "Try again in …" (chosen; not in the spec). A ticker that
+    /// ends in any way (a tick that fails included) lets the next wait start another.
     private func countDown() {
         guard ticker == nil, !state.retrySeconds.isEmpty else { return }
         let tick = tick
-        let now = now
+        tickers += 1
+        let mine = tickers
         ticker = Task { @MainActor [weak self] in
             while !(self?.state.retrySeconds.isEmpty ?? true) {
                 do {
                     try await tick()
                 } catch {
-                    return
+                    break
                 }
                 // Cleared while this tick was returning (a lock): a newer countdown runs its own ticks.
-                guard let self, !Task.isCancelled else { return }
-                for (id, shown) in state.retrySeconds {
-                    let left = state.retryAt[id].map { $0.left(after: shown, now: now()) } ?? 0
-                    state.retrySeconds[id] = left > 0 ? left : nil
-                    if left == 0 { state.retryAt[id] = nil }
-                }
+                guard let self, !Task.isCancelled else { break }
+                stepWaits()
             }
-            self?.ticker = nil
+            guard let self, tickers == mine else { return }
+            ticker = nil
+        }
+    }
+
+    /// One tick: each grant's seconds from its own deadline, never more than shown; written only when the words change.
+    private func stepWaits() {
+        let at = now()
+        for (id, shown) in state.retrySeconds {
+            let left = min(state.retryAt[id]?.remaining(now: at) ?? 0, shown)
+            if left == 0 {
+                state.retrySeconds[id] = nil
+                state.retryAt[id] = nil
+            } else if RetryIn.of(left) != RetryIn.of(shown) {
+                state.retrySeconds[id] = left
+            }
         }
     }
 

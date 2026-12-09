@@ -37,6 +37,112 @@ extension SharingViewModelsTests {
         #expect(vm.state.retryAt["g6"] == nil && vm.state.refused["g6"] == "rate_limited")
         gate.continuation.finish()
     }
+
+    /// One ticker for every grant: a grant refused while another's countdown runs is counted from its own deadline. A tick
+    /// that comes before any of the clock passed takes nothing from it, and it ends at its deadline, not a second early.
+    @Test func aGrantJoiningARunningCountdownKeepsItsOwnDeadline() async {
+        sharing.received = ["g6", "g7"].map {
+            GrantView(grantID: $0, connectionID: "c1", direction: .received, itemRef: "x\($0)", name: "Card", category: "insurance")
+        }
+        (sharing.refusals["g6"], sharing.retryAfter["g6"]) = ("rate_limited", 720)
+        (sharing.refusals["g7"], sharing.retryAfter["g7"]) = ("rate_limited", 61)
+        let gate = AsyncStream<Void>.makeStream()
+        let ticks = CountdownTicks(gate.stream)
+        let wait = FakeWaitClock()
+        let step = CountdownStep()
+        let vm = SharedWithYouViewModel(
+            connectionID: "c1", sharing: sharing, items: items, connections: social, now: { wait.now() },
+            tick: { await ticks.next(); wait.advance(seconds: step.seconds) }
+        )
+        await vm.settle()
+        vm.fetch("g6")
+        await vm.settle()
+        step.seconds = 300
+        gate.continuation.yield()
+        #expect(await eventually(within: .seconds(3)) { vm.state.retrySeconds["g6"] == 420 })
+        // g7 joins the running ticker; the next tick comes before the clock moved.
+        vm.fetch("g7")
+        await vm.settle()
+        #expect(vm.state.retrySeconds["g7"] == 61)
+        step.seconds = 0
+        let advanced = wait.advances
+        gate.continuation.yield()
+        #expect(await eventually(within: .seconds(3)) { wait.advances == advanced + 1 })
+        for _ in 0..<50 { await Task.yield() }
+        #expect(vm.state.retrySeconds["g7"].map { ItemsText.retry(seconds: $0) } == "Try again in 2 minutes.", "not a second taken")
+        // 60 s later one second is left; at 61 s the wait is over, and g6's goes on.
+        step.seconds = 60
+        gate.continuation.yield()
+        #expect(await eventually(within: .seconds(3)) { vm.state.retrySeconds["g7"] == 1 })
+        #expect(vm.state.retrySeconds["g7"].map { ItemsText.retry(seconds: $0) } == "Try again in 1 minute.")
+        #expect(vm.state.retryAt["g7"]?.remaining(now: wait.now()) == 1)
+        step.seconds = 1
+        gate.continuation.yield()
+        #expect(await eventually(within: .seconds(3)) { vm.state.retrySeconds["g7"] == nil })
+        #expect(vm.state.retrySeconds["g6"] != nil)
+        gate.continuation.finish()
+    }
+
+    /// A tick that fails ends its ticker, and the next refusal's wait starts another that counts down.
+    @Test func aFailedTickLetsTheNextWaitCountDown() async {
+        sharing.received = ["g6", "g7"].map {
+            GrantView(grantID: $0, connectionID: "c1", direction: .received, itemRef: "x\($0)", name: "Card", category: "insurance")
+        }
+        (sharing.refusals["g6"], sharing.retryAfter["g6"]) = ("rate_limited", 720)
+        (sharing.refusals["g7"], sharing.retryAfter["g7"]) = ("rate_limited", 720)
+        let gate = AsyncStream<Void>.makeStream()
+        let ticks = CountdownTicks(gate.stream)
+        let wait = FakeWaitClock()
+        let step = CountdownStep()
+        step.failures = 1
+        let vm = SharedWithYouViewModel(
+            connectionID: "c1", sharing: sharing, items: items, connections: social, now: { wait.now() },
+            tick: {
+                await ticks.next()
+                try step.fail()
+                wait.advance(seconds: 300)
+            }
+        )
+        await vm.settle()
+        vm.fetch("g6")
+        await vm.settle()
+        gate.continuation.yield()
+        #expect(await eventually(within: .seconds(3)) { step.failures == 0 })
+        for _ in 0..<50 { await Task.yield() }
+        #expect(vm.state.retrySeconds["g6"] == 720, "the failed tick took nothing")
+        vm.fetch("g7")
+        await vm.settle()
+        gate.continuation.yield()
+        #expect(await eventually(within: .seconds(3)) { vm.state.retrySeconds["g7"] == 420 })
+        gate.continuation.finish()
+    }
+}
+
+/// The clock's move on each tick, and the ticks still to fail.
+private final class CountdownStep: @unchecked Sendable {
+    private let lock = NSLock()
+    private var secondsValue: Int64 = 0
+    private var failuresValue = 0
+
+    var seconds: Int64 {
+        get { lock.withLock { secondsValue } }
+        set { lock.withLock { secondsValue = newValue } }
+    }
+
+    var failures: Int {
+        get { lock.withLock { failuresValue } }
+        set { lock.withLock { failuresValue = newValue } }
+    }
+
+    /// Throws while ticks are still to fail.
+    func fail() throws {
+        let failing: Bool = lock.withLock {
+            guard failuresValue > 0 else { return false }
+            failuresValue -= 1
+            return true
+        }
+        if failing { throw URLError(.timedOut) }
+    }
 }
 
 /// Releases one tick per value of [stream].
