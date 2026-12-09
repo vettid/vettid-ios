@@ -83,6 +83,33 @@ extension SharingViewModelsTests {
         gate.continuation.finish()
     }
 
+    /// The screen is drawn again only when the words change: ticks inside one minute's words leave the state as it is.
+    @Test func aTickThatKeepsTheWordsWritesNothing() async {
+        sharing.received = [
+            GrantView(grantID: "g6", connectionID: "c1", direction: .received, itemRef: "x2", name: "Card", category: "insurance"),
+        ]
+        (sharing.refusals["g6"], sharing.retryAfter["g6"]) = ("rate_limited", 720)
+        let gate = AsyncStream<Void>.makeStream()
+        let ticks = CountdownTicks(gate.stream)
+        let wait = FakeWaitClock()
+        let vm = SharedWithYouViewModel(
+            connectionID: "c1", sharing: sharing, items: items, connections: social, now: { wait.now() },
+            tick: { await ticks.next(); wait.advance(seconds: 30) }
+        )
+        await vm.settle()
+        vm.fetch("g6")
+        await vm.settle()
+        let before = vm.state
+        let advanced = wait.advances
+        gate.continuation.yield()
+        #expect(await eventually(within: .seconds(3)) { wait.advances == advanced + 1 })
+        for _ in 0..<50 { await Task.yield() }
+        #expect(vm.state == before, "690 s still reads 12 minutes")
+        gate.continuation.yield()
+        #expect(await eventually(within: .seconds(3)) { vm.state.retrySeconds["g6"] == 660 }, "11 minutes")
+        gate.continuation.finish()
+    }
+
     /// A tick that fails ends its ticker, and the next refusal's wait starts another that counts down.
     @Test func aFailedTickLetsTheNextWaitCountDown() async {
         sharing.received = ["g6", "g7"].map {
