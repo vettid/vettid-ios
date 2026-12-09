@@ -1,7 +1,8 @@
 import Foundation
 import VettIDData
 
-/// What an unlock's answer leaves of the screen's notices, judged from the answer and what was shown before.
+/// What an unlock's answer leaves on the screen besides its message: the not-recognised and keys-gone offers, the earlier
+/// secret, the `signer_refused` notice.
 extension UnlockViewModel {
     /// An unreadable answer: the vault may not know this phone. A sealed answer shows that it does; other failures say
     /// nothing either way. The member API refusing this phone's app key (`401`) is no proof either, but the member may then

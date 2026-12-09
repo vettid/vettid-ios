@@ -144,7 +144,8 @@ extension VaultManager {
 
     /// (§4.3 point 3) "Return to release N" on the unlock screen, confirmed, with the unlock screen's PIN: the way back
     /// as on the update screen, shown over every phase (``ReleaseUpdateManager/returnToPrevious(pin:generation:)``).
-    /// Nil when it started; else why it did not (no marker with `failed`, a step running, the owner check, a change held).
+    /// Nil when it started; else why it did not (no marker with `failed`, a step running, a change held, or the owner
+    /// check gating it: due or held, or locked after ten checks, §3.6.5).
     @discardableResult
     public func returnToPreviousRelease(pin: String) -> ReturnRefusal? {
         releaseUpdate.returnToPrevious(pin: pin, generation: nil)
