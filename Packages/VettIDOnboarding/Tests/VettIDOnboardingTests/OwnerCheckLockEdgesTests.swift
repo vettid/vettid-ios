@@ -49,18 +49,47 @@ extension OwnerCheckProgressTests {
         #expect(vm.state.entriesAllowed)
     }
 
-    /// The same for a screen that was left (``OwnerCheckViewModel/cancel()``) while its Lock vault was on its way.
-    @Test func aLockFromBeforeACancelFailsSilently() async {
+    /// Cancel waits for a Lock vault on its way, as Continue does: the screen stays, and the lock's failure shows (the vault
+    /// the member asked to lock is still open).
+    @Test func cancelWaitsForALockOnItsWay() async {
+        let lockGate = TestDeferred<Void>()
+        vault.onLock = { try? await lockGate.value() }
+        vault.lockFailsAfterHook = FakeVaultRepository.failure(.network)
+        let vm = await vm(.voluntary)
+        #expect(vm.state.cancelAllowed)
+        vm.lockVault()
+        for _ in 0..<200 where !vault.calls.contains("lock") { await Task.yield() }
+        #expect(!vm.state.cancelAllowed)
+        vm.cancel()
+        #expect(vm.state.locking, "not left while the lock is on its way")
+        lockGate.complete(())
+        await vm.settle()
+        #expect(!vm.state.locking && vm.state.cancelAllowed)
+        if case .failed(.network, _)? = vm.state.message {} else {
+            Issue.record("the lock's failure: \(String(describing: vm.state.message))")
+        }
+    }
+
+    /// The vault's own lock is confirmed (the tenth failed check, seen by the repository) while the member's Lock vault is
+    /// on its way, and that one fails after: the confirmed lock stands, with no failure and no "Checking" under it.
+    @Test func aConfirmedLockKeepsNoLaterFailure() async {
         let lockGate = TestDeferred<Void>()
         vault.onLock = { try? await lockGate.value() }
         vault.lockFailsAfterHook = FakeVaultRepository.failure(.network)
         let vm = await vm()
+        await sendHeld(vm)
         vm.lockVault()
         for _ in 0..<200 where !vault.calls.contains("lock") { await Task.yield() }
-        vm.cancel()
+        vault.lockedByOwnerCheck = true
+        for _ in 0..<200 where !vm.state.locked { await Task.yield() }
+        #expect(vm.state.locked && !vm.state.locking)
         lockGate.complete(())
+        for _ in 0..<200 where vault.lockFailsAfterHook != nil { await Task.yield() }
+        for _ in 0..<50 { await Task.yield() }
+        #expect(vm.state.message == nil && !vm.state.awaitingDropped && !vm.state.locking, "nothing written under the lock")
+        answer.complete(())
         await vm.settle()
-        #expect(vm.state.message == nil && !vm.state.locking, "not this screen's lock")
+        #expect(vm.state.locked && vm.state.message == nil && !vm.state.checking)
     }
 
     /// The held failure says no checks left: the vault recorded the pass, so a count (from a read made before it that
@@ -96,9 +125,9 @@ extension OwnerCheckProgressTests {
         #expect(vm.state.locked && !vm.state.passedLockFailed, "the lock text, not the held failure")
     }
 
-    /// The vault was probably locked when Lock vault was pressed, and the lock failed after a dropped pass: the held failure
-    /// shows, and the reads do not start again under it (the vault recorded the pass and is open).
-    @Test func theHeldFailureDoesNotReadAgain() async {
+    /// A pass from before the screen was left (a check sent, then Cancel, then a check that left the vault probably locked)
+    /// is not tied to the Lock vault pressed after: that lock's failure is shown as any other, and the reads go on.
+    @Test func aPassFromBeforeACancelHoldsNothing() async {
         let waits = ReadWaits()
         waits.stopAfter = 1
         let (first, lockGate) = (TestDeferred<Void>(), TestDeferred<Void>())
@@ -128,11 +157,13 @@ extension OwnerCheckProgressTests {
         for _ in 0..<200 where !vault.calls.contains("lock") { await Task.yield() }
         first.complete(())
         for _ in 0..<200 where vm.checksOut > 0 { await Task.yield() }
-        let probes = vault.calls.filter { $0 == "probeVault" }.count
+        #expect(!vm.state.passedLockFailed)
         lockGate.complete(())
         await vm.settle()
-        expectHeldFailure(vm)
-        #expect(vm.state.watch == .none, "no reads under the held failure")
-        #expect(vault.calls.filter { $0 == "probeVault" }.count == probes)
+        #expect(!vm.state.passedLockFailed && !vm.state.passed, "not this lifetime's pass")
+        if case .failed(.network, _)? = vm.state.message {} else {
+            Issue.record("the lock's failure: \(String(describing: vm.state.message))")
+        }
+        #expect(vm.state.watch == .checking, "still probably locked: the reads go on")
     }
 }

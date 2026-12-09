@@ -68,4 +68,44 @@ extension OwnerCheckViewModelTests {
         await ticker.advance(1, vm)
         #expect(vm.state.waitSeconds == 0, "the capped moment")
     }
+
+    /// A countdown replaced (a new backoff) while a tick of the old one is returning: the old tick writes nothing, so its
+    /// deadline, already past, does not zero the new wait.
+    @Test func aReplacedCountdownsLastTickWritesNothing() async {
+        let clock = FakeWaitClock()
+        let steps = StepGate()
+        let vm = OwnerCheckViewModel(repo: vault, vault: vault, tick: steps.tick, waitNow: { clock.now() })
+        vm.start(.gated, wait: WaitDeadline(seconds: 5, now: clock.now()))
+        await vm.settle()
+        for _ in 0..<200 where steps.waiting == 0 { await Task.yield() }
+        #expect(vm.state.waitSeconds == 5 && steps.waiting == 1)
+        clock.advance(seconds: 10)
+        // The old tick returns, and in the same turn a new backoff replaces its countdown.
+        steps.release()
+        vm.startBackoff(30)
+        for _ in 0..<200 where steps.waiting < 1 { await Task.yield() }
+        for _ in 0..<50 { await Task.yield() }
+        #expect(vm.state.waitSeconds == 30, "the new wait, not the old deadline's 0")
+        steps.endAll()
+    }
+}
+
+/// A tick the test lets through one at a time (``release()``); ``endAll()`` ends the ticks still waiting.
+@MainActor
+final class StepGate {
+    private var waiters: [CheckedContinuation<Void, any Error>] = []
+
+    var waiting: Int { waiters.count }
+
+    var tick: @Sendable () async throws -> Void {
+        { @MainActor in try await withCheckedThrowingContinuation { self.waiters.append($0) } }
+    }
+
+    func release() { waiters.removeFirst().resume() }
+
+    func endAll() {
+        let w = waiters
+        waiters = []
+        for c in w { c.resume(throwing: CancellationError()) }
+    }
 }

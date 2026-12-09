@@ -172,7 +172,7 @@ public struct OwnerCheckScreen: View {
             },
             topActions: {
                 if state.cancelBesideLock {
-                    TopBarTextAction(OnboardingStrings.ownerCheckCancel) {
+                    TopBarTextAction(OnboardingStrings.ownerCheckCancel, enabled: state.cancelAllowed) {
                         pin.clear()
                         onCancel()
                     }

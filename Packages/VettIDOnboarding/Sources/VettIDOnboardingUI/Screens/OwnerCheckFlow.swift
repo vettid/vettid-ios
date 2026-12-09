@@ -76,6 +76,8 @@ public struct OwnerCheckFlow: View {
         Group {
             if let model {
                 OwnerCheckScreen(state: model.state, actions: model, onCancel: {
+                    // Not while the member's Lock vault is on its way: the screen stays for what that lock does.
+                    guard model.state.cancelAllowed else { return }
                     model.cancel()
                     onCancel()
                 })

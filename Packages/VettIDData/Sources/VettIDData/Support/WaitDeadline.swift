@@ -27,6 +27,7 @@ public struct WaitDeadline: Sendable, Hashable {
     public func isRunning(now: ContinuousClock.Instant = .now) -> Bool { remaining(now: now) > 0 }
 
     /// The seconds left after a tick, when [current] were shown before it: at most one less, and no more than the clock says.
+    /// It assumes the ticks are a real second apart: each takes one off even when the clock has not moved.
     public func left(after current: Int64, now: ContinuousClock.Instant = .now) -> Int64 {
         let parts = (end - now).components
         let real = parts.seconds + (parts.attoseconds > 0 ? 1 : 0)

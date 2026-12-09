@@ -179,6 +179,10 @@ public struct OwnerCheckScreenState: Equatable, Sendable, CustomStringConvertibl
     /// run.
     public var cancelBesideLock: Bool { mode != .gated && watch != .none }
 
+    /// Cancel waits for the member's Lock vault on its way, as Continue does: leaving would hide that lock's failure, and
+    /// the vault the member asked to lock could stay open unsaid.
+    public var cancelAllowed: Bool { !locking }
+
     public var submitAllowed: Bool { entriesAllowed && !locked && pin.count >= Self.minPin && !password.isEmpty }
 
     /// The checks left before the vault locks, to show: from the last answer, else from what the vault said. None on the held
@@ -255,7 +259,7 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
     @ObservationIgnored public var onOut: (@MainActor (Bool) -> Void)?
 
     @ObservationIgnored let repo: any OwnerCheckRepository
-    @ObservationIgnored private let vault: any VaultRepository
+    @ObservationIgnored let vault: any VaultRepository
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored let tick: @Sendable () async throws -> Void
     /// The monotonic clock a wait's countdown reads (``WaitDeadline``); tests move it.
@@ -288,6 +292,9 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
     @ObservationIgnored var lockSeq = 0
     /// The lock whose press drops the answers coming now (nil once the screen left or started again).
     @ObservationIgnored var droppingLock: Int?
+    /// Counts the screen's starts and ends: a check's answer dropped by a lock is tied to that lock only within the
+    /// lifetime it was sent in (a pass from before a start or a cancel only settles ``checksOut``).
+    @ObservationIgnored var lifetime = 0
     /// The lock that dropped a check which passed: the vault recorded the pass.
     @ObservationIgnored var passDroppedBy: Int?
     /// The lock that failed last (the vault is still open).
@@ -338,7 +345,7 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
 
     /// The accepted PIN, the password and the lines that depend on them go; the screen asks for both again (not once
     /// locked: the screen then keeps its button's label, off).
-    private func dropKeptPin() {
+    func dropKeptPin() {
         state.pin = ""
         state.password = ""
         if !state.locked { state.pinKept = false }
@@ -351,6 +358,9 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
         stopReads()
         state.watch = .none
         state.locked = true
+        // The confirmed lock is what counts: a Lock vault of the member's still on its way writes nothing when it fails.
+        lockSeq += 1
+        state.locking = false
         // No "Try again in …" beside the lock: a backoff's countdown ends with it (``startBackoff(_:)`` starts none while
         // locked).
         ticker?.cancel()
@@ -415,6 +425,7 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
         // A check sent before this start is not this screen's any more: its answer is dropped.
         checkSeq += 1
         lockSeq += 1
+        lifetime += 1
         droppingLock = nil
         passDroppedBy = nil
         failedLock = nil
@@ -453,9 +464,11 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
 
     /// Leaves the screen without a check (not while gated): forgets what was entered.
     public func cancel() {
+        guard state.cancelAllowed else { return }
         // A check still out keeps ``checkOut`` until it returns: a lock that fails meanwhile still waits for it.
         checkSeq += 1
         lockSeq += 1
+        lifetime += 1
         droppingLock = nil
         passDroppedBy = nil
         failedLock = nil
@@ -508,6 +521,7 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
         if !s.pinKept { state.pin = "" }
         let away = repo.leftFront
         let seq = checkSeq
+        let life = lifetime
         checksOut += 1
         launch { [self] in
             let r = await checkOutcome(pin: s.pin, password: s.password, holdOff: holdOff)
@@ -518,7 +532,7 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
             // watch included: the member chose to lock, or left, and a check after it reads the vault's state afresh.
             guard seq == checkSeq else {
                 if checksOut == 0 { state.awaitingDropped = false }
-                if r == .passed, let lock = droppingLock {
+                if r == .passed, life == lifetime, let lock = droppingLock {
                     passDroppedBy = lock
                     holdAfterDroppedPass()
                 }
@@ -528,63 +542,5 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
             guard seq == checkSeq else { return }
             answered(r, probe, away: away)
         }
-    }
-
-    public func lockVault() {
-        guard !state.locking, !state.passedTick else { return }
-        // (ANDROID-PLAN 0.1.124) Lock vault stays enabled while a gated check is with the vault: that check's answer, when it
-        // comes, is dropped (the member chose to lock).
-        checkSeq += 1
-        // The check no longer counts as with the vault: the lock is what the screen waits for now (as vettid-android).
-        state.busy = false
-        state.locking = true
-        lockSeq += 1
-        let lock = lockSeq
-        droppingLock = lock
-        // The kept PIN goes with the lock; a lock that fails leaves the screen asking for both again.
-        dropKeptPin()
-        // The member's lock ends the reads: a result that came after it must not say the vault locked for another reason.
-        stopReads()
-        let watching = state.watch != .none
-        launch { [self] in
-            do {
-                try await vault.lock()
-            } catch {
-                // A lock from before a new start or a cancel: the screen it was pressed on is gone.
-                guard lock == lockSeq else { return }
-                // One change of the state (the shell is told once).
-                var s = state
-                // The lines that went with the kept PIN go too: the screen asks for both, with "Check" on once they are typed.
-                s.locking = false
-                s.unlockedWrong = nil
-                // (ANDROID-PLAN 0.1.124: "A vault.lock that fails shows today's notice and retry") Never silent: the failure's
-                // notice, with Lock vault offered again.
-                let f = error as? VaultFailure
-                s.message = .failed(f?.kind ?? .other, code: f?.code)
-                // A check still out (its answer dropped) holds back a second one until it returns.
-                s.awaitingDropped = checksOut > 0
-                state = s
-                failedLock = lock
-                holdAfterDroppedPass()
-                // Still probably locked: the reads go on.
-                if watching, !state.locked, !state.passedLockFailed { runReads() }
-            }
-        }
-    }
-
-    /// A check that passed had its answer dropped for the member's Lock vault, and that same lock failed (in either order):
-    /// the vault recorded the pass and is open. The screen no longer asks for the PIN and the password the vault does not
-    /// need, and keeps the lock's failure in view, with Lock vault again and Continue to go on; never closed by itself, so
-    /// the failure is never silent. No tick: the member asked to lock, not to be told the check passed. (chosen; not in the
-    /// spec)
-    private func holdAfterDroppedPass() {
-        guard let lock = passDroppedBy, lock == failedLock, !state.locking, !state.locked else { return }
-        passDroppedBy = nil
-        stopReads()
-        var s = state
-        s.awaitingDropped = false
-        s.watch = .none
-        s.passedLockFailed = true
-        state = s
     }
 }

@@ -315,8 +315,8 @@ import VettIDDataTesting
         await sendHeld(vm)
         vm.lockVault()
         for _ in 0..<200 where !vault.calls.contains("lock") { await Task.yield() }
-        // The first lock goes through late; the member left and came back meanwhile, and locks again.
-        vm.cancel()
+        // The first lock goes through late; the screen started again meanwhile, and the member locks again.
+        vm.start(.gated)
         answer.complete(())
         for _ in 0..<200 where vm.checksOut > 0 { await Task.yield() }
         vault.onLock = nil

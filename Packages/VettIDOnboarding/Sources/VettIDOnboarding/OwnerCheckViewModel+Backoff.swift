@@ -28,7 +28,8 @@ extension OwnerCheckViewModel {
                 } catch {
                     return
                 }
-                guard let self else { return }
+                // Replaced or ended while this tick was returning: a newer countdown's seconds are not this deadline's.
+                guard let self, !Task.isCancelled else { return }
                 state.waitSeconds = wait.left(after: state.waitSeconds, now: waitNow())
             }
         }
