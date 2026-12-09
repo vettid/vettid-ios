@@ -11,9 +11,9 @@ import VettIDOnboarding
 @testable import VettIDShellUI
 import VettIDUI
 
-/// The shell's part in a released system choice (IOS-PLAN 0.1.95 §4.12): the banner offers the request's in-app banner again
-/// at its next update, and a release changes nothing the shell reads but the banner's ``ArrivalBanner/revision``. That change
-/// alone makes the shell update the banner, so the banner shows with nothing else happening.
+/// The shell's part in the banner's ledger (IOS-PLAN 0.1.95 §4.12; chosen; not in the spec): an ask due its in-app banner is
+/// offered at the shell's next update, and the banner asks for one by its ``ArrivalBanner/revision`` alone (a release, a
+/// banner going with asks due), so the next banner shows with nothing else happening.
 @MainActor
 @Suite(.serialized) struct ShellArrivalReofferTests {
     let repo = FakeVaultRepository(.unlocked)
@@ -46,35 +46,60 @@ import VettIDUI
         return window
     }
 
-    /// A request arrives on the Approvals list (its system banner, the arrival kept as its fallback), the member goes to another
-    /// screen, and the request's notification is then replaced before it was handed over: nothing the shell reads changes
-    /// but the banner's revision, and the in-app banner shows.
-    @Test func aReleaseAloneBringsTheInAppBanner() async {
-        approvals.listed = [.authentication(AuthenticationRequest(
-            requestID: "a1", connectionID: "c1", context: nil, receivedAt: Date(), exp: nil, purpose: .signin
-        ))]
-        model.navigate(.approvals)
-        let arrivals = ArrivalBanner(taps: NotificationOpenInbox())
-        let window = await hosted(arrivals)
-        defer { window.isHidden = true }
-        arrivals.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
-        // The revision alone changed: the shell's update keeps the arrival on the Approvals list.
-        #expect(await eventually(within: .seconds(10)) { arrivals.fallbackKeys == ["auth:a1"] }, "kept on the Approvals list")
-        model.navigate(.messages)
-        #expect(await eventually(within: .seconds(10)) { arrivals.choices.gatesOpen == true }, "the shell updated on leaving")
-        #expect(arrivals.current == nil)
-        let revision = arrivals.revision
+    static func auth(_ id: String) -> PendingApproval {
+        .authentication(AuthenticationRequest(
+            requestID: id, connectionID: "c1", context: nil, receivedAt: Date(), exp: nil, purpose: .signin
+        ))
+    }
+
+    /// The notification of [ref], replaced before it is handed over: its system choice is released.
+    static func abandon(_ arrivals: ArrivalBanner, _ ref: String) async -> BannerChoices.Answer {
         final class Reads { var count = 0 }
         let reads = Reads()
-        let answer = await arrivals.choices.answer(
-            BannerChoices.Note(kind: Self.signin, ref: "a1", connectionID: "c1"), blocked: { false }, active: { true },
+        return await arrivals.choices.answer(
+            BannerChoices.Note(kind: signin, ref: ref, connectionID: "c1"), blocked: { false }, active: { true },
             posted: {
                 reads.count += 1
                 return reads.count < 2
             }
         )
-        #expect(answer == .remove, "replaced before the handoff")
+    }
+
+    /// A request arriving while another's banner shows gets the system banner (its notification shows one) and is due its
+    /// in-app banner, none being delivered yet. When the first banner's time runs out, nothing the shell reads changes but the
+    /// banner's revision, and the second request's in-app banner shows.
+    @Test func theNextDueAskShowsWhenTheBannerGoesThroughTheRevisionAlone() async {
+        approvals.listed = [Self.auth("b1"), Self.auth("a1")]
+        model.navigate(.messages)
+        let arrivals = ArrivalBanner(taps: NotificationOpenInbox(), alerted: { _ in true }, sleep: { d in
+            try await Task.sleep(for: d == ArrivalBanner.shortDuration ? .milliseconds(1_500) : d)
+        })
+        let window = await hosted(arrivals)
+        defer { window.isHidden = true }
+        arrivals.arrived(kind: Self.signin, ref: "b1", itemID: "i2")
+        #expect(await eventually(within: .seconds(10)) { arrivals.current?.arrival.key == "auth:b1" })
+        arrivals.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
+        #expect(await eventually(within: .seconds(10)) { arrivals.choices.choices["auth:a1"] == .system }, "its system banner")
+        #expect(arrivals.dueKeys == ["auth:a1"])
+        #expect(await eventually(within: .seconds(10)) { arrivals.current?.arrival.key == "auth:a1" })
+    }
+
+    /// A request arriving under the account sheet gets the system banner; its notification is then replaced before it was
+    /// handed over. No banner while the sheet is up, and the in-app banner when it closes.
+    @Test func aReleaseUnderTheAccountSheetShowsOnClose() async {
+        approvals.listed = [Self.auth("a1")]
+        model.navigate(.messages)
+        model.showAccount = true
+        let arrivals = ArrivalBanner(taps: NotificationOpenInbox())
+        let window = await hosted(arrivals)
+        defer { window.isHidden = true }
+        arrivals.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
+        #expect(await eventually(within: .seconds(10)) { arrivals.dueKeys == ["auth:a1"] }, "kept under the sheet")
+        let revision = arrivals.revision
+        #expect(await Self.abandon(arrivals, "a1") == .remove, "replaced before the handoff")
         #expect(arrivals.revision == revision + 1)
+        #expect(arrivals.current == nil)
+        model.showAccount = false
         #expect(await eventually(within: .seconds(10)) { arrivals.current?.arrival.key == "auth:a1" })
     }
 }

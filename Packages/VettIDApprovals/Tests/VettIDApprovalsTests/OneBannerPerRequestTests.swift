@@ -153,8 +153,9 @@ import Testing
     }
 
     /// The wait ends in `[]` with the scene inactive, and the entry comes while it is still inactive, with no other gate
-    /// closed: the arrival is not used up, and its in-app banner shows when the scene is active again. Any other gate closed
-    /// uses it up, as before.
+    /// closed: the arrival is not used up, and its in-app banner shows when the scene is active again. With another gate
+    /// closed it gets the system banner as it is kept; no banner was delivered for it, so it is still due its in-app banner,
+    /// which shows when the gates open.
     @Test func anEntryKeptWhileOnlyInactiveShowsOnReturn() async {
         for other in [false, true] {
             final class Flag: @unchecked Sendable { var on = true }
@@ -173,7 +174,7 @@ import Testing
             #expect(b.choices.choices["auth:a1"] == (other ? .system : nil), "other gate: \(other)")
             active.on = true
             b.update(entries: [Self.a], mayShow: true, text: { $0.key })
-            #expect((b.current?.arrival.key == "auth:a1") == !other, "other gate: \(other)")
+            #expect(b.current?.arrival.key == "auth:a1", "other gate: \(other)")
         }
     }
 

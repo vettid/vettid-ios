@@ -72,6 +72,9 @@ public final class BannerChoices {
     private var forgets: Int?
     /// The notifications waiting, by the key they wait for; a key with none has no entry.
     private var waiters: [String: [Waiter]] = [:]
+    /// The notifications being answered (in `willPresent`, up to their handoff).
+    private var answering: [Int: Note] = [:]
+    private var answered = 0
     /// A batch change taken with its connection's new asks, and the ask whose in-app banner answers for its notification (nil:
     /// none).
     private struct Later {
@@ -157,11 +160,23 @@ public final class BannerChoices {
     /// Called with each approval key whose system choice was released (``ArrivalBanner`` offers its in-app banner again).
     public var onRelease: @MainActor (String) -> Void = { _ in }
 
-    /// Whether a banner was delivered for [key]'s system choice (its reservation's), or it is kept for good.
+    /// Whether a banner was delivered for [key]'s system choice (its reservation's).
     func isDelivered(_ key: String) -> Bool { reservations[key].map(delivered.contains) ?? false }
 
-    /// Keeps [key]'s system choice for good, as a delivered one is: an abandoned presentation no longer releases it.
-    func keepForGood(_ key: String) { if let r = reservations[key] { delivered.insert(r) } }
+    /// Undoes [key]'s system choice when no banner was delivered for it, so that the in-app banner of an ask still due it can be
+    /// chosen (``ArrivalBanner``). Other keys sharing its reservation keep it.
+    func reclaim(_ key: String) {
+        guard choices[key] == .system, !isDelivered(key) else { return }
+        choices[key] = nil
+        reservations[key] = nil
+        chosen.removeAll { $0 == key }
+        listOnly.remove(key)
+    }
+
+    /// Whether a notification of [key] is in `willPresent`: waiting for its choice, or answered and not handed over yet.
+    func waiting(_ key: String) -> Bool {
+        waiters[key] != nil || answering.values.contains { $0.key == key || reliedOn($0) == key }
+    }
 
     /// A presentation relying on [key]'s system choice was handed over: with a banner it keeps the choice (delivered);
     /// abandoned ([shown] false: its notification replaced or removed), it releases the choice unless a banner was delivered
@@ -366,6 +381,10 @@ public final class BannerChoices {
         _ note: Note, blocked: @escaping @MainActor () -> Bool, active: @escaping @MainActor () -> Bool,
         posted: @escaping @MainActor () -> Bool = { true }
     ) async -> Answer {
+        answered += 1
+        let id = answered
+        answering[id] = note
+        defer { answering[id] = nil }
         let decided = await decide(note, blocked: blocked, active: active, posted: posted)
         let a = handoff(decided, note, blocked: blocked, posted: posted)
         if a == .remove, decided != .remove {

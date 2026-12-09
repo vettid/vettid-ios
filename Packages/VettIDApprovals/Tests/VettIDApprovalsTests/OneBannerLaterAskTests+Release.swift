@@ -3,8 +3,9 @@ import Testing
 @testable import VettIDApprovals
 @testable import VettIDData
 
-/// A system choice released as its notification's presentation is abandoned (IOS-PLAN 0.1.95 §4.12): the arrival kept as
-/// its request's fallback is offered its in-app banner at the next update, once, through the banner as in the app.
+/// The ledger (IOS-PLAN 0.1.95 §4.12, "One banner per request"; chosen; not in the spec): an open ask whose arrival was used
+/// up and that no banner of either kind was delivered for is due its in-app banner, offered at each update while nothing
+/// shows, the gates are open and no system presentation of it is in flight. Through the banner as in the app.
 extension OneBannerLaterAskTests {
     /// [ready]: a step the answer under way waits on; when it failed, the answer is cancelled so that the test ends.
     func started(_ ready: Bool, _ task: Task<BannerChoices.Answer, Never>, _ step: Comment) -> Bool {
@@ -16,16 +17,41 @@ extension OneBannerLaterAskTests {
     }
 
     /// The notification of [ref], whose request has a system choice, replaced before it is handed over: none, and the choice
-    /// is released unless a banner was delivered for it. Should it wait (no choice), its 2 s run out, so that it fails rather
-    /// than hangs.
-    func abandon(_ b: ArrivalBanner, _ ref: String) async -> BannerChoices.Answer {
+    /// is released unless a banner was delivered for it. It is answered at once; should it wait instead (no choice), it is
+    /// cancelled and the test fails, rather than hangs. Nil then.
+    func abandon(_ b: ArrivalBanner, _ ref: String) async -> BannerChoices.Answer? {
         let reads = BannerChoicesHandoffTests.Reads(1)
         let note = Note(kind: Self.signin, ref: ref, connectionID: "c1")
         let asked = clock.asked(BannerChoices.wait)
-        let task = Task { await b.choices.answer(note, blocked: { false }, active: { true }, posted: { reads.posted() }) }
-        for _ in 0..<500 where clock.asked(BannerChoices.wait) == asked { await Task.yield() }
-        clock.pass(BannerChoices.wait)
+        let done = Flag()
+        let task = Task {
+            let a = await b.choices.answer(note, blocked: { false }, active: { true }, posted: { reads.posted() })
+            done.on = true
+            return a
+        }
+        _ = await waitUntil { done.on || clock.asked(BannerChoices.wait) > asked }
+        guard started(done.on, task, "answered at once") else { return nil }
         return await task.value
+    }
+
+    /// The banner showing runs its time out; with asks due, the shell is asked for an update.
+    func runOut(_ b: ArrivalBanner) async {
+        let revision = b.revision
+        #expect(await clock.waitForAsks(1, of: ArrivalBanner.shortDuration), "the banner's time began")
+        clock.pass(ArrivalBanner.shortDuration)
+        #expect(await waitUntil { b.current == nil })
+        #expect(b.revision > revision, "the next update is asked for")
+    }
+
+    /// A banner whose notifier read waits at [gate], then answers that the notification shows a banner.
+    func heldBanner(_ gate: TestGate) -> ArrivalBanner {
+        let clock = clock
+        return ArrivalBanner(
+            taps: taps, alerted: { _ in
+                try? await gate.wait()
+                return true
+            }, now: { Samples.t0 }, sleep: { try await clock.sleep($0) }, choices: BannerChoices(sleep: { try await clock.sleep($0) })
+        )
     }
 
     /// The request a1's wait runs out (its system banner), its entry is kept in the turn of the handoff (used up with no
@@ -56,7 +82,7 @@ extension OneBannerLaterAskTests {
         let stuck = BannerChoicesWaitTests.StuckTimer()
         let clock = clock
         let b = ArrivalBanner(taps: taps, now: { Samples.t0 }, sleep: { try await clock.sleep($0) }, choices: stuck.choices())
-        firstAsk(b, inApp: false)
+        await firstAsk(b, inApp: false)
         b.itemsChanged(Self.batch(2))
         let reads = BannerChoicesHandoffTests.Reads(2)
         let task = Task {
@@ -83,8 +109,8 @@ extension OneBannerLaterAskTests {
     }
 
     /// Two arrivals taken together: the newer one's banner shows and the older one gets the system banner, which ends its
-    /// notification's wait; that notification is replaced before the handoff, and the older one's banner then replaces the
-    /// newer one's.
+    /// notification's wait; that notification is replaced before the handoff, and the older one's banner shows once the
+    /// newer one's goes.
     @Test func ofTwoTakenTogetherTheAbandonedOlderGetsItsInAppBanner() async {
         let b = banner()
         b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
@@ -97,11 +123,14 @@ extension OneBannerLaterAskTests {
         #expect(b.current?.arrival.key == "auth:b1" && b.choices.choices["auth:a1"] == .system)
         #expect(await task.value == .remove)
         b.update(entries: [Self.a1, Self.b1], mayShow: true, text: { $0.key })
+        #expect(b.current?.arrival.key == "auth:b1", "the banner showing keeps its time")
+        await runOut(b)
+        b.update(entries: [Self.a1, Self.b1], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:a1")
     }
 
     /// A request arriving while another's banner shows, whose notification shows a banner (its system banner), then replaced
-    /// before the handoff: its in-app banner replaces the one showing at the next update.
+    /// before the handoff: its in-app banner shows once the one showing goes.
     @Test func anAbandonedRequestWhoseNotificationHadABannerGetsItsInAppBanner() async {
         let b = banner()
         b.arrived(kind: Self.signin, ref: "b1", itemID: "i2")
@@ -112,6 +141,7 @@ extension OneBannerLaterAskTests {
         #expect(await waitUntil { b.choices.choices["auth:a1"] == .system }, "the notifier's answer: a banner shows")
         #expect(b.current?.arrival.key == "auth:b1")
         #expect(await abandon(b, "a1") == .remove)
+        await runOut(b)
         b.update(entries: [Self.b1, Self.a1], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:a1")
     }
@@ -137,25 +167,28 @@ extension OneBannerLaterAskTests {
         #expect(b.current?.arrival.key == "auth:a1")
     }
 
-    /// Released with a sheet up at the next update: no in-app banner, then or later (offered once; the list only).
-    @Test func aReleasedChoiceUnderASheetOffersNoBanner() async {
+    /// Released with a sheet up: no banner while it is up, and the in-app banner when it closes.
+    @Test func aReleaseUnderASheetShowsWhenTheSheetCloses() async {
         let sheet = Flag()
         let b = banner(sheet: sheet)
         guard await releasedAtTheHandoff(b) else { return }
         sheet.on = true
         b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current == nil)
         sheet.on = false
         b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
-        #expect(b.current == nil && b.choices.choices["auth:a1"] == .system)
+        #expect(b.current?.arrival.key == "auth:a1")
     }
 
-    /// Released with the member on the Approvals list at the next update: no in-app banner, then or later.
-    @Test func aReleasedChoiceOnTheApprovalsListOffersNoBanner() async {
+    /// Released with the member on the Approvals list (or a request, a flow or a call in front): no banner there, and the
+    /// in-app banner on leaving it.
+    @Test func aReleaseOnTheApprovalsListShowsOnLeavingIt() async {
         let b = banner()
         guard await releasedAtTheHandoff(b) else { return }
         b.update(entries: [Self.a1], mayShow: false, text: { $0.key })
+        #expect(b.current == nil)
         b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
-        #expect(b.current == nil && b.choices.choices["auth:a1"] == .system)
+        #expect(b.current?.arrival.key == "auth:a1")
     }
 
     /// Released with only the scene not active (Control Center pulled down): kept, and shown when the scene is active again.
@@ -173,59 +206,60 @@ extension OneBannerLaterAskTests {
         let b = banner()
         guard await releasedAtTheHandoff(b) else { return }
         b.update(entries: [], mayShow: true, text: { $0.key })
-        #expect(b.current == nil && b.fallbackKeys.isEmpty)
+        #expect(b.current == nil && b.dueKeys.isEmpty)
     }
 
-    /// Released, with the app lock up at the next update: no banner, then or once it is unlocked.
-    @Test func aReleasedChoiceUnderTheAppLockOffersNoBanner() async {
+    /// Released, with the app lock up at the next update: no banner under it, and the in-app banner once it is unlocked.
+    @Test func aReleaseUnderTheAppLockShowsOnceUnlocked() async {
         let locked = Flag()
         let b = banner(locked: locked)
         guard await releasedAtTheHandoff(b) else { return }
         locked.on = true
         b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current == nil)
         locked.on = false
         b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
-        #expect(b.current == nil)
+        #expect(b.current?.arrival.key == "auth:a1")
     }
 
-    /// A system banner delivered for the request: its fallback goes, and holds no place.
-    @Test func aDeliveredChoiceKeepsNoFallback() async {
+    /// A system banner delivered for the request: it is no longer due, and an abandoned presentation after it changes nothing.
+    @Test func aDeliveredChoiceIsNotDue() async {
         let b = banner()
         b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
         b.update(entries: [Self.a1], mayShow: false, text: { $0.key })
-        #expect(b.fallbackKeys == ["auth:a1"])
+        #expect(b.dueKeys == ["auth:a1"])
         #expect(await answerNow(b, Note(kind: Self.signin, ref: "a1", connectionID: "c1")) == .usual, "its system banner shows")
         b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
-        #expect(b.fallbackKeys.isEmpty)
+        #expect(b.current == nil && b.dueKeys.isEmpty)
         #expect(await abandon(b, "a1") == .remove)
         b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
         #expect(b.current == nil)
     }
 
-    /// Past ``ArrivalBanner/fallbackLimit``, the oldest fallback's system choice is kept for good: its notification, abandoned,
-    /// releases nothing, presented again it gets the usual options (its system banner), and no update gives it the in-app
-    /// banner. The next oldest is still offered.
-    @Test func atTheCapTheOldestKeepsItsSystemBannerForGood() async {
+    /// A notification of a due ask waiting in `willPresent` is in flight: the ask is not offered while it waits, and its
+    /// system banner, once handed over, is delivered.
+    @Test func aDueAskWithItsNotificationWaitingIsNotOffered() async {
         let b = banner()
-        let n = ArrivalBanner.fallbackLimit + 1
-        let entries = (0..<n).map { Samples.auth("x\($0)", conn: "c\($0)", purpose: .signin) }
-        // Taken in two updates: fewer arrivals wait at once than the fallbacks kept.
-        for part in [0..<n / 2, n / 2..<n] {
-            for i in part { b.arrived(kind: Self.signin, ref: "x\(i)", itemID: "ix\(i)") }
-            b.update(entries: Array(entries[..<part.upperBound]), mayShow: false, text: { $0.key })
-        }
-        #expect(b.fallbackKeys.count == ArrivalBanner.fallbackLimit && b.fallbackKeys.first == "auth:x1")
-        #expect(await abandon(b, "x0") == .remove)
-        b.update(entries: entries, mayShow: true, text: { $0.key })
-        #expect(b.current == nil && b.choices.choices["auth:x0"] == .system)
-        #expect(await answerNow(b, Note(kind: Self.signin, ref: "x0", connectionID: "c1")) == .usual, "its system banner")
-        #expect(await abandon(b, "x1") == .remove)
-        b.update(entries: entries, mayShow: true, text: { $0.key })
-        #expect(b.current?.arrival.key == "auth:x1")
+        b.arrived(kind: Self.signin, ref: "b1", itemID: "i2")
+        b.update(entries: [Self.b1], mayShow: true, text: { $0.key })
+        alerting.withLock { _ = $0.insert("i1") }
+        b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
+        b.update(entries: [Self.b1, Self.a1], mayShow: true, text: { $0.key })
+        #expect(await waitUntil { b.choices.choices["auth:a1"] == .system }, "the notifier's answer: a banner shows")
+        #expect(await abandon(b, "a1") == .remove)
+        let task = Task { await answer(b, Note(kind: Self.signin, ref: "a1", connectionID: "c1")) }
+        guard started(await clock.waitForAsks(1, of: BannerChoices.wait), task, "the wait began") else { return }
+        await runOut(b)
+        b.update(entries: [Self.b1, Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current == nil, "in flight")
+        clock.pass(BannerChoices.wait)
+        #expect(await task.value == .usual)
+        b.update(entries: [Self.b1, Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current == nil && b.dueKeys.isEmpty, "delivered")
     }
 
-    /// Two released before one update: the newer's banner shows, and the older keeps its system choice for good.
-    @Test func ofTwoReleasedTogetherTheNewerShowsAndTheOlderKeepsItsSystemBanner() async {
+    /// Two released before one update: both get their in-app banner, the newer first, the older once that one goes.
+    @Test func twoReleasedBeforeOneUpdateGetTheirBannersInTurn() async {
         let b = banner()
         b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
         b.arrived(kind: Self.signin, ref: "b1", itemID: "i2")
@@ -234,7 +268,51 @@ extension OneBannerLaterAskTests {
         #expect(await abandon(b, "b1") == .remove)
         b.update(entries: [Self.a1, Self.b1], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:b1")
-        #expect(await abandon(b, "a1") == .remove)
-        #expect(b.choices.choices["auth:a1"] == .system, "kept for good")
+        await runOut(b)
+        b.update(entries: [Self.a1, Self.b1], mayShow: true, text: { $0.key })
+        #expect(b.current?.arrival.key == "auth:a1")
+    }
+
+    /// The notifier's read for a request arriving under another's banner is held while the request's notification is
+    /// abandoned (its wait's system choice released). The read is in flight: the request is not offered meanwhile, even with
+    /// nothing showing. Its answer then (the notification shows a banner) is stale and makes no choice, and the in-app
+    /// banner shows at the next update.
+    @Test func aNotifierReadHeldThroughTheAbandonmentLeavesTheAskDue() async {
+        let gate = TestGate()
+        let b = heldBanner(gate)
+        b.arrived(kind: Self.signin, ref: "b1", itemID: "i2")
+        b.update(entries: [Self.b1], mayShow: true, text: { $0.key })
+        b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
+        let reads = BannerChoicesHandoffTests.Reads(2)
+        let note = Note(kind: Self.signin, ref: "a1", connectionID: "c1")
+        let task = Task { await b.choices.answer(note, blocked: { false }, active: { true }, posted: { reads.posted() }) }
+        guard started(await clock.waitForAsks(1, of: BannerChoices.wait), task, "the wait began") else { return }
+        b.update(entries: [Self.b1, Self.a1], mayShow: true, text: { $0.key })
+        clock.pass(BannerChoices.wait)
+        #expect(await task.value == .remove)
+        await runOut(b)
+        b.update(entries: [Self.b1, Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current == nil, "the read is in flight")
+        let revision = b.revision
+        gate.open()
+        #expect(await waitUntil { b.revision > revision }, "the read ended")
+        #expect(b.choices.choices["auth:a1"] == nil, "a stale answer makes no choice")
+        b.update(entries: [Self.b1, Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current?.arrival.key == "auth:a1")
+    }
+
+    /// A notifier read begun before a reset (the shell mounted again) does nothing when it answers.
+    @Test func aNotifierReadFromBeforeAResetDoesNothing() async {
+        let gate = TestGate()
+        let b = heldBanner(gate)
+        b.arrived(kind: Self.signin, ref: "b1", itemID: "i2")
+        b.update(entries: [Self.b1], mayShow: true, text: { $0.key })
+        b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
+        b.update(entries: [Self.b1, Self.a1], mayShow: true, text: { $0.key })
+        b.reset()
+        let revision = b.revision
+        gate.open()
+        await settle()
+        #expect(b.choices.choices["auth:a1"] == nil && b.current == nil && b.revision == revision)
     }
 }

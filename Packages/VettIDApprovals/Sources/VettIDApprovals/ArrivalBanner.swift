@@ -7,7 +7,9 @@ import VettIDData
 /// banner's own request as a notification's tap does (the same inbox, so the same guards). One banner per request (IOS-PLAN
 /// 0.1.95 §4.12, ``BannerChoices``): the request the banner is for gets its notification's sound and no system banner, so the
 /// banner announces its text politely. There is no queue: a request arriving while another's banner shows gets its system
-/// banner, unless its notification will show none, and then its banner replaces the one showing. A batch's later ask gets a
+/// banner, unless its notification will show none, and then its banner replaces the one showing. A request whose arrival was
+/// used up with no banner of either kind delivered for it stays due its in-app banner, shown once nothing shows and the gates
+/// are open (the ledger, chosen; not in the spec). A batch's later ask gets a
 /// banner of its own, judged by its own key, whose View opens that ask: the newest time-critical one of the new asks taken
 /// with its connection's changes, since a change does not name its ask; its notification, when it updates one still posted,
 /// shows none, so its banner replaces one showing, its own batch's or another request's.
@@ -39,17 +41,17 @@ public final class ArrivalBanner {
     @ObservationIgnored public let choices: BannerChoices
 
     @ObservationIgnored private var arrivals = ApprovalArrivals()
-    /// An arrival whose request got a system choice from the banner with no banner delivered for it yet (its fallback):
-    /// should that choice be released (its notification's presentation abandoned), the arrival is offered its in-app banner
-    /// at the next ``update(entries:mayShow:onlyInactive:forgets:text:)`` (chosen; not in the spec).
-    private struct Fallback {
-        let shown: Shown
-        var released = false
-        var key: String { shown.arrival.key }
-    }
-
-    /// The fallbacks, oldest first, at most ``fallbackLimit``.
-    @ObservationIgnored private var fallbacks: [Fallback] = []
+    /// The ledger (chosen; not in the spec): the time-critical asks whose arrival was taken (used up) and that no banner of
+    /// either kind was delivered for yet (the in-app banner shown, or a notification handed over with its banner), oldest
+    /// first. Bounded by the open list: an ask goes as it leaves it. Each ``update(entries:mayShow:onlyInactive:forgets:text:)``
+    /// offers the newest one due its in-app banner (``nextDue()``).
+    @ObservationIgnored private var due: [Shown] = []
+    /// The asks whose notifier read (``alerted``) is under way, and those of them whose system choice was released meanwhile:
+    /// the read's answer is stale for those.
+    @ObservationIgnored private var asking: Set<String> = []
+    @ObservationIgnored private var askedStale: Set<String> = []
+    /// Counts the resets: a notifier read begun before one does nothing after it.
+    @ObservationIgnored private var generation = 0
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var arming: Task<Void, Never>?
     @ObservationIgnored private let now: @MainActor () -> Date
@@ -112,7 +114,7 @@ public final class ArrivalBanner {
     /// The feed was cleared: its batch changes go with their counts, in the choices too.
     public func feedCleared() {
         arrivals.forgetFeed()
-        fallbacks = []
+        due = []
         choices.feedCleared()
         dismiss()
     }
@@ -121,9 +123,9 @@ public final class ArrivalBanner {
     /// banner back (``ArrivalGates``); when it is false whatever shows goes and the arrivals are used up, so that they do not
     /// show later. [forgets]: the approvals' drop count (``ApprovalsRepository/forgetCount``), which tells an entry answered or
     /// expired from one dropped with the list. [text]: the line for an arrival. The newest of several shows; each arrival taken
-    /// gets its choice (``BannerChoices``), and one whose notification's wait already ended gets no banner. An arrival whose
-    /// system choice from the banner was released since is offered its in-app banner here, once (``reoffer(open:hold:)``;
-    /// chosen; not in the spec). A sheet, a cover or
+    /// gets its choice (``BannerChoices``), and one whose notification's wait already ended gets no banner. With nothing
+    /// showing and the gates open, the newest ask still due its in-app banner in the ledger shows (``nextDue()``; chosen; not
+    /// in the spec). A sheet, a cover or
     /// an alert presented over the shell, read live here and again as a banner shows, counts as a gate that says no.
     /// [onlyInactive]: the one gate that says no is the scene not being active. Then an arrival whose key has no choice is not
     /// used up: it stays waiting, and shows when the scene is active again, within the time an arrival waits (chosen; not in
@@ -140,17 +142,23 @@ public final class ArrivalBanner {
         laterAsksTaken(taken)
         choices.gatesOpen = open
         for k in taken.quiet { choices.choose(k, .system) }
-        let offered = reoffer(open: open, hold: hold)
+        record(taken.arrivals, text: text)
         guard open else {
-            for f in taken.arrivals { system(Shown(arrival: f, text: text(f)), listOnly: true) }
+            for f in taken.arrivals { choices.choose(f.key, .system, listOnly: true) }
             return dismiss()
         }
-        refresh(entries, offered: offered)
+        if let c = current, !entries.contains(where: { $0.key == c.arrival.key }) { dismiss() }
         let fresh = taken.arrivals.filter { choices.choices[$0.key] != .system }
-        for f in taken.arrivals where choices.choices[f.key] == .system { keep(Shown(arrival: f, text: text(f))) }
-        guard let last = fresh.last else { return }
-        for f in fresh.dropLast() { system(Shown(arrival: f, text: text(f))) }
-        let s = Shown(arrival: last, text: text(last))
+        if let last = fresh.last {
+            for f in fresh.dropLast() { choices.choose(f.key, .system) }
+            arrive(Shown(arrival: last, text: text(last)))
+        }
+        if current == nil, let s = nextDue() { show(s, reclaim: true) }
+    }
+
+    /// The newest arrival taken, with the gates open: it shows, or, with another request's banner showing, it gets its system
+    /// banner unless its notification will show none.
+    private func arrive(_ s: Shown) {
         guard current != nil else { return show(s) }
         // Another request's banner shows, and there is no queue: this one gets its system banner, unless its notification will
         // show none (notifications not allowed, the banner style None, none posted); then its banner replaces the one showing.
@@ -159,88 +167,60 @@ public final class ArrivalBanner {
         // add has begun: the notifier then answers that none shows, and its banner replaces the one showing rather than its
         // getting a system banner. Accepted: it still gets one banner, the in-app one, and its notification then the sound and
         // the list only; the banner it replaced was shown.
+        let key = s.arrival.key
         let ask = alerted
+        let generation = generation
+        asking.insert(key)
         Task { [weak self] in
-            let banners = await ask(last.itemID)
+            let banners = await ask(s.arrival.itemID)
+            // A read begun before a reset (the shell mounted again) does nothing.
+            guard let self, generation == self.generation else { return }
+            asking.remove(key)
+            // Its ask may be due now that the read is over.
+            defer { revision += 1 }
+            // A stale answer makes no choice: the ask's system choice was released during the read, or a choice was made.
+            guard askedStale.remove(key) == nil, choices.choices[key] == nil else { return }
             // The world may have changed during the ask: the entry answered or dropped, its `exp` passed, or the vault locked,
             // held or due, or a sheet presented. Only a request still open, with the gates still open, takes the banner, and
-            // ``show(_:)`` reads the clock and the gates again.
-            guard let self, choices.isOpen(last.key) else { return }
+            // ``show(_:reclaim:)`` reads the clock and the gates again.
+            guard choices.isOpen(key) else { return }
             if !banners, choices.gatesOpen == true {
                 show(s)
             } else {
-                system(s, listOnly: choices.gatesOpen != true)
+                choices.choose(key, .system, listOnly: choices.gatesOpen != true)
             }
         }
     }
 
-    /// The gates open: the banner showing goes if its request left the list, and a released fallback offered shows.
-    private func refresh(_ entries: [PendingApproval], offered: Shown?) {
-        if let c = current, !entries.contains(where: { $0.key == c.arrival.key }) { dismiss() }
-        if let offered { show(offered) }
+    /// Adds the time-critical arrivals taken to the ledger, and takes out the asks that left the open list or had a banner
+    /// delivered.
+    private func record(_ taken: [ApprovalArrival], text: (ApprovalArrival) -> String) {
+        for f in taken {
+            due.removeAll { $0.arrival.key == f.key }
+            due.append(Shown(arrival: f, text: text(f)))
+        }
+        due.removeAll { !choices.isOpen($0.arrival.key) || choices.isDelivered($0.arrival.key) }
     }
 
-    /// [s]'s request gets the system banner, and [s] is kept as its fallback.
-    private func system(_ s: Shown, listOnly: Bool = false) {
-        choices.choose(s.arrival.key, .system, listOnly: listOnly)
-        keep(s)
+    /// The newest ask due its in-app banner: in the ledger (open, listed, its arrival used up, no banner delivered), with no
+    /// system presentation in flight (a notification of it waiting in `willPresent`, or a notifier read under way), and not
+    /// expired. The others follow, one each time the banner showing goes.
+    private func nextDue() -> Shown? {
+        due.last { s in
+            let key = s.arrival.key
+            return !choices.waiting(key) && !asking.contains(key) && (s.arrival.entry.exp.map { $0 > now() } ?? true)
+        }
     }
 
-    /// Keeps [s] as its request's fallback while the request's choice is an undelivered system one. At ``fallbackLimit``
-    /// the oldest goes, and its request's system choice is kept for good rather than dropped silently: its notification,
-    /// presented again, gets the usual options (its system banner), and otherwise the request stays in the list only; no
-    /// later take gives it the in-app banner.
-    private func keep(_ s: Shown) {
-        let key = s.arrival.key
-        fallbacks.removeAll { $0.key == key }
-        guard choices.choices[key] == .system, !choices.isDelivered(key) else { return }
-        fallbacks.removeAll { choices.isDelivered($0.key) }
-        fallbacks.append(Fallback(shown: s))
-        while fallbacks.count > Self.fallbackLimit { keepForGood(fallbacks.removeFirst().key) }
-    }
-
-    /// [key]'s system choice is made and kept for good (a released one has none).
-    private func keepForGood(_ key: String) {
-        choices.choose(key, .system)
-        choices.keepForGood(key)
-    }
-
-    /// The most fallbacks kept (chosen; not in the spec).
-    static let fallbackLimit = 64
-
-    /// [key]'s system choice was released (its notification's presentation abandoned before any banner showed): its fallback
-    /// waits for the next update, which the shell makes as ``revision`` changes.
+    /// [key]'s system choice was released (its notification's presentation abandoned before any banner showed): a notifier read
+    /// under way for it is stale, and the ask is due again at the next update, which the shell makes as ``revision`` changes.
     private func released(_ key: String) {
-        guard let i = fallbacks.firstIndex(where: { $0.key == key }) else { return }
-        fallbacks[i].released = true
+        if asking.contains(key) { askedStale.insert(key) }
         revision += 1
     }
 
-    /// The fallbacks against this update's open list and gates. One whose request left the list or had its banner delivered
-    /// goes; a released one whose request got a choice since is a fallback again if that is an undelivered system choice, and
-    /// otherwise goes. A released one is offered once: with the gates open, the newest is returned to show (replacing the
-    /// banner showing, even a newer request's), and the others keep their system choice for good; with only the scene not
-    /// active it waits for the update that opens the gates; with another gate closed (the Approvals list or a request in
-    /// front, a sheet, the app lock) it goes, its request listed only (all chosen; not in the spec).
-    private func reoffer(open: Bool, hold: Bool) -> Shown? {
-        fallbacks = fallbacks.compactMap { f in
-            guard choices.isOpen(f.key), !choices.isDelivered(f.key) else { return nil }
-            guard let c = choices.choices[f.key] else { return f.released ? f : nil }
-            return c == .system ? Fallback(shown: f.shown) : nil
-        }
-        let released = fallbacks.filter(\.released)
-        guard !released.isEmpty, !hold else { return nil }
-        fallbacks.removeAll(where: \.released)
-        guard open, let newest = released.last else {
-            for f in released { choices.choose(f.key, .system, listOnly: true) }
-            return nil
-        }
-        for f in released.dropLast() { keepForGood(f.key) }
-        return newest.shown
-    }
-
-    /// The fallbacks' keys, oldest first (tests).
-    var fallbackKeys: [String] { fallbacks.map(\.key) }
+    /// The ledger's keys, oldest first (tests).
+    var dueKeys: [String] { due.map(\.arrival.key) }
 
     /// A batch's changes taken, each with the ask whose banner answers for its notification, or none.
     private func laterAsksTaken(_ taken: ApprovalArrivals.Taken) {
@@ -249,17 +229,27 @@ public final class ArrivalBanner {
 
     /// Shows [s] if it may show now, read live: nothing covers the shell (the app lock, a sheet, a cover or an alert; the
     /// banner showing is then under it, and goes), the vault is not locked, held or due, and its request has not expired by
-    /// the clock. Otherwise it gets the system banner.
-    private func show(_ s: Shown) {
+    /// the clock. Otherwise it gets the system banner, and stays due in the ledger. [reclaim]: an ask due its in-app banner,
+    /// whose undelivered system choice gives way to it.
+    private func show(_ s: Shown, reclaim: Bool = false) {
+        let key = s.arrival.key
         guard !covered(), !presented() else {
-            system(s, listOnly: true)
+            choices.choose(key, .system, listOnly: true)
             return dismiss()
         }
-        guard !blocked() else { return system(s) }
+        guard !blocked() else {
+            choices.choose(key, .system)
+            return
+        }
         // An expired request never gives a batch's update in place the system banner.
-        guard s.arrival.entry.exp.map({ $0 > now() }) ?? true else { return system(s, listOnly: true) }
-        // A wait past its deadline, its timer not run yet, ends first: its system choice keeps this arrival as its fallback.
-        guard choices.choose(s.arrival.key, .inApp) == .inApp else { return keep(s) }
+        guard s.arrival.entry.exp.map({ $0 > now() }) ?? true else {
+            choices.choose(key, .system, listOnly: true)
+            return
+        }
+        if reclaim { choices.reclaim(key) }
+        // A wait past its deadline, its timer not run yet, ends first: then the system choice holds, and the ask stays due.
+        guard choices.choose(key, .inApp) == .inApp else { return }
+        due.removeAll { $0.arrival.key == key }
         timer?.cancel()
         arming?.cancel()
         current = s
@@ -294,8 +284,9 @@ public final class ArrivalBanner {
         if armed { dismiss() }
     }
 
-    /// The time, or a gate.
+    /// The time, or a gate. When a banner goes with asks due, the shell's next update offers the next one.
     public func dismiss() {
+        if current != nil, !due.isEmpty { revision += 1 }
         timer?.cancel()
         timer = nil
         arming?.cancel()
@@ -311,7 +302,10 @@ public final class ArrivalBanner {
     /// Nothing waiting and nothing showing (the app lock, a lock, the background).
     public func reset() {
         arrivals.reset()
-        fallbacks = []
+        due = []
+        asking = []
+        askedStale = []
+        generation += 1
         choices.gatesOpen = nil
         dismiss()
     }

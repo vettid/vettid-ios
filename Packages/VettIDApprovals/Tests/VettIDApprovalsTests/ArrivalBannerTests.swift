@@ -82,6 +82,16 @@ import Testing
     }
 
     static let auth = Samples.auth("a1", conn: "c1", purpose: .signin)
+
+    /// The notification of [ref] (or of [item]'s later ask at [laterAsk]), presented while its request's system choice holds:
+    /// its system banner shows, delivered, so the request is no longer due its in-app banner.
+    func deliver(_ b: ArrivalBanner, _ ref: String = "a1", item: String? = nil, laterAsk: Int? = nil) async {
+        let note = BannerChoices.Note(
+            kind: "connection.authenticate.requested", ref: ref, connectionID: "c1", itemID: item, laterAsk: laterAsk
+        )
+        #expect(await b.choices.answer(note, blocked: { false }, active: { true }) == .usual, "its system banner")
+    }
+
     static func text(_ a: ApprovalArrival) -> String { "T:\(a.key)" }
     static func arrive(_ b: ArrivalBanner, _ ref: String = "a1", item: String = "item-1", kind: String = "connection.authenticate.requested") {
         b.arrived(kind: kind, ref: ref, itemID: item)
@@ -130,7 +140,8 @@ import Testing
         #expect(b.current == nil)
     }
 
-    @Test func noBannerWhereTheGatesSayNoAndItDoesNotComeLater() {
+    /// The gates saying no: no banner, and its notification's system banner shows; it does not come later.
+    @Test func noBannerWhereTheGatesSayNoAndItDoesNotComeLater() async {
         var cases: [(String, (inout ArrivalGates) -> Void)] = []
         cases.append(("approvals", { $0.onApprovals = true }))
         cases.append(("a request or flow", { $0.requestOrFlow = true }))
@@ -148,6 +159,7 @@ import Testing
             Self.arrive(b)
             b.update(entries: [Self.auth], mayShow: g.mayShow, text: Self.text)
             #expect(b.current == nil, "\(name)")
+            await deliver(b)
             b.update(entries: [Self.auth], mayShow: true, text: Self.text)
             #expect(b.current == nil, "\(name): not shown after the gate lifts")
         }
@@ -294,12 +306,13 @@ import Testing
         #expect(taps.itemID == "item-2")
     }
 
-    @Test func nothingShowsWhileTheLockIsComingUp() {
+    @Test func nothingShowsWhileTheLockIsComingUp() async {
         let lock = OSAllocatedUnfairLock(initialState: true)
         let b = banner(covered: { lock.withLock { $0 } })
         Self.arrive(b)
         b.update(entries: [Self.auth], mayShow: true, text: Self.text)
         #expect(b.current == nil)
+        await deliver(b)
         lock.withLock { $0 = false }
         b.update(entries: [Self.auth], mayShow: true, text: Self.text)
         #expect(b.current == nil, "used up while covered")
@@ -384,11 +397,12 @@ import Testing
         #expect(b.current == nil, "after a clear the count is set again, not compared")
     }
 
-    @Test func aBatchChangeWhereTheGatesSayNoIsUsedUp() {
+    @Test func aBatchChangeWhereTheGatesSayNoIsUsedUp() async {
         let b = banner(now: Self.t)
         b.itemsChanged(Self.batch(nil))
         b.itemsChanged(Self.batch(2))
         b.update(entries: [Self.ask("a2")], mayShow: false, text: Self.text)
+        await deliver(b, item: "batch-1", laterAsk: 2)
         b.update(entries: [Self.ask("a2")], mayShow: true, text: Self.text)
         #expect(b.current == nil)
     }
@@ -455,6 +469,7 @@ import Testing
         await settle()
         #expect(b.current?.arrival.key == "auth:a1")
         #expect(b.choices.choices == ["auth:a1": .inApp, "auth:a2": .system])
+        await deliver(b, "a2")
         b.dismiss()
         b.update(entries: [Self.auth, second], mayShow: true, text: Self.text)
         await settle()
@@ -502,10 +517,12 @@ import Testing
         #expect(b.choices.gatesOpen == nil, "not known after a reset")
     }
 
-    /// A notification whose wait ended with no entry chose the system banner: the entry, when it comes, gets no in-app one.
-    @Test func anEntryAfterItsNotificationsWaitEndedGetsNoBanner() {
+    /// A notification whose wait ended with no entry chose the system banner, and showed it: the entry, when it comes, gets no
+    /// in-app one.
+    @Test func anEntryAfterItsNotificationsWaitEndedGetsNoBanner() async {
         let b = banner()
         b.choices.choose("auth:a1", .system)
+        await deliver(b)
         Self.arrive(b)
         b.update(entries: [Self.auth], mayShow: true, text: Self.text)
         #expect(b.current == nil)

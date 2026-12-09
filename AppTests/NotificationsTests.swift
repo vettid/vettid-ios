@@ -144,7 +144,7 @@ struct NotificationsTests {
     }
 
     /// IOS-PLAN 0.1.95 §4.12: a batch's later ask is judged by its own ask, not by its batch item's `ref` (the first ask's,
-    /// which got the system banner here). New, it gets the sound and the list only, its in-app banner showing; updated in
+    /// which got the system banner here, its notification showing it). New, it gets the sound and the list only, its in-app banner showing; updated in
     /// place, the list only, with no sound.
     @Test func aBatchsLaterAskIsJudgedByItsOwnAsk() async {
         let n = Self.live()
@@ -156,9 +156,11 @@ struct NotificationsTests {
             ))
         }
         let batch = { (count: Int?) in [ArrivalFeedItem(itemID: "batch-1", kind: kind, connectionID: "c1", count: count)] }
+        let first = RequestMark(kind: kind, ref: "a1", connectionID: "c1")
         n.arrivals.itemsChanged(batch(nil))
         n.arrivals.arrived(kind: kind, ref: "a1", itemID: "batch-1")
         n.arrivals.update(entries: [ask("a1")], mayShow: false) { $0.key }
+        #expect(await n.present(first, id: "batch-1", level: .timeSensitive, posting: 1) == [.banner, .list, .sound])
         n.arrivals.update(entries: [ask("a1")], mayShow: true) { $0.key }
         n.arrivals.itemsChanged(batch(2))
         n.arrivals.update(entries: [ask("a1"), ask("a2")], mayShow: true) { $0.key }
@@ -166,7 +168,6 @@ struct NotificationsTests {
         let later = RequestMark(kind: kind, ref: "a1", connectionID: "c1", laterAsk: 2)
         #expect(await n.present(later, id: "batch-1", level: .timeSensitive, posting: 1) == [.list, .sound])
         #expect(await n.present(later, id: "batch-1", level: .passive, posting: 1) == [.list])
-        let first = RequestMark(kind: kind, ref: "a1", connectionID: "c1")
         #expect(await n.present(first, id: "batch-1", level: .timeSensitive, posting: 1) == [.banner, .list, .sound])
     }
 
