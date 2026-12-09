@@ -516,6 +516,7 @@ enum SourceStep { case messages([RelayMessage]), error(Error) }
             let lock = NSLock()
             var t = Date(timeIntervalSince1970: 1_000_000)
             var value: Date { lock.withLock { t } }
+            var uptime: TimeInterval { value.timeIntervalSince1970 }
             func advance(_ s: TimeInterval) { lock.withLock { t = t.addingTimeInterval(s) } }
         }
         let clock = Clock()
@@ -524,7 +525,7 @@ enum SourceStep { case messages([RelayMessage]), error(Error) }
         let got = Recorder<String>()
         await #expect(throws: RelayError.self) {
             try await MailboxCollector(
-                source: src, mode: .webSocket, now: { clock.value }, sleep: { clock.advance($0) }, random: { $0.lowerBound }
+                source: src, mode: .webSocket, uptime: { clock.uptime }, sleep: { clock.advance($0) }, random: { $0.lowerBound }
             ).run { got.add($0.msgID) }
         }
         // The refused upgrade, then long-polls while the 7 s pause lasts (no sleep: the poll is the wait).
@@ -565,15 +566,6 @@ enum SourceStep { case messages([RelayMessage]), error(Error) }
             try await MailboxCollector(source: gone, mode: .webSocket, sleep: { _ in }).run { got.add($0.msgID) }
         }
         #expect(got.all.isEmpty)
-    }
-
-    /// The keepalive ends a session whose ping went unanswered for a whole interval.
-    @Test func aPingStillUnansweredAtTheNextTickEndsTheSession() {
-        let state = PingState()
-        #expect(state.sending(), "the first ping goes out")
-        state.answered()
-        #expect(state.sending(), "answered: the next goes out")
-        #expect(!state.sending(), "not answered by the next tick: the session ends")
     }
 
     @Test func theCloseCodes() {

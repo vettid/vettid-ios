@@ -31,7 +31,7 @@ public struct DeviceConfig: Sendable {
     public let uptime: @Sendable () -> TimeInterval
 
     /// `CLOCK_MONOTONIC`, which on Apple's systems keeps counting while the phone sleeps (`systemUptime` does not).
-    @Sendable public static func monotonicNow() -> TimeInterval { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1e9 }
+    @Sendable public static func monotonicNow() -> TimeInterval { MailboxCollector.monotonicNow() }
 
     public init(
         role: String = roleApp,
