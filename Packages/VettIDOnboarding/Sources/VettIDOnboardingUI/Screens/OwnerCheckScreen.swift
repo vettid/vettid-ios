@@ -172,7 +172,7 @@ public struct OwnerCheckScreen: View {
             },
             topActions: {
                 if state.cancelBesideLock {
-                    TopBarTextAction(OnboardingStrings.ownerCheckCancel) {
+                    TopBarTextAction(OnboardingStrings.ownerCheckCancel, enabled: state.cancelAllowed) {
                         pin.clear()
                         onCancel()
                     }
@@ -366,37 +366,68 @@ public struct OwnerCheckScreen: View {
     }
 }
 
-/// The checks left, a running backoff, or a failure.
+/// The checks left, a running backoff, and the last answer: a failure shows at once, a backoff counting down included (a
+/// Lock vault that failed during it is never hidden until the countdown ends).
 struct OwnerCheckMessageView: View {
     let state: OwnerCheckScreenState
     let title: String
     @Environment(\.vettIDColors) private var colors
 
-    var body: some View {
+    /// What the view shows of [state].
+    struct Lines: Equatable {
+        var checksLeft: Int?
+        /// The backoff's seconds left, counting down.
+        var wait: Int64?
+        /// A backoff whose wait the vault did not say.
+        var backoff = false
+        var maybeCounted: Int?
+        var failure: FailureKind?
+    }
+
+    static func lines(_ state: OwnerCheckScreenState) -> Lines {
+        var l = Lines()
         // The approved line says the tries left itself, and the lock text needs no count beside it.
-        if let left = state.checksLeft, state.unlockedWrong == nil, !state.locked, state.watch == .none {
+        if let left = state.checksLeft, state.unlockedWrong == nil, !state.locked, state.watch == .none { l.checksLeft = left }
+        if state.waitSeconds > 0 {
+            l.wait = state.waitSeconds
+        } else if state.message == .backoff {
+            l.backoff = true
+        } else if case .maybeCounted(let atLeast)? = state.message {
+            l.maybeCounted = atLeast
+        }
+        // (chosen; not in the spec) Beside a running countdown too: the member's Lock vault may fail during it.
+        if case .failed(let kind, _)? = state.message { l.failure = kind }
+        return l
+    }
+
+    var body: some View {
+        let lines = Self.lines(state)
+        if let left = lines.checksLeft {
             Text(OnboardingStrings.ownerCheckChecksLeft(left))
                 .vettIDFont(.bodyMedium)
                 .foregroundStyle(left <= OwnerCheckScreen.warnLeft ? colors.error : colors.onSurfaceVariant)
                 .announced(OnboardingStrings.ownerCheckChecksLeft(left))
                 .accessibilityIdentifier("owner_check_left")
         }
-        if state.waitSeconds > 0 {
-            Text(OnboardingStrings.ownerCheckBackoffWait(formatWait(state.waitSeconds)))
+        if let wait = lines.wait {
+            Text(OnboardingStrings.ownerCheckBackoffWait(formatWait(wait)))
                 .vettIDFont(.bodyMedium)
                 // Said once when the wait starts, never at each tick.
-                .accessibilityLabel(OnboardingStrings.ownerCheckBackoffWait(spokenDuration(state.waitSeconds)))
-                .announcedOnce(OnboardingStrings.ownerCheckBackoffWait(spokenDuration(state.waitSeconds)))
+                .accessibilityLabel(OnboardingStrings.ownerCheckBackoffWait(spokenDuration(wait)))
+                .announcedOnce(OnboardingStrings.ownerCheckBackoffWait(spokenDuration(wait)))
                 .accessibilityIdentifier("owner_check_wait")
-        } else if state.message == .backoff {
+        }
+        if lines.backoff {
             Text(OnboardingStrings.ownerCheckBackoff).vettIDFont(.bodyMedium).announced(OnboardingStrings.ownerCheckBackoff)
-        } else if case .maybeCounted(let atLeast)? = state.message {
+        }
+        if let atLeast = lines.maybeCounted {
             // (VAULT-MESSAGING 0.73.2 §3.6.5) The check may have counted: the fewest tries that may remain.
             Text(OnboardingStrings.unlockCheckMaybeCounted(atLeast))
                 .vettIDFont(.bodyMedium)
                 .announced(OnboardingStrings.unlockCheckMaybeCounted(atLeast), .assertive)
                 .accessibilityIdentifier("owner_check_maybe_counted")
-        } else if case .failed(let kind, _)? = state.message {
+        }
+        if let kind = lines.failure {
             NoticeCard(.urgent, title: kind.title(or: title), message: kind.message(timeScale: state.timeScale), announce: .assertive)
                 .accessibilityIdentifier("owner_check_failed")
         }

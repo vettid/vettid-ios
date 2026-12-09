@@ -53,32 +53,37 @@ import VettIDVault
         #expect(m.carriedFailure(now: at) == .maybeCounted(atLeast: 3))
     }
 
+    /// The seconds the gated check would show at [now] of the carried deadline (0: none).
+    private func left(_ m: ShellModel, _ now: ContinuousClock.Instant) -> Int64 {
+        m.carriedDeadline(now: now)?.remaining(now: now) ?? 0
+    }
+
     /// (chosen; not in the spec) The asked check's backoff is carried to the gated check that takes its place, as the same
-    /// deadline on the monotonic clock: the gated one counts down what is left (rounded up), not from zero; told again while
-    /// it runs, the deadline stays; a new check out, the end of the asked check or a reset drop it.
+    /// deadline on the monotonic clock: the gated one counts down what is left (shown rounded up), not from zero; told again
+    /// while it runs, the deadline stays; a new check out, the end of the asked check or a reset drop it.
     @Test func anAskedChecksBackoffIsCarriedToTheSameMoment() {
         let m = model
         let at = ContinuousClock.now
         m.ownerCheck(holdOff: false)
         m.askedCheck(out: true, message: nil, now: at)
         m.askedCheck(out: false, message: .backoff, wait: 30, now: at)
-        #expect(m.carriedWait(now: at) == 30)
-        #expect(m.carriedWait(now: at.advanced(by: .milliseconds(10_500))) == 20, "what is left, rounded up")
+        #expect(left(m, at) == 30)
+        #expect(left(m, at.advanced(by: .milliseconds(10_500))) == 20, "what is left, rounded up")
         m.askedCheck(out: false, message: .backoff, wait: 25, now: at.advanced(by: .seconds(5)))
-        #expect(m.carriedWait(now: at.advanced(by: .seconds(10))) == 20, "told again: the same moment")
-        #expect(m.carriedWait(now: at.advanced(by: .seconds(30))) == 0, "over")
+        #expect(left(m, at.advanced(by: .seconds(10))) == 20, "told again: the same moment")
+        #expect(left(m, at.advanced(by: .seconds(30))) == 0, "over")
         m.shown()
         m.askedCheckGone()
-        #expect(m.carriedWait(now: at.advanced(by: .seconds(1))) == 29, "kept for the gated check")
+        #expect(left(m, at.advanced(by: .seconds(1))) == 29, "kept for the gated check")
         m.gatedCheckDone()
-        #expect(m.carriedWait(now: at) == 0)
+        #expect(left(m, at) == 0)
         let ends: [() -> Void] = [
             { m.ownerCheck(holdOff: true) }, { m.ownerCheckDone() }, { m.reset() }, { m.askedCheck(out: true, message: nil) },
         ]
         for end in ends {
             m.askedCheck(out: false, message: .backoff, wait: 30)
             end()
-            #expect(m.carriedWait() == 0)
+            #expect(m.carriedDeadline() == nil)
         }
     }
 

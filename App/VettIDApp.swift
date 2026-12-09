@@ -353,7 +353,7 @@ struct AppRoot: View {
                     // The gated check passed or went: an earlier asked check's failure is not carried to a later one.
                     if !$0 { shell.gatedCheckDone() }
                 },
-                askedOut: shell.askedOut, askedFailure: { shell.carriedFailure() }, askedWait: { shell.carriedWait() }
+                askedOut: shell.askedOut, askedFailure: { shell.carriedFailure() }, askedWait: { shell.carriedDeadline() }
             ) { gate, now in
                 let screen = OpenAppScreen.of(behind: vault.releaseUpdate.behind, checking: vault.releaseUpdate.checking)
                 switch screen {
@@ -427,9 +427,9 @@ struct OwnerCheckGateView<Content: View>: View {
     var askedOut = false
     /// What the asked check was last answered, said by the gated check that took its place (``ShellModel/carriedFailure(now:)``).
     var askedFailure: @MainActor () -> OwnerCheckMessage? = { nil }
-    /// The seconds left of the asked check's backoff, counted down by the gated check that took its place
-    /// (``ShellModel/carriedWait(now:)``).
-    var askedWait: @MainActor () -> Int64 = { 0 }
+    /// The deadline of the asked check's backoff, counted down to by the gated check that took its place
+    /// (``ShellModel/carriedDeadline(now:)``).
+    var askedWait: @MainActor () -> WaitDeadline? = { nil }
     @ViewBuilder let content: (OwnerCheckGate, Date) -> Content
     /// The check screen was opened and is not done yet: it stays until the member goes on, so that a check that passed
     /// with the presence not recorded shows its notice (VAULT-MESSAGING §11.14.5), as vettid-android's route does until `onDone`.

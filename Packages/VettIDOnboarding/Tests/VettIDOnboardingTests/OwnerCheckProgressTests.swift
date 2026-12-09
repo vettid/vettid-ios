@@ -300,7 +300,7 @@ import VettIDDataTesting
     }
 
     /// The held failure: the lock's notice, Lock vault and Continue, no entries, nothing closed by itself.
-    private func expectHeldFailure(_ vm: OwnerCheckViewModel, _ kind: FailureKind = .network) {
+    func expectHeldFailure(_ vm: OwnerCheckViewModel, _ kind: FailureKind = .network) {
         let s = vm.state
         #expect(s.passedLockFailed && !s.passed && !s.passedTick, "held, not closed")
         if case .failed(kind, _)? = s.message {} else { Issue.record("the lock's failure: \(String(describing: s.message))") }
@@ -315,8 +315,8 @@ import VettIDDataTesting
         await sendHeld(vm)
         vm.lockVault()
         for _ in 0..<200 where !vault.calls.contains("lock") { await Task.yield() }
-        // The first lock goes through late; the member left and came back meanwhile, and locks again.
-        vm.cancel()
+        // The first lock goes through late; the screen started again meanwhile, and the member locks again.
+        vm.start(.gated)
         answer.complete(())
         for _ in 0..<200 where vm.checksOut > 0 { await Task.yield() }
         vault.onLock = nil
@@ -415,7 +415,7 @@ import VettIDDataTesting
     /// A gated check opened with the asked check's backoff still running counts down from what is left, not from zero.
     @Test func aCarriedBackoffCountsDown() async {
         let vm = OwnerCheckViewModel(repo: vault, vault: vault, tick: { try await Task.sleep(for: .seconds(100)) })
-        vm.start(.gated, wait: 20)
+        vm.start(.gated, wait: WaitDeadline(seconds: 20))
         await vm.settle()
         #expect(vm.state.waitSeconds == 20 && !vm.state.entriesAllowed)
         vm.setPin("975310")
