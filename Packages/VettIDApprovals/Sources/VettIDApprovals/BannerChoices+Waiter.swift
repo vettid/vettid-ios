@@ -4,10 +4,20 @@ import VettIDData
 extension BannerChoices {
     /// Marks [keys] delivered by their own key, with or without a reservation (a replay, a timed-out wait), the oldest
     /// forgotten past ``deliveredCap``.
+    /// A key still open or owed is never evicted at the cap.
     func markDelivered(_ keys: [String]) {
         for k in keys where !deliveredKeys.contains(k) { deliveredKeys.append(k) }
-        if deliveredKeys.count > Self.deliveredCap { deliveredKeys.removeFirst(deliveredKeys.count - Self.deliveredCap) }
+        var over = deliveredKeys.count - Self.deliveredCap
+        guard over > 0 else { return }
+        deliveredKeys.removeAll { k in
+            guard over > 0, !isOpen(k), !owed.isOwed(k) else { return false }
+            over -= 1
+            return true
+        }
     }
+
+    /// Forgets the delivered marks (a vault lock, a wipe: what was owed goes with them).
+    func forgetDelivered() { deliveredKeys = [] }
 
     /// What an owed request's delivery reads (IOS-PLAN 0.1.96 §4.12): the iPhone's banner settings as last read (nil while
     /// a read is under way or before the first), a wait for that read, a sleep, the clock, and whether a request is owed now
@@ -34,27 +44,56 @@ extension BannerChoices {
     /// A `willPresent` more than 3 s after its posting, for a request still owed, is answered `[]` and its notification
     /// removed: the owed in-app banner follows (IOS-PLAN 0.1.96 §4.12). One whose owed banner appeared is no longer owed.
     func isLate(_ note: Note) -> Bool {
-        guard note.postedAt != nil, let key = note.key, owed.isOwed(key) else { return false }
+        guard note.postedAt != nil, let key = askKey(note), owed.isOwed(key) else { return false }
         return owedLeft(note) == .zero
+    }
+
+    /// The ask [note] is for: a batch's later ask's own key once its change is taken with one, else the notification's.
+    func askKey(_ note: Note) -> String? {
+        if let item = note.itemID, let count = note.laterAsk, let k = laterKey(item, count) { return k }
+        return note.key
     }
 
     /// A notification handed over with a banner among its options. Delivered when the iPhone's settings allow a banner; a
     /// read of them still under way is waited for within the 3 s after the posting, and one still unknown then delivered
     /// nothing. A removal after the handoff (the background, a read, a lock) does not undo a delivery.
-    func delivered(_ note: Note, relied: String?) async {
+    /// [still]: read again after that wait; when the request was blocked, removed, ended or cleared meanwhile, nothing is
+    /// delivered and false is returned (the answer becomes none).
+    func delivered(_ note: Note, relied: String?, still: @MainActor () -> Bool) async -> Bool {
         var shows = owed.bannersShow()
         if shows == nil {
-            let read = owed.settingsRead, sleep = owed.sleep, left = owedLeft(note)
-            await withTaskGroup(of: Void.self) { g in
-                g.addTask { await read() }
-                g.addTask { try? await sleep(left) }
-                await g.next()
-                g.cancelAll()
+            await firstOf(owed.settingsRead, or: owed.sleep, owedLeft(note))
+            guard still() else {
+                handed(relied, shown: false)
+                return false
             }
             shows = owed.bannersShow()
         }
-        if shows == true { markDelivered([note.key, relied].compactMap { $0 }) }
+        if shows == true { markDelivered([note.key, askKey(note), relied].compactMap { $0 }) }
         handed(relied, shown: shows == true)
+        return true
+    }
+
+    /// Waits for [read] or [sleep] of [limit], whichever ends first, the other cancelled: a read that ignores cancellation
+    /// does not hold the bound.
+    private func firstOf(
+        _ read: @escaping @MainActor () async -> Void, or sleep: @escaping @Sendable (Duration) async throws -> Void,
+        _ limit: Duration
+    ) async {
+        let race = Race()
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            race.continuation = c
+            race.tasks = [
+                Task { @MainActor in
+                    await read()
+                    race.end()
+                },
+                Task { @MainActor in
+                    try? await sleep(limit)
+                    race.end()
+                },
+            ]
+        }
     }
 
     /// How many keys are kept as delivered by their own key (chosen; not in the spec).
@@ -66,12 +105,6 @@ extension BannerChoices {
         case inApp
         /// The usual options (a banner with its sound; the list only for a passive one).
         case usual
-        /// The options of a system banner (`[.banner, .list, .sound]`), also for an update in place: a batch change's
-        /// notification whose new asks include a time-critical one that got no in-app banner, not expired, with no gate saying
-        /// list only, once per ask (IOS-PLAN 0.1.95 §4.12 gives a time-critical later ask an alert of its own; chosen; not in
-        /// the spec: which ask the change brought is not known). Whether iOS shows a banner, and plays a sound, for a passive
-        /// update with these options is checked on the iPhone.
-        case alert
         /// Not presented, and removed by its identifier.
         case remove
     }
@@ -163,5 +196,17 @@ extension BannerChoices {
             decide = nil
             continuation.resume(returning: answer)
         }
+    }
+}
+
+/// Two waits racing: the first to end resumes the waiter, once, and cancels the other.
+@MainActor private final class Race {
+    var continuation: CheckedContinuation<Void, Never>?
+    var tasks: [Task<Void, Never>] = []
+
+    func end() {
+        continuation?.resume()
+        continuation = nil
+        for t in tasks { t.cancel() }
     }
 }

@@ -50,6 +50,8 @@ public final class FeedNotifier {
     private(set) var posted = Set<String>()
     /// Each posted notification's posting, numbered in order: a notification replaced in place gets a new one.
     private var postings: [String: Int] = [:]
+    /// When each current posting was made (IOS-PLAN 0.1.96 §4.12: an owed request's presentation is waited for 3 s after it).
+    private var postedAt: [String: Date] = [:]
     private var postingCount = 0
     /// The items whose latest arrival got an alerting (not passive) notification, until the in-app banner asks
     /// (``takeAlerted(_:)``) or the item's next arrival: an update of a batch's notification does not alert, and nothing is
@@ -144,10 +146,14 @@ public final class FeedNotifier {
     /// place since has another.
     public func posting(_ id: String) -> Int? { posted.contains(id) ? postings[id] : nil }
 
+    /// When [posting] of [id] was posted by this notifier, while it is the current one.
+    public func postedAt(_ id: String, posting: Int) -> Date? { self.posting(id) == posting ? postedAt[id] : nil }
+
     /// Removes the notification [id] (the app answered it with no presentation, IOS-PLAN 0.1.95 §4.12).
     public func remove(_ id: String) {
         posted.remove(id)
         postings[id] = nil
+        postedAt[id] = nil
         forget([id])
         poster.remove([id])
     }
@@ -246,8 +252,12 @@ public final class FeedNotifier {
         posted.insert(item.itemID)
         postingCount += 1
         postings[item.itemID] = postingCount
+        postedAt[item.itemID] = Date()
         n.posting = postingCount
-        if postings.count > posted.count * 2 + 64 { postings = postings.filter { posted.contains($0.key) } }
+        if postings.count > posted.count * 2 + 64 {
+            postings = postings.filter { posted.contains($0.key) }
+            postedAt = postedAt.filter { posted.contains($0.key) }
+        }
         // An update in place shows no banner (IOS-PLAN 0.1.95 §4.12): an earlier alerting add of the item still under way no
         // longer tells the in-app banner that its notification shows one.
         if n.update { forget([item.itemID]) } else { alerted.remove(item.itemID) }

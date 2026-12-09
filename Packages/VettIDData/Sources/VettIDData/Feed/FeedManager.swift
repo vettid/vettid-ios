@@ -190,6 +190,10 @@ public final class FeedManager: FeedRepository {
     @ObservationIgnored var onChanged: @MainActor ([FeedItem]) -> Void = { _ in }
     /// The feed was forgotten, and why (the vault locked, was held or wiped): every item notification goes.
     @ObservationIgnored public var onCleared: @MainActor (FeedClearReason) -> Void = { _ in }
+    /// A passed check's replay of the waiting asks (``openWaitingAsks()``): true as the check passes, false once the replay
+    /// has posted its asks, or will make none (closed, unsupported, its read failed, the feed cleared). IOS-PLAN 0.1.96 §4.12:
+    /// an owed in-app banner waits for it.
+    @ObservationIgnored public var onReplayBarrier: @MainActor (Bool) -> Void = { _ in }
 
     public init(
         ops: @escaping @MainActor () async throws -> any FeedOps,
@@ -359,10 +363,22 @@ public final class FeedManager: FeedRepository {
         arrivedSinceCheck = []
         fullReadSinceCheck = false
         waitingReplay = nil
+        onReplayBarrier(true)
     }
 
     /// No replay (none to make, or no longer: a hold, a lock).
     public func closeWaitingAsks() {
+        closeWindow()
+        onReplayBarrier(false)
+    }
+
+    /// The read of the waiting asks failed: the window stays open for the next read, but an owed banner no longer waits.
+    public func waitingAsksReadFailed() {
+        guard arrivedSinceCheck != nil else { return }
+        onReplayBarrier(false)
+    }
+
+    private func closeWindow() {
         arrivedSinceCheck = nil
         fullReadSinceCheck = false
         waitingReplay = nil
@@ -392,7 +408,9 @@ public final class FeedManager: FeedRepository {
             fullReadSinceCheck = false
             return
         }
-        closeWaitingAsks()
+        closeWindow()
+        // Down after the asks were posted (each then waited for on its own), or at once with none to post.
+        defer { onReplayBarrier(false) }
         guard !gated(), load == .loaded else { return }
         for item in WaitingAsks.of(byID.values, approvals: approvals, now: now()) where !since.contains(item.itemID) {
             guard let onWaitingAsk else { return assertionFailure("onWaitingAsk is not set") }

@@ -88,6 +88,24 @@ import VettIDVault
         w.notifier.remove("b1", posting: new ?? 0)
         #expect(!w.notifier.isPosted("b1"))
     }
+
+    /// Each posting keeps the instant this notifier made it (IOS-PLAN 0.1.96 §4.12: an owed request's 3 s run from it, not
+    /// from the delivery date): known for the current posting only.
+    @Test func eachPostingKeepsItsOwnInstant() {
+        let ask = "connection.authenticate.requested"
+        let w = World()
+        let before = Date()
+        w.arrive(item("b1", kind: ask, ref: "a1"))
+        let old = w.notifier.posting("b1") ?? 0
+        let at = w.notifier.postedAt("b1", posting: old)
+        #expect(at.map { $0 >= before && $0 <= Date() } == true)
+        w.arrive(item("b1", kind: ask, count: 2, ref: "a1"))
+        let new = w.notifier.posting("b1") ?? 0
+        #expect(w.notifier.postedAt("b1", posting: old) == nil, "a replaced posting")
+        #expect(w.notifier.postedAt("b1", posting: new) != nil)
+        w.notifier.remove("b1")
+        #expect(w.notifier.postedAt("b1", posting: new) == nil, "removed")
+    }
 }
 
 #if os(iOS)

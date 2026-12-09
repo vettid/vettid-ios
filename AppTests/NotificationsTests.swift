@@ -175,7 +175,6 @@ struct NotificationsTests {
         #expect(AppNotifications.options(.inApp, level: .timeSensitive) == [.list, .sound])
         #expect(AppNotifications.options(.usual, level: .active) == [.banner, .list, .sound])
         #expect(AppNotifications.options(.usual, level: .passive) == [.list])
-        #expect(AppNotifications.options(.alert, level: .passive) == [.banner, .list, .sound])
         #expect(AppNotifications.options(.remove, level: .active) == [])
     }
 
@@ -239,7 +238,7 @@ struct NotificationsTests {
             #expect(n.arrivals.current == nil, "on the list")
             n.covered()
             if wipe { n.reset() }
-            n.arrivals.update(entries: [], mayShow: true, forgets: 1) { $0.key }
+            n.arrivals.update(entries: [], mayShow: true, forgets: 1, loaded: false) { $0.key }
             n.arrivals.update(entries: [a1], mayShow: true, forgets: 1) { $0.key }
             #expect((n.arrivals.current?.arrival.key == "auth:a1") == !wipe, "wipe \(wipe)")
         }
@@ -256,7 +255,7 @@ struct NotificationsTests {
             n.arrivals.arrived(kind: "connection.authenticate.requested", ref: "a1", itemID: "i1")
             n.arrivals.update(entries: [a1], mayShow: false) { $0.key }
             n.feedCleared(reason)
-            n.arrivals.update(entries: [], mayShow: true, forgets: 1) { $0.key }
+            n.arrivals.update(entries: [], mayShow: true, forgets: 1, loaded: false) { $0.key }
             n.arrivals.update(entries: [a1], mayShow: true, forgets: 1) { $0.key }
             #expect((n.arrivals.current?.arrival.key == "auth:a1") == (reason == .hold), "\(reason)")
         }

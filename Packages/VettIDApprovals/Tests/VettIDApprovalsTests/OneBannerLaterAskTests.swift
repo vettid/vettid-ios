@@ -7,8 +7,8 @@ import Testing
 /// A batch's later ask (IOS-PLAN 0.1.95 §4.12, "One banner per request"; VAULT-MESSAGING §10.4.1): judged on its own, by its
 /// own key, once per ask, whatever the batch's earlier choice was. Its notification names its change, not its ask, so it is
 /// answered by the in-app banner its change got: the sound and the list only (an update in place, the list only) with it;
-/// else the usual options, an update in place staying list only unless a time-critical ask got no in-app banner with no
-/// gate saying list only, which gives it the system banner. Observed as the answer `willPresent` gets and what the banner shows,
+/// else the usual options, an update in place staying list only (a time-critical ask it brought that got no banner is owed
+/// its in-app banner). Observed as the answer `willPresent` gets and what the banner shows,
 /// with the banner and its choices together as in the app.
 @MainActor
 @Suite struct OneBannerLaterAskTests {
@@ -178,9 +178,9 @@ import Testing
         }
     }
 
-    /// The same change as an update in place: its time-critical ask got no in-app banner, and no gate says list only, so the
-    /// update gets the system banner (IOS-PLAN 0.1.95 §4.12: a time-critical later ask gets an alert of its own).
-    @Test func aTimeCriticalLaterAsksUpdateWithNoInAppBannerGetsTheSystemBanner() async {
+    /// The same change as an update in place: its time-critical ask got no in-app banner; the update stays list only, and
+    /// the ask is owed its in-app banner (IOS-PLAN 0.1.96 §4.12).
+    @Test func aTimeCriticalLaterAsksUpdateWithNoInAppBannerStaysListOnlyAndTheAskIsOwed() async {
         let b = banner()
         await firstAsk(b, inApp: true)
         alerting.withLock { _ = $0.insert("batch-1") }
@@ -188,7 +188,8 @@ import Testing
         await settle()
         #expect(b.current?.arrival.key == "auth:a1")
         #expect(b.choices.choices["auth:a2"] == .system)
-        #expect(await answerNow(b, Self.later(update: true)) == .alert)
+        #expect(await answerNow(b, Self.later(update: true)) == .usual)
+        #expect(b.dueKeys.contains("auth:a2"), "owed")
     }
 
     // MARK: - Its batch's notification still posted
@@ -446,7 +447,8 @@ import Testing
         b.update(entries: [Self.a1, Self.a2, Self.b1, b2], mayShow: true, text: { $0.key })
         await settle()
         #expect(b.current?.arrival.key == "auth:b2")
-        #expect(await answerNow(b, Self.later(2, update: true)) == .alert)
+        #expect(await answerNow(b, Self.later(2, update: true)) == .usual, "list only")
+        #expect(b.dueKeys.contains("auth:a2"), "owed")
     }
 
     /// The batch's first ask, held while the scene is only inactive, and a change of the same item taken with a grant: the first

@@ -14,8 +14,8 @@ extension OneBannerLaterAskTests {
         let b = banner()
         guard await releasedAtTheHandoff(b) else { return }
         b.reset()
-        b.update(entries: [], mayShow: true, forgets: 1, text: { $0.key })
-        #expect(b.dueKeys == ["auth:a1"], "an empty list after a drop is not read as answered")
+        b.update(entries: [], mayShow: true, forgets: 1, loaded: false, text: { $0.key })
+        #expect(b.dueKeys == ["auth:a1"], "a list not read back is not read as answered")
         b.update(entries: [Self.a1], mayShow: true, forgets: 1, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:a1")
     }
@@ -25,10 +25,31 @@ extension OneBannerLaterAskTests {
         let b = banner()
         guard await releasedAtTheHandoff(b) else { return }
         b.feedCleared()
-        b.update(entries: [], mayShow: true, forgets: 1, text: { $0.key })
+        b.update(entries: [], mayShow: true, forgets: 1, loaded: false, text: { $0.key })
         #expect(b.dueKeys == ["auth:a1"])
         b.update(entries: [Self.b1], mayShow: false, forgets: 1, text: { $0.key })
         #expect(b.dueKeys.isEmpty, "the list came back without it")
+    }
+
+    /// A hold keeps the list unavailable through many updates (the shell's gates change, the feed moves): the ask stays due
+    /// however many pass, and shows once the list is back with it (IOS-PLAN 0.1.96 §4.12: a hold keeps what is owed).
+    @Test func aDueAskOutlivesManyUpdatesWhileTheListIsUnavailable() async {
+        let b = banner()
+        guard await releasedAtTheHandoff(b) else { return }
+        b.feedCleared()
+        for _ in 0..<3 { b.update(entries: [], mayShow: true, forgets: 1, loaded: false, text: { $0.key }) }
+        #expect(b.dueKeys == ["auth:a1"], "an unavailable list prunes nothing")
+        b.update(entries: [Self.a1], mayShow: true, forgets: 1, text: { $0.key })
+        #expect(b.current?.arrival.key == "auth:a1")
+    }
+
+    /// The list read back empty is a known list: what it no longer holds was answered or expired.
+    @Test func aLoadedEmptyListPrunesTheLedger() async {
+        let b = banner()
+        guard await releasedAtTheHandoff(b) else { return }
+        b.feedCleared()
+        b.update(entries: [], mayShow: false, forgets: 1, text: { $0.key })
+        #expect(b.dueKeys.isEmpty)
     }
 
     /// A wipe (``ArrivalBanner/forget()``): nothing stays due.

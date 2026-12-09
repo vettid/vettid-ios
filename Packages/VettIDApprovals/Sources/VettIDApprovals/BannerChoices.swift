@@ -4,7 +4,7 @@ import VettIDData
 /// One banner per request (IOS-PLAN 0.1.95 §4.12, "One banner per request"): while the app is in front, a request gets at
 /// most one of the in-app banner (``ArrivalBanner``) and a system banner, and one the in-app banner is for keeps its
 /// notification's sound. The choice is made once per request, by its approval key (from the `ref` and kind its notification
-/// carries in `userInfo`), at the first of: its entry kept (``ArrivalBanner/update(entries:mayShow:onlyInactive:forgets:text:)``; for a
+/// carries in `userInfo`), at the first of: its entry kept (``ArrivalBanner/update(entries:mayShow:onlyInactive:active:forgets:loaded:text:)``; for a
 /// batch's later ask, the ask kept into its batch's entry), or the end of its notification's wait
 /// (``answer(_:blocked:active:)``). It is kept until the entry leaves the open list, or, for an entry that never comes, for
 /// the life of the process, at most ``unlistedLimit`` of those, the oldest dropped first. A batch's later ask is judged on its
@@ -41,9 +41,6 @@ public final class BannerChoices {
     /// reset): a notification is judged by it before its wait only when it is known, and otherwise waits for the choice made
     /// as its entry is kept (chosen; not in the spec).
     public var gatesOpen: Bool?
-    /// A gate read live that says no now (the app lock covering the app, a sheet presented over the shell), read as an answer
-    /// is handed over (``ArrivalBanner`` sets it).
-    public var closedNow: @MainActor () -> Bool = { false }
     /// The keys that left the open list while it stayed loaded: answered or expired, oldest first.
     private var ended: [String] = []
     private var listed: Set<String> = []
@@ -78,7 +75,8 @@ public final class BannerChoices {
     private var floors: [String: ClosedRange<Int>] = [:]
     private var floorOrder: [String] = []
     /// The keys whose system banner an update in place was given (``Answer/alert``): once per key.
-    private var alerted: Set<String> = []
+    /// Counts the clears: an answer waiting across one is not delivered (``answer(_:blocked:active:posted:)``).
+    var epoch = 0
     /// Each system choice's reservation, which moves with it to the ask that takes a count's claim; and the reservations a
     /// banner was shown for (chosen; not in the spec: a system choice is kept only once its banner showed).
     private var reservations: [String: Int] = [:]
@@ -310,7 +308,7 @@ public final class BannerChoices {
         dropped = []
         floors = [:]
         floorOrder = []
-        alerted = []
+        epoch += 1
         ended = []
         for k in choices.keys where k.hasPrefix("later:") { choices[k] = nil }
         chosen.removeAll { $0.hasPrefix("later:") }
@@ -333,7 +331,6 @@ public final class BannerChoices {
         chosen.removeAll { choices[$0] == nil }
         trimUnlisted()
         listOnly = listOnly.filter { choices[$0] != nil }
-        alerted = alerted.filter { choices[$0] != nil }
         pruneReservations()
         trimLaters()
         exps = Dictionary(entries.compactMap { e in e.exp.map { (e.key, $0) } }, uniquingKeysWith: { a, _ in a })
@@ -390,15 +387,22 @@ public final class BannerChoices {
         if a != .remove, isLate(note) { a = .remove }
         if a == .remove, decided != .remove {
             handed(reliedOn(note), shown: false)
-        } else if a == .alert || (a == .usual && !note.update) {
-            await delivered(note, relied: reliedOn(note))
+        } else if a == .usual && !note.update {
+            // Revalidated after the settings wait: blocked, no longer posted, ended or cleared since then gives none.
+            let epoch = epoch
+            let key = note.key
+            let still: @MainActor () -> Bool = { [weak self] in
+                guard let self, epoch == self.epoch, !blocked(), posted() else { return false }
+                return key.map { !self.ended(note, $0) } ?? true
+            }
+            if await !delivered(note, relied: reliedOn(note), still: still) { return .remove }
         }
         return a
     }
 
     /// The key whose system choice a notification's answer relies on: its request's, or for a batch's later ask its banner
     /// ask's, or its count's claim.
-    private func reliedOn(_ note: Note) -> String? {
+    func reliedOn(_ note: Note) -> String? {
         guard let item = note.itemID, let count = note.laterAsk, laterState(item, count) != nil else { return note.key }
         return laterKey(item, count) ?? Self.claimKey(Self.laterID(item, count))
     }
@@ -413,12 +417,7 @@ public final class BannerChoices {
         guard a != .remove, let key = note.key else { return a }
         if blocked() || !posted() { return .remove }
         if let item = note.itemID, let count = note.laterAsk, laterState(item, count) != nil {
-            if laterEnded(note, item, count) { return .remove }
-            guard a == .alert else { return a }
-            guard gatesOpen != false, !closedNow(), let k = laterKey(item, count), !known(k), alerted.insert(k).inserted else {
-                return .usual
-            }
-            return a
+            return laterEnded(note, item, count) ? .remove : a
         }
         return ended(note, key) ? .remove : a
     }
@@ -505,7 +504,7 @@ public final class BannerChoices {
     }
 
     /// The ask whose banner answers for the change of [itemID] at [count], once the change is taken with one.
-    private func laterKey(_ itemID: String, _ count: Int) -> String? {
+    func laterKey(_ itemID: String, _ count: Int) -> String? {
         if case .taken(let k?) = laterState(itemID, count) { return k }
         return nil
     }
@@ -529,14 +528,11 @@ public final class BannerChoices {
         return nil
     }
 
-    /// A later ask's answer by its change's banner, whose ask is [key] (nil: no time-critical ask known): the in-app one gives
-    /// the sound and the list only, or for an update in place the list only (``Answer/usual`` on a passive notification).
-    /// None: the usual options, except for an update in place whose time-critical ask got no in-app banner with no gate saying
-    /// list only, which gets the system banner.
+    /// A later ask's answer by its change's banner: the in-app one gives the sound and the list only, or for an update in
+    /// place the list only (``Answer/usual`` on a passive notification); none, the usual options, an update in place staying
+    /// list only (IOS-PLAN 0.1.96 §4.12: a time-critical ask it brought that got no banner is owed its in-app banner).
     private func later(_ c: Choice, _ note: Note, _ key: String?) -> Answer {
-        if c == .inApp { return note.update ? .usual : .inApp }
-        guard note.update, let key, !listOnly.contains(key) else { return .usual }
-        return .alert
+        c == .inApp && !note.update ? .inApp : .usual
     }
 
     /// A later ask's notification ends with its banner ask when that ask is known as answered or expired, judged by its batch.

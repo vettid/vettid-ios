@@ -33,6 +33,8 @@ public final class ApprovalsManager: ApprovalsRepository {
     /// Bumped on every change of the stored events, so that ``approvals`` is observed to change.
     private var storedVersion = 0
     public private(set) var forgetCount = 0
+    /// Whether the open list was read since the approvals were last dropped (``ApprovalsRepository/listLoaded``).
+    public private(set) var listLoaded = false
     /// Approvals a `pending.list` read showed otherwise than their event (AA8): deny only. Memory; cleared with the lists.
     @ObservationIgnored var mismatched: Set<String> = []
     /// Approvals a newer one `replaces` (§6.8 step 4): gone, also when a late copy arrives. Memory; cleared with the lists.
@@ -232,6 +234,7 @@ public final class ApprovalsManager: ApprovalsRepository {
     public func forgetOpenVault() {
         generation += 1
         forgetCount += 1
+        listLoaded = false
         arrivedSinceForget = []
         pendingReadTs = [:]
         mergedListTs = nil
@@ -521,6 +524,8 @@ public final class ApprovalsManager: ApprovalsRepository {
         // A list the vault did not answer covers nothing: what was known of it stays (VAULT-MESSAGING 0.55.7 §10.12).
         let next = mergedWithChanges(lists.approvals(at: t), since: since, changed: changed) + listed.filter { !lists.covers($0) }
         listed = next
+        // Read, and `pending.list` (where the time-critical asks that come only as events are listed) answered.
+        if case .failed = pending.result {} else { listLoaded = true }
         // The lists are authoritative for what they cover: decided or expired requests kept from events are dropped.
         let keys = Set(next.map(\.key))
         let batched = batchedItems(since: since)

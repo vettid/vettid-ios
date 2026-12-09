@@ -197,26 +197,18 @@ import Testing
         #expect(await answerNow(c, Self.later(2, update: true)) == .usual)
     }
 
-    /// The gate is read live as the answer is handed over: a sheet or the Approvals list that came up after the choice keeps
-    /// the update list only; with it gone, the system banner.
-    @Test func theLiveGateIsReadBeforeTheSystemBanner() async {
-        let c = choices()
-        c.choose("auth:a2", .system)
-        c.laterTaken(Self.change(2...2), banner: "auth:a2")
-        c.gatesOpen = false
-        #expect(await answerNow(c, Self.later(2, update: true)) == .usual)
-        c.gatesOpen = true
-        #expect(await answerNow(c, Self.later(2, update: true)) == .alert)
-    }
-
-    /// Several counts answered by one ask, and the same notification presented again: one system banner for the ask.
-    @Test func theSystemBannerGoesOncePerAsk() async {
+    /// A batch's update in place is list only, whatever the gates and however often (IOS-PLAN 0.1.96 §4.12): a time-critical
+    /// ask it brought that got no banner is owed its in-app banner instead.
+    @Test func anUpdateInPlaceIsListOnlyWhateverTheGates() async {
         let c = choices()
         c.choose("auth:a2", .system)
         c.laterTaken(Self.change(2...3), banner: "auth:a2")
-        #expect(await answerNow(c, Self.later(2, update: true)) == .alert)
-        #expect(await answerNow(c, Self.later(3, update: true)) == .usual)
+        c.gatesOpen = false
         #expect(await answerNow(c, Self.later(2, update: true)) == .usual)
+        c.gatesOpen = true
+        #expect(await answerNow(c, Self.later(2, update: true)) == .usual)
+        #expect(await answerNow(c, Self.later(3, update: true)) == .usual)
+        #expect(!c.isDelivered("auth:a2"), "list only delivers no banner")
     }
 
     /// An ask known as expired by the time its update in place is answered: never the system banner.
@@ -230,29 +222,6 @@ import Testing
         c.choose("auth:a2", .system)
         c.laterTaken(Self.change(2...2), banner: "auth:a2")
         #expect(await answerNow(c, Self.later(2, update: true)) == .usual)
-    }
-
-    /// A gate read live that says no as the answer is handed over (a sheet presented since the shell's last decision): the
-    /// list only.
-    @Test func aGateClosedNowKeepsTheUpdateListOnly() async {
-        let c = choices()
-        let sheet = Flag()
-        c.closedNow = { sheet.on }
-        c.choose("auth:a2", .system)
-        c.laterTaken(Self.change(2...2), banner: "auth:a2")
-        sheet.on = true
-        #expect(await answerNow(c, Self.later(2, update: true)) == .usual)
-        sheet.on = false
-        #expect(await answerNow(c, Self.later(2, update: true)) == .alert)
-    }
-
-    /// The banner reads its own gates live for the choices.
-    @Test func theBannerGivesItsLiveGatesToTheChoices() {
-        let sheet = Flag()
-        let b = ArrivalBanner(taps: NotificationOpenInbox(), presented: { sheet.on })
-        #expect(!b.choices.closedNow())
-        sheet.on = true
-        #expect(b.choices.closedNow())
     }
 
     /// Where the banner cannot show, a notification no longer posted is removed before anything is chosen for it.
@@ -342,29 +311,29 @@ import Testing
         #expect(await answerNow(c, first) == .inApp)
     }
 
-    // MARK: - The routes to the system banner
+    // MARK: - Updates in place stay list only
 
     /// A new notification's wait ran out first (its count kept the system banner), then the count is taken with its ask: the
-    /// ask gets no in-app banner, and an update in place of that count gets the system banner.
-    @Test func afterAClaimRanOutTheUpdateGetsTheSystemBanner() async {
+    /// ask gets no in-app banner, and an update in place of that count stays list only.
+    @Test func afterAClaimRanOutTheUpdateStaysListOnly() async {
         let c = choices()
         c.laterSeen(Self.change(2...2))
         #expect(await answerNow(c, Self.later(2, update: false)) == .usual)
         c.laterTaken(Self.change(2...2), banner: "auth:a2")
         #expect(c.choices["auth:a2"] == .system)
-        #expect(await answerNow(c, Self.later(2, update: true)) == .alert)
+        #expect(await answerNow(c, Self.later(2, update: true)) == .usual, "list only")
     }
 
     /// An update in place waiting while its count is taken with an ask whose banner is still being decided: its wait runs out,
-    /// the ask gets the system banner, and so does the update.
-    @Test func anUpdateWhoseAskIsKnownWhenItRunsOutGetsTheSystemBanner() async {
+    /// the ask gets the system banner, and the update stays list only.
+    @Test func anUpdateWhoseAskIsKnownWhenItRunsOutStaysListOnly() async {
         let c = choices()
         c.laterSeen(Self.change(2...2))
         let task = Task { await answer(c, Self.later(2, update: true)) }
         await clock.waitForAsks(1)
         c.laterTaken(Self.change(2...2), banner: "auth:a2")
         clock.pass(BannerChoices.wait)
-        #expect(await task.value == .alert)
+        #expect(await task.value == .usual, "list only")
         #expect(c.choices["auth:a2"] == .system)
     }
 }

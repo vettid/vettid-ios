@@ -156,6 +156,7 @@ extension VaultManager {
         guard asksToNotify else { return }
         switch read {
         case .failed:
+            feed.waitingAsksReadFailed()
             return
         case .unsupported:
             asksToNotify = false

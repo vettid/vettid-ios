@@ -147,6 +147,7 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
             notifier?.replayed($0)
             self?.arrivals.replaying(kind: $0.kind, ref: $0.ref, itemID: $0.itemID)
         }
+        feed.onReplayBarrier = { [weak self] in self?.arrivals.replayBarrier($0) }
         arrivals.choices.owed.bannersShow = { [weak self] in self?.bannersAllowed }
         arrivals.choices.owed.settingsRead = { [weak self] in await self?.settingsRead?.value }
     }
@@ -271,8 +272,7 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
             return SystemNotificationPoster.presentation(level)
         }
         return await present(
-            request, id: notification.request.identifier, level: level, posting: SystemNotificationPoster.posting(content.userInfo),
-            postedAt: notification.date
+            request, id: notification.request.identifier, level: level, posting: SystemNotificationPoster.posting(content.userInfo)
         )
     }
 
@@ -280,8 +280,10 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// [posting]: the posting the notification carries; one that is not the notifier's current posting of [id] (replaced in
     /// place since, or from before) is answered with none, and nothing is removed for it.
     func present(
-        _ mark: RequestMark, id: String, level: UNNotificationInterruptionLevel, posting current: Int?, postedAt: Date? = nil
+        _ mark: RequestMark, id: String, level: UNNotificationInterruptionLevel, posting current: Int?
     ) async -> UNNotificationPresentationOptions {
+        // The 3 s of an owed request run from the notifier's own posting (IOS-PLAN 0.1.96 §4.12), not the delivery date.
+        let postedAt = current.flatMap { notifier?.postedAt(id, posting: $0) }
         let note = BannerChoices.Note(
             kind: mark.kind, ref: mark.ref, connectionID: mark.connectionID, replay: mark.replay, update: level == .passive,
             itemID: id, laterAsk: mark.laterAsk, postedAt: postedAt
@@ -301,7 +303,6 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         switch answer {
         case .inApp: [.list, .sound]
         case .usual: SystemNotificationPoster.presentation(level)
-        case .alert: [.banner, .list, .sound]
         case .remove: []
         }
     }

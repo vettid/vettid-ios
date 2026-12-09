@@ -274,14 +274,27 @@ extension OneBannerLaterAskTests {
     @Test func aSettingsReadStillUnknownAfterThreeSecondsDeliversNothing() async {
         let clock = clock
         let b = banner(bannersShow: { nil })
-        b.choices.owed.settingsRead = { try? await TestGate().wait() }
+        // A read that ignores cancellation (awaiting a task's value): the bound holds all the same.
+        let never = TestGate()
+        defer { never.open() }
+        b.choices.owed.settingsRead = { await Task { try? await never.wait() }.value }
         b.choices.owed.sleep = { try await clock.sleep($0) }
         b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
-        let task = Task { await answer(b, Note(kind: Self.signin, ref: "a1", connectionID: "c1")) }
+        let done = Flag()
+        let task = Task {
+            let a = await answer(b, Note(kind: Self.signin, ref: "a1", connectionID: "c1"))
+            done.on = true
+            return a
+        }
         guard started(await clock.waitForAsks(1, of: BannerChoices.wait), task, "the wait began") else { return }
         clock.pass(BannerChoices.wait)
         guard started(await clock.waitForAsks(1, of: BannerChoices.owedLimit), task, "the settings wait") else { return }
         clock.pass(BannerChoices.owedLimit)
+        // Bounded by the 3 s alone: a wait that also needed the read would never end, so it fails here rather than hangs.
+        guard await waitUntil({ done.on }) else {
+            Issue.record("the settings wait outlived its 3 s")
+            return
+        }
         #expect(await task.value == .usual)
         b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:a1", "owed")

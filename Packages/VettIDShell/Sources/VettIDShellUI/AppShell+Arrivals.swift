@@ -45,9 +45,11 @@ extension AppShell {
         guard let arrivals else { return }
         let names = Dictionary((connections?.connections ?? []).map { ($0.id, $0.displayName) }, uniquingKeysWith: { a, _ in a })
         let gates = currentArrivalGates
+        // A request screen in front is seen once nothing covers it: also after a cover lifts (IOS-PLAN 0.1.96 §4.12).
+        if case .approval(let key, _, _, _)? = model.path.last { arrivals.opened(key, gates: gates) }
         arrivals.update(
             entries: approvals?.approvals ?? [], mayShow: gates.mayShow, onlyInactive: gates.onlyInactive, active: gates.active,
-            forgets: approvals?.forgetCount ?? -1
+            forgets: approvals?.forgetCount ?? -1, loaded: approvals?.listLoaded ?? false
         ) { arrival in
             ApprovalArrivalTexts.text(arrival, name: arrival.entry.connectionID.flatMap { AccountNames.cleaned(names[$0]) })
         }

@@ -96,20 +96,15 @@ import Testing
 
     // MARK: - The choices kept with no entry: 256, the oldest dropped first
 
-    /// After 257 waits that ran out with no entry, the 1st `ref`'s choice was dropped: its entry gets the in-app banner. After
-    /// that banner closes, the 2nd's entry gets none: its choice is kept.
-    @Test func after257WaitsTheFirstsEntryGetsTheBannerAndTheSecondsNone() async {
+    /// After 257 waits that ran out with no entry, the 1st `ref`'s choice was dropped, but its system banner is still known as
+    /// delivered by its own key (kept for 512 keys): its entry gets no in-app banner, nor does the 2nd's, whose choice is kept.
+    @Test func after257WaitsNeitherTheFirstNorTheSecondGetsABanner() async {
         let b = banner()
         b.update(entries: [], mayShow: true, text: { $0.key })
         for i in 1...257 { await ranOut(b, "x\(i)") }
+        #expect(b.choices.choices["auth:x1"] == nil && b.choices.choices["auth:x2"] == .system, "the 1st's choice dropped")
         await comes(b, "x1")
-        #expect(b.current?.arrival.key == "auth:x1", "the 1st's choice was dropped at the cap: an accepted residual")
-        #expect(await Self.answer(b, Self.note("x1", connection: "c1")) == .inApp)
-        let asked = clock.asked.count
-        await clock.waitForAsks(asked)
-        clock.pass(ArrivalBanner.shortDuration)
-        for _ in 0..<2_000 where b.current != nil { await Task.yield() }
-        #expect(b.current == nil)
+        #expect(b.current == nil, "delivered by its own key")
         await comes(b, "x2", open: ["x1"])
         #expect(b.current == nil, "the 2nd's choice is kept")
         #expect(await Self.answer(b, Self.note("x2", connection: "c1")) == .usual)

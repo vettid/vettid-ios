@@ -48,7 +48,7 @@ public final class ArrivalBanner {
     /// over with its banner) and whose own request screen was not opened, oldest first. Bounded by the open list: an
     /// ask goes as it leaves a list that stayed loaded, or is not in it when it comes back after a drop (a lock or a
     /// hold). It outlives the app lock, a hold and a cleared feed; a wipe clears it (``forget()``). Each
-    /// ``update(entries:mayShow:onlyInactive:forgets:text:)`` offers the one due its in-app banner soonest to expire
+    /// ``update(entries:mayShow:onlyInactive:active:forgets:loaded:text:)`` offers the one due its in-app banner soonest to expire
     /// (``nextDue()``).
     @ObservationIgnored private var due: [Shown] = []
     /// The asks whose notifier read (``alerted``) is under way, by the read's number, and those of them whose system choice was
@@ -63,8 +63,11 @@ public final class ArrivalBanner {
     @ObservationIgnored private var replacing: Set<String> = []
     /// The asks whose own request screen the member opened (``opened(_:)``): delivered, as a banner would be.
     @ObservationIgnored private var seen: Set<String> = []
-    /// The approvals' drop count at the last update (``update(entries:mayShow:onlyInactive:forgets:text:)``).
-    @ObservationIgnored private var listedForgets: Int?
+    /// The arrival order of the asks in the ledger, so that one put back keeps its place.
+    @ObservationIgnored private var order: [String: Int] = [:]
+    @ObservationIgnored private var arrivalCount = 0
+    /// A passed daily check's replay is under way (``replayBarrier(_:)``): no owed banner shows until it settles.
+    @ObservationIgnored private var barrier = false
     /// Watches a presentation over the shell while asks are due, and asks for an update when it ends.
     @ObservationIgnored private var watching: Task<Void, Never>?
     /// Counts the resets and the feed's clears: a notifier read begun before one does nothing after it.
@@ -102,7 +105,6 @@ public final class ArrivalBanner {
         choices: BannerChoices? = nil
     ) {
         self.choices = choices ?? BannerChoices(now: now)
-        self.choices.closedNow = { covered() || presented() }
         self.taps = taps
         self.assistive = assistive
         self.announce = announce
@@ -152,9 +154,10 @@ public final class ArrivalBanner {
     /// used up: it stays waiting, and shows when the scene is active again, within the time an arrival waits (chosen; not in
     /// the spec: its notification's wait, ended with the scene inactive, was removed and recorded no choice).
     /// [active]: the scene is active; when it is not, the presentation over the shell is not watched.
+    /// [loaded]: the open list is known (``ApprovalsRepository/listLoaded``); an owed ask is pruned only against a known list.
     public func update(
         entries: [PendingApproval], mayShow: Bool, onlyInactive: Bool = false, active: Bool = true, forgets: Int = 0,
-        text: (ApprovalArrival) -> String
+        loaded: Bool = true, text: (ApprovalArrival) -> String
     ) {
         let open = mayShow && !covered() && !presented()
         let hold = !open && onlyInactive && !covered() && !presented()
@@ -164,7 +167,7 @@ public final class ArrivalBanner {
         laterAsksTaken(taken)
         choices.gatesOpen = open
         for k in taken.quiet { choices.choose(k, .system) }
-        record(taken.others + taken.arrivals, entries: entries, forgets: forgets, text: text)
+        record(taken.others + taken.arrivals, entries: entries, loaded: loaded, text: text)
         if active, !covered(), presented(), !due.isEmpty { watchPresentation() } else { stopWatching() }
         let replace = replacing
         replacing = []
@@ -173,7 +176,7 @@ public final class ArrivalBanner {
             return takeDown(gate: true)
         }
         if let c = current, !entries.contains(where: { $0.key == c.arrival.key }) { dismiss() }
-        let fresh = taken.arrivals.filter { choices.choices[$0.key] != .system }
+        let fresh = taken.arrivals.filter { choices.choices[$0.key] != .system && !delivered($0.key) }
         if let last = fresh.last {
             for f in fresh.dropLast() { choices.choose(f.key, .system) }
             arrive(Shown(arrival: last, text: text(last)))
@@ -302,6 +305,16 @@ public final class ArrivalBanner {
         }
     }
 
+    /// A passed daily check's replay (IOS-PLAN 0.1.96 §4.12): [up] from the check's pass (``FeedManager/onReplayBarrier``),
+    /// before the approvals are read again, so that no owed banner shows ahead of the replay's postings; down once the replay
+    /// has posted its asks (each then waited for, ``replaying(kind:ref:itemID:)``), or its read failed, was closed, is not
+    /// supported or the feed was cleared. The open list is read again, at the update this asks for, before any owed banner.
+    public func replayBarrier(_ up: Bool) {
+        guard barrier != up else { return }
+        barrier = up
+        if !up { revision += 1 }
+    }
+
     private func endReplay(_ key: String, _ read: Int, _ generation: Int) {
         guard generation == self.generation, replays[key] == read else { return }
         replays[key] = nil
@@ -313,37 +326,40 @@ public final class ArrivalBanner {
         asking = [:]
         askedStale = []
         replays = [:]
+        barrier = false
         replacing = []
         generation += 1
     }
 
-    /// Adds the time-critical arrivals taken to the ledger, and takes out the asks delivered, and those not in [entries] when
-    /// the list stayed loaded ([forgets] unchanged) or came back (not empty): an empty list after a drop is not read as all
-    /// answered.
+    /// Adds the time-critical arrivals taken to the ledger, in arrival order, and takes out the asks delivered, and those not
+    /// in [entries] when the list is known ([loaded]): a list unavailable (dropped with a lock or a hold, not read back yet) is
+    /// not read as all answered, however many updates pass meanwhile.
     private func record(
-        _ taken: [ApprovalArrival], entries: [PendingApproval], forgets: Int, text: (ApprovalArrival) -> String
+        _ taken: [ApprovalArrival], entries: [PendingApproval], loaded: Bool, text: (ApprovalArrival) -> String
     ) {
         for f in taken {
             due.removeAll { $0.arrival.key == f.key }
+            arrivalCount += 1
+            order[f.key] = arrivalCount
             due.append(Shown(arrival: f, text: text(f)))
         }
         due.removeAll { delivered($0.arrival.key) }
-        if !entries.isEmpty || forgets == listedForgets {
+        if loaded {
             let keys = Set(entries.map(\.key))
             due.removeAll { !keys.contains($0.arrival.key) }
             seen.formIntersection(keys)
         }
-        listedForgets = forgets
+        order = order.filter { k, _ in due.contains { $0.arrival.key == k } || current?.arrival.key == k }
     }
 
     /// Whether [key] was delivered: a banner of either kind, or its own request screen opened.
     private func delivered(_ key: String) -> Bool { seen.contains(key) || choices.isDelivered(key) }
 
-    /// The request screen of [key] shows (from the list, a banner or a tap) where the member sees it ([gates]: the scene
-    /// active, and no app lock, daily check or call over it; the app lock also read live): its ask counts as delivered and is
-    /// no longer due its in-app banner. A screen that appears under a cover is not marked, even when the cover lifts with it
-    /// in front: its ask stays due, and its banner shows once the member leaves. An ask stays due only while no banner of
-    /// either kind reached the member, and shows once the member leaves, while open and not expired.
+    /// The request screen of [key] is in front (from the list, a banner or a tap) where the member sees it ([gates]: the
+    /// scene active, and no app lock, daily check or call over it; the app lock also read live): its ask counts as delivered
+    /// and is owed no in-app banner (IOS-PLAN 0.1.96 §4.12). The shell tells it as the screen appears and at each update
+    /// while the screen is in front, so a screen that appeared under a cover counts once the cover lifts with it still in
+    /// front; one covered for its whole appearance leaves the ask owed. Only that ask's own key: a batch's screen shows one ask.
     public func opened(_ key: String, gates: ArrivalGates) {
         guard gates.active, gates.inFront, !gates.locked, !gates.call, !covered() else { return }
         seen.insert(key)
@@ -365,7 +381,7 @@ public final class ArrivalBanner {
     /// Listed now, not in flight, and not expired.
     private func offerable(_ s: Shown) -> Bool {
         let key = s.arrival.key
-        return choices.isOpen(key) && !choices.waiting(key) && asking[key] == nil && replays[key] == nil
+        return !barrier && choices.isOpen(key) && !choices.waiting(key) && asking[key] == nil && replays[key] == nil
             && (s.arrival.entry.exp.map { $0 > now() } ?? true)
     }
 
@@ -453,9 +469,12 @@ public final class ArrivalBanner {
     /// in-app choice undone (chosen; not in the spec).
     private func takeDown(gate: Bool) {
         if gate, let c = current, !armed {
+            // The 1 s guard is no proof the banner was not seen: a second in-app banner can follow, a known duplicate.
             choices.reclaimInApp(c.arrival.key)
             due.removeAll { $0.arrival.key == c.arrival.key }
-            due.append(c)
+            // Back in its arrival place, so that the ties keep their order.
+            let place = order[c.arrival.key] ?? Int.max
+            due.insert(c, at: due.firstIndex { (order[$0.arrival.key] ?? Int.max) > place } ?? due.endIndex)
         }
         timer?.cancel()
         timer = nil
@@ -483,7 +502,8 @@ public final class ArrivalBanner {
         reset()
         due = []
         seen = []
-        listedForgets = nil
+        order = [:]
+        choices.forgetDelivered()
     }
 }
 

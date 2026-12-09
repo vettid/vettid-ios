@@ -154,6 +154,46 @@ import VettIDUI
         model.pop()
         #expect(await eventually(within: .seconds(10)) { arrivals.current?.arrival.key == "auth:a1" })
     }
+
+    /// A request screen opened under the daily check's cover is seen once the cover lifts with it still in front: no banner
+    /// on leaving (IOS-PLAN 0.1.96 §4.12).
+    @Test func aScreenOpenedUnderACoverIsSeenWhenTheCoverLifts() async {
+        approvals.listed = [Self.auth("a1")]
+        model.navigate(.messages)
+        model.checkCovers = true
+        let arrivals = ArrivalBanner(taps: NotificationOpenInbox())
+        let window = await hosted(arrivals)
+        defer { window.isHidden = true }
+        arrivals.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
+        #expect(await eventually(within: .seconds(10)) { arrivals.dueKeys == ["auth:a1"] }, "due under the cover")
+        model.openApproval("auth:a1")
+        try? await Task.sleep(for: .milliseconds(500))
+        #expect(arrivals.dueKeys == ["auth:a1"], "not seen while covered")
+        model.checkCovers = false
+        #expect(await eventually(within: .seconds(10)) { arrivals.dueKeys.isEmpty }, "seen once the cover lifted")
+        model.pop()
+        try? await Task.sleep(for: .seconds(1))
+        #expect(arrivals.current == nil)
+    }
+
+    /// A request screen covered for its whole appearance was never seen: its ask stays owed, and shows once uncovered.
+    @Test func aScreenCoveredForItsWholeAppearanceLeavesTheAskOwed() async {
+        approvals.listed = [Self.auth("a1")]
+        model.navigate(.messages)
+        model.checkCovers = true
+        let arrivals = ArrivalBanner(taps: NotificationOpenInbox())
+        let window = await hosted(arrivals)
+        defer { window.isHidden = true }
+        arrivals.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
+        #expect(await eventually(within: .seconds(10)) { arrivals.dueKeys == ["auth:a1"] }, "due under the cover")
+        model.openApproval("auth:a1")
+        try? await Task.sleep(for: .milliseconds(500))
+        model.pop()
+        try? await Task.sleep(for: .milliseconds(500))
+        #expect(arrivals.dueKeys == ["auth:a1"], "never seen")
+        model.checkCovers = false
+        #expect(await eventually(within: .seconds(10)) { arrivals.current?.arrival.key == "auth:a1" })
+    }
 }
 
 /// A sheet over the shell, up while [up] is.
