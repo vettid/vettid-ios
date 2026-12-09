@@ -69,9 +69,6 @@ import VettIDUI
     @Test func theUnlockForgetsInTheBackground() async {
         let (live, actions, pin) = (LiveUnlock(due), SecretActions(), typed(6))
         let window = host(LiveUnlockScreen(live: live, actions: actions, pin: pin, steps: PinThenPassword()))
-        live.phase = .inactive
-        await settle(window, for: 10) { false }
-        #expect(pin.count == 6 || actions.forgot > 0, "inactive (the app switcher): nothing dropped yet")
         live.phase = .background
         await settle(window) { pin.count == 0 && actions.forgot > 0 }
         #expect(pin.count == 0 && actions.forgot >= 1)
@@ -87,7 +84,22 @@ import VettIDUI
         window.isHidden = true
     }
 
+    /// Inactive (the app switcher, a system sheet): nothing is dropped yet; only the background and the iPhone locking drop it.
+    @Test func theUnlockKeepsItsDigitsWhileInactive() async {
+        await expectNothingDroppedWhileInactive { actions, pin in
+            let live = LiveUnlock(due)
+            return (host(LiveUnlockScreen(live: live, actions: actions, pin: pin, steps: PinThenPassword())), { live.phase = $0 })
+        }
+    }
+
     // MARK: The owner check
+
+    @Test func theOwnerCheckKeepsItsDigitsWhileInactive() async {
+        await expectNothingDroppedWhileInactive { actions, pin in
+            let live = LiveOwnerCheck(OwnerCheckScreenState())
+            return (host(LiveOwnerCheckScreen(live: live, actions: actions, pin: pin, steps: PinThenPassword())), { live.phase = $0 })
+        }
+    }
 
     @Test func theOwnerCheckForgetsWhenItGoes() async {
         let (live, actions, pin) = (LiveOwnerCheck(OwnerCheckScreenState()), SecretActions(), typed(6))
@@ -140,6 +152,30 @@ import VettIDUI
     }
 
     // MARK: Helpers
+
+    /// A screen hosted by [make] with six digits typed, its scene phase set to inactive: nothing dropped. Tried again when
+    /// another suite's hosted screen posted the iPhone-locking notification meanwhile (which drops them, rightly).
+    private func expectNothingDroppedWhileInactive(
+        _ make: (SecretActions, PinBuffer) -> (UIWindow, (ScenePhase) -> Void)
+    ) async {
+        for _ in 0..<5 {
+            let (actions, pin) = (SecretActions(), typed(6))
+            let (window, setPhase) = make(actions, pin)
+            let notices = LockNotices()
+            let token = NotificationCenter.default.addObserver(
+                forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: nil
+            ) { _ in notices.add() }
+            setPhase(.inactive)
+            await settle(window, for: 10) { false }
+            let kept = pin.count == 6 && actions.forgot == 0
+            NotificationCenter.default.removeObserver(token)
+            window.isHidden = true
+            guard notices.count == 0 else { continue }
+            #expect(kept, "inactive: the digits and the model's secrets stay")
+            return
+        }
+        Issue.record("the iPhone-locking notification was posted during every try")
+    }
 
     private func host(_ view: some View) -> UIWindow {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
@@ -239,5 +275,14 @@ final class SecretActions: UnlockActions, OwnerCheckActions {
     func acknowledgePresence() {}
     func tickShown() {}
     func checkAgain() {}
+}
+/// Counts the iPhone-locking notifications posted (from any thread).
+final class LockNotices: @unchecked Sendable {
+    private let lock = NSLock()
+    private var posted = 0
+
+    var count: Int { lock.withLock { posted } }
+
+    func add() { lock.withLock { posted += 1 } }
 }
 #endif
