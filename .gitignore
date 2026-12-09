@@ -26,3 +26,6 @@ xcuserdata/
 .AppleDouble
 .LSOverride
 ._*
+
+# Local test output
+*.log

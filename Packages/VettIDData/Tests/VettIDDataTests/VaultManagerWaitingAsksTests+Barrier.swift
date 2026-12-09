@@ -60,4 +60,20 @@ extension VaultManagerWaitingAsksTests {
         m.feed.clear(.lock)
         #expect(log.steps.last == "down after 0", "\(log.steps)")
     }
+
+    /// The check's feed read fails (absorbed by `openNow`), then the approvals read succeeds with no further feed event: the
+    /// barrier is down, so the owed banner shows; the replay still waits for the next full read.
+    @Test func aFailedFeedReadThenAMergedReadLeavesTheBarrierDown() async throws {
+        defer { phone.close() }
+        _ = try await connected()
+        let log = barrierLog()
+        m.replayDue(.here, stateEnded: true)
+        #expect(log.steps.last == "up after 0")
+        service.refuse("feed.list", with: "retry", times: 1)
+        await m.feed.openNow()
+        #expect(log.steps.last == "down after 0", "\(log.steps)")
+        try await m.approvals.refreshApprovals(quietly: true, requests: false)
+        #expect(!m.asksToNotify, "merged")
+        #expect(log.steps.last == "down after 0", "still down: \(log.steps)")
+    }
 }

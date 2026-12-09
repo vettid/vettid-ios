@@ -270,4 +270,60 @@ extension OneBannerLaterAskTests {
         #expect(await task.value == .usual)
         #expect(!b.choices.isDelivered("auth:a1"), "not credited")
     }
+
+    /// A replay posting holds the barrier whether its ask is owed here or not: an owed ask waits for an un-owed one's.
+    @Test func anUnOwedReplayPostingHoldsTheBarrier() async {
+        let gate = TestGate()
+        let b = heldBanner(gate)
+        defer { gate.open() }
+        b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
+        b.update(entries: [Self.a1], mayShow: false, text: { $0.key })
+        b.replayBarrier(true)
+        b.replaying(kind: Self.signin, ref: "b1", itemID: "i2")
+        b.replayBarrier(false)
+        b.update(entries: [Self.a1, Self.b1], mayShow: true, text: { $0.key })
+        #expect(b.current == nil, "b1's posting in flight")
+        var replay = Note(kind: Self.signin, ref: "b1", connectionID: "c2")
+        replay.replay = true
+        #expect(await answerNow(b, replay) == .usual)
+        b.update(entries: [Self.a1, Self.b1], mayShow: true, text: { $0.key })
+        #expect(b.current?.arrival.key == "auth:a1", "settled")
+    }
+
+    /// A failed `pending.list` lowered the barrier; the retried read's replay raises it again while it posts.
+    @Test func aRetriedReplayRaisesTheBarrierAgainWhileItPosts() async {
+        let gate = TestGate()
+        let b = heldBanner(gate)
+        defer { gate.open() }
+        b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
+        b.update(entries: [Self.a1], mayShow: false, text: { $0.key })
+        b.replayBarrier(true)
+        b.replayBarrier(false)
+        b.replaying(kind: Self.signin, ref: "b1", itemID: "i2")
+        b.replayBarrier(false)
+        b.update(entries: [Self.a1, Self.b1], mayShow: true, text: { $0.key })
+        #expect(b.current == nil, "raised again for the retry's posting")
+        var replay = Note(kind: Self.signin, ref: "b1", connectionID: "c2")
+        replay.replay = true
+        #expect(await answerNow(b, replay) == .usual)
+        b.update(entries: [Self.a1, Self.b1], mayShow: true, text: { $0.key })
+        #expect(b.current?.arrival.key == "auth:a1")
+    }
+
+    // MARK: - The banners shown since the check
+
+    /// A vault lock or a wipe forgets them, and an ask pruned from the loaded list leaves them.
+    @Test func theBannersShownSinceTheCheckAreForgottenAndPruned() async {
+        let b = banner()
+        b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
+        b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.choices.shownSinceCheck == ["auth:a1"])
+        b.update(entries: [Self.b1], mayShow: false, text: { $0.key })
+        #expect(b.choices.shownSinceCheck.isEmpty, "pruned with the list")
+        let c = banner()
+        c.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
+        c.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+        c.forget()
+        #expect(c.choices.shownSinceCheck.isEmpty, "forgotten")
+    }
 }

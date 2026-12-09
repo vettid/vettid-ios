@@ -74,7 +74,6 @@ public final class BannerChoices {
     /// at its count; one under the lowest was not seen (the item was first seen at or above it).
     private var floors: [String: ClosedRange<Int>] = [:]
     private var floorOrder: [String] = []
-    /// The keys whose system banner an update in place was given (``Answer/alert``): once per key.
     /// The keys whose in-app banner showed since the last passed check opened its replay window: a replay of one, after a
     /// failed read let its owed banner show, gets the list and the sound only, so the same check gives one banner; a later
     /// check's replay gets the usual options (IOS-PLAN 0.1.96 §4.12; ``ArrivalBanner/replayBarrier(_:)``).
@@ -467,9 +466,8 @@ public final class BannerChoices {
     /// A batch's later ask (IOS-PLAN 0.1.95 §4.12). Its notification names its change, not its ask, so it is answered by the
     /// in-app banner its change gets as it is taken with the connection's new asks (``laterTaken(_:banner:)``): with that
     /// banner, the sound and the list only (the list only for an update in place, as the spec says of a later ask's update).
-    /// Without it, a new notification gets the usual options, and an update in place stays list only (VAULT-MESSAGING
-    /// §10.4.1: no notification for each ask of a batch; IOS-PLAN §4.12 "Unchanged") unless the change's new asks include a
-    /// time-critical one and no gate of the banner said list only: then the system banner (``Answer/alert``). Blocked:
+    /// Without it, a new notification gets the usual options, and an update in place always stays list only (IOS-PLAN 0.1.96
+    /// §4.12): a time-critical ask it brought that got no banner is owed its in-app banner. Blocked:
     /// removed; ended: when its banner ask is known as answered or expired and no other ask of the batch is open. The replay
     /// is unchanged. Where the banner cannot show, at once: a new notification the system banner, kept for its ask; an
     /// update the list only, recording nothing. Otherwise a wait of at most ``wait`` for the change to be taken and its banner
@@ -497,8 +495,8 @@ public final class BannerChoices {
     }
 
     /// A later ask with no in-app banner chosen for it: a new notification gets the system banner, kept for its ask (or the
-    /// change's count); an update in place records nothing unless its time-critical ask is known, which then gets the system
-    /// banner (so it gets no in-app banner beside it).
+    /// change's count); an update in place stays list only, and records nothing unless its ask is known, which then gets a
+    /// system choice that delivered nothing, so it stays owed its in-app banner (IOS-PLAN 0.1.96 §4.12).
     private func ranOut(_ note: Note, _ item: String, _ count: Int, listOnly: Bool) -> Answer {
         let k = laterKey(item, count)
         let claim = Self.claimKey(Self.laterID(item, count))

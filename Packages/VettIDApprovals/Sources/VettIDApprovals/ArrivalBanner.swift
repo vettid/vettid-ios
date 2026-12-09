@@ -290,8 +290,14 @@ public final class ArrivalBanner {
     /// it waits for that replay (IOS-PLAN 0.1.96 §4.12). The wait ends when the notification is handed over (with a banner,
     /// delivered), when the notifier's read says it shows none (not posted, or notifications off: then the owed banner shows),
     /// or after ``readLimit``, so that a failing read never holds it; a reset or a cleared feed ends it too.
+    /// Every replay posting is waited for, owed here or not, and holds the barrier until it settles: one made outside the
+    /// check's own barrier (a retried read's replay, after a failed one lowered it) raises it again for its postings.
     public func replaying(kind: String, ref: String?, itemID: String) {
-        guard let key = FeedAsks.approvalKey(kind, ref: ref), due.contains(where: { $0.arrival.key == key }) else { return }
+        guard let key = FeedAsks.approvalKey(kind, ref: ref) else { return }
+        if !barrier {
+            barrier = true
+            barrierEnding = true
+        }
         let ask = alerted
         let sleep = sleep
         let generation = generation
@@ -369,6 +375,7 @@ public final class ArrivalBanner {
             let keys = Set(entries.map(\.key))
             due.removeAll { !keys.contains($0.arrival.key) }
             seen.formIntersection(keys)
+            choices.shownSinceCheck.formIntersection(keys)
         }
         order = order.filter { k, _ in due.contains { $0.arrival.key == k } || current?.arrival.key == k }
     }
@@ -529,6 +536,7 @@ public final class ArrivalBanner {
         seen = []
         order = [:]
         choices.forgetDelivered()
+        choices.shownSinceCheck = []
     }
 }
 

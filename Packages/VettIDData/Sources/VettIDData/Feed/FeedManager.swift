@@ -331,9 +331,16 @@ public final class FeedManager: FeedRepository {
                 if let now = byID[c.itemID] { arrived(now) }
             }
         } catch {
-            if full, g == generation { load = .failed }
+            if full, g == generation { fullReadFailed() }
             throw VaultFailures.map(error)
         }
+    }
+
+    /// A full read failed. A replay waiting for it (its window open) waits for the next one, but an owed banner no longer
+    /// waits for it (IOS-PLAN 0.1.96 §4.12).
+    private func fullReadFailed() {
+        load = .failed
+        if arrivedSinceCheck != nil { onReplayBarrier(false) }
     }
 
     /// `feed.list{after_seq}` paged from [from] until a page is shorter than the limit: the items and the answer's `seq`.
@@ -406,6 +413,8 @@ public final class FeedManager: FeedRepository {
         // read at the lift (``VaultManager/refreshListsQuietly(onAnswered:)``), and runs after it.
         if paused() {
             fullReadSinceCheck = false
+            // The pause can last (an update required): an owed banner does not wait for it.
+            onReplayBarrier(false)
             return
         }
         closeWindow()
