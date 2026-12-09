@@ -212,6 +212,8 @@ import Testing
             #expect(b.current != nil, "\(showing)")
             laterAsk(b, also: also)
             await settle()
+            // The notifier's answer (none shows) is read at the next update, which the revision asks for.
+            b.update(entries: [Self.a1] + also + [Self.a2], mayShow: true, text: { $0.key })
             #expect(b.current?.arrival.key == "auth:a2", "\(showing): replaced")
             #expect(await answerNow(b, Self.later(update: true)) == .usual, "\(showing): the update's own options, the list only")
             #expect(!clock.asked.contains(BannerChoices.wait), "\(showing)")
@@ -292,6 +294,8 @@ import Testing
         let next = Task { await answer(b, Self.later(3)) }
         await clock.waitForAsks(2)
         #expect(clock.asked.last == BannerChoices.wait, "count 3 waits for its ask")
+        b.update(entries: [Self.a1, Self.a2, Self.a3], mayShow: true, text: { $0.key })
+        await settle()
         b.update(entries: [Self.a1, Self.a2, Self.a3], mayShow: true, text: { $0.key })
         clock.pass(BannerChoices.wait)
         #expect(await next.value == .inApp)

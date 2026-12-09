@@ -46,7 +46,7 @@ extension AppShell {
         let names = Dictionary((connections?.connections ?? []).map { ($0.id, $0.displayName) }, uniquingKeysWith: { a, _ in a })
         let gates = currentArrivalGates
         arrivals.update(
-            entries: approvals?.approvals ?? [], mayShow: gates.mayShow, onlyInactive: gates.onlyInactive,
+            entries: approvals?.approvals ?? [], mayShow: gates.mayShow, onlyInactive: gates.onlyInactive, active: gates.active,
             forgets: approvals?.forgetCount ?? -1
         ) { arrival in
             ApprovalArrivalTexts.text(arrival, name: arrival.entry.connectionID.flatMap { AccountNames.cleaned(names[$0]) })

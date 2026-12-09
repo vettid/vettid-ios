@@ -237,7 +237,7 @@ final class FakeFeedOps: FeedOps {
         var seen: [[String]] = []
         var cleared = 0
         f.onItems = { seen.append($0.map(\.status)) }
-        f.onCleared = { cleared += 1 }
+        f.onCleared = { _ in cleared += 1 }
         try await f.refresh()
         #expect(seen == [["active"]])
         f.markReadQuietly(f.items[0].itemID)

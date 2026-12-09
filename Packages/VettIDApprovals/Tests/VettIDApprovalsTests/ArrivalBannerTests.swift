@@ -17,7 +17,10 @@ import Testing
         private let sleepers = Parked<Duration>()
 
         /// What was asked of the time, the arming second not counted.
-        var asked: [Duration] { state.withLock { $0 }.filter { $0 != ArrivalBanner.armDelay } }
+        var asked: [Duration] { state.withLock { $0 }.filter { !Self.bookkeeping.contains($0) } }
+        /// The banner's own timers besides a banner's time and a notification's wait: the arming second, the notifier read's
+        /// limit and the presentation's re-read.
+        static let bookkeeping: Set<Duration> = [ArrivalBanner.armDelay, ArrivalBanner.readLimit, ArrivalBanner.presentationPoll]
         var armsAsked: Int { state.withLock { $0 }.filter { $0 == ArrivalBanner.armDelay }.count }
 
         /// Returns when ``pass(_:)`` is called for [d] after it began, or throws when cancelled. It waits parked, never
@@ -214,6 +217,8 @@ import Testing
         Self.arrive(b, "a2", item: "item-2")
         b.update(entries: [Self.auth, second], mayShow: true, text: Self.text)
         await settle()
+        // The notifier's answer (no banner) is read at the next update, which the revision asks for.
+        b.update(entries: [Self.auth, second], mayShow: true, text: Self.text)
         #expect(b.current?.arrival.key == "auth:a2")
         #expect(b.choices.choices == ["auth:a1": .inApp, "auth:a2": .inApp])
         await clock.waitForAsks(2)
@@ -297,6 +302,7 @@ import Testing
         Self.arrive(b, "a2", item: "item-2")
         b.update(entries: [Self.auth, second], mayShow: true, text: Self.text)
         await settle()
+        b.update(entries: [Self.auth, second], mayShow: true, text: Self.text)
         #expect(b.current?.arrival.key == "auth:a2" && !b.armed)
         b.view()
         b.close()
@@ -412,7 +418,7 @@ import Testing
         #expect(taps.itemID == nil)
     }
 
-    @Test func aResetForgetsWhatWaitsButNotWhatWasShown() {
+    @Test func aResetForgetsWhatWaitsButNotWhatWasShown() async {
         let b = banner()
         Self.arrive(b)
         b.reset()
@@ -420,6 +426,7 @@ import Testing
         #expect(b.current == nil)
         Self.arrive(b)
         b.update(entries: [Self.auth], mayShow: true, text: Self.text)
+        await arm(b)
         b.reset()
         Self.arrive(b)
         b.update(entries: [Self.auth], mayShow: true, text: Self.text)

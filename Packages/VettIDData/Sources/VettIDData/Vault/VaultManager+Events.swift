@@ -443,7 +443,7 @@ extension VaultManager {
         openingPaused = false
         // A status read under way, begun before the lock, does not publish Unlocked over it (``refresh()``).
         lockGeneration += 1
-        feed.clear()
+        feed.clear(.lock)
     }
 
     /// `credential.alarm` (§3.5.9): it ends the unlock window.

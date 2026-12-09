@@ -188,8 +188,8 @@ public final class FeedManager: FeedRepository {
     @ObservationIgnored public var onItems: @MainActor ([FeedItem]) -> Void = { _ in }
     /// Every item a read or an event brought, before the History-only kinds are dropped (the relay notice's re-read).
     @ObservationIgnored var onChanged: @MainActor ([FeedItem]) -> Void = { _ in }
-    /// The feed was forgotten (the vault locked, was held or wiped): every item notification goes.
-    @ObservationIgnored public var onCleared: @MainActor () -> Void = {}
+    /// The feed was forgotten, and why (the vault locked, was held or wiped): every item notification goes.
+    @ObservationIgnored public var onCleared: @MainActor (FeedClearReason) -> Void = { _ in }
 
     public init(
         ops: @escaping @MainActor () async throws -> any FeedOps,
@@ -217,8 +217,8 @@ public final class FeedManager: FeedRepository {
     /// ``open()``, awaited (the opening's reads run one after the other).
     public func openNow() async { try? await read(full: true, quietly: true) }
 
-    /// Forgets everything: the vault locked, was held or wiped.
-    public func clear() {
+    /// Forgets everything: the vault locked, was held or wiped ([reason]).
+    public func clear(_ reason: FeedClearReason = .lock) {
         generation += 1
         byID = [:]
         cursor = 0
@@ -233,7 +233,7 @@ public final class FeedManager: FeedRepository {
         closeWaitingAsks()
         load = .notLoaded
         publish()
-        onCleared()
+        onCleared(reason)
     }
 
     /// `feed.event` and `sync.event{feed.updated, feed.deleted}` (§10.1, §10.9).
@@ -560,4 +560,12 @@ final class FeedMarking {
             waiting.removeFirst().resume()
         }
     }
+}
+
+/// Why the feed was cleared (``FeedManager/clear(_:)``): the vault locked (or its opening ended), was held or due, or was
+/// wiped.
+public enum FeedClearReason: Equatable, Sendable {
+    case lock
+    case hold
+    case wipe
 }

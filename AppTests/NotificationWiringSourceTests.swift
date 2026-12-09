@@ -94,7 +94,11 @@ struct NotificationWiringSourceTests {
         try pinned("App/Composition/AppNotifications.swift", [
             "guard let request = SystemNotificationPoster.request(content.userInfo) else {",
             "return SystemNotificationPoster.presentation(level)",
-            "request, id: notification.request.identifier, level: level, posting: SystemNotificationPoster.posting(content.userInfo)",
+            "request, id: notification.request.identifier, level: level, posting: SystemNotificationPoster.posting(content.userInfo),",
+            "postedAt: notification.date",
+            "self?.arrivals.replaying(kind: $0.kind, ref: $0.ref, itemID: $0.itemID)",
+            "arrivals.choices.owed.bannersShow = { [weak self] in self?.bannersAllowed }",
+            "if reason != .hold { arrivals.forget() }",
             "let answer = await arrivals.choices.answer(",
             "note, blocked: requestBlocked, active: { UIApplication.shared.applicationState == .active },",
             "posted: { [weak self] in current != nil && self?.posting(id) == current }",
@@ -108,7 +112,10 @@ struct NotificationWiringSourceTests {
         ])
         try pinned("Packages/VettIDShell/Sources/VettIDShellUI/AppShell+Arrivals.swift", [
             "let gates = currentArrivalGates",
-            "entries: approvals?.approvals ?? [], mayShow: gates.mayShow, onlyInactive: gates.onlyInactive,",
+            "entries: approvals?.approvals ?? [], mayShow: gates.mayShow, onlyInactive: gates.onlyInactive, active: gates.active,",
+        ])
+        try pinned("Packages/VettIDShell/Sources/VettIDShellUI/AppShell+Activity.swift", [
+            ".onAppear { arrivals?.opened(key, gates: currentArrivalGates) }",
         ])
     }
 

@@ -258,7 +258,8 @@ extension OneBannerLaterAskTests {
         #expect(b.current == nil && b.dueKeys.isEmpty, "delivered")
     }
 
-    /// Two released before one update: both get their in-app banner, the newer first, the older once that one goes.
+    /// Two released before one update, with no `exp`: both get their in-app banner, the older first (ties by arrival, IOS-PLAN
+    /// 0.1.96 §4.12), the newer once that one goes.
     @Test func twoReleasedBeforeOneUpdateGetTheirBannersInTurn() async {
         let b = banner()
         b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
@@ -267,10 +268,10 @@ extension OneBannerLaterAskTests {
         #expect(await abandon(b, "a1") == .remove)
         #expect(await abandon(b, "b1") == .remove)
         b.update(entries: [Self.a1, Self.b1], mayShow: true, text: { $0.key })
-        #expect(b.current?.arrival.key == "auth:b1")
+        #expect(b.current?.arrival.key == "auth:a1")
         await runOut(b)
         b.update(entries: [Self.a1, Self.b1], mayShow: true, text: { $0.key })
-        #expect(b.current?.arrival.key == "auth:a1")
+        #expect(b.current?.arrival.key == "auth:b1")
     }
 
     /// The notifier's read for a request arriving under another's banner is held while the request's notification is

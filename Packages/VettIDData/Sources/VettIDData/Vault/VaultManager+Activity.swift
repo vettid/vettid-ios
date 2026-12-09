@@ -88,8 +88,9 @@ extension VaultManager {
     /// profile follows the check's state (``OwnProfileStep``). They are read again when the hold ends
     /// (``refreshAfterHold()``, or this phone's own check's ``refreshListsQuietly()``). Reads on their way are not
     /// published.
-    /// [keepingFeed]: the feed stays (``forgetOpenLists(keepingFeed:)``).
-    func forgetHeld(keepingFeed: Bool = false) {
+    /// [keepingFeed]: the feed stays (``forgetOpenLists(keepingFeed:)``). [reason]: why the feed goes, when it goes: a hold,
+    /// or the vault no longer open.
+    func forgetHeld(keepingFeed: Bool = false, reason: FeedClearReason = .hold) {
         asksToNotify = false
         listMarks = [:]
         items.clear()
@@ -97,7 +98,7 @@ extension VaultManager {
         connections.forgetOpenVault(keepingAuthentication: true)
         messages.forgetOpenVault()
         attachments.clear()
-        forgetActivity(keepingFeed: keepingFeed)
+        forgetActivity(keepingFeed: keepingFeed, reason: reason)
         // The events the device kept for the ones that wait for them carry the same content.
         session?.device.clearInbox()
     }
@@ -189,14 +190,14 @@ extension VaultManager {
     }
 
     /// The vault is no longer open: the feed (unless [keepingFeed]), the approvals and History are dropped.
-    func forgetActivity(keepingFeed: Bool = false) {
+    func forgetActivity(keepingFeed: Bool = false, reason: FeedClearReason) {
         // A kept feed still closes the passed check's waiting-asks window, and drops the replays it held, as
         // ``forgetHeld(keepingFeed:)`` ends the replay and drops its `pending.list`.
         if keepingFeed {
             feed.closeWaitingAsks()
             feed.dropReplayedArrivals()
         } else {
-            feed.clear()
+            feed.clear(reason)
         }
         approvals.forgetOpenVault()
         history.clear()
@@ -213,7 +214,7 @@ extension VaultManager {
         connections.clear()
         messages.clear()
         attachments.reset()
-        feed.clear()
+        feed.clear(.wipe)
         approvals.clear()
         history.clear()
         votes.clear()

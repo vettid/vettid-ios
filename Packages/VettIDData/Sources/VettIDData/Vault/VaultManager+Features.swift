@@ -111,7 +111,7 @@ extension VaultManager {
         alarmEventAt = nil
         listMarks = [:]
         forgetOwnProfile()
-        forgetHeld(keepingFeed: keepingFeed)
+        forgetHeld(keepingFeed: keepingFeed, reason: .lock)
         connections.forgetAuthentication()
         forgetRelay()
         approvals.vaultClosed()

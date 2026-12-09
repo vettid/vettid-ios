@@ -1,6 +1,81 @@
+import Foundation
 import VettIDData
 
 extension BannerChoices {
+    /// Marks [keys] delivered by their own key, with or without a reservation (a replay, a timed-out wait), the oldest
+    /// forgotten past ``deliveredCap``.
+    func markDelivered(_ keys: [String]) {
+        for k in keys where !deliveredKeys.contains(k) { deliveredKeys.append(k) }
+        if deliveredKeys.count > Self.deliveredCap { deliveredKeys.removeFirst(deliveredKeys.count - Self.deliveredCap) }
+    }
+
+    /// What an owed request's delivery reads (IOS-PLAN 0.1.96 §4.12): the iPhone's banner settings as last read (nil while
+    /// a read is under way or before the first), a wait for that read, a sleep, the clock, and whether a request is owed now
+    /// (``ArrivalBanner``'s ledger).
+    public struct Owed {
+        public var bannersShow: @MainActor () -> Bool? = { true }
+        public var settingsRead: @MainActor () async -> Void = {}
+        public var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        public var now: @MainActor () -> Date = { Date() }
+        public var isOwed: @MainActor (String) -> Bool = { _ in false }
+        public init() {}
+    }
+
+    /// How long after its posting a pending presentation of an owed request is waited for (IOS-PLAN 0.1.96 §4.12).
+    nonisolated static let owedLimit: Duration = .seconds(3)
+
+    /// The time left of [note]'s 3 s after its posting (3 s when its posting time is not known).
+    func owedLeft(_ note: Note) -> Duration {
+        guard let p = note.postedAt else { return Self.owedLimit }
+        let left = Self.owedLimit - .milliseconds(Int(owed.now().timeIntervalSince(p) * 1_000))
+        return max(.zero, left)
+    }
+
+    /// A `willPresent` more than 3 s after its posting, for a request still owed, is answered `[]` and its notification
+    /// removed: the owed in-app banner follows (IOS-PLAN 0.1.96 §4.12). One whose owed banner appeared is no longer owed.
+    func isLate(_ note: Note) -> Bool {
+        guard note.postedAt != nil, let key = note.key, owed.isOwed(key) else { return false }
+        return owedLeft(note) == .zero
+    }
+
+    /// A notification handed over with a banner among its options. Delivered when the iPhone's settings allow a banner; a
+    /// read of them still under way is waited for within the 3 s after the posting, and one still unknown then delivered
+    /// nothing. A removal after the handoff (the background, a read, a lock) does not undo a delivery.
+    func delivered(_ note: Note, relied: String?) async {
+        var shows = owed.bannersShow()
+        if shows == nil {
+            let read = owed.settingsRead, sleep = owed.sleep, left = owedLeft(note)
+            await withTaskGroup(of: Void.self) { g in
+                g.addTask { await read() }
+                g.addTask { try? await sleep(left) }
+                await g.next()
+                g.cancelAll()
+            }
+            shows = owed.bannersShow()
+        }
+        if shows == true { markDelivered([note.key, relied].compactMap { $0 }) }
+        handed(relied, shown: shows == true)
+    }
+
+    /// How many keys are kept as delivered by their own key (chosen; not in the spec).
+    static let deliveredCap = 512
+
+    /// How a request's notification is presented while the app is in front.
+    public enum Answer: Equatable, Sendable {
+        /// The in-app banner is for it: the category's sound and a Notification Center entry, no banner.
+        case inApp
+        /// The usual options (a banner with its sound; the list only for a passive one).
+        case usual
+        /// The options of a system banner (`[.banner, .list, .sound]`), also for an update in place: a batch change's
+        /// notification whose new asks include a time-critical one that got no in-app banner, not expired, with no gate saying
+        /// list only, once per ask (IOS-PLAN 0.1.95 §4.12 gives a time-critical later ask an alert of its own; chosen; not in
+        /// the spec: which ask the change brought is not known). Whether iOS shows a banner, and plays a sound, for a passive
+        /// update with these options is checked on the iPhone.
+        case alert
+        /// Not presented, and removed by its identifier.
+        case remove
+    }
+
     /// What a request's notification carries: the feed item's kind, `ref` and connection, the replay mark of IOS-PLAN §6.7
     /// (0.1.76), and whether it is passive (an update in place). [itemID] and [laterAsk]: a batch's later ask, by its feed item
     /// and the item's `count` that brought it. Before phase P the item names no later ask, so the count is never linked to one:
@@ -13,10 +88,12 @@ extension BannerChoices {
         public var update: Bool
         public var itemID: String?
         public var laterAsk: Int?
+        /// When the notification was posted (delivered to the center), for the owed request's 3 s bound.
+        public var postedAt: Date?
 
         public init(
             kind: String, ref: String?, connectionID: String? = nil, replay: Bool = false, update: Bool = false,
-            itemID: String? = nil, laterAsk: Int? = nil
+            itemID: String? = nil, laterAsk: Int? = nil, postedAt: Date? = nil
         ) {
             self.kind = kind
             self.ref = ref
@@ -25,6 +102,7 @@ extension BannerChoices {
             self.update = update
             self.itemID = itemID
             self.laterAsk = laterAsk
+            self.postedAt = postedAt
         }
 
         /// The Approvals entry's key; nil for a notification that is not a request's.

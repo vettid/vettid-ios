@@ -89,8 +89,9 @@ import Testing
         live.presented = true
         live.answered = true
         await settle()
+        b.update(entries: [Self.ask("a1"), Self.ask("a2")], mayShow: true, text: { $0.key })
         #expect(b.current == nil, "under the sheet: gone")
-        #expect(b.choices.choices["auth:a2"] == .system)
+        #expect(b.choices.choices["auth:a2"] == nil && b.dueKeys.contains("auth:a2"), "due once the sheet goes")
         #expect(await answerNow(b, Self.note("a2")) == .usual)
     }
 

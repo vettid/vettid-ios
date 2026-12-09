@@ -302,4 +302,19 @@ import VettIDVault
         try await settled()
         #expect(replays.isEmpty, "\(replays)")
     }
+
+    /// The feed's clear says why: a hold, then the vault lock (what the app's in-app banner owes stays through the first and
+    /// goes with the second).
+    @Test func theFeedsClearSaysHoldOrLock() async throws {
+        defer { phone.close() }
+        _ = try await connected()
+        var reasons: [FeedClearReason] = []
+        m.feed.onCleared = { reasons.append($0) }
+        m.onEvent(VaultManagerActivityTests.held())
+        #expect(await eventually { !reasons.isEmpty })
+        #expect(Set(reasons) == [.hold], "\(reasons)")
+        try await m.lock()
+        #expect(await eventually { reasons.last == .lock }, "\(reasons)")
+        #expect(!reasons.contains(.wipe))
+    }
 }

@@ -18,22 +18,6 @@ public final class BannerChoices {
         case system
     }
 
-    /// How a request's notification is presented while the app is in front.
-    public enum Answer: Equatable, Sendable {
-        /// The in-app banner is for it: the category's sound and a Notification Center entry, no banner.
-        case inApp
-        /// The usual options (a banner with its sound; the list only for a passive one).
-        case usual
-        /// The options of a system banner (`[.banner, .list, .sound]`), also for an update in place: a batch change's
-        /// notification whose new asks include a time-critical one that got no in-app banner, not expired, with no gate saying
-        /// list only, once per ask (IOS-PLAN 0.1.95 §4.12 gives a time-critical later ask an alert of its own; chosen; not in
-        /// the spec: which ask the change brought is not known). Whether iOS shows a banner, and plays a sound, for a passive
-        /// update with these options is checked on the iPhone.
-        case alert
-        /// Not presented, and removed by its identifier.
-        case remove
-    }
-
     /// How long a notification waits for its entry (IOS-PLAN §4.12).
     public nonisolated static let wait: Duration = .seconds(2)
     /// The most keys remembered as answered or expired (the oldest go first; chosen; not in the spec). Past it, an older key is
@@ -100,6 +84,8 @@ public final class BannerChoices {
     private var reservations: [String: Int] = [:]
     private var reserved = 0
     private var delivered: Set<Int> = []
+    /// The keys a banner was delivered for by their own key, oldest first (``markDelivered(_:)``).
+    var deliveredKeys: [String] = []
     private let now: @MainActor () -> Date
     private let instant: @Sendable () -> ContinuousClock.Instant
     private let sleepUntil: @Sendable (ContinuousClock.Instant) async throws -> Void
@@ -159,9 +145,13 @@ public final class BannerChoices {
 
     /// Called with each approval key whose system choice was released (``ArrivalBanner`` offers its in-app banner again).
     public var onRelease: @MainActor (String) -> Void = { _ in }
+    /// What an owed request's delivery reads (``Owed``): the banner settings, and whether a request is owed.
+    public var owed = Owed()
+    /// Called as a notification's answer is handed over, with the keys it was for: no longer in flight (``waiting(_:)``).
+    public var onSettled: @MainActor ([String]) -> Void = { _ in }
 
     /// Whether a banner was delivered for [key]'s system choice (its reservation's).
-    func isDelivered(_ key: String) -> Bool { reservations[key].map(delivered.contains) ?? false }
+    func isDelivered(_ key: String) -> Bool { deliveredKeys.contains(key) || (reservations[key].map(delivered.contains) ?? false) }
 
     /// Undoes [key]'s system choice when no banner was delivered for it, so that the in-app banner of an ask still due it can be
     /// chosen (``ArrivalBanner``). Other keys sharing its reservation keep it.
@@ -173,6 +163,13 @@ public final class BannerChoices {
         listOnly.remove(key)
     }
 
+    /// Undoes [key]'s in-app choice: its banner was taken down before it could be seen, so it is due again (``ArrivalBanner``).
+    func reclaimInApp(_ key: String) {
+        guard choices[key] == .inApp else { return }
+        choices[key] = nil
+        chosen.removeAll { $0 == key }
+    }
+
     /// Whether a notification of [key] is in `willPresent`: waiting for its choice, or answered and not handed over yet.
     func waiting(_ key: String) -> Bool {
         waiters[key] != nil || answering.values.contains { $0.key == key || reliedOn($0) == key }
@@ -181,7 +178,7 @@ public final class BannerChoices {
     /// A presentation relying on [key]'s system choice was handed over: with a banner it keeps the choice (delivered);
     /// abandoned ([shown] false: its notification replaced or removed), it releases the choice unless a banner was delivered
     /// for it, so that it does not keep the in-app banner from its request (at worst a second banner, never none).
-    private func handed(_ key: String?, shown: Bool) {
+    func handed(_ key: String?, shown: Bool) {
         guard let key, let r = reservations[key] else { return }
         if shown {
             delivered.insert(r)
@@ -384,13 +381,17 @@ public final class BannerChoices {
         answered += 1
         let id = answered
         answering[id] = note
-        defer { answering[id] = nil }
+        defer {
+            answering[id] = nil
+            onSettled([note.key, reliedOn(note)].compactMap { $0 })
+        }
         let decided = await decide(note, blocked: blocked, active: active, posted: posted)
-        let a = handoff(decided, note, blocked: blocked, posted: posted)
+        var a = handoff(decided, note, blocked: blocked, posted: posted)
+        if a != .remove, isLate(note) { a = .remove }
         if a == .remove, decided != .remove {
             handed(reliedOn(note), shown: false)
         } else if a == .alert || (a == .usual && !note.update) {
-            handed(reliedOn(note), shown: true)
+            await delivered(note, relied: reliedOn(note))
         }
         return a
     }

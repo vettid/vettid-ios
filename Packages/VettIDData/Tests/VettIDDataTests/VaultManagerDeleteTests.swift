@@ -67,6 +67,17 @@ import VettIDVault
         #expect(m.phase == .setup(.newVault))
     }
 
+    /// The wipe clears the feed saying so (what the app's in-app banner owes goes with it).
+    @Test func theWipeClearsTheFeedAsAWipe() async throws {
+        defer { phone.close() }
+        try await setUp()
+        var reasons: [FeedClearReason] = []
+        m.feed.onCleared = { reasons.append($0) }
+        #expect(await delete() == nil)
+        try await m.eraseThisPhone()
+        #expect(reasons.contains(.wipe), "\(reasons)")
+    }
+
     /// A refusal is shown as it is; nothing is deleted or wiped.
     @Test func aRefusalChangesNothing() async throws {
         defer { phone.close() }

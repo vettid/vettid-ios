@@ -97,10 +97,67 @@ import VettIDUI
         #expect(await eventually(within: .seconds(10)) { arrivals.dueKeys == ["auth:a1"] }, "kept under the sheet")
         let revision = arrivals.revision
         #expect(await Self.abandon(arrivals, "a1") == .remove, "replaced before the handoff")
-        #expect(arrivals.revision == revision + 1)
+        #expect(arrivals.revision > revision, "the next update is asked for")
         #expect(arrivals.current == nil)
         model.showAccount = false
         #expect(await eventually(within: .seconds(10)) { arrivals.current?.arrival.key == "auth:a1" })
     }
+
+    /// A sheet the shell does not track (any view controller presented over it, read as the app reads UIKit's presented
+    /// state; a test window has no scene to finish a real dismissal, so the read is a flag here): a request arriving under it
+    /// is due, and its in-app banner shows once the sheet goes, with no update made by hand.
+    @Test func anAskUnderAnotherSheetShowsWhenItCloses() async {
+        approvals.listed = [Self.auth("a1")]
+        model.navigate(.messages)
+        let sheet = SheetFlag()
+        sheet.up = true
+        let arrivals = ArrivalBanner(taps: NotificationOpenInbox(), presented: { sheet.up })
+        let window = await hosted(arrivals)
+        defer { window.isHidden = true }
+        arrivals.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
+        #expect(await eventually(within: .seconds(10)) { arrivals.dueKeys == ["auth:a1"] }, "kept under the sheet")
+        #expect(arrivals.current == nil)
+        #expect(arrivals.watchingPresentation, "the presentation is watched")
+        sheet.up = false
+        #expect(await eventually(within: .seconds(10)) { arrivals.current?.arrival.key == "auth:a1" })
+    }
+
+    /// An ask whose own request screen the member opened from the list, then backed out of undecided, gets no banner.
+    @Test func anAskOpenedFromTheListGetsNoBannerOnLeaving() async {
+        approvals.listed = [Self.auth("a1")]
+        model.navigate(.approvals)
+        let arrivals = ArrivalBanner(taps: NotificationOpenInbox())
+        let window = await hosted(arrivals)
+        defer { window.isHidden = true }
+        arrivals.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
+        #expect(await eventually(within: .seconds(10)) { arrivals.dueKeys == ["auth:a1"] }, "due on the list")
+        model.openApproval("auth:a1")
+        #expect(await eventually(within: .seconds(10)) { arrivals.dueKeys.isEmpty }, "its screen showed")
+        model.pop()
+        model.navigate(.messages)
+        try? await Task.sleep(for: .seconds(1))
+        #expect(arrivals.current == nil)
+    }
+
+    /// An ask arriving while another request's screen is open shows its banner once the member leaves that screen.
+    @Test func anAskArrivingOnAnotherRequestsScreenShowsOnLeaving() async {
+        approvals.listed = [Self.auth("b1"), Self.auth("a1")]
+        model.navigate(.messages)
+        let arrivals = ArrivalBanner(taps: NotificationOpenInbox())
+        let window = await hosted(arrivals)
+        defer { window.isHidden = true }
+        model.openApproval("auth:b1")
+        try? await Task.sleep(for: .milliseconds(500))
+        arrivals.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
+        #expect(await eventually(within: .seconds(10)) { arrivals.dueKeys == ["auth:a1"] }, "due on the other screen")
+        #expect(arrivals.current == nil)
+        model.pop()
+        #expect(await eventually(within: .seconds(10)) { arrivals.current?.arrival.key == "auth:a1" })
+    }
+}
+
+/// A sheet over the shell, up while [up] is.
+@MainActor final class SheetFlag {
+    var up = false
 }
 #endif

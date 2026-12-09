@@ -226,6 +226,42 @@ struct NotificationsTests {
         }
     }
 
+    /// An ask due its in-app banner stays due through the app lock's cover and the list dropped under it, and shows once the
+    /// list is back with it; a wipe forgets it.
+    @Test func theCoverKeepsAnAskDueAndAWipeForgetsIt() {
+        let a1 = PendingApproval.authentication(AuthenticationRequest(
+            requestID: "a1", connectionID: "c1", context: nil, receivedAt: Date(), exp: nil, purpose: .signin
+        ))
+        for wipe in [false, true] {
+            let n = Self.live()
+            n.arrivals.arrived(kind: "connection.authenticate.requested", ref: "a1", itemID: "i1")
+            n.arrivals.update(entries: [a1], mayShow: false) { $0.key }
+            #expect(n.arrivals.current == nil, "on the list")
+            n.covered()
+            if wipe { n.reset() }
+            n.arrivals.update(entries: [], mayShow: true, forgets: 1) { $0.key }
+            n.arrivals.update(entries: [a1], mayShow: true, forgets: 1) { $0.key }
+            #expect((n.arrivals.current?.arrival.key == "auth:a1") == !wipe, "wipe \(wipe)")
+        }
+    }
+
+    /// The feed's clear: a hold keeps what is owed its in-app banner; a vault lock and a wipe clear it (IOS-PLAN 0.1.96
+    /// §4.12).
+    @Test func aHoldKeepsWhatIsOwedAndAVaultLockOrAWipeClearsIt() {
+        let a1 = PendingApproval.authentication(AuthenticationRequest(
+            requestID: "a1", connectionID: "c1", context: nil, receivedAt: Date(), exp: nil, purpose: .signin
+        ))
+        for reason in [FeedClearReason.hold, .lock, .wipe] {
+            let n = Self.live()
+            n.arrivals.arrived(kind: "connection.authenticate.requested", ref: "a1", itemID: "i1")
+            n.arrivals.update(entries: [a1], mayShow: false) { $0.key }
+            n.feedCleared(reason)
+            n.arrivals.update(entries: [], mayShow: true, forgets: 1) { $0.key }
+            n.arrivals.update(entries: [a1], mayShow: true, forgets: 1) { $0.key }
+            #expect((n.arrivals.current?.arrival.key == "auth:a1") == (reason == .hold), "\(reason)")
+        }
+    }
+
     @Test func passiveNotificationsDoNotBannerInTheForeground() {
         #expect(SystemNotificationPoster.presentation(.passive) == [.list])
         #expect(SystemNotificationPoster.presentation(.active) == [.banner, .list, .sound])

@@ -227,6 +227,9 @@ public struct ApprovalArrivals: Equatable, Sendable {
     public struct Taken: Equatable, Sendable {
         public var arrivals: [ApprovalArrival] = []
         public var quiet: [String] = []
+        /// The other time-critical asks taken with a batch's change beside its banner ask (``arrivals``): used up with it, each
+        /// with no banner of its own (they are among ``quiet``).
+        public var others: [ApprovalArrival] = []
         public var links: [LaterLink] = []
     }
 
@@ -324,6 +327,15 @@ public struct ApprovalArrivals: Equatable, Sendable {
                 t.arrivals.append(ApprovalArrival(key: ask.key, itemID: last.itemID, kind: kind, entry: ask, batchCount: last.count))
             }
             t.quiet += fresh.map(\.key).filter { $0 != ask?.key }
+            if let last = taken.last { t.others += Self.others(fresh, beside: ask, of: last) }
+        }
+    }
+
+    /// The time-critical asks of [fresh] other than [ask], each an arrival of [last]'s item.
+    private static func others(_ fresh: [PendingApproval], beside ask: PendingApproval?, of last: Batch) -> [ApprovalArrival] {
+        fresh.compactMap { e in
+            guard e.key != ask?.key, let kind = kind(of: e) else { return nil }
+            return ApprovalArrival(key: e.key, itemID: last.itemID, kind: kind, entry: e, batchCount: last.count)
         }
     }
 

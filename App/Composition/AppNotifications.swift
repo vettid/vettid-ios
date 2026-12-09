@@ -60,6 +60,11 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     private(set) var notifier: FeedNotifier?
     /// The member allowed notifications for VettID (read at launch, on each return to the foreground and after the ask).
     private var allowed = false
+    /// Whether a notification's banner shows now (allowed, the alert setting on and the banner style not None), from the same
+    /// reads; nil while a read is under way or before the first: unknown, so a banner handed over then is not counted as
+    /// delivered (IOS-PLAN 0.1.96 §4.12).
+    private(set) var bannersAllowed: Bool?
+    private var settingsRead: Task<Void, Never>?
     private var background: (any NSObjectProtocol)?
 
     /// Hooks the notifier to [vault]'s feed and sets this as the notification center's delegate.
@@ -105,7 +110,6 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         posting = { [weak notifier] in notifier?.posting($0) }
         previews.onSet = { [weak notifier] in notifier?.previewsChanged($0) }
         wireArrivals(vault.feed, notifier)
-        vault.feed.onWaitingAsk = { [weak notifier] in notifier?.replayed($0) }
         notifier.start()
         refreshAllowed()
         shellOpen = { [weak vault] in Self.shellOpen(vault) }
@@ -134,10 +138,23 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
                 ArrivalFeedItem(itemID: $0.itemID, kind: $0.kind, connectionID: $0.connectionID, count: $0.count, ref: $0.ref)
             })
         }
-        feed.onCleared = { [weak notifier, weak self] in
+        feed.onCleared = { [weak notifier, weak self] reason in
             notifier?.cleared()
-            self?.arrivals.feedCleared()
+            self?.feedCleared(reason)
         }
+        // A passed check's replay: the notifier posts it, and an owed ask of it waits for it.
+        feed.onWaitingAsk = { [weak notifier, weak self] in
+            notifier?.replayed($0)
+            self?.arrivals.replaying(kind: $0.kind, ref: $0.ref, itemID: $0.itemID)
+        }
+        arrivals.choices.owed.bannersShow = { [weak self] in self?.bannersAllowed }
+        arrivals.choices.owed.settingsRead = { [weak self] in await self?.settingsRead?.value }
+    }
+
+    /// The feed was cleared: what is owed its in-app banner stays through a hold, and goes with a vault lock or a wipe.
+    func feedCleared(_ reason: FeedClearReason) {
+        arrivals.feedCleared()
+        if reason != .hold { arrivals.forget() }
     }
 
     /// The app left the foreground: no item notification outlives the open session.
@@ -194,9 +211,11 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
 
     /// Reads whether the member allows notifications (they may have changed it in the iPhone's Settings).
     func refreshAllowed() {
-        Task { @MainActor [weak self] in
-            let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
-            self?.allowed = Self.allows(status)
+        settingsRead = Task { @MainActor [weak self] in
+            self?.bannersAllowed = nil
+            let s = await UNUserNotificationCenter.current().notificationSettings()
+            self?.allowed = Self.allows(s.authorizationStatus)
+            self?.bannersAllowed = Self.allows(s.authorizationStatus) && Self.alerts(s.alertSetting, style: s.alertStyle)
         }
     }
 
@@ -224,17 +243,18 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    /// The app lock covers the app: every item notification goes, as when the app leaves the foreground.
+    /// The app lock covers the app: every item notification goes, as when the app leaves the foreground. The in-app banner's
+    /// asks still due stay due for after it.
     func covered() {
         notifier?.cleared()
         arrivals.reset()
     }
 
-    /// A wipe: "Show in notifications" back to its default, and no tap waiting.
+    /// A wipe: "Show in notifications" back to its default, no tap waiting, and no ask due its in-app banner.
     func reset() {
         previews.reset()
         taps.consume()
-        arrivals.reset()
+        arrivals.forget()
     }
 
     /// In the foreground: a banner (the notifier posts nothing about the screen in front); Vault activity and an update in
@@ -251,7 +271,8 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
             return SystemNotificationPoster.presentation(level)
         }
         return await present(
-            request, id: notification.request.identifier, level: level, posting: SystemNotificationPoster.posting(content.userInfo)
+            request, id: notification.request.identifier, level: level, posting: SystemNotificationPoster.posting(content.userInfo),
+            postedAt: notification.date
         )
     }
 
@@ -259,11 +280,11 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// [posting]: the posting the notification carries; one that is not the notifier's current posting of [id] (replaced in
     /// place since, or from before) is answered with none, and nothing is removed for it.
     func present(
-        _ mark: RequestMark, id: String, level: UNNotificationInterruptionLevel, posting current: Int?
+        _ mark: RequestMark, id: String, level: UNNotificationInterruptionLevel, posting current: Int?, postedAt: Date? = nil
     ) async -> UNNotificationPresentationOptions {
         let note = BannerChoices.Note(
             kind: mark.kind, ref: mark.ref, connectionID: mark.connectionID, replay: mark.replay, update: level == .passive,
-            itemID: id, laterAsk: mark.laterAsk
+            itemID: id, laterAsk: mark.laterAsk, postedAt: postedAt
         )
         let answer = await arrivals.choices.answer(
             note, blocked: requestBlocked, active: { UIApplication.shared.applicationState == .active },
