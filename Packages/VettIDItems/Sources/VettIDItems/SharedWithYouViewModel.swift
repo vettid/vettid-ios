@@ -274,4 +274,7 @@ public final class SharedWithYouViewModel {
 
     /// TEST ONLY: waits until the screen's work is done.
     func settle() async { await work.settle() }
+
+    /// TEST ONLY: a countdown's ticker is running (or has not yet ended).
+    var ticking: Bool { ticker != nil }
 }

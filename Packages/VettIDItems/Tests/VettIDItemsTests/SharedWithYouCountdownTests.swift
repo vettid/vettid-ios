@@ -65,10 +65,9 @@ extension SharingViewModelsTests {
         await vm.settle()
         #expect(vm.state.retrySeconds["g7"] == 61)
         step.seconds = 0
-        let advanced = wait.advances
         gate.continuation.yield()
-        #expect(await eventually(within: .seconds(3)) { wait.advances == advanced + 1 })
-        for _ in 0..<50 { await Task.yield() }
+        // The third request for a tick comes only once the second tick was applied.
+        #expect(await eventually(within: .seconds(3)) { ticks.requests == 3 })
         #expect(vm.state.retrySeconds["g7"].map { ItemsText.retry(seconds: $0) } == "Try again in 2 minutes.", "not a second taken")
         // 60 s later one second is left; at 61 s the wait is over, and g6's goes on.
         step.seconds = 60
@@ -100,10 +99,9 @@ extension SharingViewModelsTests {
         vm.fetch("g6")
         await vm.settle()
         let before = vm.state
-        let advanced = wait.advances
         gate.continuation.yield()
-        #expect(await eventually(within: .seconds(3)) { wait.advances == advanced + 1 })
-        for _ in 0..<50 { await Task.yield() }
+        // The second request for a tick comes only once the first tick was applied.
+        #expect(await eventually(within: .seconds(3)) { ticks.requests == 2 })
         #expect(vm.state == before, "690 s still reads 12 minutes")
         gate.continuation.yield()
         #expect(await eventually(within: .seconds(3)) { vm.state.retrySeconds["g6"] == 660 }, "11 minutes")
@@ -133,12 +131,15 @@ extension SharingViewModelsTests {
         await vm.settle()
         vm.fetch("g6")
         await vm.settle()
+        #expect(await eventually(within: .seconds(3)) { ticks.requests == 1 && vm.ticking })
         gate.continuation.yield()
-        #expect(await eventually(within: .seconds(3)) { step.failures == 0 })
-        for _ in 0..<50 { await Task.yield() }
+        // The failed tick ends its ticker: the handle is cleared, and nothing was taken.
+        #expect(await eventually(within: .seconds(3)) { step.failures == 0 && !vm.ticking })
         #expect(vm.state.retrySeconds["g6"] == 720, "the failed tick took nothing")
+        // The next refusal starts a new ticker: its first request for a tick.
         vm.fetch("g7")
         await vm.settle()
+        #expect(await eventually(within: .seconds(3)) { ticks.requests == 2 })
         gate.continuation.yield()
         #expect(await eventually(within: .seconds(3)) { vm.state.retrySeconds["g7"] == 420 })
         gate.continuation.finish()
@@ -172,11 +173,20 @@ private final class CountdownStep: @unchecked Sendable {
     }
 }
 
-/// Releases one tick per value of [stream].
+/// Releases one tick per value of [stream], and counts the requests for a tick: the ticker asks for tick n + 1 only after
+/// it applied tick n.
 private final class CountdownTicks: @unchecked Sendable {
+    private let lock = NSLock()
     private var iterator: AsyncStream<Void>.Iterator
+    private var requestsValue = 0
 
     init(_ stream: AsyncStream<Void>) { iterator = stream.makeAsyncIterator() }
 
-    func next() async { _ = await iterator.next() }
+    /// The requests for a tick so far.
+    var requests: Int { lock.withLock { requestsValue } }
+
+    func next() async {
+        lock.withLock { requestsValue += 1 }
+        _ = await iterator.next()
+    }
 }
