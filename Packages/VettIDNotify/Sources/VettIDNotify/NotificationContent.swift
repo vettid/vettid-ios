@@ -15,6 +15,12 @@ public struct LocalNotification: Equatable, Sendable, CustomStringConvertible, C
     public var itemID: String?
     public var names = false
     public var update = false
+    /// A request's feed item: its kind, `ref` and connection, by which the app chooses its banner (IOS-PLAN 0.1.95 §4.12); nil
+    /// for any other item.
+    public var request: RequestMark?
+    /// This process's posting of the item's notification (``FeedNotifier/posting(_:)``), carried with it so that an answer
+    /// for it is never taken for a later posting that replaced it in place; nil when not set.
+    public var posting: Int?
 
     public init(
         id: String, category: NotifyCategory, title: String, body: String? = nil, publicTitle: String, itemID: String? = nil,
@@ -33,6 +39,28 @@ public struct LocalNotification: Equatable, Sendable, CustomStringConvertible, C
     public var description: String { "LocalNotification(\(category.rawValue))" }
     public var debugDescription: String { description }
     public var customMirror: Mirror { Mirror(self, children: [:]) }
+}
+
+/// What a request's notification carries for the choice of its banner (IOS-PLAN 0.1.95 §4.12): the feed item's kind, `ref`
+/// and connection, whether it is §6.7's replay of a waiting ask (0.1.76), and [laterAsk] for a batch's later ask.
+public struct RequestMark: Equatable, Sendable {
+    public var kind: String
+    public var ref: String
+    public var connectionID: String?
+    public var replay = false
+    /// A batch's later ask (VAULT-MESSAGING §10.4.1): the batch item's `count` that this arrival brought, 2 or more; nil for
+    /// a first ask. Before phase P the item names no later ask (it keeps the first ask's `ref`), so this count is never linked
+    /// to one ask: its notification is answered by the in-app banner its count got when it was taken with its connection's
+    /// new asks, one count per new ask (chosen; not in the spec: how a later ask's notification is judged before phase P).
+    public var laterAsk: Int?
+
+    public init(kind: String, ref: String, connectionID: String?, replay: Bool = false, laterAsk: Int? = nil) {
+        self.kind = kind
+        self.ref = ref
+        self.connectionID = connectionID
+        self.replay = replay
+        self.laterAsk = laterAsk
+    }
 }
 
 /// What a feed item's notification says, by the member's choice of **Show in notifications** (ANDROID-PLAN §4

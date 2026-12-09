@@ -66,18 +66,26 @@ extension ApprovalsManager {
         case merged(Set<String>, stamp: Int)
         /// `unsupported_type` (a vault before 0.70.0, or one known as such): there are no open asks to read.
         case unsupported
-        /// A page failed, or an answer read later was merged first: nothing merged.
-        case failed
+        /// A page failed, an answer read later was merged first, or the read ended before `pending.list` was merged (its
+        /// operations refused, the vault dropped meanwhile): nothing merged. [stamp] as for ``merged(_:stamp:)``.
+        case failed(stamp: Int)
     }
 
     /// [read] merged when it answered (``mergePendingAsks(_:readTs:at:since:changed:)``), and what it did.
     func merged(_ read: PendingRead, at t: Date, since: Int, changed: (String) -> Bool, stamp: Int) -> OpenAsksRead {
         switch read {
         case .answered(let asks, let readTs):
-            mergePendingAsks(asks, readTs: readTs, at: t, since: since, changed: changed).map { .merged($0, stamp: stamp) } ?? .failed
+            mergePendingAsks(asks, readTs: readTs, at: t, since: since, changed: changed)
+                .map { .merged($0, stamp: stamp) } ?? .failed(stamp: stamp)
         case .unsupported: .unsupported
-        case .failed: .failed
+        case .failed: .failed(stamp: stamp)
         }
+    }
+
+    /// Read, and `pending.list` (where the time-critical asks that come only as events are listed) answered or unsupported:
+    /// the open list is known (``listLoaded``).
+    func noteLoaded(_ read: PendingRead) {
+        if case .failed = read {} else { listLoaded = true }
     }
 
     /// What the read of `pending.list` found.

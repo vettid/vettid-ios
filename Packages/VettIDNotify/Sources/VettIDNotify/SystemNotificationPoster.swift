@@ -39,6 +39,19 @@ extension UNUserNotificationCenter: NotificationCenterOps {
 public final class SystemNotificationPoster: NotificationPoster {
     /// The `userInfo` key holding a feed item notification's `item_id`.
     public nonisolated static let itemKey = "vettid.feed_item"
+    /// The `userInfo` keys of a request's notification (IOS-PLAN 0.1.95 §4.12): its feed item's kind, `ref` and connection,
+    /// the mark of §6.7's replay (0.1.76), and a batch's later ask's count (``RequestMark/laterAsk``).
+    public nonisolated static let kindKey = "vettid.kind"
+    public nonisolated static let refKey = "vettid.ref"
+    /// The connection, so that a batch's notification is judged by its batch (VAULT-MESSAGING §10.4.1; chosen; not in the
+    /// spec: §4.12 names only the `ref` in `userInfo`).
+    public nonisolated static let connectionKey = "vettid.connection"
+    public nonisolated static let replayKey = "vettid.replay"
+    public nonisolated static let laterAskKey = "vettid.later_ask"
+    /// The `userInfo` key holding a feed item notification's posting number (``LocalNotification/posting``, set by
+    /// ``FeedNotifier`` as it posts): read by the app's `willPresent` (``posting(_:)``), which answers and removes a request's
+    /// notification only while that posting is still the item's current one.
+    public nonisolated static let postingKey = "vettid.posting"
 
     private struct Add {
         let token: Int
@@ -74,6 +87,33 @@ public final class SystemNotificationPoster: NotificationPoster {
     /// The feed item a delivered notification opens; nil for any other notification.
     public nonisolated static func itemID(_ userInfo: [AnyHashable: Any]) -> String? { userInfo[itemKey] as? String }
 
+    /// The request a notification is for; nil for any other notification.
+    public nonisolated static func request(_ userInfo: [AnyHashable: Any]) -> RequestMark? {
+        guard let kind = userInfo[kindKey] as? String, let ref = userInfo[refKey] as? String else { return nil }
+        return RequestMark(
+            kind: kind, ref: ref, connectionID: userInfo[connectionKey] as? String, replay: userInfo[replayKey] as? Bool ?? false,
+            laterAsk: userInfo[laterAskKey] as? Int
+        )
+    }
+
+    /// The posting a delivered notification is (``LocalNotification/posting``); nil when it carries none.
+    public nonisolated static func posting(_ userInfo: [AnyHashable: Any]) -> Int? { userInfo[postingKey] as? Int }
+
+    /// The `userInfo` of [n]: its item, its posting, and for a request what ``request(_:)`` reads.
+    nonisolated static func userInfo(_ n: LocalNotification) -> [AnyHashable: Any] {
+        var info: [AnyHashable: Any] = [:]
+        if let item = n.itemID { info[itemKey] = item }
+        if let p = n.posting { info[postingKey] = p }
+        if let r = n.request {
+            info[kindKey] = r.kind
+            info[refKey] = r.ref
+            if let c = r.connectionID { info[connectionKey] = c }
+            if r.replay { info[replayKey] = true }
+            if let n = r.laterAsk { info[laterAskKey] = n }
+        }
+        return info
+    }
+
     /// How a notification shows while the app is in the foreground: a banner with its sound, except a passive one (Vault
     /// activity, and an update in place), which goes to the list only.
     public nonisolated static func presentation(_ level: UNNotificationInterruptionLevel) -> UNNotificationPresentationOptions {
@@ -86,7 +126,7 @@ public final class SystemNotificationPoster: NotificationPoster {
         if let body = n.body { content.body = body }
         content.categoryIdentifier = n.category.identifier
         content.threadIdentifier = n.category.identifier
-        if let item = n.itemID { content.userInfo = [Self.itemKey: item] }
+        content.userInfo = Self.userInfo(n)
         if n.update {
             content.interruptionLevel = .passive
         } else {

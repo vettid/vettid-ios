@@ -138,7 +138,7 @@ extension VaultManager {
             forgetOpenLists(keepingFeed: openingPaused) // not kept once it is locked; the feed, while the opening is paused
             releaseUpdate.vaultClosed() // the release is checked anew at the next opening
         }
-        if continued, !openingPaused, phase != .unlocked { feed.clear() }
+        if continued, !openingPaused, phase != .unlocked { feed.clear(.lock) }
     }
 
     /// The vault opened (an unlock, the end of onboarding, a start while open): the account is read again. [continued]: only

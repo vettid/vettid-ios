@@ -84,6 +84,8 @@ public final class FakeApprovals: ApprovalsRepository {
     }
     public let connections: FakeConnections
     public private(set) var forgetCount = 0
+    /// Whether the open list is known (``ApprovalsRepository/listLoaded``): a test sets it; a drop clears it.
+    public var listLoaded = true
     /// The approvals listed since the last ``forgetOpenVault()``.
     private var arrived: Set<String> = []
 
@@ -94,6 +96,7 @@ public final class FakeApprovals: ApprovalsRepository {
         pendingListAnswered = false
         deviceSessions = [:]
         deviceSessionsKnown = false
+        listLoaded = false
         forgetCount += 1
     }
 

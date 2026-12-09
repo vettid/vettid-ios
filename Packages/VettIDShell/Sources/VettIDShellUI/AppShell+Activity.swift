@@ -28,6 +28,8 @@ extension AppShell {
                     key, swapped: swapped, afterCover: afterCover, approvals: approvals, connections: connections, items: items,
                     host: approvalsHost(closing: route)
                 )
+                // The member saw this request: its ask is no longer due its in-app banner.
+                .onAppear { arrivals?.opened(key, gates: currentArrivalGates) }
             }
         case .historyEntry(let seq):
             if let history {

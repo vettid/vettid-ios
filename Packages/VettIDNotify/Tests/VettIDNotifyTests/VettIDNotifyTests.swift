@@ -26,3 +26,23 @@ import VettIDData
         #expect(LockedNotification.of(idle: IdleLocked(afterSeconds: 86_400)).body.hasPrefix("You hadn't checked in for 1 day,"))
     }
 }
+
+#if os(iOS)
+/// A request's notification in `userInfo` (IOS-PLAN 0.1.95 §4.12).
+@Suite struct RequestUserInfoTests {
+    /// A request's `userInfo` round trip (IOS-PLAN 0.1.95 §4.12): the item, the kind, the `ref`, the connection, the replay
+    /// mark and a batch's later ask's count; a notification of no request reads as none.
+    @Test func aRequestsUserInfoReadsBack() {
+        var n = LocalNotification(id: "f1", category: .requests, title: "t", publicTitle: "p", itemID: "f1")
+        #expect(SystemNotificationPoster.request(SystemNotificationPoster.userInfo(n)) == nil)
+        for replay in [false, true] {
+            n.request = RequestMark(kind: "approval.pending", ref: "r1", connectionID: nil, replay: replay)
+            let info = SystemNotificationPoster.userInfo(n)
+            #expect(SystemNotificationPoster.itemID(info) == "f1")
+            #expect(SystemNotificationPoster.request(info) == n.request)
+        }
+        n.request = RequestMark(kind: "connection.authenticate.requested", ref: "a1", connectionID: "c1", laterAsk: 3)
+        #expect(SystemNotificationPoster.request(SystemNotificationPoster.userInfo(n))?.laterAsk == 3)
+    }
+}
+#endif

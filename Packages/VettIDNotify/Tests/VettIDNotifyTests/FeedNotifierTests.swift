@@ -317,6 +317,29 @@ import VettIDVault
         #expect(Array(w.poster.log.suffix(2)) == ["remove:a1", "post:a1"])
     }
 
+    /// IOS-PLAN 0.1.95 §4.12: a request's notification carries its kind, `ref` and connection, and the replay its mark; a
+    /// message's carries none.
+    @Test func aRequestsNotificationCarriesItsRefAndTheReplayItsMark() {
+        let w = World()
+        let ask = item("a1", kind: "connection.authenticate.requested", ref: "r1")
+        w.arrive(ask)
+        #expect(w.poster.shown["a1"]?.request == RequestMark(kind: "connection.authenticate.requested", ref: "r1", connectionID: "c1"))
+        w.notifier.replayed(ask)
+        #expect(w.poster.shown["a1"]?.request?.replay == true)
+        w.arrive(item("m1"))
+        #expect(w.poster.shown["m1"]?.request == nil)
+    }
+
+    /// A notification the app answered with no presentation is removed and forgotten (IOS-PLAN 0.1.95 §4.12).
+    @Test func aNotificationAnsweredWithNoPresentationIsRemoved() {
+        let w = World()
+        w.arrive(item("a1", kind: "approval.pending", ref: "r1"))
+        w.notifier.remove("a1")
+        #expect(w.poster.shown["a1"] == nil && w.notifier.posted.isEmpty)
+        w.arrive(item("a1", kind: "approval.pending", ref: "r1"))
+        #expect(w.poster.shown["a1"]?.update == false, "posted again as new, not as an update")
+    }
+
     /// ANDROID-PLAN §4 Notification modes 8: a notification posted before the process ended does not outlive the open vault.
     @Test func atStartWithTheVaultNotOpenWhatAnEarlierProcessPostedGoes() {
         let w = World()

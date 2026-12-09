@@ -152,7 +152,7 @@ import VettIDVault
         #expect(m.asksToNotify)
         m.openAsksRead(.merged([], stamp: m.asksFrom - 1))
         #expect(m.asksToNotify, "begun before: still waiting for its read")
-        m.openAsksRead(.failed)
+        m.openAsksRead(.failed(stamp: m.asksFrom))
         #expect(m.asksToNotify, "a failed read: the next one")
         m.openAsksRead(.merged([], stamp: m.asksFrom))
         #expect(!m.asksToNotify)
@@ -301,5 +301,20 @@ import VettIDVault
         #expect(await eventually { m.feed.items.contains { $0.ref == auth } })
         try await settled()
         #expect(replays.isEmpty, "\(replays)")
+    }
+
+    /// The feed's clear says why: a hold, then the vault lock (what the app's in-app banner owes stays through the first and
+    /// goes with the second).
+    @Test func theFeedsClearSaysHoldOrLock() async throws {
+        defer { phone.close() }
+        _ = try await connected()
+        var reasons: [FeedClearReason] = []
+        m.feed.onCleared = { reasons.append($0) }
+        m.onEvent(VaultManagerActivityTests.held())
+        #expect(await eventually { !reasons.isEmpty })
+        #expect(Set(reasons) == [.hold], "\(reasons)")
+        try await m.lock()
+        #expect(await eventually { reasons.last == .lock }, "\(reasons)")
+        #expect(!reasons.contains(.wipe))
     }
 }

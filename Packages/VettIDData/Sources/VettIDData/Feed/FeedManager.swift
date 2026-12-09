@@ -134,8 +134,8 @@ public final class FeedManager: FeedRepository {
     /// arrived meanwhile, which the replay leaves out. Nil when closed.
     @ObservationIgnored var arrivedSinceCheck: Set<String>?
     /// A full read applied since ``openWaitingAsks()``; until then a replay asked for waits for it (``waitingReplay``).
-    @ObservationIgnored private var fullReadSinceCheck = false
-    @ObservationIgnored private var waitingReplay: [PendingApproval]?
+    @ObservationIgnored var fullReadSinceCheck = false
+    @ObservationIgnored var waitingReplay: [PendingApproval]?
     /// (Rule 3) The `feed.event`s that came during the release check, in order (``FeedManager+Held``).
     @ObservationIgnored var heldEvents: [VaultMessage] = []
     /// (Rule 3) The arrivals of the release check, in order, one per item (its latest), with whether each is a waiting ask.
@@ -188,8 +188,12 @@ public final class FeedManager: FeedRepository {
     @ObservationIgnored public var onItems: @MainActor ([FeedItem]) -> Void = { _ in }
     /// Every item a read or an event brought, before the History-only kinds are dropped (the relay notice's re-read).
     @ObservationIgnored var onChanged: @MainActor ([FeedItem]) -> Void = { _ in }
-    /// The feed was forgotten (the vault locked, was held or wiped): every item notification goes.
-    @ObservationIgnored public var onCleared: @MainActor () -> Void = {}
+    /// The feed was forgotten, and why (the vault locked, was held or wiped): every item notification goes.
+    @ObservationIgnored public var onCleared: @MainActor (FeedClearReason) -> Void = { _ in }
+    /// A passed check's replay of the waiting asks (``openWaitingAsks()``): true as the check passes, false once the replay
+    /// has posted its asks, or will make none (closed, unsupported, its read failed, the feed cleared). IOS-PLAN 0.1.96 §4.12:
+    /// an owed in-app banner waits for it.
+    @ObservationIgnored public var onReplayBarrier: @MainActor (Bool) -> Void = { _ in }
 
     public init(
         ops: @escaping @MainActor () async throws -> any FeedOps,
@@ -217,8 +221,8 @@ public final class FeedManager: FeedRepository {
     /// ``open()``, awaited (the opening's reads run one after the other).
     public func openNow() async { try? await read(full: true, quietly: true) }
 
-    /// Forgets everything: the vault locked, was held or wiped.
-    public func clear() {
+    /// Forgets everything: the vault locked, was held or wiped ([reason]).
+    public func clear(_ reason: FeedClearReason = .lock) {
         generation += 1
         byID = [:]
         cursor = 0
@@ -233,7 +237,7 @@ public final class FeedManager: FeedRepository {
         closeWaitingAsks()
         load = .notLoaded
         publish()
-        onCleared()
+        onCleared(reason)
     }
 
     /// `feed.event` and `sync.event{feed.updated, feed.deleted}` (§10.1, §10.9).
@@ -303,8 +307,9 @@ public final class FeedManager: FeedRepository {
     }
 
     private func readNow(full: Bool, quietly: Bool) async throws {
-        // Held or due: nothing is read, so a read queued after the clear cannot fill the feed again.
-        guard !gated() else { return }
+        // Held or due: nothing is read, so a read queued after the clear cannot fill the feed again. Paused by the release
+        // gate (part of [gated]), a replay waiting for this read waits for the lift, but an owed banner does not wait for it.
+        guard !gated() else { return gatedRead() }
         let g = generation
         if full { load = .loading }
         do {
@@ -327,9 +332,16 @@ public final class FeedManager: FeedRepository {
                 if let now = byID[c.itemID] { arrived(now) }
             }
         } catch {
-            if full, g == generation { load = .failed }
+            if full, g == generation { fullReadFailed() }
             throw VaultFailures.map(error)
         }
+    }
+
+    /// A full read failed. A replay waiting for it (its window open) waits for the next one, but an owed banner no longer
+    /// waits for it (IOS-PLAN 0.1.96 §4.12).
+    private func fullReadFailed() {
+        load = .failed
+        if arrivedSinceCheck != nil { onReplayBarrier(false) }
     }
 
     /// `feed.list{after_seq}` paged from [from] until a page is shorter than the limit: the items and the answer's `seq`.
@@ -350,58 +362,6 @@ public final class FeedManager: FeedRepository {
     private func readRetention(_ o: @MainActor () async throws -> any FeedOps) async {
         guard let d = try? await o().feedRetentionDays(), (1...Self.maxRetentionDays).contains(d) else { return }
         retentionDays = d
-    }
-
-    /// A passed check ended the held or due state (owner decisions of 2026-11-15; ANDROID-PLAN 0.1.132 Notifications 7,
-    /// IOS-PLAN §6.7): from now until the replay (``replayWaitingAsks(_:)``, ``closeWaitingAsks()`` or a ``clear()``), the
-    /// items that arrive are noted, so that an ask notified live is not replayed as well.
-    public func openWaitingAsks() {
-        arrivedSinceCheck = []
-        fullReadSinceCheck = false
-        waitingReplay = nil
-    }
-
-    /// No replay (none to make, or no longer: a hold, a lock).
-    public func closeWaitingAsks() {
-        arrivedSinceCheck = nil
-        fullReadSinceCheck = false
-        waitingReplay = nil
-    }
-
-    /// Each ask still waiting (``WaitingAsks``, against [approvals] as `pending.list` listed them after the check) and not
-    /// arrived since ``openWaitingAsks()`` is passed once to ``onWaitingAsk``, as a new arrival, after the feed's first
-    /// full read since then (at once if it is in); nothing else of that read notifies. Closes the window; nothing when it
-    /// is not open, or while held or due.
-    public func replayWaitingAsks(_ approvals: [PendingApproval]) {
-        guard arrivedSinceCheck != nil else { return }
-        waitingReplay = approvals
-        if fullReadSinceCheck { runWaitingReplay() }
-    }
-
-    private func fullReadForWaitingAsks() {
-        guard arrivedSinceCheck != nil else { return }
-        fullReadSinceCheck = true
-        runWaitingReplay()
-    }
-
-    private func runWaitingReplay() {
-        guard let since = arrivedSinceCheck, let approvals = waitingReplay else { return }
-        // Rule 3: while the release gate pauses the vault's work, the replay waits with its window open for the feed's full
-        // read at the lift (``VaultManager/refreshListsQuietly(onAnswered:)``), and runs after it.
-        if paused() {
-            fullReadSinceCheck = false
-            return
-        }
-        closeWaitingAsks()
-        guard !gated(), load == .loaded else { return }
-        for item in WaitingAsks.of(byID.values, approvals: approvals, now: now()) where !since.contains(item.itemID) {
-            guard let onWaitingAsk else { return assertionFailure("onWaitingAsk is not set") }
-            // While the release is checked it waits with the arrivals (``FeedManager+Held``).
-            if !FeedKinds.isHidden(item), !holdsArrival(item, replayed: true) {
-                lastNotified[item.itemID] = item.seq
-                onWaitingAsk(item)
-            }
-        }
     }
 
     /// A notification's source, except the History-only kinds (IOS-PLAN §4.1, de-duplication).
@@ -560,4 +520,12 @@ final class FeedMarking {
             waiting.removeFirst().resume()
         }
     }
+}
+
+/// Why the feed was cleared (``FeedManager/clear(_:)``): the vault locked (or its opening ended), was held or due, or was
+/// wiped.
+public enum FeedClearReason: Equatable, Sendable {
+    case lock
+    case hold
+    case wipe
 }

@@ -10,12 +10,17 @@ extension AppShell {
     /// What makes the banner decide again: the open asks, where the member is, and an arrival from the feed.
     struct ArrivalTrigger: Equatable {
         let entries: [PendingApproval]
+        /// The open list known (``ApprovalsRepository/listLoaded``): unavailable to loaded but empty changes no entry.
+        let loaded: Bool
         let gates: ArrivalGates
         let revision: Int
     }
 
     var arrivalTrigger: ArrivalTrigger {
-        ArrivalTrigger(entries: approvals?.approvals ?? [], gates: currentArrivalGates, revision: arrivals?.revision ?? 0)
+        ArrivalTrigger(
+            entries: approvals?.approvals ?? [], loaded: approvals?.listLoaded ?? false, gates: currentArrivalGates,
+            revision: arrivals?.revision ?? 0
+        )
     }
 
     /// Where the banner may show (ANDROID-PLAN §4 "The approvals indicator" 7 and 8): the member is on another screen than
@@ -44,7 +49,13 @@ extension AppShell {
     func updateArrivals() {
         guard let arrivals else { return }
         let names = Dictionary((connections?.connections ?? []).map { ($0.id, $0.displayName) }, uniquingKeysWith: { a, _ in a })
-        arrivals.update(entries: approvals?.approvals ?? [], mayShow: currentArrivalGates.mayShow) { arrival in
+        let gates = currentArrivalGates
+        // A request screen in front is seen once nothing covers it: also after a cover lifts (IOS-PLAN 0.1.96 §4.12).
+        if case .approval(let key, _, _, _)? = model.path.last { arrivals.opened(key, gates: gates) }
+        arrivals.update(
+            entries: approvals?.approvals ?? [], mayShow: gates.mayShow, onlyInactive: gates.onlyInactive, active: gates.active,
+            forgets: approvals?.forgetCount ?? -1, loaded: approvals?.listLoaded ?? false
+        ) { arrival in
             ApprovalArrivalTexts.text(arrival, name: arrival.entry.connectionID.flatMap { AccountNames.cleaned(names[$0]) })
         }
     }

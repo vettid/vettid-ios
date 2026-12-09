@@ -132,9 +132,14 @@
 #                                        "SIGNIN_STATE: approved|not_approved|not_opened|wrong_screen|missing".
 #   testStagingApprovalsArrival          unlocked, waits on Messages for a time-critical request (started by
 #                                        scripts/staging-arrival-test.sh after "ARRIVAL_READY: yes"): the in-app banner,
-#                                        View (VETTID_STAGING_ARRIVAL_VIEW=1), the approvals indicator, the Approvals row's
-#                                        countdown, and the indicator after the request expires (IOS-PLAN §4.12); prints
-#                                        "ARRIVAL_<NAME>: <state>" lines, state words and m:ss only.
+#                                        View (VETTID_STAGING_ARRIVAL_VIEW=1 taps it about 1 s in, =late about 9.5 s in),
+#                                        no system notification banner with it ("ARRIVAL_SYSTEM_BANNER: none|shown";
+#                                        VETTID_STAGING_ARRIVAL_EXPECT_SYSTEM_BANNER=1 requires "shown" instead, the
+#                                        check's positive control; "ARRIVAL_SYSTEM_BANNER_LOOKS: <n>", "_MARKS: <s>,…" and
+#                                        "_COST: <s>" say which looks ran, failing with none), the approvals
+#                                        indicator, the Approvals row's countdown, and the indicator after the request
+#                                        expires (IOS-PLAN §4.12); prints "ARRIVAL_<NAME>: <state>" lines, state
+#                                        words and m:ss only.
 #
 # Inputs per test: testStagingEnroll needs all four of EMAIL, CODE, PIN and PASSWORD; every other test PIN and PASSWORD;
 # testStagingConnectAccept also VETTID_STAGING_LINK; VETTID_STAGING_SAFETY_CODE is optional (testStagingConnectApprove);
@@ -194,7 +199,8 @@ NAMES=(VETTID_STAGING_EMAIL VETTID_STAGING_CODE VETTID_STAGING_PIN VETTID_STAGIN
 # The connect, message and photo tests' inputs: optional, never counted as missing for the others.
 OPTIONAL=(VETTID_STAGING_LINK VETTID_STAGING_TRANSFER_CODE VETTID_STAGING_TRANSFER_TIMEOUT VETTID_STAGING_SAFETY_CODE VETTID_STAGING_PEER_NAME VETTID_STAGING_MESSAGE VETTID_STAGING_EXPECT
   VETTID_STAGING_PHOTO_TIMEOUT VETTID_STAGING_PHOTO_EXISTING VETTID_STAGING_WAIT VETTID_STAGING_MATCH_CODE
-  VETTID_STAGING_SIGNIN_LOCK VETTID_STAGING_CALL_SECONDS VETTID_STAGING_CALL_WAIT VETTID_STAGING_ITEM_NAME VETTID_STAGING_ARRIVAL_VIEW)
+  VETTID_STAGING_SIGNIN_LOCK VETTID_STAGING_CALL_SECONDS VETTID_STAGING_CALL_WAIT VETTID_STAGING_ITEM_NAME VETTID_STAGING_ARRIVAL_VIEW
+  VETTID_STAGING_ARRIVAL_EXPECT_SYSTEM_BANNER)
 ALL=("${NAMES[@]}" "${OPTIONAL[@]}")
 BUNDLE_ID=com.vettid.app.staging
 
@@ -424,6 +430,11 @@ xcodebuild test-without-building \
     }
     if (/ARRIVAL_ROWS: ([0-9]{1,2})\s*$/) { $_ = "ARRIVAL_ROWS: $1\n"; next }
     if (/ARRIVAL_BANNER_SECONDS: ([0-9]{1,3}|stayed)\s*$/) { $_ = "ARRIVAL_BANNER_SECONDS: $1\n"; next }
+    if (/ARRIVAL_VIEW_TAPPED_AT: ([0-9]{1,3}\.[0-9]|none)\s*$/) { $_ = "ARRIVAL_VIEW_TAPPED_AT: $1\n"; next }
+    if (/ARRIVAL_SYSTEM_BANNER: (none|shown)\s*$/) { $_ = "ARRIVAL_SYSTEM_BANNER: $1\n"; next }
+    if (/ARRIVAL_SYSTEM_BANNER_LOOKS: ([0-9])\s*$/) { $_ = "ARRIVAL_SYSTEM_BANNER_LOOKS: $1\n"; next }
+    if (/ARRIVAL_SYSTEM_BANNER_MARKS: ([0-9]{1,2}\.[0-9](?:,[0-9]{1,2}\.[0-9]){0,2}|none)\s*$/) { $_ = "ARRIVAL_SYSTEM_BANNER_MARKS: $1\n"; next }
+    if (/ARRIVAL_SYSTEM_BANNER_COST: ([0-9]{1,2}\.[0-9])\s*$/) { $_ = "ARRIVAL_SYSTEM_BANNER_COST: $1\n"; next }
     if (/ROTATE_STATE: (done|failed|none)\s*$/) { $_ = "ROTATE_STATE: $1\n"; next }
     if (/CALL_STATE: (waiting|answered|microphone|microphone_blocked|calling|ringing|connecting|reconnecting|active|ended|failed|(?:held|dropped) [0-9]+)\s*$/) {
       $_ = "CALL_STATE: $1\n"; next

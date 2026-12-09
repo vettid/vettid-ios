@@ -22,14 +22,20 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// A tap waiting for the open app's shell.
     let taps = NotificationOpenInbox()
     /// The banner for a new time-critical request while the app is open (IOS-PLAN §4.12): shown for 10 s, 20 s with VoiceOver or
-    /// Switch Control running; View goes through ``taps``, as a notification's tap does.
+    /// Switch Control running (View uncovered for all of it only for a single request with no other notification arriving
+    /// during its banner); View goes through ``taps``, as a notification's tap does.
     private(set) lazy var arrivals = ArrivalBanner(
         taps: taps,
         assistive: { UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning },
         announce: { Announcer.announce($0, .polite) },
         alerted: { [weak self] in await self?.notifier?.takeAlerted($0) ?? false },
-        covered: { [weak self] in self?.appCovered() ?? false }
+        covered: { [weak self] in self?.appCovered() ?? false },
+        presented: { [weak self] in self?.presentedOver() ?? true },
+        blocked: { [weak self] in self?.requestBlocked() ?? true }
     )
+    /// Whether a sheet, a full-screen cover or an alert is presented over the shell now, read live: the in-app banner, at the
+    /// top of the shell, would be under it (IOS-PLAN §4.12, "the banner unable to show in the front window").
+    var presentedOver: @MainActor () -> Bool = { AppNotifications.presentedOverShell() }
     /// Whether the app lock covers the app now, read live (the shell's environment value can lag the lock by an update).
     var appCovered: @MainActor () -> Bool = { false }
     /// Whether the app lock is up now: locked or pending. Unlike ``appCovered`` it is not true merely because the app went to
@@ -44,9 +50,21 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// in that time waits for the vault without any cover or unmounted shell to tell it so (VAULT-MESSAGING §11.14.10). Unwired it
     /// reads true, so a request settles rather than opens live (as ``lockUp`` does).
     var finishingMove: @MainActor () -> Bool = { true }
+    /// Whether a request's notification is held back now: the vault locked, held or due, or the app lock covering the app (the
+    /// notifier's own rule for posting, IOS-PLAN §6.7 "When", read again when the notification is presented). Unwired it reads
+    /// true.
+    var requestBlocked: @MainActor () -> Bool = { true }
+    /// The posting of this process's notification [id] while it is still posted (the notifier's, read when a request's
+    /// notification is answered); a notification replaced in place has another. Unwired: none, nothing is posted.
+    var posting: @MainActor (String) -> Int? = { _ in nil }
     private(set) var notifier: FeedNotifier?
     /// The member allowed notifications for VettID (read at launch, on each return to the foreground and after the ask).
     private var allowed = false
+    /// Whether a notification's banner shows now (allowed, the alert setting on and the banner style not None), from the same
+    /// reads; nil while a read is under way or before the first: unknown, so a banner handed over then is not counted as
+    /// delivered (IOS-PLAN 0.1.96 §4.12).
+    private(set) var bannersAllowed: Bool?
+    private var settingsRead: Task<Void, Never>?
     private var background: (any NSObjectProtocol)?
 
     /// Hooks the notifier to [vault]'s feed and sets this as the notification center's delegate.
@@ -89,12 +107,15 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
             }
         )
         self.notifier = notifier
+        posting = { [weak notifier] in notifier?.posting($0) }
         previews.onSet = { [weak notifier] in notifier?.previewsChanged($0) }
         wireArrivals(vault.feed, notifier)
-        vault.feed.onWaitingAsk = { [weak notifier] in notifier?.replayed($0) }
         notifier.start()
         refreshAllowed()
         shellOpen = { [weak vault] in Self.shellOpen(vault) }
+        requestBlocked = { [weak self, weak vault] in
+            !Self.mayPost(covered: self?.appCovered() ?? true, shellOpen: Self.shellOpen(vault))
+        }
         finishingMove = { [weak vault] in vault?.finishingMove ?? true }
         // Leaving the foreground (owner decision of 2026-11-02): every item notification goes before the app is suspended.
         background = NotificationCenter.default.addObserver(
@@ -114,13 +135,31 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         feed.onItems = { [weak notifier, weak self] items in
             notifier?.itemsChanged(items)
             self?.arrivals.itemsChanged(items.map {
-                ArrivalFeedItem(itemID: $0.itemID, kind: $0.kind, connectionID: $0.connectionID, count: $0.count)
+                ArrivalFeedItem(itemID: $0.itemID, kind: $0.kind, connectionID: $0.connectionID, count: $0.count, ref: $0.ref)
             })
         }
-        feed.onCleared = { [weak notifier, weak self] in
+        feed.onCleared = { [weak notifier, weak self] reason in
             notifier?.cleared()
-            self?.arrivals.feedCleared()
+            self?.feedCleared(reason)
         }
+        feed.onWaitingAsk = { [weak notifier, weak self] in self?.replay($0, notifier) }
+        feed.onReplayBarrier = { [weak self] in self?.arrivals.replayBarrier($0) }
+        arrivals.choices.owed.bannersShow = { [weak self] in self?.bannersAllowed }
+        arrivals.choices.owed.settingsRead = { [weak self] in await self?.settingsRead?.value }
+    }
+
+    /// A passed check's replay of [item]: the notifier posts it, and an owed ask of it waits for that posting only. A replay
+    /// skipped (the Notifications list or the ask's screen in front) leaves the earlier posting, whose handoff is over: nothing
+    /// waits for it.
+    func replay(_ item: FeedItem, _ notifier: FeedNotifier?) {
+        guard let posting = notifier?.replayed(item) else { return }
+        arrivals.replaying(kind: item.kind, ref: item.ref, itemID: item.itemID, posting: posting)
+    }
+
+    /// The feed was cleared: what is owed its in-app banner stays through a hold, and goes with a vault lock or a wipe.
+    func feedCleared(_ reason: FeedClearReason) {
+        arrivals.feedCleared()
+        if reason != .hold { arrivals.forget() }
     }
 
     /// The app left the foreground: no item notification outlives the open session.
@@ -141,6 +180,17 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
 
     /// How long the background clear keeps the app awake (chosen; not in the spec).
     static let clearTime: Duration = .seconds(2)
+
+    /// ``presented(over:)`` for the app's windows now.
+    static func presentedOverShell() -> Bool {
+        presented(over: UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows))
+    }
+
+    /// Whether a view controller is presented over the app's own content in [windows]: the windows at the normal level (the
+    /// app lock's and the privacy shield's own windows stand above them, and are read elsewhere).
+    static func presented(over windows: [UIWindow]) -> Bool {
+        windows.contains { $0.windowLevel == .normal && $0.rootViewController?.presentedViewController != nil }
+    }
 
     /// Whether a feed item's notification may post: the shell is open and the app lock does not cover the app (IOS-PLAN
     /// §6.7).
@@ -166,9 +216,11 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
 
     /// Reads whether the member allows notifications (they may have changed it in the iPhone's Settings).
     func refreshAllowed() {
-        Task { @MainActor [weak self] in
-            let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
-            self?.allowed = Self.allows(status)
+        settingsRead = Task { @MainActor [weak self] in
+            self?.bannersAllowed = nil
+            let s = await UNUserNotificationCenter.current().notificationSettings()
+            self?.allowed = Self.allows(s.authorizationStatus)
+            self?.bannersAllowed = Self.allows(s.authorizationStatus) && Self.alerts(s.alertSetting, style: s.alertStyle)
         }
     }
 
@@ -196,25 +248,67 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    /// The app lock covers the app: every item notification goes, as when the app leaves the foreground.
+    /// The app lock covers the app: every item notification goes, as when the app leaves the foreground. The in-app banner's
+    /// asks still due stay due for after it.
     func covered() {
         notifier?.cleared()
         arrivals.reset()
     }
 
-    /// A wipe: "Show in notifications" back to its default, and no tap waiting.
+    /// A wipe: "Show in notifications" back to its default, no tap waiting, and no ask due its in-app banner.
     func reset() {
         previews.reset()
         taps.consume()
-        arrivals.reset()
+        arrivals.forget()
     }
 
     /// In the foreground: a banner (the notifier posts nothing about the screen in front); Vault activity and an update in
-    /// place go to the list only.
+    /// place go to the list only. A request's notification gets one banner (IOS-PLAN 0.1.96 §4.12): its sound and the list only
+    /// when the in-app banner is for it, and none at all, removed, when the vault or the app lock holds it back; a batch's later
+    /// ask is answered by the in-app banner its change got (the sound and the list only), and with none by the usual options.
+    /// An update in place is always list only: a time-critical ask it brought that got no banner is owed its in-app banner.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        SystemNotificationPoster.presentation(notification.request.content.interruptionLevel)
+        let content = notification.request.content
+        let level = content.interruptionLevel
+        guard let request = SystemNotificationPoster.request(content.userInfo) else {
+            return SystemNotificationPoster.presentation(level)
+        }
+        return await present(
+            request, id: notification.request.identifier, level: level, posting: SystemNotificationPoster.posting(content.userInfo)
+        )
+    }
+
+    /// The presentation of the request [mark]'s notification [id], after its wait for the entry if it has one.
+    /// [posting]: the posting the notification carries; one that is not the notifier's current posting of [id] (replaced in
+    /// place since, or from before) is answered with none, and nothing is removed for it.
+    func present(
+        _ mark: RequestMark, id: String, level: UNNotificationInterruptionLevel, posting current: Int?
+    ) async -> UNNotificationPresentationOptions {
+        // The 3 s of an owed request run from the notifier's own posting (IOS-PLAN 0.1.96 §4.12), not the delivery date.
+        let postedAt = current.flatMap { notifier?.postedAt(id, posting: $0) }
+        let note = BannerChoices.Note(
+            kind: mark.kind, ref: mark.ref, connectionID: mark.connectionID, replay: mark.replay, update: level == .passive,
+            itemID: id, laterAsk: mark.laterAsk, postedAt: postedAt, posting: current
+        )
+        let answer = await arrivals.choices.answer(
+            note, blocked: requestBlocked, active: { UIApplication.shared.applicationState == .active },
+            posted: { [weak self] in current != nil && self?.posting(id) == current }
+        )
+        if answer == .remove, let current { notifier?.remove(id, posting: current) }
+        return Self.options(answer, level: level)
+    }
+
+    /// The options for a request's notification answered [answer].
+    nonisolated static func options(
+        _ answer: BannerChoices.Answer, level: UNNotificationInterruptionLevel
+    ) -> UNNotificationPresentationOptions {
+        switch answer {
+        case .inApp: [.list, .sound]
+        case .usual: SystemNotificationPoster.presentation(level)
+        case .remove: []
+        }
     }
 
     /// A tap: the item, for the open app's shell (after the app lock, the unlock and the daily check).
