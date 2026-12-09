@@ -75,7 +75,11 @@ public final class BannerChoices {
     private var floors: [String: ClosedRange<Int>] = [:]
     private var floorOrder: [String] = []
     /// The keys whose system banner an update in place was given (``Answer/alert``): once per key.
-    /// Counts the clears: an answer waiting across one is not delivered (``answer(_:blocked:active:posted:)``).
+    /// The keys whose in-app banner showed since the last passed check opened its replay window: a replay of one, after a
+    /// failed read let its owed banner show, gets the list and the sound only, so the same check gives one banner; a later
+    /// check's replay gets the usual options (IOS-PLAN 0.1.96 §4.12; ``ArrivalBanner/replayBarrier(_:)``).
+    var shownSinceCheck: Set<String> = []
+    /// Counts the clears and covers: an answer waiting across one is not delivered (``answer(_:blocked:active:posted:)``).
     var epoch = 0
     /// Each system choice's reservation, which moves with it to the ask that takes a count's claim; and the reservations a
     /// banner was shown for (chosen; not in the spec: a system choice is kept only once its banner showed).
@@ -435,7 +439,7 @@ public final class BannerChoices {
         // No change seen for this count: the item was first seen at it (a catch-up), and its first ask's arrival is the one
         // this notification announces, judged by that ask's key.
         if blocked() || ended(note, key) { return .remove }
-        if note.replay || note.update || !Self.critical(key) { return .usual }
+        if note.replay || note.update || !Self.critical(key) { return note.replay ? replayAnswer(key) : .usual }
         // A choice already made holds "however the banner closed"; only a request with none gets the system banner here.
         if gatesOpen == false { return Self.answer(choose(key, .system)) }
         if let c = choices[key] { return Self.answer(c) }
@@ -478,7 +482,7 @@ public final class BannerChoices {
     ) async -> Answer {
         guard let item = note.itemID, let count = note.laterAsk else { return .usual }
         if blocked() || laterEnded(note, item, count) { return .remove }
-        if note.replay { return .usual }
+        if note.replay { return replayAnswer(laterKey(item, count) ?? note.key) }
         if let a = laterKnown(note, item, count) { return a }
         let claim = Self.claimKey(Self.laterID(item, count))
         if gatesOpen == false { return ranOut(note, item, count, listOnly: true) }

@@ -40,7 +40,9 @@ extension VaultManagerWaitingAsksTests {
         let log = barrierLog()
         m.replayDue(.here, stateEnded: true)
         #expect(log.steps.last == "up after 0")
-        m.openAsksRead(.failed)
+        m.openAsksRead(.failed(stamp: m.asksFrom - 1))
+        #expect(log.steps.last == "up after 0", "a read begun before the check does not count")
+        m.openAsksRead(.failed(stamp: m.asksFrom))
         #expect(log.steps.last == "down after 0", "\(log.steps)")
         #expect(m.asksToNotify && m.feed.arrivedSinceCheck != nil, "the next read still replays")
     }

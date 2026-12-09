@@ -34,7 +34,7 @@ public final class ApprovalsManager: ApprovalsRepository {
     private var storedVersion = 0
     public private(set) var forgetCount = 0
     /// Whether the open list was read since the approvals were last dropped (``ApprovalsRepository/listLoaded``).
-    public private(set) var listLoaded = false
+    public internal(set) var listLoaded = false
     /// Approvals a `pending.list` read showed otherwise than their event (AA8): deny only. Memory; cleared with the lists.
     @ObservationIgnored var mismatched: Set<String> = []
     /// Approvals a newer one `replaces` (§6.8 step 4): gone, also when a late copy arrives. Memory; cleared with the lists.
@@ -500,6 +500,8 @@ public final class ApprovalsManager: ApprovalsRepository {
         let t = now()
         readsBegun += 1
         let stamp = readsBegun
+        var reported = false // one that ends unmerged (a throw, a drop) is reported failed (IOS-PLAN 0.1.96 §4.12)
+        defer { if !reported { onOpenAsksRead(.failed(stamp: stamp)) } }
         // Reads may overlap (the quiet one and the screen's): what was decided stays marked until no read that began before
         // it is on its way.
         readSinces.append(since)
@@ -524,8 +526,7 @@ public final class ApprovalsManager: ApprovalsRepository {
         // A list the vault did not answer covers nothing: what was known of it stays (VAULT-MESSAGING 0.55.7 §10.12).
         let next = mergedWithChanges(lists.approvals(at: t), since: since, changed: changed) + listed.filter { !lists.covers($0) }
         listed = next
-        // Read, and `pending.list` (where the time-critical asks that come only as events are listed) answered.
-        if case .failed = pending.result {} else { listLoaded = true }
+        noteLoaded(pending.result)
         // The lists are authoritative for what they cover: decided or expired requests kept from events are dropped.
         let keys = Set(next.map(\.key))
         let batched = batchedItems(since: since)
@@ -539,6 +540,7 @@ public final class ApprovalsManager: ApprovalsRepository {
                 return Self.withItems(e, batched[p.key] ?? [])
             }
         }
+        reported = true
         onOpenAsksRead(merged(pending.result, at: t, since: since, changed: changed, stamp: stamp))
         withdrawnBatchesListed()
         if let failure = requestsFailure ?? lists.failures.first { throw failure }

@@ -68,6 +68,8 @@ public final class ArrivalBanner {
     @ObservationIgnored private var arrivalCount = 0
     /// A passed daily check's replay is under way (``replayBarrier(_:)``): no owed banner shows until it settles.
     @ObservationIgnored private var barrier = false
+    /// The feed said the replay has posted (``replayBarrier(_:)`` false): the barrier comes down once its postings settled.
+    @ObservationIgnored private var barrierEnding = false
     /// Watches a presentation over the shell while asks are due, and asks for an update when it ends.
     @ObservationIgnored private var watching: Task<Void, Never>?
     /// Counts the resets and the feed's clears: a notifier read begun before one does nothing after it.
@@ -281,6 +283,7 @@ public final class ArrivalBanner {
     private func settled(_ keys: [String]) {
         for k in keys { replays[k] = nil }
         if due.contains(where: { keys.contains($0.arrival.key) }) { revision += 1 }
+        lowerBarrierIfSettled()
     }
 
     /// A passed daily check's replay posts [kind] [ref]'s notification again (``FeedManager/onWaitingAsk``): an owed ask of
@@ -306,19 +309,36 @@ public final class ArrivalBanner {
     }
 
     /// A passed daily check's replay (IOS-PLAN 0.1.96 §4.12): [up] from the check's pass (``FeedManager/onReplayBarrier``),
-    /// before the approvals are read again, so that no owed banner shows ahead of the replay's postings; down once the replay
-    /// has posted its asks (each then waited for, ``replaying(kind:ref:itemID:)``), or its read failed, was closed, is not
-    /// supported or the feed was cleared. The open list is read again, at the update this asks for, before any owed banner.
+    /// before the approvals are read again, so that no owed banner shows ahead of the replay's postings. [up] false: the
+    /// replay has posted its asks, or will post none (its read failed, it was closed, it is not supported, the feed was
+    /// cleared); the barrier comes down once every replay posting has settled (handed over, removed, or past ``readLimit``,
+    /// ``replaying(kind:ref:itemID:)``). Only the feed lowers it: a reset (the app lock, the background) does not. The open
+    /// list is read again, at the update this asks for, before any owed banner. A new check opens a new window: the in-app
+    /// banners shown in the last one no longer answer its replays (``BannerChoices/shownSinceCheck``).
     public func replayBarrier(_ up: Bool) {
-        guard barrier != up else { return }
-        barrier = up
-        if !up { revision += 1 }
+        if up {
+            barrier = true
+            barrierEnding = false
+            choices.shownSinceCheck = []
+            return
+        }
+        guard barrier else { return }
+        barrierEnding = true
+        lowerBarrierIfSettled()
+    }
+
+    private func lowerBarrierIfSettled() {
+        guard barrierEnding, replays.isEmpty else { return }
+        barrier = false
+        barrierEnding = false
+        revision += 1
     }
 
     private func endReplay(_ key: String, _ read: Int, _ generation: Int) {
         guard generation == self.generation, replays[key] == read else { return }
         replays[key] = nil
         revision += 1
+        lowerBarrierIfSettled()
     }
 
     /// Nothing in flight from before: the notifier reads under way are not read, and a replacement waiting goes.
@@ -326,7 +346,8 @@ public final class ArrivalBanner {
         asking = [:]
         askedStale = []
         replays = [:]
-        barrier = false
+        // The barrier stays: the feed's replay window outlives the app lock and the background, and only the feed lowers it.
+        lowerBarrierIfSettled()
         replacing = []
         generation += 1
     }
@@ -356,12 +377,13 @@ public final class ArrivalBanner {
     private func delivered(_ key: String) -> Bool { seen.contains(key) || choices.isDelivered(key) }
 
     /// The request screen of [key] is in front (from the list, a banner or a tap) where the member sees it ([gates]: the
-    /// scene active, and no app lock, daily check or call over it; the app lock also read live): its ask counts as delivered
+    /// scene active, and no app lock, daily check, call, sheet or other presentation over it; the app lock and any
+    /// presentation over the shell also read live): its ask counts as delivered
     /// and is owed no in-app banner (IOS-PLAN 0.1.96 §4.12). The shell tells it as the screen appears and at each update
     /// while the screen is in front, so a screen that appeared under a cover counts once the cover lifts with it still in
     /// front; one covered for its whole appearance leaves the ask owed. Only that ask's own key: a batch's screen shows one ask.
     public func opened(_ key: String, gates: ArrivalGates) {
-        guard gates.active, gates.inFront, !gates.locked, !gates.call, !covered() else { return }
+        guard gates.active, gates.inFront, !gates.locked, !gates.call, !gates.sheet, !covered(), !presented() else { return }
         seen.insert(key)
         due.removeAll { $0.arrival.key == key }
     }
@@ -422,6 +444,7 @@ public final class ArrivalBanner {
         if reclaim { choices.reclaim(key) }
         // A wait past its deadline, its timer not run yet, ends first: then the system choice holds, and the ask stays due.
         guard choices.choose(key, .inApp) == .inApp else { return }
+        choices.shownSinceCheck.insert(key)
         due.removeAll { $0.arrival.key == key }
         timer?.cancel()
         arming?.cancel()
@@ -491,6 +514,8 @@ public final class ArrivalBanner {
     /// Nothing waiting, in flight or showing (the app lock, the background, the shell going): the ledger stays.
     public func reset() {
         arrivals.reset()
+        // An answer waiting on the settings across the cover is not delivered (``BannerChoices/answer(_:blocked:active:posted:)``).
+        choices.epoch += 1
         endInFlight()
         stopWatching()
         choices.gatesOpen = nil

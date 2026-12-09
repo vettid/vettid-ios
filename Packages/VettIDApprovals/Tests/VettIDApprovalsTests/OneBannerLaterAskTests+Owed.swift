@@ -166,6 +166,7 @@ extension OneBannerLaterAskTests {
         b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:a1", "the owed banner")
         #expect(await answerNow(b, Note(kind: Self.signin, ref: "a1", connectionID: "c1")) == .inApp)
+        b.replayBarrier(true) // a later passed check
         var replay = Note(kind: Self.signin, ref: "a1", connectionID: "c1")
         replay.replay = true
         #expect(await answerNow(b, replay) == .usual)

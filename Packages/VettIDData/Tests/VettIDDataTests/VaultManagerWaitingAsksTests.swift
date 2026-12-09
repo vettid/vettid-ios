@@ -152,7 +152,7 @@ import VettIDVault
         #expect(m.asksToNotify)
         m.openAsksRead(.merged([], stamp: m.asksFrom - 1))
         #expect(m.asksToNotify, "begun before: still waiting for its read")
-        m.openAsksRead(.failed)
+        m.openAsksRead(.failed(stamp: m.asksFrom))
         #expect(m.asksToNotify, "a failed read: the next one")
         m.openAsksRead(.merged([], stamp: m.asksFrom))
         #expect(!m.asksToNotify)

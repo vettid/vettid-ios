@@ -155,7 +155,9 @@ extension VaultManager {
     func openAsksRead(_ read: ApprovalsManager.OpenAsksRead) {
         guard asksToNotify else { return }
         switch read {
-        case .failed:
+        case .failed(let stamp):
+            // As for a merge: only a read begun since the check counts.
+            guard stamp >= asksFrom else { return }
             feed.waitingAsksReadFailed()
             return
         case .unsupported:

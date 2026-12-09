@@ -45,15 +45,105 @@ extension OneBannerLaterAskTests {
         #expect(b.current?.arrival.key == "auth:a1")
     }
 
-    /// A lock or a reset ends the barrier with what was in flight.
-    @Test func aResetEndsTheBarrier() async {
+    /// The app lock or the background (a reset) keeps the barrier: the feed's replay window is still open; only the feed
+    /// lowers it.
+    @Test func aResetKeepsTheBarrier() async {
         let b = banner()
         b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
         b.update(entries: [Self.a1], mayShow: false, text: { $0.key })
         b.replayBarrier(true)
         b.reset()
         b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current == nil, "still waiting for the replay")
+        b.replayBarrier(false)
+        b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:a1")
+    }
+
+    /// A passed check, the app lock at once, then the unlock: the replay's banner is the one banner.
+    @Test func aCheckThenTheAppLockThenTheUnlockGivesOneBanner() async {
+        let gate = TestGate()
+        let b = heldBanner(gate)
+        defer { gate.open() }
+        b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
+        b.update(entries: [Self.a1], mayShow: false, text: { $0.key })
+        b.replayBarrier(true)
+        b.reset()
+        b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current == nil, "unlocked before the replay")
+        b.replaying(kind: Self.signin, ref: "a1", itemID: "i1")
+        b.replayBarrier(false)
+        b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current == nil)
+        var replay = Note(kind: Self.signin, ref: "a1", connectionID: "c1")
+        replay.replay = true
+        #expect(await answerNow(b, replay) == .usual)
+        b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current == nil && b.dueKeys.isEmpty, "one banner")
+    }
+
+    /// The barrier comes down only once every replay posting settled: another owed ask, not replayed, waits for both.
+    @Test func theBarrierLastsUntilEveryPostingSettled() async {
+        let gate = TestGate()
+        let b = heldBanner(gate)
+        defer { gate.open() }
+        let c1 = Samples.auth("c1", conn: "c3", purpose: .signin)
+        let all = [Self.a1, Self.b1, c1]
+        for (ref, item) in [("a1", "i1"), ("b1", "i2"), ("c1", "i3")] { b.arrived(kind: Self.signin, ref: ref, itemID: item) }
+        b.update(entries: all, mayShow: false, text: { $0.key })
+        b.replayBarrier(true)
+        b.replaying(kind: Self.signin, ref: "a1", itemID: "i1")
+        b.replaying(kind: Self.signin, ref: "b1", itemID: "i2")
+        b.replayBarrier(false)
+        b.update(entries: all, mayShow: true, text: { $0.key })
+        #expect(b.current == nil, "two postings in flight")
+        for ref in ["a1", "b1"] {
+            var replay = Note(kind: Self.signin, ref: ref, connectionID: ref == "a1" ? "c1" : "c2")
+            replay.replay = true
+            #expect(await answerNow(b, replay) == .usual)
+            b.update(entries: all, mayShow: true, text: { $0.key })
+            if ref == "a1" { #expect(b.current == nil, "one posting still in flight") }
+        }
+        #expect(b.current?.arrival.key == "auth:c1", "both settled")
+    }
+
+    // MARK: - One banner per check
+
+    /// A failed read lets the owed banner show; the same window's later replay of that ask gets the list and the sound only.
+    /// A later check's replay gets the usual options.
+    @Test func aRetriedReplayAfterTheOwedBannerGivesNoSecondBanner() async {
+        let b = banner()
+        b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
+        b.update(entries: [Self.a1], mayShow: false, text: { $0.key })
+        b.replayBarrier(true)
+        b.replayBarrier(false)
+        b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current?.arrival.key == "auth:a1", "the owed banner")
+        var replay = Note(kind: Self.signin, ref: "a1", connectionID: "c1")
+        replay.replay = true
+        #expect(await answerNow(b, replay) == .inApp, "the same check: no second banner")
+        b.replayBarrier(false)
+        b.replayBarrier(true)
+        #expect(await answerNow(b, replay) == .usual, "a later check")
+    }
+
+    // MARK: - Seen only unobscured
+
+    /// A request screen under a sheet the shell tracks, or under any presentation over the shell, is not seen.
+    @Test func aRequestScreenUnderASheetIsNotSeen() async {
+        let sheet = Flag()
+        let b = banner(sheet: sheet)
+        b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
+        b.update(entries: [Self.a1], mayShow: false, text: { $0.key })
+        var gates = ArrivalGates()
+        gates.sheet = true
+        b.opened("auth:a1", gates: gates)
+        sheet.on = true
+        b.opened("auth:a1", gates: ArrivalGates())
+        #expect(b.dueKeys == ["auth:a1"], "obscured")
+        sheet.on = false
+        b.opened("auth:a1", gates: ArrivalGates())
+        #expect(b.dueKeys.isEmpty)
     }
 
     // MARK: - The settings wait, checked again after it
@@ -65,6 +155,7 @@ extension OneBannerLaterAskTests {
         final class Live { var blocked = false, posted = true }
         let cases: [(String, @MainActor (ArrivalBanner, Live) -> Void)] = [
             ("cleared", { b, _ in b.feedCleared() }),
+            ("covered", { b, _ in b.reset() }),
             ("removed", { _, l in l.posted = false }),
             ("blocked", { _, l in l.blocked = true }),
             ("ended", { b, _ in b.update(entries: [Self.b1], mayShow: false, text: { $0.key }) }),
@@ -158,5 +249,25 @@ extension OneBannerLaterAskTests {
         #expect(b.dueKeys == ["auth:a1", "auth:b1"], "back in its place")
         b.update(entries: [first, second], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:a1")
+    }
+
+    /// The 3 s won the race: a settings result published after them is not credited, and the ask stays owed.
+    @Test func aSettingsResultAfterTheThreeSecondsIsNotCredited() async {
+        final class Settings: @unchecked Sendable { var shows: Bool? }
+        let settings = Settings(), clock = clock, never = TestGate()
+        defer { never.open() }
+        let b = banner(bannersShow: { settings.shows })
+        b.choices.owed.settingsRead = { await Task { try? await never.wait() }.value }
+        b.choices.owed.sleep = { try await clock.sleep($0) }
+        b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
+        b.update(entries: [Self.a1, Self.b1], mayShow: false, text: { $0.key })
+        let task = Task {
+            await b.choices.answer(Note(kind: Self.signin, ref: "a1", connectionID: "c1"), blocked: { false }, active: { true })
+        }
+        guard started(await clock.waitForAsks(1, of: BannerChoices.owedLimit), task, "the settings wait") else { return }
+        clock.pass(BannerChoices.owedLimit)
+        settings.shows = true
+        #expect(await task.value == .usual)
+        #expect(!b.choices.isDelivered("auth:a1"), "not credited")
     }
 }

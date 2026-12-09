@@ -194,6 +194,45 @@ import VettIDUI
         model.checkCovers = false
         #expect(await eventually(within: .seconds(10)) { arrivals.current?.arrival.key == "auth:a1" })
     }
+
+    /// A request screen under the account sheet for its whole appearance was never seen: its ask stays owed, and shows once
+    /// the member is back where the banner can show.
+    @Test func aScreenUnderASheetThroughoutLeavesTheAskOwed() async {
+        approvals.listed = [Self.auth("a1")]
+        model.navigate(.messages)
+        let arrivals = ArrivalBanner(taps: NotificationOpenInbox())
+        let window = await hosted(arrivals)
+        defer { window.isHidden = true }
+        model.showAccount = true
+        arrivals.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
+        #expect(await eventually(within: .seconds(10)) { arrivals.dueKeys == ["auth:a1"] }, "due under the sheet")
+        model.openApproval("auth:a1")
+        model.showAccount = true
+        try? await Task.sleep(for: .milliseconds(500))
+        model.pop()
+        try? await Task.sleep(for: .milliseconds(500))
+        #expect(arrivals.dueKeys == ["auth:a1"], "never seen")
+        model.showAccount = false
+        #expect(await eventually(within: .seconds(10)) { arrivals.current?.arrival.key == "auth:a1" })
+    }
+
+    /// The open list going from unavailable to loaded with no entry changes nothing else the shell reads: the update it makes
+    /// prunes the ask that left the list.
+    @Test func aListLoadedEmptyPrunesTheLedger() async {
+        approvals.listed = [Self.auth("a1")]
+        model.navigate(.messages)
+        model.showAccount = true
+        let arrivals = ArrivalBanner(taps: NotificationOpenInbox())
+        let window = await hosted(arrivals)
+        defer { window.isHidden = true }
+        arrivals.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
+        #expect(await eventually(within: .seconds(10)) { arrivals.dueKeys == ["auth:a1"] }, "due under the sheet")
+        approvals.forgetOpenVault()
+        try? await Task.sleep(for: .milliseconds(500))
+        #expect(arrivals.dueKeys == ["auth:a1"], "the list unavailable prunes nothing")
+        approvals.listLoaded = true
+        #expect(await eventually(within: .seconds(10)) { arrivals.dueKeys.isEmpty }, "loaded without it")
+    }
 }
 
 /// A sheet over the shell, up while [up] is.

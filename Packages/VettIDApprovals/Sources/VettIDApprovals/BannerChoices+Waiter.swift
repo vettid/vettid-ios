@@ -16,6 +16,13 @@ extension BannerChoices {
         }
     }
 
+    /// A replay's answer: the usual options, except for an ask whose in-app banner showed since this check's replay window
+    /// opened (its read failed, then succeeded): the list and the sound only, one banner per check.
+    func replayAnswer(_ key: String?) -> Answer {
+        guard let key, shownSinceCheck.contains(key), choices[key] == .inApp else { return .usual }
+        return .inApp
+    }
+
     /// Forgets the delivered marks (a vault lock, a wipe: what was owed goes with them).
     func forgetDelivered() { deliveredKeys = [] }
 
@@ -62,12 +69,13 @@ extension BannerChoices {
     func delivered(_ note: Note, relied: String?, still: @MainActor () -> Bool) async -> Bool {
         var shows = owed.bannersShow()
         if shows == nil {
-            await firstOf(owed.settingsRead, or: owed.sleep, owedLeft(note))
+            let readFirst = await firstOf(owed.settingsRead, or: owed.sleep, owedLeft(note))
             guard still() else {
                 handed(relied, shown: false)
                 return false
             }
-            shows = owed.bannersShow()
+            // Settled by the 3 s: a result published after them is not credited.
+            shows = readFirst ? owed.bannersShow() : nil
         }
         if shows == true { markDelivered([note.key, askKey(note), relied].compactMap { $0 }) }
         handed(relied, shown: shows == true)
@@ -75,22 +83,22 @@ extension BannerChoices {
     }
 
     /// Waits for [read] or [sleep] of [limit], whichever ends first, the other cancelled: a read that ignores cancellation
-    /// does not hold the bound.
+    /// does not hold the bound. True when the read ended first.
     private func firstOf(
         _ read: @escaping @MainActor () async -> Void, or sleep: @escaping @Sendable (Duration) async throws -> Void,
         _ limit: Duration
-    ) async {
+    ) async -> Bool {
         let race = Race()
-        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+        return await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
             race.continuation = c
             race.tasks = [
                 Task { @MainActor in
                     await read()
-                    race.end()
+                    race.end(readFirst: true)
                 },
                 Task { @MainActor in
                     try? await sleep(limit)
-                    race.end()
+                    race.end(readFirst: false)
                 },
             ]
         }
@@ -199,13 +207,13 @@ extension BannerChoices {
     }
 }
 
-/// Two waits racing: the first to end resumes the waiter, once, and cancels the other.
+/// Two waits racing: the first to end resumes the waiter, once, with which it was, and cancels the other.
 @MainActor private final class Race {
-    var continuation: CheckedContinuation<Void, Never>?
+    var continuation: CheckedContinuation<Bool, Never>?
     var tasks: [Task<Void, Never>] = []
 
-    func end() {
-        continuation?.resume()
+    func end(readFirst: Bool) {
+        continuation?.resume(returning: readFirst)
         continuation = nil
         for t in tasks { t.cancel() }
     }

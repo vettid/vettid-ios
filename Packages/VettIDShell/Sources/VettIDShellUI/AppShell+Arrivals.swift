@@ -10,12 +10,17 @@ extension AppShell {
     /// What makes the banner decide again: the open asks, where the member is, and an arrival from the feed.
     struct ArrivalTrigger: Equatable {
         let entries: [PendingApproval]
+        /// The open list known (``ApprovalsRepository/listLoaded``): unavailable to loaded but empty changes no entry.
+        let loaded: Bool
         let gates: ArrivalGates
         let revision: Int
     }
 
     var arrivalTrigger: ArrivalTrigger {
-        ArrivalTrigger(entries: approvals?.approvals ?? [], gates: currentArrivalGates, revision: arrivals?.revision ?? 0)
+        ArrivalTrigger(
+            entries: approvals?.approvals ?? [], loaded: approvals?.listLoaded ?? false, gates: currentArrivalGates,
+            revision: arrivals?.revision ?? 0
+        )
     }
 
     /// Where the banner may show (ANDROID-PLAN §4 "The approvals indicator" 7 and 8): the member is on another screen than

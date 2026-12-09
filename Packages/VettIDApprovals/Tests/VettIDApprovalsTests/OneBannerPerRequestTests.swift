@@ -194,6 +194,8 @@ import Testing
         #expect(b.current?.arrival.key == "auth:a1")
         b.dismiss()
         #expect(await Self.answer(b, Self.note("a1", connection: "c1")) == .inApp, "a repeat with no mark")
+        b.replayBarrier(true) // the passed check whose replay this is
+        b.replayBarrier(false)
         var replay = Self.note("a1", connection: "c1")
         replay.replay = true
         #expect(await Self.answer(b, replay) == .usual, "the replay: a system banner")
