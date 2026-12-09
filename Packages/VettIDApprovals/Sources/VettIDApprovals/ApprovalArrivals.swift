@@ -148,7 +148,8 @@ public struct ApprovalArrivals: Equatable, Sendable {
     private var counts: [String: Int] = [:]
     private var shown: Set<String> = []
     /// When each key was first listed here: a list read stamps every open ask as received now, so this, kept across
-    /// ``reset()``, tells a new ask from an old one listed again (an unlock). At most ``listedLimit`` keys, oldest first out.
+    /// ``reset()``, tells a new ask from an old one listed again (an unlock). At most ``listedLimit`` keys besides those listed
+    /// now, oldest first out.
     private var firstListed: [String: Date] = [:]
     private var listedOrder: [String] = []
     /// How many first listings are kept (chosen; not in the spec).
@@ -262,10 +263,16 @@ public struct ApprovalArrivals: Equatable, Sendable {
             firstListed[e.key] = now
             listedOrder.append(e.key)
         }
-        let over = listedOrder.count - Self.listedLimit
+        var over = listedOrder.count - Self.listedLimit
         if over > 0 {
-            for k in listedOrder.prefix(over) { firstListed[k] = nil }
-            listedOrder.removeFirst(over)
+            // Oldest first, never a key listed now.
+            let now = Set(entries.map(\.key))
+            listedOrder.removeAll { k in
+                guard over > 0, !now.contains(k) else { return false }
+                firstListed[k] = nil
+                over -= 1
+                return true
+            }
         }
         waiting.removeAll { !$0.held && now.timeIntervalSince($0.at) > Self.waitingLife }
         batches.removeAll { !$0.held && now.timeIntervalSince($0.at) > Self.waitingLife }

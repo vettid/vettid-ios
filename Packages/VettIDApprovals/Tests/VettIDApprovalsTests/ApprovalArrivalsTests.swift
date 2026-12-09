@@ -52,6 +52,7 @@ import Testing
     @Test func firstListingsAreCappedOldestFirst() {
         var a = ApprovalArrivals()
         let t0 = Samples.t0
+        _ = a.takeAll([Samples.auth("oldest", purpose: .signin)], now: t0)
         _ = a.takeAll((0..<100).map { Samples.grant("a\($0)") }, now: t0)
         _ = a.takeAll([Samples.auth("old", purpose: .signin)], now: t0)
         _ = a.takeAll((0..<(ApprovalArrivals.listedLimit - 60)).map { Samples.grant("b\($0)") }, now: t0)
@@ -59,7 +60,22 @@ import Testing
         let later = t0.addingTimeInterval(600)
         a.itemsChanged(Self.batch(nil), at: later)
         a.itemsChanged(Self.batch(2), at: later)
-        #expect(a.takeAll([Samples.auth("old", at: later, purpose: .signin)], now: later).links.isEmpty)
+        let old = Samples.auth("old", at: later, purpose: .signin)
+        #expect(a.takeAll([old], now: later).links.isEmpty, "a recent key is kept")
+        let oldest = Samples.auth("oldest", at: later, purpose: .signin)
+        #expect(a.takeAll([old, oldest], now: later).links.map(\.key) == ["auth:oldest"], "the oldest went first")
+    }
+
+    /// A key in the listing being taken is never pruned, however long that listing is.
+    @Test func aKeyListedNowIsNeverPruned() {
+        var a = ApprovalArrivals()
+        let t0 = Samples.t0
+        let keep = Samples.auth("keep", purpose: .signin)
+        _ = a.takeAll([keep] + (0..<(ApprovalArrivals.listedLimit + 88)).map { Samples.grant("c\($0)") }, now: t0)
+        let later = t0.addingTimeInterval(600)
+        a.itemsChanged(Self.batch(nil), at: later)
+        a.itemsChanged(Self.batch(2), at: later)
+        #expect(a.takeAll([Samples.auth("keep", at: later, purpose: .signin)], now: later).links.isEmpty)
     }
 
     /// An ask whose own arrival waits (held while the scene is only inactive) is not taken as a batch's new ask.

@@ -48,7 +48,9 @@ public final class SystemNotificationPoster: NotificationPoster {
     public nonisolated static let connectionKey = "vettid.connection"
     public nonisolated static let replayKey = "vettid.replay"
     public nonisolated static let laterAskKey = "vettid.later_ask"
-    /// The posting a request's notification is (``LocalNotification/posting``).
+    /// The `userInfo` key holding a feed item notification's posting number (``LocalNotification/posting``, set by
+    /// ``FeedNotifier`` as it posts): read by the app's `willPresent` (``posting(_:)``), which answers and removes a request's
+    /// notification only while that posting is still the item's current one.
     public nonisolated static let postingKey = "vettid.posting"
 
     private struct Add {

@@ -83,17 +83,80 @@ import Testing
         #expect(c.choose("auth:a1", .inApp) == .inApp)
     }
 
-    /// A choice that another notification of the same request was answered by is not undone with an abandoned one.
-    @Test func aChoiceAnotherNotificationGotIsKept() async {
+    /// A system choice made by an abandoned presentation that another notification of the request was also answered by,
+    /// before that one showed its banner: no banner was shown yet, so it is released (at worst a second banner, never none);
+    /// the other still shows its system banner.
+    @Test func anUndeliveredChoiceIsReleasedThoughAnotherWaitedForIt() async {
         let c = choices()
         let other = Task { await answer(c, Self.note()) }
         await clock.waitForAsks(1)
         c.gatesOpen = false
         let reads = Reads(1)
         #expect(await c.answer(Self.note(), blocked: { false }, active: { true }, posted: { reads.posted() }) == .remove)
+        #expect(c.choices["auth:a1"] == nil)
         #expect(await other.value == .usual)
-        #expect(c.choices["auth:a1"] == .system)
         clock.pass(BannerChoices.wait)
+    }
+
+    /// A count's wait past its deadline is settled as the count is taken (its system choice moves to the ask), and its
+    /// notification is replaced before the handoff: the ask's reservation is released, and it can get its in-app banner.
+    @Test func anAbandonedCountsReservationIsReleasedAtItsAsk() async {
+        let stuck = BannerChoicesWaitTests.StuckTimer()
+        let c = stuck.choices()
+        c.laterSeen(Self.change(2...2))
+        let reads = Reads(2)
+        let task = Task {
+            await c.answer(Self.later(2, update: false), blocked: { false }, active: { true }, posted: { reads.posted() })
+        }
+        while c.waitingKeys == 0 { await Task.yield() }
+        stuck.instant.withLock { $0 = stuck.base.advanced(by: BannerChoices.wait) }
+        c.laterTaken(Self.change(2...2), banner: "auth:a2")
+        stuck.release.withLock { $0 = true }
+        #expect(await task.value == .remove)
+        #expect(c.choices["auth:a2"] == nil)
+        #expect(c.choose("auth:a2", .inApp) == .inApp, "the in-app banner can show")
+    }
+
+    /// Two notifications of one request wait, the wait runs out (the system choice), and both are replaced before their
+    /// handoffs: no banner was shown, so the choice is released.
+    @Test func twoAbandonedWaitersReleaseTheChoice() async {
+        let c = choices()
+        let first = Reads(2)
+        let second = Reads(2)
+        let a = Task { await c.answer(Self.note(), blocked: { false }, active: { true }, posted: { first.posted() }) }
+        let b = Task { await c.answer(Self.note(), blocked: { false }, active: { true }, posted: { second.posted() }) }
+        await clock.waitForAsks(2)
+        clock.pass(BannerChoices.wait)
+        let answers = [await a.value, await b.value]
+        #expect(answers == [.remove, .remove])
+        #expect(c.choices["auth:a1"] == nil)
+    }
+
+    /// A wait ran out (the system choice), another notification of the request then shows that system banner, and the first
+    /// is replaced before its handoff: a banner was shown for the choice, which is kept.
+    @Test func aBannerShownFromTheChoiceKeepsIt() async {
+        let c = choices()
+        let reads = Reads(2)
+        let a = Task { await c.answer(Self.note(), blocked: { false }, active: { true }, posted: { reads.posted() }) }
+        await clock.waitForAsks(1)
+        clock.pass(BannerChoices.wait)
+        while c.choices["auth:a1"] == nil { await Task.yield() }
+        #expect(await answer(c, Self.note()) == .usual, "its system banner")
+        #expect(await a.value == .remove)
+        #expect(c.choices["auth:a1"] == .system)
+    }
+
+    /// A count's notification showed its system banner, the count is then taken with its ask, and an update of the count is
+    /// abandoned: the reservation moved with its delivered banner, and is kept.
+    @Test func aDeliveredReservationMovesWithTheClaim() async {
+        let c = choices()
+        c.laterSeen(Self.change(2...2))
+        #expect(await answerNow(c, Self.later(2, update: false)) == .usual)
+        c.laterTaken(Self.change(2...2), banner: "auth:a2")
+        let reads = Reads(1)
+        let update = await c.answer(Self.later(2, update: true), blocked: { false }, active: { true }, posted: { reads.posted() })
+        #expect(update == .remove)
+        #expect(c.choices["auth:a2"] == .system)
     }
 
     /// An answer given with no wait reads the posting too: a notification no longer posted gets none.

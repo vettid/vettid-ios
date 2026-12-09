@@ -1,4 +1,24 @@
 extension BannerChoices {
+    /// The key of a batch change's count: its item and the count.
+    static func laterID(_ itemID: String, _ count: Int) -> String { "\(itemID)#\(count)" }
+
+    /// The key under which a later ask's choice is kept while its change is not taken: never an approval key.
+    static func claimKey(_ laterID: String) -> String { "later:\(laterID)" }
+
+    /// Whether [key] is the claim of a count within [change].
+    static func claim(_ key: String, in change: LaterChange) -> Bool {
+        let prefix = "later:\(change.itemID)#"
+        guard key.hasPrefix(prefix), let n = Int(key.dropFirst(prefix.count)) else { return false }
+        return change.counts.contains(n)
+    }
+
+    /// How a wait ended: by the choice, by its deadline, or by the cancellation of the call waiting.
+    enum WaitEnd: Equatable {
+        case chosen
+        case timedOut
+        case cancelled
+    }
+
     /// A wait, ended once: by the choice, by the time, or by a cancellation. Its answer is decided as it ends, after it left
     /// its key's waiters.
     @MainActor
