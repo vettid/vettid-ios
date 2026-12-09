@@ -56,9 +56,11 @@ extension WaitingAsksTests {
         f.openWaitingAsks()
         try await f.refresh()
         let gate = TestDeferred<Void>()
+        // Released on any exit: a regression fails, never hangs.
+        defer { gate.complete() }
         ops.listGate = gate
         let second = Task { try await f.refresh() }
-        while f.load != .loading { await Task.yield() }
+        try #require(await eventually { f.load == .loading }, "the second read under way")
         f.replayWaitingAsks([signIn("r1", exp: now.addingTimeInterval(200))])
         #expect(replayed.isEmpty && f.arrivedSinceCheck != nil, "waits for the read under way")
         gate.complete()

@@ -110,11 +110,14 @@ public final class FeedNotifier {
     /// A waiting ask replayed after a passed owner check (``FeedManager/onWaitingAsk``; ANDROID-PLAN 0.1.132
     /// Notifications 7): any notification still posted under its `item_id` goes first, then it is posted as a new arrival
     /// (a fresh alert, not an update), with the skips of every arrival (the screen in front, the Notifications list).
-    public func replayed(_ item: FeedItem) {
+    /// Returns the posting it made, nil when it made none now (skipped; or a `vote.result`, posted after its list read): an
+    /// owed ask waits only for a posting of this replay, never for one already handed over.
+    @discardableResult
+    public func replayed(_ item: FeedItem) -> Int? {
         // Skipped (the Notifications list or its screen in front): the one posted stays as it is.
-        guard NotificationMapping.category(item) != nil, notifiable(item) else { return }
+        guard NotificationMapping.category(item) != nil, notifiable(item) else { return nil }
         if posted.remove(item.itemID) != nil { poster.remove([item.itemID]) }
-        arrive(item, replay: true)
+        return arrive(item, replay: true)
     }
 
     /// A new or changed unread item (``FeedManager/onArrival``). A `vote.result` is the give-up item only by its vote's state
@@ -124,10 +127,12 @@ public final class FeedNotifier {
     public func arrived(_ item: FeedItem) { arrive(item, replay: false) }
 
     /// [replay]: a waiting ask replayed after a passed check, marked so in its notification (IOS-PLAN §6.7, 0.1.76).
-    private func arrive(_ item: FeedItem, replay: Bool) {
+    /// Returns the posting made now (nil: none, or a `vote.result`'s, made after its list read).
+    @discardableResult
+    private func arrive(_ item: FeedItem, replay: Bool) -> Int? {
         // This arrival replaces the last one's mark.
         alerted.remove(item.itemID)
-        guard NotificationMapping.category(item) != nil, notifiable(item) else { return }
+        guard NotificationMapping.category(item) != nil, notifiable(item) else { return nil }
         guard item.kind == "vote.result", previews() != .nothing else { return deliver(item, votesFresh: true, replay: replay) }
         let refresh = refreshVotes
         let wait = voteListWait
@@ -135,6 +140,7 @@ public final class FeedNotifier {
             let fresh = await Self.within(wait, refresh)
             self?.deliver(item, votesFresh: fresh, replay: replay)
         }
+        return nil
     }
 
     /// Whether this process's notification [id] may still show: posted, and not removed since (its item read, archived or
@@ -230,9 +236,11 @@ public final class FeedNotifier {
         }
     }
 
-    private func deliver(_ item: FeedItem, votesFresh: Bool, replay: Bool) {
+    /// Returns the posting made (nil: none).
+    @discardableResult
+    private func deliver(_ item: FeedItem, votesFresh: Bool, replay: Bool) -> Int? {
         // Looked at again: the item may have been read, or its screen opened, while the list was read.
-        guard let category = NotificationMapping.category(item), notifiable(item) else { return }
+        guard let category = NotificationMapping.category(item), notifiable(item) else { return nil }
         let p = previews()
         let text: String? = if p == .namesAndText, item.kind == "message.received", let c = item.connectionID, let m = item.ref {
             messageText(c, m)
@@ -261,12 +269,17 @@ public final class FeedNotifier {
         // An update in place shows no banner (IOS-PLAN 0.1.95 §4.12): an earlier alerting add of the item still under way no
         // longer tells the in-app banner that its notification shows one.
         if n.update { forget([item.itemID]) } else { alerted.remove(item.itemID) }
-        guard !n.update, category.level != .passive else { return poster.post(n) }
+        let posting = postingCount
+        guard !n.update, category.level != .passive else {
+            poster.post(n)
+            return posting
+        }
         let id = item.itemID
         adds += 1
         let generation = adds
         adding[id] = generation
         poster.post(n) { [weak self] ok in self?.addEnded(id, generation: generation, ok) }
+        return posting
     }
 
     /// The feed's items now (``FeedManager/onItems``): those read, archived or deleted here or on another device go.

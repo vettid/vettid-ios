@@ -33,6 +33,28 @@ extension VaultManagerWaitingAsksTests {
         #expect(Array(log.steps[(lastUp + 1)...]) == ["down after \(expected.count)"], "down only once posted: \(log.steps)")
     }
 
+    /// This phone's check passes while the release gate already holds the features: no list is read until the lift, so the
+    /// barrier comes down at once (an owed banner does not wait for the pause), and the lift's reads replay the asks once.
+    @Test func aCheckPassedWhileTheReleaseGateHoldsLowersTheBarrierUntilTheLift() async throws {
+        defer { phone.close() }
+        let id = try await connected()
+        service.advanceVaultClock(86_401)
+        try await m.ownerChecks.refreshOwnerCheck()
+        let expected = try asksWhileHeld(id)
+        await failReleaseCheck()
+        let log = barrierLog()
+        #expect(try await m.ownerChecks.check(pin: pin, password: password) == .passed)
+        let lastUp = try #require(log.steps.lastIndex { $0.hasPrefix("up") }, "\(log.steps)")
+        #expect(Array(log.steps[(lastUp + 1)...]) == ["down after 0"], "down at once: \(log.steps)")
+        #expect(m.asksToNotify && m.feed.arrivedSinceCheck != nil, "the replay waits for the lift")
+        #expect(replays.isEmpty)
+        await passReleaseCheck()
+        #expect(await eventually { replays == expected }, "\(replays)")
+        try await settled()
+        #expect(replays == expected && live.isEmpty, "once, and nothing else")
+        #expect(log.steps.last == "down after \(expected.count)", "\(log.steps)")
+    }
+
     /// A failed `pending.list` read brings the barrier down (an owed banner no longer waits), the window staying open.
     @Test func aFailedReadBringsTheBarrierDown() async throws {
         defer { phone.close() }

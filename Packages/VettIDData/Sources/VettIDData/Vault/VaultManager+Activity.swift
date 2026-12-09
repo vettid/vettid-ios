@@ -140,6 +140,9 @@ extension VaultManager {
         // A monotonic stamp, not the clock: a read begun from now counts, whatever the clock is set to meanwhile.
         asksFrom = approvals.readsBegun + 1
         feed.openWaitingAsks()
+        // Paused by the release gate, no list is read until the lift (``refreshListsQuietly(readingFeed:onAnswered:)``), here
+        // or for another device's check: the replay waits for it, but an owed banner does not.
+        feed.gatedRead()
         guard pass == .elsewhere, !stateEnded else { return }
         Task { [weak self] in
             await self?.feed.openNow()

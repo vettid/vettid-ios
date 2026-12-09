@@ -7,6 +7,7 @@ import VettIDApprovals
 @testable import VettIDData
 import VettIDNotify
 import VettIDOnboarding
+import VettIDVault
 
 /// The feed's notifications in the app (IOS-PLAN §6.7): the system poster's sweep runs against the real notification
 /// center without leaving the main actor's rules (its answer comes on the center's own queue), and a wipe resets what
@@ -169,6 +170,43 @@ struct NotificationsTests {
         #expect(await n.present(later, id: "batch-1", level: .timeSensitive, posting: 1) == [.list, .sound])
         #expect(await n.present(later, id: "batch-1", level: .passive, posting: 1) == [.list])
         #expect(await n.present(first, id: "batch-1", level: .timeSensitive, posting: 1) == [.banner, .list, .sound])
+    }
+
+    /// Posts nothing, and takes every notification.
+    final class QuietPoster: NotificationPoster {
+        func post(_ n: LocalNotification, added: @escaping @MainActor (Bool) -> Void) { added(true) }
+        func remove(_ ids: [String]) {}
+        func removeLeftovers() {}
+    }
+
+    /// The screen in front, as the notifier reads it.
+    final class Screen { var visible: NotifyVisible? }
+
+    /// IOS-PLAN 0.1.96 §4.12: a passed check's replay skipped (the Notifications list in front) leaves the ask's earlier
+    /// posting, whose handoff is over; nothing waits for it, so another owed ask shows at once.
+    @Test func aSkippedReplayHoldsNoOwedAsk() {
+        let n = Self.live()
+        let screen = Screen()
+        let notifier = FeedNotifier(
+            poster: QuietPoster(), previews: { .names }, open: { true }, visible: { screen.visible }, allowed: { true },
+            names: { FeedNames() }, messageText: { _, _ in nil }, refreshVotes: { true }, voteListWait: .milliseconds(10)
+        )
+        let kind = "connection.authenticate.requested"
+        let old = FeedItem(itemID: "i1", seq: 1, kind: kind, at: "2026-10-09T12:00:00Z", status: "active", connectionID: "c1", ref: "a1")
+        notifier.arrived(old)
+        #expect(notifier.posting("i1") != nil, "posted earlier")
+        let ask = { (id: String) in
+            PendingApproval.authentication(AuthenticationRequest(
+                requestID: id, connectionID: "c1", context: nil, receivedAt: Date(), exp: nil, purpose: .signin
+            ))
+        }
+        // Owed: it arrived while no banner could show.
+        n.arrivals.arrived(kind: kind, ref: "b1", itemID: "i2")
+        n.arrivals.update(entries: [ask("a1"), ask("b1")], mayShow: false) { $0.key }
+        screen.visible = .notifications
+        n.replay(old, notifier)
+        n.arrivals.update(entries: [ask("a1"), ask("b1")], mayShow: true) { $0.key }
+        #expect(n.arrivals.current?.arrival.key == "auth:b1", "nothing waits for the skipped replay")
     }
 
     @Test func eachAnswerHasItsOptions() {

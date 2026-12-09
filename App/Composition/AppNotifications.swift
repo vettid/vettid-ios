@@ -142,14 +142,18 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
             notifier?.cleared()
             self?.feedCleared(reason)
         }
-        // A passed check's replay: the notifier posts it, and an owed ask of it waits for it.
-        feed.onWaitingAsk = { [weak notifier, weak self] in
-            notifier?.replayed($0)
-            self?.arrivals.replaying(kind: $0.kind, ref: $0.ref, itemID: $0.itemID, posting: notifier?.posting($0.itemID))
-        }
+        feed.onWaitingAsk = { [weak notifier, weak self] in self?.replay($0, notifier) }
         feed.onReplayBarrier = { [weak self] in self?.arrivals.replayBarrier($0) }
         arrivals.choices.owed.bannersShow = { [weak self] in self?.bannersAllowed }
         arrivals.choices.owed.settingsRead = { [weak self] in await self?.settingsRead?.value }
+    }
+
+    /// A passed check's replay of [item]: the notifier posts it, and an owed ask of it waits for that posting only. A replay
+    /// skipped (the Notifications list or the ask's screen in front) leaves the earlier posting, whose handoff is over: nothing
+    /// waits for it.
+    func replay(_ item: FeedItem, _ notifier: FeedNotifier?) {
+        guard let posting = notifier?.replayed(item) else { return }
+        arrivals.replaying(kind: item.kind, ref: item.ref, itemID: item.itemID, posting: posting)
     }
 
     /// The feed was cleared: what is owed its in-app banner stays through a hold, and goes with a vault lock or a wipe.
