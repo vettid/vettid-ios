@@ -114,19 +114,39 @@ import VettIDCrypto
     }
 
     /// A flush's pending `credential.ack` asks the lock gate as an outbox entry does: none while a lock is pending.
+    /// No step waits on the clock: the request timeout is long enough that nothing is re-sent while the test answers, the
+    /// create's own ack is answered with a passing state (it stays owed), and the gate is in before anything can flush.
     @Test func aFlushSendsNoPendingAckWhileTheLockGateIsShut() async throws {
-        let (d, v) = try await base.pairedDevice(cfg: base.config(InMemoryDeviceStateStore(), timeout: 0.3))
+        let (d, v) = try await base.pairedDevice(cfg: base.config(InMemoryDeviceStateStore(), timeout: 30))
         let api = VaultApi(device: d) { true }
         let (utks, _) = try pool(2)
+        // The gate is in, open, and a flush the device starts on its own leaves the pending ack alone, before the create.
+        let open = Box(true)
+        let asked = Box(0)
+        d.setFlushGate {
+            asked.value += 1
+            return open.value
+        }
+        d.holdBackAckRetries(true)
         let create = Task { try await api.credentialCreate(password: "a long password", pin: "123456") }
         try await answer(v, d, "credential.utk.get", utks)
         try await answer(v, d, "credential.create", #"{"credential":"AQID","version":1,"key":"x"}"#)
-        _ = try await base.relay.nextDeposit() // the ack goes unanswered
+        try await answer(v, d, "credential.ack", code: "credential_required", errorBody: "{}") // still owed
         try await create.value
-        let open = Box(false)
-        d.setFlushGate { open.value }
+        #expect(d.ackPendingVersion == 1)
+        // Any flush begun so far has ended once this one has run; nothing is left on its way to the vault.
         await d.flushOutbox()
-        #expect(await base.relay.noDeposit(within: 0.3))
+        #expect(base.relay.dropDeposits() == 0)
+        // The lock goes pending; then the ack is no longer held back by its retry spacing, only by the gate.
+        open.value = false
+        d.holdBackAckRetries(false)
+        let before = asked.value
+        await d.flushOutbox()
+        #expect(asked.value > before, "the flush asked the gate")
+        #expect(base.relay.dropDeposits() == 0, "no ack while a lock is pending")
+        // The ack's own send asks the gate too, not only the flush before it (``VaultDevice/requestMayGo(_:)``).
+        await d.sendPendingAck()
+        #expect(base.relay.dropDeposits() == 0, "the ack's send is held by the gate as well")
         #expect(d.ackPendingVersion == 1)
         open.value = true
         let flush = Task { await d.flushOutbox() }
@@ -134,6 +154,7 @@ import VettIDCrypto
         #expect(VaultJSON.int(VaultJSON.object(ack.body), "version") == 1)
         await flush.value
         #expect(d.ackPendingVersion == nil)
+        #expect(base.relay.dropDeposits() == 0)
     }
 
     /// The operation's own `credential.ack` while a lock is pending: held by the lock gate, nothing is sent and the operation
