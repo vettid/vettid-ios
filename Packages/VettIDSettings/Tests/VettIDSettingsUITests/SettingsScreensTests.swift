@@ -177,6 +177,21 @@ import VettIDUI
         #expect(CanaryStrings.removeBody.hasPrefix("VettID's published release list is used again."))
     }
 
+    /// A lock with the canary dialog up: the frame in which it lands has nothing to draw, before the view model is told,
+    /// so no manifest shows over the lock. Open, the prompt is drawn as it is.
+    @Test func aLockWithACanaryPromptUpLeavesNothingToDraw() {
+        let v = CanaryManifestView(serial: 2, keyID: "4353463f85c4012f", sha256: "", releases: [])
+        let prompts: [CanaryManifestPrompt] = [.confirm(v), .installed(v), .refused(code: nil)]
+        let drawn = { (p: CanaryManifestPrompt?, ready: Bool) in
+            CanaryManifestDialog(prompt: p, ready: ready, onConfirm: {}, onDismiss: {}).prompt
+        }
+        for p in prompts {
+            #expect(drawn(p, false) == nil, "\(p)")
+            #expect(drawn(p, true) == p, "\(p)")
+        }
+        #expect(drawn(nil, true) == nil)
+    }
+
     /// IOS-PLAN ID15 and §14: the release and staging builds' line, the development builds' line from the app, and the
     /// App Attest line under it.
     @Test func installedFromIsTheBuilds() {
