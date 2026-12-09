@@ -149,7 +149,7 @@ public final class BannerChoices {
     /// What an owed request's delivery reads (``Owed``): the banner settings, and whether a request is owed.
     public var owed = Owed()
     /// Called as a notification's answer is handed over, with the keys it was for: no longer in flight (``waiting(_:)``).
-    public var onSettled: @MainActor ([String]) -> Void = { _ in }
+    public var onSettled: @MainActor (_ keys: [String], _ posting: Int?) -> Void = { _, _ in }
 
     /// Whether a banner was delivered for [key]'s system choice (its reservation's).
     func isDelivered(_ key: String) -> Bool { deliveredKeys.contains(key) || (reservations[key].map(delivered.contains) ?? false) }
@@ -383,7 +383,7 @@ public final class BannerChoices {
         answering[id] = note
         defer {
             answering[id] = nil
-            onSettled([note.key, reliedOn(note)].compactMap { $0 })
+            onSettled([note.key, reliedOn(note)].compactMap { $0 }, note.posting)
         }
         let decided = await decide(note, blocked: blocked, active: active, posted: posted)
         var a = handoff(decided, note, blocked: blocked, posted: posted)

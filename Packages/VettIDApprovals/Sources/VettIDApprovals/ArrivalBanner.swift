@@ -57,6 +57,8 @@ public final class ArrivalBanner {
     @ObservationIgnored private var askedStale: Set<String> = []
     /// The owed asks a passed check's replay is posting again, by the read's number (``replaying(kind:ref:itemID:)``).
     @ObservationIgnored private var replays: [String: Int] = [:]
+    /// The posting each replay waits for (nil inside: not known, any handoff of its key settles it).
+    @ObservationIgnored private var replayPostings: [String: Int?] = [:]
     @ObservationIgnored private var reads = 0
     /// The asks whose notification shows no banner, by the notifier's read: their banner replaces the one showing at the next
     /// update.
@@ -117,7 +119,7 @@ public final class ArrivalBanner {
         self.now = now
         self.sleep = sleep
         self.choices.onRelease = { [weak self] in self?.released($0) }
-        self.choices.onSettled = { [weak self] keys in self?.settled(keys) }
+        self.choices.onSettled = { [weak self] keys, posting in self?.settled(keys, posting: posting) }
         self.choices.owed.isOwed = { [weak self] key in self?.due.contains { $0.arrival.key == key } ?? false }
     }
 
@@ -280,8 +282,12 @@ public final class ArrivalBanner {
 
     /// A notification's answer was handed over: an ask of it that is due is no longer in flight (a replay's included), and the
     /// next update may offer it.
-    private func settled(_ keys: [String]) {
-        for k in keys { replays[k] = nil }
+    /// [posting]: the handoff's own posting; a replay waiting for another (the item posted again since) is not settled by it.
+    private func settled(_ keys: [String], posting: Int?) {
+        for k in keys where replayPostings[k].map({ $0 == nil || $0 == posting }) ?? true {
+            replays[k] = nil
+            replayPostings[k] = nil
+        }
         if due.contains(where: { keys.contains($0.arrival.key) }) { revision += 1 }
         lowerBarrierIfSettled()
     }
@@ -292,8 +298,10 @@ public final class ArrivalBanner {
     /// or after ``readLimit``, so that a failing read never holds it; a reset or a cleared feed ends it too.
     /// Every replay posting is waited for, owed here or not, and holds the barrier until it settles: one made outside the
     /// check's own barrier (a retried read's replay, after a failed one lowered it) raises it again for its postings.
-    public func replaying(kind: String, ref: String?, itemID: String) {
+    /// [posting]: the notifier's posting of it, whose handoff alone settles the wait.
+    public func replaying(kind: String, ref: String?, itemID: String, posting: Int? = nil) {
         guard let key = FeedAsks.approvalKey(kind, ref: ref) else { return }
+        replayPostings[key] = .some(posting)
         if !barrier {
             barrier = true
             barrierEnding = true
@@ -343,6 +351,7 @@ public final class ArrivalBanner {
     private func endReplay(_ key: String, _ read: Int, _ generation: Int) {
         guard generation == self.generation, replays[key] == read else { return }
         replays[key] = nil
+        replayPostings[key] = nil
         revision += 1
         lowerBarrierIfSettled()
     }
@@ -352,6 +361,7 @@ public final class ArrivalBanner {
         asking = [:]
         askedStale = []
         replays = [:]
+        replayPostings = [:]
         // The barrier stays: the feed's replay window outlives the app lock and the background, and only the feed lowers it.
         lowerBarrierIfSettled()
         replacing = []

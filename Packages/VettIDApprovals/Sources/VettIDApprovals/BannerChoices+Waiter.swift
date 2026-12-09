@@ -131,10 +131,13 @@ extension BannerChoices {
         public var laterAsk: Int?
         /// When the notification was posted (delivered to the center), for the owed request's 3 s bound.
         public var postedAt: Date?
+        /// The notifier's posting of [itemID] this notification is (``FeedNotifier/posting(_:)``): a replay's wait is settled
+        /// only by its own posting's handoff.
+        public var posting: Int?
 
         public init(
             kind: String, ref: String?, connectionID: String? = nil, replay: Bool = false, update: Bool = false,
-            itemID: String? = nil, laterAsk: Int? = nil, postedAt: Date? = nil
+            itemID: String? = nil, laterAsk: Int? = nil, postedAt: Date? = nil, posting: Int? = nil
         ) {
             self.kind = kind
             self.ref = ref
@@ -144,6 +147,7 @@ extension BannerChoices {
             self.itemID = itemID
             self.laterAsk = laterAsk
             self.postedAt = postedAt
+            self.posting = posting
         }
 
         /// The Approvals entry's key; nil for a notification that is not a request's.

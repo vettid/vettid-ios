@@ -65,7 +65,9 @@ extension VaultManagerWaitingAsksTests {
     /// barrier is down, so the owed banner shows; the replay still waits for the next full read.
     @Test func aFailedFeedReadThenAMergedReadLeavesTheBarrierDown() async throws {
         defer { phone.close() }
-        _ = try await connected()
+        let id = try await connected()
+        let auth = try service.peerAsksAuthentication(id)
+        #expect(await eventually { live == ["connection.authenticate.requested:\(auth)"] }, "arrived before the check")
         let log = barrierLog()
         m.replayDue(.here, stateEnded: true)
         #expect(log.steps.last == "up after 0")
@@ -75,5 +77,9 @@ extension VaultManagerWaitingAsksTests {
         try await m.approvals.refreshApprovals(quietly: true, requests: false)
         #expect(!m.asksToNotify, "merged")
         #expect(log.steps.last == "down after 0", "still down: \(log.steps)")
+        // The next full read replays: the replay's postings, then the barrier down after them.
+        await m.feed.openNow()
+        #expect(replays == ["connection.authenticate.requested:\(auth)"], "\(replays)")
+        #expect(log.steps.last == "down after 1", "\(log.steps)")
     }
 }

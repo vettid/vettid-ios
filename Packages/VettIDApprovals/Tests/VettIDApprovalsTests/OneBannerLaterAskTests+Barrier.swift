@@ -326,4 +326,28 @@ extension OneBannerLaterAskTests {
         c.forget()
         #expect(c.choices.shownSinceCheck.isEmpty, "forgotten")
     }
+
+    /// The item posted again (a new posting) while the replaced posting's handoff was late: that late callback settles
+    /// nothing, so another owed ask still waits; the current posting's handoff settles the wait.
+    @Test func aReplacedPostingsLateHandoffSettlesNothing() async {
+        let gate = TestGate()
+        let b = heldBanner(gate)
+        defer { gate.open() }
+        b.arrived(kind: Self.signin, ref: "b1", itemID: "i2")
+        b.update(entries: [Self.b1], mayShow: false, text: { $0.key })
+        b.replayBarrier(true)
+        b.replaying(kind: Self.signin, ref: "a1", itemID: "i1", posting: 1)
+        b.replaying(kind: Self.signin, ref: "a1", itemID: "i1", posting: 2)
+        b.replayBarrier(false)
+        var stale = Note(kind: Self.signin, ref: "a1", connectionID: "c1", posting: 1)
+        stale.replay = true
+        _ = await answerNow(b, stale)
+        b.update(entries: [Self.a1, Self.b1], mayShow: true, text: { $0.key })
+        #expect(b.current == nil, "the current posting still in flight")
+        var current = stale
+        current.posting = 2
+        #expect(await answerNow(b, current) == .usual)
+        b.update(entries: [Self.a1, Self.b1], mayShow: true, text: { $0.key })
+        #expect(b.current?.arrival.key == "auth:b1", "settled")
+    }
 }

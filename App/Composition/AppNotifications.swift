@@ -145,7 +145,7 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         // A passed check's replay: the notifier posts it, and an owed ask of it waits for it.
         feed.onWaitingAsk = { [weak notifier, weak self] in
             notifier?.replayed($0)
-            self?.arrivals.replaying(kind: $0.kind, ref: $0.ref, itemID: $0.itemID)
+            self?.arrivals.replaying(kind: $0.kind, ref: $0.ref, itemID: $0.itemID, posting: notifier?.posting($0.itemID))
         }
         feed.onReplayBarrier = { [weak self] in self?.arrivals.replayBarrier($0) }
         arrivals.choices.owed.bannersShow = { [weak self] in self?.bannersAllowed }
@@ -286,7 +286,7 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         let postedAt = current.flatMap { notifier?.postedAt(id, posting: $0) }
         let note = BannerChoices.Note(
             kind: mark.kind, ref: mark.ref, connectionID: mark.connectionID, replay: mark.replay, update: level == .passive,
-            itemID: id, laterAsk: mark.laterAsk, postedAt: postedAt
+            itemID: id, laterAsk: mark.laterAsk, postedAt: postedAt, posting: current
         )
         let answer = await arrivals.choices.answer(
             note, blocked: requestBlocked, active: { UIApplication.shared.applicationState == .active },
