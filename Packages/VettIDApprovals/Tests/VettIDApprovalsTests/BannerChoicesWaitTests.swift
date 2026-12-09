@@ -53,21 +53,18 @@ import Testing
         let base = ContinuousClock.now
         let instant = OSAllocatedUnfairLock(initialState: base)
         let deadlines = OSAllocatedUnfairLock(initialState: [ContinuousClock.Instant]())
-        let release = OSAllocatedUnfairLock(initialState: false)
+        let release = TestGate()
         let c = BannerChoices(now: { Self.t }, instant: { instant.withLock { $0 } }, sleepUntil: { d in
             deadlines.withLock { $0.append(d) }
-            while !release.withLock({ $0 }) {
-                try Task.checkCancellation()
-                await Task.yield()
-            }
+            try await release.wait()
         })
         c.gatesOpen = true
         let task = Task { await answer(c, Self.note()) }
-        while c.waitingKeys == 0 { await Task.yield() }
+        #expect(await waitUntil { c.waitingKeys > 0 })
         instant.withLock { $0 = base.advanced(by: .seconds(5)) }
-        for _ in 0..<2_000 where deadlines.withLock({ $0.isEmpty }) { await Task.yield() }
+        #expect(await waitUntil { !deadlines.withLock { $0.isEmpty } })
         #expect(deadlines.withLock { $0 } == [base.advanced(by: BannerChoices.wait)])
-        release.withLock { $0 = true }
+        release.open()
         #expect(await task.value == .usual)
     }
 
@@ -94,10 +91,11 @@ import Testing
             let blocked = Flag()
             blocked.on = false
             let posted = Flag()
+            let waits = clock.asked(BannerChoices.wait)
             let task = Task {
                 await c.answer(Self.note(), blocked: { blocked.on }, active: { true }, posted: { posted.on })
             }
-            await clock.waitForAsks(clock.asked.count + 1)
+            #expect(await clock.waitForAsks(waits + 1, of: BannerChoices.wait))
             if gate == "blocked" { blocked.on = true } else { posted.on = false }
             task.cancel()
             #expect(await task.value == .remove, "\(gate)")
@@ -126,16 +124,14 @@ import Testing
     final class StuckTimer: @unchecked Sendable {
         let base = ContinuousClock.now
         let instant: OSAllocatedUnfairLock<ContinuousClock.Instant>
-        let release = OSAllocatedUnfairLock(initialState: false)
+        /// Opened, the timer's sleep returns; until then it waits parked, never polling.
+        let release = TestGate()
         init() { instant = OSAllocatedUnfairLock(initialState: base) }
 
         @MainActor func choices() -> BannerChoices {
             let instant = instant
             let c = BannerChoices(now: { BannerChoicesWaitTests.t }, instant: { instant.withLock { $0 } }, sleepUntil: { [release] _ in
-                while !release.withLock({ $0 }) {
-                    try Task.checkCancellation()
-                    await Task.yield()
-                }
+                try await release.wait()
             })
             c.gatesOpen = true
             return c
@@ -148,11 +144,11 @@ import Testing
         let stuck = StuckTimer()
         let c = stuck.choices()
         let task = Task { await answer(c, Self.note()) }
-        while c.waitingKeys == 0 { await Task.yield() }
+        #expect(await waitUntil { c.waitingKeys > 0 })
         stuck.instant.withLock { $0 = stuck.base.advanced(by: BannerChoices.wait) }
         #expect(c.choose("auth:a1", .inApp) == .system)
         #expect(await task.value == .usual)
-        stuck.release.withLock { $0 = true }
+        stuck.release.open()
     }
 
     /// Before the deadline the entry's choice wins, and answers the wait.
@@ -160,11 +156,11 @@ import Testing
         let stuck = StuckTimer()
         let c = stuck.choices()
         let task = Task { await answer(c, Self.note()) }
-        while c.waitingKeys == 0 { await Task.yield() }
+        #expect(await waitUntil { c.waitingKeys > 0 })
         stuck.instant.withLock { $0 = stuck.base.advanced(by: .milliseconds(1_999)) }
         #expect(c.choose("auth:a1", .inApp) == .inApp)
         #expect(await task.value == .inApp)
-        stuck.release.withLock { $0 = true }
+        stuck.release.open()
     }
 
     /// The timeout's choice is made as the timer ends the wait, not later when the caller runs: by the time the wait has left
@@ -174,7 +170,7 @@ import Testing
         let task = Task { await answer(c, Self.note()) }
         await clock.waitForAsks(1)
         clock.pass(BannerChoices.wait)
-        while c.waitingKeys > 0 { await Task.yield() }
+        #expect(await waitUntil { c.waitingKeys == 0 })
         #expect(c.choices["auth:a1"] == .system)
         #expect(c.choose("auth:a1", .inApp) == .system)
         #expect(await task.value == .usual)

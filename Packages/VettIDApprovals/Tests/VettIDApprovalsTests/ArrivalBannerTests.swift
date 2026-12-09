@@ -13,26 +13,21 @@ import Testing
 @Suite struct ArrivalBannerTests {
     /// Time that passes when the test says so, and what was asked of it.
     final class TestSleep: @unchecked Sendable {
-        private let state = OSAllocatedUnfairLock(initialState: (asked: [Duration](), passes: [Duration: Int]()))
+        private let state = OSAllocatedUnfairLock(initialState: [Duration]())
+        private let sleepers = Parked<Duration>()
 
         /// What was asked of the time, the arming second not counted.
-        var asked: [Duration] { state.withLock { $0.asked }.filter { $0 != ArrivalBanner.armDelay } }
-        var armsAsked: Int { state.withLock { $0.asked }.filter { $0 == ArrivalBanner.armDelay }.count }
+        var asked: [Duration] { state.withLock { $0 }.filter { $0 != ArrivalBanner.armDelay } }
+        var armsAsked: Int { state.withLock { $0 }.filter { $0 == ArrivalBanner.armDelay }.count }
 
-        /// Returns when ``pass(_:)`` is called for [d] after it began, or throws when cancelled.
+        /// Returns when ``pass(_:)`` is called for [d] after it began, or throws when cancelled. It waits parked, never
+        /// polling: a sleep left at a test's end (a banner still showing) costs nothing.
         func sleep(_ d: Duration) async throws {
-            let began = state.withLock { s -> Int in
-                s.asked.append(d)
-                return s.passes[d, default: 0]
-            }
-            while state.withLock({ $0.passes[d, default: 0] }) == began {
-                try Task.checkCancellation()
-                await Task.yield()
-            }
+            try await sleepers.park(d) { state.withLock { $0.append(d) } }
         }
 
         /// The time runs out for every sleep of [d] under way.
-        func pass(_ d: Duration = .seconds(10)) { state.withLock { $0.passes[d, default: 0] += 1 } }
+        func pass(_ d: Duration = .seconds(10)) { sleepers.resume { $0 == d } }
 
         /// Waits until [n] sleeps were asked, for up to 10 s of real time (a count of yields runs out under a loaded run, and a
         /// ``pass(_:)`` before its sleep began would then leave that sleep waiting for ever).
@@ -44,9 +39,21 @@ import Testing
             await waitUntil { self.armsAsked >= n }
         }
 
-        private func waitUntil(_ done: () -> Bool) async {
+        /// The sleeps of [d] asked so far.
+        func asked(_ d: Duration) -> Int { state.withLock { $0 }.filter { $0 == d }.count }
+
+        /// Waits until [n] sleeps of [d] were asked, for up to 10 s of real time, and says whether they were: a count of all
+        /// asks can be met by another sleep (a banner's showing time), and a ``pass(_:)`` for [d] would then come too early.
+        @discardableResult
+        func waitForAsks(_ n: Int, of d: Duration) async -> Bool {
+            await waitUntil { self.asked(d) >= n }
+        }
+
+        @discardableResult
+        private func waitUntil(_ done: () -> Bool) async -> Bool {
             let end = ContinuousClock.now + .seconds(10)
             while !done(), ContinuousClock.now < end { await Task.yield() }
+            return done()
         }
     }
 
@@ -463,7 +470,7 @@ import Testing
             let gate = OSAllocatedUnfairLock(initialState: false)
             let b = ArrivalBanner(
                 taps: taps, alerted: { _ in
-                    while !gate.withLock({ $0 }) { await Task.yield() }
+                    await waitUntil { gate.withLock { $0 } }
                     return false
                 }, blocked: { blocked.on }, sleep: { try await clock.sleep($0) }
             )

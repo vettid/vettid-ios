@@ -162,8 +162,9 @@ import Testing
             let b = banner()
             b.update(entries: [], mayShow: true, text: { $0.key })
             b.arrived(kind: Self.signin, ref: "a1", itemID: "item-a")
+            let waits = clock.asked(BannerChoices.wait)
             let task = Task { await Self.answer(b, Self.note("a1", connection: "c1"), active: { active.on }) }
-            await clock.waitForAsks(clock.asked.count + 1)
+            #expect(await clock.waitForAsks(waits + 1, of: BannerChoices.wait))
             active.on = false
             b.update(entries: [], mayShow: false, onlyInactive: !other, text: { $0.key })
             clock.pass(BannerChoices.wait)

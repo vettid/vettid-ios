@@ -19,11 +19,11 @@ extension OneBannerLaterAskTests {
         let task = Task {
             await b.choices.answer(Self.later(2), blocked: { false }, active: { true }, posted: { reads.posted() })
         }
-        while b.choices.waitingKeys == 0 { await Task.yield() }
+        #expect(await waitUntil { b.choices.waitingKeys > 0 })
         stuck.instant.withLock { $0 = stuck.base.advanced(by: BannerChoices.wait) }
         b.update(entries: [Self.a1, Self.a2], mayShow: true, text: { $0.key })
         #expect(b.current == nil, "the ask's arrival is used up by the count's system banner")
-        stuck.release.withLock { $0 = true }
+        stuck.release.open()
         #expect(await task.value == .remove)
         #expect(b.current?.arrival.key == "auth:a2")
     }
@@ -33,15 +33,18 @@ extension OneBannerLaterAskTests {
     @Test func anAbandonedRequestGetsItsInAppBannerAgain() async {
         let b = banner()
         b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
-        let reads = BannerChoicesHandoffTests.Reads(2)
+        // The handoff's read finds the notification replaced; the entry is kept in that turn, after the wait ran out.
+        let reads = BannerChoicesHandoffTests.Reads(2) {
+            #expect(b.choices.choices["auth:a1"] != nil, "the wait's system choice")
+            b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+            #expect(b.current == nil, "used up with no banner")
+        }
         let note = Note(kind: Self.signin, ref: "a1", connectionID: "c1")
         let task = Task { await b.choices.answer(note, blocked: { false }, active: { true }, posted: { reads.posted() }) }
-        await clock.waitForAsks(1)
+        #expect(await clock.waitForAsks(1, of: BannerChoices.wait))
         clock.pass(BannerChoices.wait)
-        while b.choices.choices["auth:a1"] == nil { await Task.yield() }
-        b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
-        #expect(b.current == nil)
         #expect(await task.value == .remove)
+        #expect(reads.left < 0, "the handoff found it replaced")
         #expect(b.current?.arrival.key == "auth:a1")
     }
 
@@ -50,15 +53,18 @@ extension OneBannerLaterAskTests {
         let sheet = Flag()
         let b = banner(sheet: sheet)
         b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
-        let reads = BannerChoicesHandoffTests.Reads(2)
+        // The handoff's read finds the notification replaced; the entry is kept in that turn, after the wait ran out.
+        let reads = BannerChoicesHandoffTests.Reads(2) {
+            #expect(b.choices.choices["auth:a1"] != nil, "the wait's system choice")
+            b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+            sheet.on = true
+        }
         let note = Note(kind: Self.signin, ref: "a1", connectionID: "c1")
         let task = Task { await b.choices.answer(note, blocked: { false }, active: { true }, posted: { reads.posted() }) }
-        await clock.waitForAsks(1)
+        #expect(await clock.waitForAsks(1, of: BannerChoices.wait))
         clock.pass(BannerChoices.wait)
-        while b.choices.choices["auth:a1"] == nil { await Task.yield() }
-        b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
-        sheet.on = true
         #expect(await task.value == .remove)
+        #expect(reads.left < 0, "the handoff found it replaced")
         #expect(b.current == nil)
     }
 
@@ -66,15 +72,18 @@ extension OneBannerLaterAskTests {
     @Test func aReleasedChoiceOnTheApprovalsListOffersNoBanner() async {
         let b = banner()
         b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
-        let reads = BannerChoicesHandoffTests.Reads(2)
+        // The handoff's read finds the notification replaced; the entry is kept in that turn, after the wait ran out.
+        let reads = BannerChoicesHandoffTests.Reads(2) {
+            #expect(b.choices.choices["auth:a1"] != nil, "the wait's system choice")
+            b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+            b.update(entries: [Self.a1], mayShow: false, text: { $0.key })
+        }
         let note = Note(kind: Self.signin, ref: "a1", connectionID: "c1")
         let task = Task { await b.choices.answer(note, blocked: { false }, active: { true }, posted: { reads.posted() }) }
-        await clock.waitForAsks(1)
+        #expect(await clock.waitForAsks(1, of: BannerChoices.wait))
         clock.pass(BannerChoices.wait)
-        while b.choices.choices["auth:a1"] == nil { await Task.yield() }
-        b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
-        b.update(entries: [Self.a1], mayShow: false, text: { $0.key })
         #expect(await task.value == .remove)
+        #expect(reads.left < 0, "the handoff found it replaced")
         #expect(b.current == nil)
     }
 }

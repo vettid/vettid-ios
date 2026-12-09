@@ -60,11 +60,18 @@ import Testing
     }
 
     /// Counts the readings of a notification's posting: posted for the first [reads], replaced after.
+    /// A notification posted for [reads] reads of it; at the first read after those (the one that finds it replaced),
+    /// [replaced] runs first, in that read's turn.
     final class Reads: @unchecked Sendable {
         var left: Int
-        init(_ reads: Int) { left = reads }
-        func posted() -> Bool {
+        let replaced: @MainActor () -> Void
+        init(_ reads: Int, replaced: @escaping @MainActor () -> Void = {}) {
+            left = reads
+            self.replaced = replaced
+        }
+        @MainActor func posted() -> Bool {
             left -= 1
+            if left == -1 { replaced() }
             return left >= 0
         }
     }
@@ -108,10 +115,10 @@ import Testing
         let task = Task {
             await c.answer(Self.later(2, update: false), blocked: { false }, active: { true }, posted: { reads.posted() })
         }
-        while c.waitingKeys == 0 { await Task.yield() }
+        #expect(await waitUntil { c.waitingKeys > 0 })
         stuck.instant.withLock { $0 = stuck.base.advanced(by: BannerChoices.wait) }
         c.laterTaken(Self.change(2...2), banner: "auth:a2")
-        stuck.release.withLock { $0 = true }
+        stuck.release.open()
         #expect(await task.value == .remove)
         #expect(c.choices["auth:a2"] == nil)
         #expect(c.choose("auth:a2", .inApp) == .inApp, "the in-app banner can show")
@@ -140,7 +147,7 @@ import Testing
         let a = Task { await c.answer(Self.note(), blocked: { false }, active: { true }, posted: { reads.posted() }) }
         await clock.waitForAsks(1)
         clock.pass(BannerChoices.wait)
-        while c.choices["auth:a1"] == nil { await Task.yield() }
+        #expect(await waitUntil { c.choices["auth:a1"] != nil })
         #expect(await answer(c, Self.note()) == .usual, "its system banner")
         #expect(await a.value == .remove)
         #expect(c.choices["auth:a1"] == .system)
@@ -300,10 +307,10 @@ import Testing
         let c = stuck.choices()
         c.laterSeen(Self.change(2...2))
         let task = Task { await answer(c, Self.later(2, update: true)) }
-        while c.waitingKeys == 0 { await Task.yield() }
+        #expect(await waitUntil { c.waitingKeys > 0 })
         stuck.instant.withLock { $0 = stuck.base.advanced(by: BannerChoices.wait) }
         c.laterTaken(Self.change(2...2), banner: "auth:a2")
-        stuck.release.withLock { $0 = true }
+        stuck.release.open()
         #expect(await task.value == .usual)
         #expect(c.choices["auth:a2"] == nil)
     }

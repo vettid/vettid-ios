@@ -32,7 +32,7 @@ import Testing
         let clock = clock
         return ArrivalBanner(
             taps: taps, alerted: { _ in
-                while !live.answered { await Task.yield() }
+                await waitUntil { live.answered }
                 return false
             }, presented: { live.presented }, blocked: { live.blocked }, now: { live.now },
             sleep: { try await clock.sleep($0) },
