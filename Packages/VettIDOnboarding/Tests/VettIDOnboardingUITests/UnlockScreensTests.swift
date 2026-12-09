@@ -273,7 +273,8 @@ import VettIDUI
     }
 
     /// IOS-PLAN §6.5: the PIN is never typed on a keyboard: the unlock screen has no text field for it. With the owner
-    /// check due, the one field is the credential password's, with no AutoFill, no save prompt and no keyboard learning.
+    /// check due, the keypad comes first (no field yet), then, after "Next", the one field is the credential password's,
+    /// with no AutoFill, no save prompt and no keyboard learning.
     @Test func thePinIsOnTheKeypadAndThePasswordFieldIsASecretOne() throws {
         let plain = host(UnlockScreen(state: ok, actions: NoUnlockActions()))
         #expect(textFields(in: plain).isEmpty, "no keyboard for the PIN")
@@ -281,7 +282,10 @@ import VettIDUI
 
         var due = ok
         due.checkDue = true
-        let window = host(UnlockScreen(state: due, actions: NoUnlockActions()))
+        let first = host(UnlockScreen(state: due, actions: NoUnlockActions()))
+        #expect(textFields(in: first).isEmpty, "the keypad first")
+        first.isHidden = true
+        let window = host(UnlockScreen(state: due, actions: NoUnlockActions(), pin: typed(6), steps: PinThenPassword(pinDone: true)))
         let fields = textFields(in: window)
         #expect(fields.count == 1)
         let field = try #require(fields.first)
@@ -461,11 +465,11 @@ import VettIDUI
         #expect(height(RecoveryPendingNotice(state: s, actions: NoUnlockActions())) > without)
     }
 
-    private func height(_ view: some View) -> CGFloat {
+    func height(_ view: some View) -> CGFloat {
         UIHostingController(rootView: view.vettIDTheme()).sizeThatFits(in: CGSize(width: 390, height: 844)).height
     }
 
-    private func host(_ view: some View) -> UIWindow {
+    func host(_ view: some View) -> UIWindow {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.rootViewController = UIHostingController(rootView: view.vettIDTheme())
         window.isHidden = false
@@ -473,14 +477,25 @@ import VettIDUI
         return window
     }
 
-    private func views(in view: UIView) -> [UIView] { [view] + view.subviews.flatMap { views(in: $0) } }
+    func views(in view: UIView) -> [UIView] { [view] + view.subviews.flatMap { views(in: $0) } }
 
-    private func textFields(in view: UIView) -> [UITextField] { views(in: view).compactMap { $0 as? UITextField } }
+    func textFields(in view: UIView) -> [UITextField] { views(in: view).compactMap { $0 as? UITextField } }
+
+    func typed(_ digits: Int) -> PinBuffer {
+        let b = PinBuffer()
+        for d in 0..<digits { b.append(d % 10) }
+        return b
+    }
+}
+
+/// The focus targets set, in order.
+@MainActor final class FocusLog {
+    var all: [PinThenPassword.Focus?] = []
 }
 
 /// Records the cancel's calls, in order.
 @MainActor
-private final class RecordingUnlockActions: UnlockActions {
+final class RecordingUnlockActions: UnlockActions {
     var calls: [String] = []
 
     func retryPreflight() {}
