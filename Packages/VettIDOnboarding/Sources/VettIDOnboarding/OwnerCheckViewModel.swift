@@ -255,9 +255,9 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
     @ObservationIgnored let repo: any OwnerCheckRepository
     @ObservationIgnored private let vault: any VaultRepository
     @ObservationIgnored private let now: @Sendable () -> Date
-    @ObservationIgnored private let tick: @Sendable () async throws -> Void
+    @ObservationIgnored let tick: @Sendable () async throws -> Void
     /// The monotonic clock a wait's countdown reads (``WaitDeadline``); tests move it.
-    @ObservationIgnored private let waitNow: @Sendable () -> ContinuousClock.Instant
+    @ObservationIgnored let waitNow: @Sendable () -> ContinuousClock.Instant
     @ObservationIgnored private let followers = TaskBag()
     @ObservationIgnored var ticker: Task<Void, Never>?
     @ObservationIgnored private var work: [Int: Task<Void, Never>] = [:]
@@ -280,7 +280,9 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
     /// How many checks were sent and have not returned (their answers used or dropped): more than one once a check whose
     /// answer is dropped is still out when the screen sends another (after leaving and coming back, say).
     @ObservationIgnored var checksOut = 0
-    /// Counts the member's presses of Lock vault: each lock's number ties a pass it dropped to that lock's failure.
+    /// Counts the member's presses of Lock vault, and the screen's starts and ends: each lock's number ties a pass it dropped
+    /// to that lock's failure, and a lock's failure is shown only while its number is the last (a lock from before a new
+    /// start or a cancel writes nothing into the fresh screen).
     @ObservationIgnored var lockSeq = 0
     /// The lock whose press drops the answers coming now (nil once the screen left or started again).
     @ObservationIgnored var droppingLock: Int?
@@ -405,6 +407,7 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
     public func start(_ mode: OwnerCheckMode, carried: OwnerCheckMessage? = nil, wait: Int64 = 0) {
         // A check sent before this start is not this screen's any more: its answer is dropped.
         checkSeq += 1
+        lockSeq += 1
         droppingLock = nil
         passDroppedBy = nil
         failedLock = nil
@@ -445,6 +448,7 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
     public func cancel() {
         // A check still out keeps ``checkOut`` until it returns: a lock that fails meanwhile still waits for it.
         checkSeq += 1
+        lockSeq += 1
         droppingLock = nil
         passDroppedBy = nil
         failedLock = nil
@@ -457,9 +461,9 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
 
     /// The member goes on from a pass that is not closed by itself: the presence notice, or a failed Lock vault after a
     /// dropped pass (``OwnerCheckScreenState/passedLockFailed``). Never once the vault locked: there is no pass to go on
-    /// from.
+    /// from; nor while the member's Lock vault is on its way: the screen waits for what that lock does.
     public func acknowledgePresence() {
-        guard !state.locked else { return }
+        guard !state.locked, !state.locking else { return }
         if state.passedUnrecorded || state.passedLockFailed { state.passed = true }
     }
 
@@ -539,6 +543,8 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
             do {
                 try await vault.lock()
             } catch {
+                // A lock from before a new start or a cancel: the screen it was pressed on is gone.
+                guard lock == lockSeq else { return }
                 // One change of the state (the shell is told once).
                 var s = state
                 // The lines that went with the kept PIN go too: the screen asks for both, with "Check" on once they are typed.
@@ -573,25 +579,5 @@ public final class OwnerCheckViewModel: OwnerCheckActions {
         s.watch = .none
         s.passedLockFailed = true
         state = s
-    }
-
-    func startBackoff(_ seconds: Int64) {
-        guard seconds > 0 else { return }
-        ticker?.cancel()
-        state.waitSeconds = seconds
-        let tick = tick
-        let waitNow = waitNow
-        let deadline = WaitDeadline(seconds: seconds, now: waitNow())
-        ticker = Task { @MainActor [weak self] in
-            while (self?.state.waitSeconds ?? 0) > 0 {
-                do {
-                    try await tick()
-                } catch {
-                    return
-                }
-                guard let self else { return }
-                state.waitSeconds = deadline.left(after: state.waitSeconds, now: waitNow())
-            }
-        }
     }
 }

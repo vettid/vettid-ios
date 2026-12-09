@@ -300,7 +300,7 @@ import VettIDDataTesting
     }
 
     /// The held failure: the lock's notice, Lock vault and Continue, no entries, nothing closed by itself.
-    private func expectHeldFailure(_ vm: OwnerCheckViewModel, _ kind: FailureKind = .network) {
+    func expectHeldFailure(_ vm: OwnerCheckViewModel, _ kind: FailureKind = .network) {
         let s = vm.state
         #expect(s.passedLockFailed && !s.passed && !s.passedTick, "held, not closed")
         if case .failed(kind, _)? = s.message {} else { Issue.record("the lock's failure: \(String(describing: s.message))") }
