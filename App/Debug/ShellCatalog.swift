@@ -198,7 +198,8 @@ enum ShellCatalog {
         case .attestationCanary(let state, let canary):
             AttestationContent(state: state, canary: canary, onLoadCanary: {})
         case .canaryDialog(let prompt):
-            ComingLaterScreen(destination: .messages, chrome: chrome).canaryManifestDialog(prompt, onConfirm: {}, onDismiss: {})
+            ComingLaterScreen(destination: .messages, chrome: chrome)
+                .canaryManifestDialog(prompt, ready: true, onConfirm: {}, onDismiss: {})
         case .changeName, .changePin, .credential, .changePassword, .newPhoneSecret, .deleteVault, .advancedSecurityAskScreenshots, .rotate,
              .alarm, .newCredential, .help, .sharedProfile, .photoCapture, .advancedSecurity:
             flowScreen(entry.screen)

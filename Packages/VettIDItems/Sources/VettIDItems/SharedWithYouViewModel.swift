@@ -30,6 +30,10 @@ public struct SharedWithYouState: Equatable, Sendable, Failing, CustomStringConv
     public var refused: [String: String] = [:]
     /// A `rate_limited` refusal's end (0.23.0 §10.12 `retry_after`), by grant id, on a monotonic clock: "Try again in …".
     public var retryAt: [String: WaitDeadline] = [:]
+    /// The seconds left of each ``retryAt`` as of the last change of its "Try again in …": read from its deadline once a
+    /// second and written only when the words change, so the screen is not drawn again every second. A wait that ended is
+    /// removed.
+    public var retrySeconds: [String: Int64] = [:]
     public var fetching: String?
     public var loading = true
     /// Why the last read of what the connection shares failed: the screen says so with "Try again", and not that the
@@ -73,17 +77,25 @@ public final class SharedWithYouViewModel {
     /// one.
     @ObservationIgnored private var reads = 0
     @ObservationIgnored private let now: @Sendable () -> ContinuousClock.Instant
+    /// One second of a refusal's countdown; tests step it.
+    @ObservationIgnored private let tick: @Sendable () async throws -> Void
+    /// Counts the waits of ``SharedWithYouState/retrySeconds`` down while any is left.
+    @ObservationIgnored private var ticker: Task<Void, Never>?
+    /// Counts the tickers started: a ticker that ends clears ``ticker`` only while it is still the current one.
+    @ObservationIgnored private var tickers = 0
     @ObservationIgnored let work = Work()
 
     /// [ask]: opens the "ask for something" form at once (the connection's screen "Ask for something"). [now]: the clock for a
-    /// refusal's `retry_after`.
+    /// refusal's `retry_after`; [tick]: one second of its countdown.
     public init(
         connectionID: String, ask: Bool = false, sharing: any SharingRepository, items: any ItemsRepository,
-        connections: any ConnectionsRepository, now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
+        connections: any ConnectionsRepository, now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+        tick: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(1)) }
     ) {
         self.sharing = sharing
         self.items = items
         self.now = now
+        self.tick = tick
         state = SharedWithYouState(connectionID: connectionID, connectionName: connectionName(connections, connectionID))
         load()
         if ask { openAsk(true) }
@@ -95,6 +107,7 @@ public final class SharedWithYouViewModel {
     deinit {
         work.cancelAll()
         follows.cancelAll()
+        ticker?.cancel()
     }
 
     private func dropValues() {
@@ -102,6 +115,9 @@ public final class SharedWithYouViewModel {
         state.opened = [:]
         state.refused = [:]
         state.retryAt = [:]
+        state.retrySeconds = [:]
+        ticker?.cancel()
+        ticker = nil
         state.ask = nil
         state.asked = false
         state.confirmGiveUp = nil
@@ -148,15 +164,57 @@ public final class SharedWithYouViewModel {
                     state.opened[grantID] = content
                     state.refused[grantID] = nil
                     state.retryAt[grantID] = nil
+                    state.retrySeconds[grantID] = nil
                 case .refused(let why, let retryAfter):
                     state.refused[grantID] = why
-                    state.retryAt[grantID] = retryAfter.map { WaitDeadline(seconds: $0, now: now()) }
+                    let deadline = retryAfter.map { WaitDeadline(seconds: $0, now: now()) }
+                    state.retryAt[grantID] = deadline
+                    state.retrySeconds[grantID] = deadline.map { $0.remaining(now: now()) }.flatMap { $0 > 0 ? $0 : nil }
+                    countDown()
                 }
                 state.fetching = nil
             } catch {
                 guard let self, epoch == at else { return }
                 state.fetching = nil
                 state.fail(error)
+            }
+        }
+    }
+
+    /// Counts the refusals' waits down to their deadlines (``WaitDeadline``), one tick at a time for every grant, while any
+    /// is left; a wait that ended leaves the refusal without its "Try again in …" (chosen; not in the spec). A ticker that
+    /// ends in any way (a tick that fails included) lets the next wait start another.
+    private func countDown() {
+        guard ticker == nil, !state.retrySeconds.isEmpty else { return }
+        let tick = tick
+        tickers += 1
+        let mine = tickers
+        ticker = Task { @MainActor [weak self] in
+            while !(self?.state.retrySeconds.isEmpty ?? true) {
+                do {
+                    try await tick()
+                } catch {
+                    break
+                }
+                // Cleared while this tick was returning (a lock): a newer countdown runs its own ticks.
+                guard let self, !Task.isCancelled else { break }
+                stepWaits()
+            }
+            guard let self, tickers == mine else { return }
+            ticker = nil
+        }
+    }
+
+    /// One tick: each grant's seconds from its own deadline, never more than shown; written only when the words change.
+    private func stepWaits() {
+        let at = now()
+        for (id, shown) in state.retrySeconds {
+            let left = min(state.retryAt[id]?.remaining(now: at) ?? 0, shown)
+            if left == 0 {
+                state.retrySeconds[id] = nil
+                state.retryAt[id] = nil
+            } else if RetryIn.of(left) != RetryIn.of(shown) {
+                state.retrySeconds[id] = left
             }
         }
     }
@@ -216,4 +274,7 @@ public final class SharedWithYouViewModel {
 
     /// TEST ONLY: waits until the screen's work is done.
     func settle() async { await work.settle() }
+
+    /// TEST ONLY: a countdown's ticker is running (or has not yet ended).
+    var ticking: Bool { ticker != nil }
 }

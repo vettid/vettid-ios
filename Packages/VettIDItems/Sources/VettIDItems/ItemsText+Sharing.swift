@@ -19,7 +19,12 @@ public extension ItemsText {
 
     /// "Try again in 12 minutes", or in hours from 90 minutes, for a refusal ending at [until].
     static func retry(until: WaitDeadline, now: ContinuousClock.Instant = .now) -> String {
-        let r = RetryIn.of(until.remaining(now: now))
+        retry(seconds: until.remaining(now: now))
+    }
+
+    /// "Try again in 12 minutes", or in hours from 90 minutes, with [seconds] of the wait left (its countdown).
+    static func retry(seconds: Int64) -> String {
+        let r = RetryIn.of(seconds)
         return r.scale == .hours ? ItemsStrings.sharedRetryHours(r.count) : ItemsStrings.sharedRetryMinutes(r.count)
     }
 

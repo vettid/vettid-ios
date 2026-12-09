@@ -6,24 +6,38 @@ import VettIDUI
 
 public extension View {
     /// The canary manifest dialog for [prompt] (stateless; nil: none): the verified document's serial, key and releases
-    /// with "Use it", a refusal, or the installation. Mirrors vettid-android `CanaryManifestDialog`.
+    /// with "Use it", a refusal, or the installation. Drawn only while [ready] (the vault is open). Mirrors vettid-android
+    /// `CanaryManifestDialog`.
     func canaryManifestDialog(
         _ prompt: CanaryManifestPrompt?,
+        ready: Bool,
         onConfirm: @escaping @MainActor () -> Void,
         onDismiss: @escaping @MainActor () -> Void
     ) -> some View {
-        modifier(CanaryManifestDialog(prompt: prompt, onConfirm: onConfirm, onDismiss: onDismiss))
+        modifier(CanaryManifestDialog(prompt: prompt, ready: ready, onConfirm: onConfirm, onDismiss: onDismiss))
     }
 }
 
 /// The canary manifest dialog: every button says what happens (the view model clears the prompt), so the presentation's
 /// own dismissal changes nothing.
 struct CanaryManifestDialog: ViewModifier {
+    /// The prompt drawn: none while the vault is not open, so the frame in which a lock lands, before the view model is told,
+    /// shows no manifest over the lock. The alert's own dismissal animation may still fade over the lock screen for about
+    /// 0.2 s; it takes no input.
     let prompt: CanaryManifestPrompt?
     let onConfirm: @MainActor () -> Void
     let onDismiss: @MainActor () -> Void
     /// A cover (the daily owner check, "This phone can't use your vault") hides the alert; the prompt stays and comes back.
     @Environment(\.vettIDCovered) private var covered
+
+    init(
+        prompt: CanaryManifestPrompt?, ready: Bool, onConfirm: @escaping @MainActor () -> Void,
+        onDismiss: @escaping @MainActor () -> Void
+    ) {
+        self.prompt = ready ? prompt : nil
+        self.onConfirm = onConfirm
+        self.onDismiss = onDismiss
+    }
 
     func body(content: Content) -> some View {
         content.alert(
@@ -68,12 +82,12 @@ public struct CanaryManifestHost<Content: View>: View {
     private let ready: Bool
     @State private var model: CanaryManifestViewModel?
 
-    /// [ready]: the vault is open. A document handed to the app before that waits in the inbox (and a dialog open at a lock
+    /// [ready]: the vault is open (``CanaryManifestViewModel/vaultOpen(phase:finishingMove:)``). A document handed to the app before that waits in the inbox (and a dialog open at a lock
     /// closes, nothing installed), as an invitation waits: the dialog is never over onboarding or the unlock (chosen; not in
     /// the spec). An installation already confirmed when the vault locks says its result once the vault is open again
     /// (``CanaryManifestViewModel/closeForLock()``).
     public init(
-        inbox: CanaryManifestInbox, repo: any CanaryManifestRepository, ready: Bool = true, @ViewBuilder content: () -> Content
+        inbox: CanaryManifestInbox, repo: any CanaryManifestRepository, ready: Bool, @ViewBuilder content: () -> Content
     ) {
         self.inbox = inbox
         self.repo = repo
@@ -83,7 +97,7 @@ public struct CanaryManifestHost<Content: View>: View {
 
     public var body: some View {
         content
-            .canaryManifestDialog(model?.prompt, onConfirm: { model?.confirm() }, onDismiss: { model?.dismiss() })
+            .canaryManifestDialog(model?.prompt, ready: ready, onConfirm: { model?.confirm() }, onDismiss: { model?.dismiss() })
             .onAppear {
                 if model == nil { model = CanaryManifestViewModel(inbox: inbox, repo: repo) }
                 follow()
@@ -95,9 +109,6 @@ public struct CanaryManifestHost<Content: View>: View {
             .onChange(of: inbox.unreadable) { _, _ in follow() }
     }
 
-    /// The inbox is read while the vault is open; when it is not, a dialog closes.
-    private func follow() {
-        if ready { model?.inboxChanged() } else { model?.closeForLock() }
-    }
+    private func follow() { model?.follow(ready: ready) }
 }
 #endif

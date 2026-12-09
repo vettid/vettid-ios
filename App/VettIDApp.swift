@@ -168,7 +168,12 @@ struct AppRoot: View {
 
     var body: some View {
         // A canary manifest handed to the app is asked about over whatever is shown (VAULT-RELEASES §10.1 step 9).
-        CanaryManifestHost(inbox: canaryInbox, repo: vault.canary, ready: shownPhase == .unlocked) {
+        // Gated on the vault's real phase, not the one shown: the root stays on the open app over the lock of "Finish the
+        // move", and the dialog must close for that lock.
+        CanaryManifestHost(
+            inbox: canaryInbox, repo: vault.canary,
+            ready: CanaryManifestViewModel.vaultOpen(phase: vault.phase, finishingMove: vault.finishingMove)
+        ) {
             // IOS-PLAN §4.4 (1): the vault does not count this phone as its credential's holder; over whatever sent the
             // request, which stays. Nothing is erased.
             // The notices of a move are the root's, above every phase (vettid-android `VettIdApp`).

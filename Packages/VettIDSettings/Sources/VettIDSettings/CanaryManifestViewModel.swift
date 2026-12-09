@@ -52,6 +52,19 @@ public final class CanaryManifestViewModel {
         unreadable = inbox.unreadable
     }
 
+    /// Whether the vault is really open, for the dialog: [phase] is unlocked and "Finish the move" is not running. Not the
+    /// phase the root shows: while the move runs the root keeps showing the open app over the move's own lock (VAULT-MESSAGING
+    /// §11.14.10), and a document asked about before that lock must not stay to be confirmed after the unlock.
+    public nonisolated static func vaultOpen(phase: AppPhase, finishingMove: Bool) -> Bool {
+        phase == .unlocked && !finishingMove
+    }
+
+    /// The vault's state changed, or the inbox: while [ready] (``vaultOpen(phase:finishingMove:)``) the inbox is read
+    /// (``inboxChanged()``); when not, a dialog closes (``closeForLock()``).
+    public func follow(ready: Bool) {
+        if ready { inboxChanged() } else { closeForLock() }
+    }
+
     /// The inbox changed, or the vault is open again: after a wipe of this phone (``CanaryManifestInbox/reset()``) the dialog
     /// closes and nothing awaited is shown; a file that could not be read is said (vettid-android's `canary_refused_other`);
     /// then what waits is shown (``present()``).

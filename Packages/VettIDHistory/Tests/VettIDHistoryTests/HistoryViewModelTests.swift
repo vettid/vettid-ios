@@ -255,29 +255,37 @@ import VettIDVault
         #expect(m.state.end && m.state.entries.isEmpty && m.state.chainBroken)
     }
 
-    /// Two breaks: one in the newest page, one deeper. The newest page read again does not clear the banner; only a read
-    /// down past the deeper break does.
+    /// Two breaks: the first in the newest page, the second found later below that read's floor while the banner is still
+    /// up. The floor moves down to the second: a read that reaches the first floor but not the second does not clear the
+    /// banner; only a read down to the second one does.
     @Test func theDeeperOfTwoBreaksKeepsTheBanner() async {
+        // 120 entries, newest first in pages of 50: the break at seq 101 is in the newest page (120...71), floor 71.
         var entries = FakeAuditLog.chain(120, newest: Self.t0)
         entries[100].kind = "vault.locked"
-        entries[4].kind = "vault.locked"
         let log = FakeAuditLog(entries)
         let m = await model(log, connectionID: nil)
-        #expect(m.state.chainBroken && m.state.entries.count == 50)
-        m.loadMore()
-        await m.settle()
-        m.loadMore()
-        await m.settle()
-        #expect(m.state.end && m.state.chainBroken)
-        log.entries = FakeAuditLog.chain(120, newest: Self.t0)
+        #expect(m.state.chainBroken && m.state.entries.last?.seq == 71)
+        // The vault recorded 30 more; the first break no longer shows, a second one at seq 60 does, below the first floor.
+        var grown = FakeAuditLog.chain(150, newest: Self.t0)
+        grown[59].kind = "vault.locked"
+        log.entries = grown
         m.retry()
         await m.settle()
-        #expect(m.state.entries.count == 50 && m.state.chainBroken)
+        #expect(m.state.entries.last?.seq == 101 && m.state.chainBroken)
         m.loadMore()
         await m.settle()
+        #expect(m.state.entries.last?.seq == 51 && m.state.chainBroken)
+        // The log now chains, with 10 more: the second page ends at 61, past the first floor (71) but above the second (51).
+        log.entries = FakeAuditLog.chain(160, newest: Self.t0)
+        m.retry()
+        await m.settle()
+        #expect(m.state.entries.last?.seq == 111 && m.state.chainBroken)
         m.loadMore()
         await m.settle()
-        #expect(m.state.end && !m.state.chainBroken)
+        #expect(m.state.entries.last?.seq == 61 && m.state.chainBroken, "the first floor reached, not the second")
+        m.loadMore()
+        await m.settle()
+        #expect(m.state.entries.last?.seq == 11 && !m.state.chainBroken && !m.state.end)
     }
 
     /// A "Try again" whose read fails leaves the banner up beside the failure.

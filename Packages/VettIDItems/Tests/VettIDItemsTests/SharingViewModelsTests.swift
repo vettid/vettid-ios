@@ -458,7 +458,7 @@ extension SharingViewModelsTests {
         #expect(vm.state.opened["g5"] != nil && vm.state.retryAt["g6"] != nil && vm.state.ask != nil)
         items.clear()
         #expect(await eventually { vm.state.opened.isEmpty })
-        #expect(vm.state.refused.isEmpty && vm.state.retryAt.isEmpty && vm.state.ask == nil)
+        #expect(vm.state.refused.isEmpty && vm.state.retryAt.isEmpty && vm.state.retrySeconds.isEmpty && vm.state.ask == nil)
     }
 
     @Test func aFetchOnItsWayWhenTheVaultIsClearedIsNotKept() async {
