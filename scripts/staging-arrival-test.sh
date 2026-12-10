@@ -220,14 +220,14 @@ set +e
 wait "${pid}"
 status=$?
 set -e
-# The owed test's "settings" and "open" items start no sign-in.
+# The owed test's settings, open, pair, unpair, restore and system_look items start no sign-in.
 wait
 # Only when the pairing failed: the connector's lines with every URL, every run of 16 or more letters, digits, "-" or "_",
 # and every line naming a link, token, key, secret or "code=" replaced by [redacted] (its digits are masked already).
 if [[ "${ITEM}" == pair && -f "${AGENT_DIR}/pair.log" ]] && ! grep -q '^exit 0$' "${AGENT_DIR}/pair.log"; then
   perl -ne 'chomp; if (/link|token|key|secret|code=/i) { $_ = "[redacted]" } else { s{[a-z][a-z0-9+.-]*://\S+}{[redacted]}gi; s{[A-Za-z0-9_-]{16,}}{[redacted]}g } print "AGENT_PAIR_LOG: $_\n"' "${AGENT_DIR}/pair.log"
 fi
-if [[ "${ITEM}" == settings || "${ITEM}" == open || "${ITEM}" == pair || "${ITEM}" == unpair || "${ITEM}" == restore ]]; then exit "${status}"; fi
+if [[ "${ITEM}" == settings || "${ITEM}" == open || "${ITEM}" == pair || "${ITEM}" == unpair || "${ITEM}" == restore || "${ITEM}" == system_look ]]; then exit "${status}"; fi
 if [[ ${started} -eq 0 ]]; then echo "the test never got ready; no sign-in was started" >&2; exit 1; fi
 if [[ ${limited} -eq 1 ]]; then echo "a start met the site's limit (429)" >&2; exit 1; fi
 if [[ ${STARTS} -gt 0 && "${start_code}" != 202 ]]; then echo "the sign-in start answered ${start_code:-nothing}, not 202" >&2; exit 1; fi

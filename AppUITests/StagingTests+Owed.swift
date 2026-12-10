@@ -1,3 +1,4 @@
+import UserNotifications
 import XCTest
 
 /// Owed in-app banners for time-critical asks on a real phone (IOS-PLAN 0.1.96 §4.12, one banner per request), driven by
@@ -15,6 +16,8 @@ import XCTest
 /// - `sheet_off` (notifications off, one start): no banner under the account sheet; it shows once the sheet is swiped down;
 /// - `two` (notifications on, two starts): the banners in turn, sampled, with SpringBoard looks for a system banner;
 /// - `sheet_on` (notifications on, two starts): nothing under the account sheet; the banner after it closes;
+/// - `system_look`: no sign-in; the look at SpringBoard's banner checked against the screen, with a notification the test
+///   runner posts over the app (its positive control; the runner may ask once to send notifications);
 /// - `open`: no sign-in; the vault is unlocked and left open;
 /// - `pair`: a test agent paired through Devices & agents (the link handed to the script, the six-digit codes compared
 ///   before the approval, no access session granted);
@@ -41,19 +44,7 @@ extension StagingTests {
         }
         let pin = try Self.pin()
         let password = try Self.input("VETTID_STAGING_PASSWORD")
-        if item == "pair" || item == "unpair" {
-            let app = launch()
-            guard openAtStart(app, pin: pin, password: password) else { return }
-            if item == "pair" { pairAgent(app) } else { unpairAgent(app) }
-            return
-        }
-        if item == "open" {
-            // The vault opened and left open (a staging vault stays unlocked after the tests).
-            let app = launch()
-            let open = openAtStart(app, pin: pin, password: password)
-            print("OWED_OPEN: \(open ? "unlocked" : "failed")")
-            return
-        }
+        if Self.unsignedItems.contains(item) { return unsignedItem(item, pin: pin, password: password) }
 
         // The setting first, with the app not running: the app reads it at launch.
         XCUIApplication().terminate()
@@ -84,11 +75,31 @@ extension StagingTests {
         print("OWED_AFTER_EXPIRY: \(gone ? "cleared" : "still_shown")")
     }
 
+    /// The items that start no sign-in and leave the notification setting as it is.
+    private static let unsignedItems = ["pair", "unpair", "system_look", "open"]
+
+    /// One of ``unsignedItems``, after the vault is opened at launch.
+    @MainActor
+    private func unsignedItem(_ item: String, pin: String, password: String) {
+        let app = launch()
+        let open = openAtStart(app, pin: pin, password: password)
+        switch item {
+        // The vault opened and left open (a staging vault stays unlocked after the tests).
+        case "open": print("OWED_OPEN: \(open ? "unlocked" : "failed")")
+        case "pair" where open: pairAgent(app)
+        case "unpair" where open: unpairAgent(app)
+        case "system_look" where open: systemLook(app)
+        default: break
+        }
+    }
+
     // MARK: - Scenarios
 
     /// The items run with notifications off, and those run with them on (or with no sign-in).
     private static let offItems = ["settings", "view_return", "view_one_off", "view_observe", "list", "sheet_off", "agent_view_return"]
-    private static let onItems = ["two", "sheet_on", "open", "view_return_on", "pair", "unpair", "agent_two", "agent_sheet_on"]
+    private static let onItems = [
+        "two", "sheet_on", "open", "view_return_on", "pair", "unpair", "agent_two", "agent_sheet_on", "system_look",
+    ]
 
     @MainActor
     private func scenario(_ item: String, app: XCUIApplication, banner: XCUIElement) {
@@ -102,6 +113,45 @@ extension StagingTests {
         case "sheet_off", "sheet_on": owedSheet(app, banner: banner, two: item == "sheet_on")
         default: owedTwo(app, banner: banner)
         }
+    }
+
+    /// The look at SpringBoard checked against the screen: the test runner posts a notification due in 3 s over the app,
+    /// and every second for 15 s a look and a screenshot of the whole screen named `look_<n>_<shown|none>`, to be compared.
+    /// A banner must be found at least once.
+    @MainActor
+    private func systemLook(_ app: XCUIApplication) {
+        let center = UNUserNotificationCenter.current()
+        let asked = expectation(description: "notifications allowed for the runner")
+        center.requestAuthorization(options: [.alert]) { _, _ in asked.fulfill() }
+        allowSystemAlert()
+        wait(for: [asked], timeout: 20)
+        let content = UNMutableNotificationContent()
+        content.title = "Banner look"
+        content.body = "A notification from the UI test runner."
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 3, repeats: false)
+        let added = expectation(description: "notification added")
+        center.add(UNNotificationRequest(identifier: "system_look", content: content, trigger: trigger)) { _ in added.fulfill() }
+        wait(for: [added], timeout: 10)
+        let start = Date()
+        var shown = 0
+        var firstAt: TimeInterval?
+        for n in 0..<15 {
+            let found = systemBannerShown(app)
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = "look_\(n)_\(found ? "shown" : "none")"
+            shot.lifetime = .keepAlways
+            add(shot)
+            if found {
+                shown += 1
+                if firstAt == nil { firstAt = Date().timeIntervalSince(start) }
+            }
+            let next = start.addingTimeInterval(Double(n + 1))
+            if next > Date() { Thread.sleep(until: next) }
+        }
+        print("OWED_SYSTEM_LOOKS: 15")
+        print("OWED_SYSTEM_LOOKS_SHOWN: \(shown)")
+        print("OWED_SYSTEM_LOOK_FIRST_AT: \(firstAt.map { String(format: "%.1f", $0) } ?? "none")")
+        if shown == 0 { fail(app, "No system notification banner was found while one was due.") }
     }
 
     /// On Messages: the first banner, View (the request opens), back, and with [second] a second banner on return. The
