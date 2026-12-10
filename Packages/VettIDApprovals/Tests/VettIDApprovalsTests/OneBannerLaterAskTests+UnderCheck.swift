@@ -75,6 +75,41 @@ extension OneBannerLaterAskTests {
         #expect(b.current == nil && b.dueKeys.isEmpty)
     }
 
+    /// Its in-app banner shown in this check (notifications off), then a retried read replays it again: no second banner.
+    @Test func anAskUnderTheCheckShownOnceIsNotOwedAgainInTheSameCheck() async {
+        let b = banner()
+        b.replayBarrier(true)
+        b.waitingAsk(kind: Self.signin, ref: "a1", itemID: "i1")
+        b.replayBarrier(false)
+        b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current?.arrival.key == "auth:a1")
+        await timesOut(b)
+        b.waitingAsk(kind: Self.signin, ref: "a1", itemID: "i1")
+        b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current == nil && b.dueKeys.isEmpty, "shown in this check")
+    }
+
+    /// An ask that arrived before the check fell due and got its in-app banner then is not owed again by the replay.
+    @Test func anAskWhoseBannerShowedBeforeTheCheckIsNotOwedByTheReplay() async {
+        let b = banner()
+        b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
+        b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current?.arrival.key == "auth:a1")
+        await timesOut(b)
+        b.replayBarrier(true)
+        b.waitingAsk(kind: Self.signin, ref: "a1", itemID: "i1")
+        b.replayBarrier(false)
+        b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current == nil && b.dueKeys.isEmpty, "its banner was decided at its arrival")
+    }
+
+    /// The banner showing runs its time out, with nothing else due.
+    func timesOut(_ b: ArrivalBanner) async {
+        #expect(await clock.waitForAsks(1, of: ArrivalBanner.shortDuration), "the banner's time began")
+        clock.pass(ArrivalBanner.shortDuration)
+        #expect(await waitUntil { b.current == nil })
+    }
+
     /// A wipe forgets what the replay named.
     @Test func aWipeForgetsTheAsksTheReplayNamed() async {
         let b = banner()

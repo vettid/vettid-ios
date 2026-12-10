@@ -400,13 +400,13 @@ public final class ArrivalBanner {
         order = order.filter { k, _ in due.contains { $0.arrival.key == k } || current?.arrival.key == k }
     }
 
-    /// The named asks listed now, as arrivals (time-critical, not delivered, showing or owed already). Once the barrier is down a
-    /// known list without one ends it (answered or expired); a read while it is up may not have it yet.
+    /// The named asks listed now that never arrived here, as arrivals; a known list without one ends it once the barrier is down.
     private func namedListed(_ entries: [PendingApproval], loaded: Bool) -> [ApprovalArrival] {
         guard !named.isEmpty else { return [] }
         let listed: [ApprovalArrival] = entries.compactMap { e in
-            guard let itemID = named.removeValue(forKey: e.key), let kind = ApprovalArrivals.kind(of: e), !delivered(e.key),
-                  current?.arrival.key != e.key, !due.contains(where: { $0.arrival.key == e.key }) else { return nil }
+            guard let itemID = named.removeValue(forKey: e.key), let kind = ApprovalArrivals.kind(of: e), !arrivals.took(e.key),
+                  !delivered(e.key), !choices.shownSinceCheck.contains(e.key), current?.arrival.key != e.key,
+                  !due.contains(where: { $0.arrival.key == e.key }) else { return nil }
             return ApprovalArrival(key: e.key, itemID: itemID, kind: kind, entry: e)
         }
         if loaded, !barrier { named = [:] }

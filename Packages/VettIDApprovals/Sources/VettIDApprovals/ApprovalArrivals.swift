@@ -393,6 +393,9 @@ public struct ApprovalArrivals: Equatable, Sendable {
 
     /// The vault locked, a hold or the app lock began, or the app went to the background: what waits is forgotten (it would
     /// come as a banner long after), and what was announced stays so.
+    /// Whether [key]'s arrival was taken here (as new, before any hold): its banner was decided then, owed or delivered.
+    public func took(_ key: String) -> Bool { shown.contains(key) }
+
     public mutating func reset() {
         waiting = []
         batches = []
