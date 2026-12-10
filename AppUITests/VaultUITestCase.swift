@@ -220,9 +220,10 @@ class VaultUITestCase: XCTestCase {
     @MainActor
     func unlock(_ app: XCUIApplication, pin: String, password: String) {
         expect(app, "unlock", timeout: Self.network)
-        // The keypad is enabled once the vault's software is checked (the preflight).
+        // The keypad is enabled once the vault's software is checked (the preflight). A vault that locked itself while idle
+        // starts first ("it is starting now. This can take a couple of minutes"), so this waits longer than a request.
         let key = app.buttons["pin_1"]
-        if !waitUntil(timeout: Self.network, { key.exists && key.isEnabled }) {
+        if !waitUntil(timeout: 300, { key.exists && key.isEnabled }) {
             return fail(app, "The unlock screen never accepted a PIN.")
         }
         enterPin(app, pin)
