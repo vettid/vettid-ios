@@ -3,7 +3,7 @@ import XCTest
 /// IOS-PLAN 0.1.96 §4.12 and §6.7 (0.1.76) on a real phone: a passed daily check replays each waiting time-critical ask
 /// once. With notifications allowed the replay gets the usual options, so each ask gets a system banner and no in-app
 /// banner; with `--item notifications_off` the replay delivers no banner, so each ask gets its owed in-app banner, the
-/// first at once. Driven by `scripts/staging-arrival-test.sh --test testStagingOwedCheck`, which starts the asks at
+/// first once the post-pass reads are done. Driven by `scripts/staging-arrival-test.sh --test testStagingOwedCheck`, which starts the asks at
 /// `ARRIVAL_READY` and passes their number (`VETTID_STAGING_OWED_ASKS`). On staging (1 day = 1 hour) the check's shortest
 /// interval, 1 hour, falls due about 2.5 minutes after a pass: the test sets it, passes a check now, waits on Messages
 /// until the next check covers the shell, raises the asks then, leaves them `VETTID_STAGING_WAIT` seconds under the check
@@ -113,7 +113,7 @@ extension StagingTests {
     /// From the asks: [under] seconds with the check covering the shell, the check passed, then 20 s past one 10 s banner
     /// per ask; SpringBoard looked at every 2 s, and just before and after the check's own steps. While the check covers
     /// the shell the shell is hidden from XCUITest (the in-app banner too); what is checked is no system banner then, and
-    /// after the pass: with [inApp] one in-app banner of about 10 s per ask ([asks]), the first within 3 s (so the asks
+    /// after the pass: with [inApp] one in-app banner of about 10 s per ask ([asks]), the first within 15 s (so the asks
     /// were waiting), and no system banner; else system banners (at least one, at most one span per ask) and no in-app
     /// banner. The approvals indicator must show the asks waiting after the pass either way.
     @MainActor
@@ -184,8 +184,10 @@ extension StagingTests {
             }
             return
         }
-        if let first = after.first, first.start > 3 {
-            fail(app, "The first banner came \(Int(first.start)) s after the pass, not at once.")
+        // Not at once, as after `sheet_off`'s sheet: an owed banner waits for the replay's barrier, which comes down after the
+        // post-pass reads (`pending.list`, the feed's full read), network round trips of a few seconds (6 s on a 16e).
+        if let first = after.first, first.start > 15 {
+            fail(app, "The first banner came \(Int(first.start)) s after the pass, not within 15 s.")
         }
         // One banner per ask: as many banners as asks, each about 10 s (the asks' texts are alike, so not told apart).
         if after.count != plan.asks || after.contains(where: { $0.end - $0.start < 6 || $0.end - $0.start > 15 }) {
