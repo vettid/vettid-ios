@@ -3,16 +3,18 @@ import XCTest
 /// IOS-PLAN 0.1.96 §4.12 on a real phone: a passed daily check gives exactly one in-app banner per waiting time-critical
 /// ask. Driven by `scripts/staging-arrival-test.sh --test testStagingOwedCheck`, which starts the asks at `ARRIVAL_READY`.
 /// On staging (1 day = 1 hour) the check's shortest interval, 1 hour, falls due about 2.5 minutes after a pass: the test
-/// sets it, passes a check now, raises the asks `VETTID_STAGING_WAIT` seconds later (135 by default, shortly before the
-/// check falls due), passes the check when it covers the shell, and counts the banners and SpringBoard's system banners
-/// from the asks until 40 s after the pass. The interval the member had is put back however the test ends. Notifications
-/// stay as they are (allowed); the vault is left unlocked.
+/// sets it, passes a check now, waits on Messages until the next check covers the shell, raises the asks then, leaves
+/// them `VETTID_STAGING_WAIT` seconds under the check (15 by default), passes it, and counts the banners and SpringBoard's
+/// system banners from the asks until 40 s after the pass (a screenshot of the whole screen when a system banner is found,
+/// and the spans in which it was). The interval the member had is put back however the test ends. Notifications stay as
+/// they are (allowed); the vault is left unlocked.
 extension StagingTests {
     @MainActor
     func testStagingOwedCheck() throws {
         let pin = try Self.pin()
         let password = try Self.input("VETTID_STAGING_PASSWORD")
-        let raiseAt = try Self.seconds("VETTID_STAGING_WAIT", fallback: 135)
+        let under = try Self.seconds("VETTID_STAGING_WAIT", fallback: 15)
+        let asks = Int(try Self.seconds("VETTID_STAGING_OWED_ASKS", fallback: 1))
         let app = launch()
         guard openAtStart(app, pin: pin, password: password) else { return }
         continueAfterFailure = true
@@ -32,6 +34,11 @@ extension StagingTests {
         addTeardownBlock { @MainActor in
             let restored = self.pickInterval(app, pin: pin, password: password, label: before)
             print("OWED_CHECK_INTERVAL_RESTORED: \(restored.map { $0.chosen == before ? "yes" : "other" } ?? "failed")")
+            // Left at the shortest interval, a check falls due every few minutes in every later staging test.
+            if restored?.chosen != before {
+                print("OWED_CHECK_INTERVAL_NEXT: run_item_restore")
+                XCTFail("The check's interval was not put back: run --test testStagingOwedCheck --item restore.")
+            }
         }
 
         // A check passed now (the app offers one when the interval gets shorter): the next falls due about 2.5 minutes later.
@@ -49,46 +56,58 @@ extension StagingTests {
         let passed = Date()
         print("OWED_CHECK_PASSED: yes")
         _ = openFromDrawer(app, item: "drawer_messages", screen: "messages_screen", what: "Messages")
-        let wait = raiseAt - Date().timeIntervalSince(passed)
-        if wait > 0 { Thread.sleep(forTimeInterval: wait) }
+        // The asks only once the next check covers the shell, so that they wait under it.
+        guard waitUntil(timeout: 240, { shown(app)["owner_check"] != nil }) else {
+            return fail(app, "The check did not fall due within 4 minutes of the pass.")
+        }
+        print("OWED_CHECK_COVERED_AT: \(String(format: "%.1f", Date().timeIntervalSince(passed)))")
         print("ARRIVAL_READY: yes")
-        let raised = Date()
-        checkBanners(app, pin: pin, password: password, since: raised)
+        checkBanners(app, pin: pin, password: password, under: under, asks: asks)
     }
 
-    /// From the asks: the banners until the check covers the shell (up to 4 minutes), the check passed, and the banners in
-    /// the 40 s after; SpringBoard looked at every 2 s.
+    /// From the asks: [under] seconds with the check covering the shell (no banner may show), the check passed, and the
+    /// banners in the 40 s after; SpringBoard looked at every 2 s. One banner per ask is about 10 s each ([asks] of them).
     @MainActor
-    private func checkBanners(_ app: XCUIApplication, pin: String, password: String, since raised: Date) {
+    private func checkBanners(_ app: XCUIApplication, pin: String, password: String, under: TimeInterval, asks: Int) {
         let banner = app.descendants(matching: .any).matching(identifier: "arrival_banner").firstMatch
-        var system = 0
+        let raised = Date()
         var looks = 0
+        var system: [(start: TimeInterval, end: TimeInterval)] = []
+        var shots = 0
         let look = { [self] in
             looks += 1
-            if systemBannerShown(app) { system += 1 }
+            let now = Date().timeIntervalSince(raised)
+            guard systemBannerShown(app) else { return }
+            // Spans 2 s apart (one per look) are joined; the screen kept for the first few.
+            if let last = system.last, now - last.end < 2.5 { system[system.count - 1].end = now } else { system.append((now, now)) }
+            if shots < 4 {
+                shots += 1
+                let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                shot.name = "system_banner_\(Int(now))"
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
         }
-        // Before the check: watched in slices until it covers the shell.
-        var before: [(start: TimeInterval, end: TimeInterval)] = []
-        var coveredAt: TimeInterval?
-        while coveredAt == nil, Date().timeIntervalSince(raised) < 240 {
-            let offset = Date().timeIntervalSince(raised)
-            before += watch(app, banner: banner, seconds: 3, also: look).map { ($0.start + offset, $0.end + offset) }
-            if shown(app)["owner_check"] != nil { coveredAt = Date().timeIntervalSince(raised) }
-        }
-        print("OWED_CHECK_BANNERS_BEFORE: \(Self.intervals(before))")
-        print("OWED_CHECK_COVERED_AT: \(coveredAt.map { String(format: "%.1f", $0) } ?? "none")")
+        let before = watch(app, banner: banner, seconds: under, also: look)
+        print("OWED_CHECK_BANNERS_UNDER: \(Self.intervals(before))")
         snap(app, "check")
-        guard coveredAt != nil else { return fail(app, "The check did not fall due within 4 minutes of the asks.") }
+        if !before.isEmpty { fail(app, "A banner showed while the check covered the shell.") }
         let ok = ownerCheck(app, pin: pin, password: password)
         print("OWED_CHECK_PASSED_AGAIN: \(ok ? "yes" : "no")")
-        let after = watch(app, banner: banner, seconds: 40, also: look)
+        if !ok { fail(app, "The check that fell due did not pass.") }
+        let offset = Date().timeIntervalSince(raised)
+        let after = watch(app, banner: banner, seconds: 40, also: look).map { (start: $0.start + offset, end: $0.end + offset) }
         print("OWED_CHECK_BANNERS_AFTER: \(Self.intervals(after))")
         print("OWED_CHECK_SYSTEM_BANNER_LOOKS: \(looks)")
-        print("OWED_CHECK_SYSTEM_BANNERS: \(system)")
+        print("OWED_CHECK_SYSTEM_BANNERS: \(Self.intervals(system))")
         snap(app, "after_check")
-        let total = (before + after).reduce(0) { $0 + $1.end - $1.start }
+        let total = after.reduce(0) { $0 + $1.end - $1.start }
         print("OWED_CHECK_BANNER_SECONDS: \(Int(total.rounded()))")
-        if system > 0 { fail(app, "A system notification banner showed.") }
+        let expected = 10 * asks
+        if total < Double(expected - 4) || total > Double(expected + 5) {
+            fail(app, "The banners showed for \(Int(total)) s in all after the check, not about \(expected) s for \(asks) ask(s).")
+        }
+        if !system.isEmpty { fail(app, "A system notification banner showed.") }
     }
 
     /// Settings → the check's interval: picks [label] (the shortest choice when nil) and returns the label selected before

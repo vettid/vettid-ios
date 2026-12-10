@@ -126,11 +126,13 @@ fi
 
 # The test's inputs: the private file and the option, in a temporary copy.
 IN="${WORK}/inputs"
-grep -v -E '^(VETTID_STAGING_EMAIL|VETTID_STAGING_ARRIVAL_VIEW|VETTID_STAGING_ARRIVAL_EXPECT_SYSTEM_BANNER|VETTID_STAGING_WAIT|VETTID_STAGING_OWED_ITEM)=' \
+grep -v -E '^(VETTID_STAGING_EMAIL|VETTID_STAGING_ARRIVAL_VIEW|VETTID_STAGING_ARRIVAL_EXPECT_SYSTEM_BANNER|VETTID_STAGING_WAIT|VETTID_STAGING_OWED_ITEM|VETTID_STAGING_OWED_ASKS)=' \
   "${INPUTS}" >"${IN}" || true
 if [[ "${VIEW}" != 0 ]]; then printf '\nVETTID_STAGING_ARRIVAL_VIEW=%s\n' "${VIEW}" >>"${IN}"; fi
 if [[ ${EXPECT_SYSTEM} -eq 1 ]]; then printf '\nVETTID_STAGING_ARRIVAL_EXPECT_SYSTEM_BANNER=1\n' >>"${IN}"; fi
 if [[ -n "${ITEM}" ]]; then printf '\nVETTID_STAGING_OWED_ITEM=%s\n' "${ITEM}" >>"${IN}"; fi
+# The owner-check test counts one banner per ask it is sent.
+if [[ "${TEST}" == testStagingOwedCheck ]]; then printf '\nVETTID_STAGING_OWED_ASKS=%s\n' "$((STARTS + AGENT_ASK))" >>"${IN}"; fi
 chmod 600 "${IN}"
 
 args=(--device "${DEVICE}" --test "${TEST}" --inputs "${IN}" --skip-build)
@@ -142,7 +144,8 @@ mkfifo "${WORK}/lines"
 # final lock of the vault. xcodebuild may still cancel the test on the interrupt itself: then the vault stays unlocked;
 # lock it by hand.
 trap '' INT HUP
-scripts/staging-ui-test.sh "${args[@]}" >"${WORK}/lines" 2>&1 &
+PAIR_LOG="${WORK}/pair.log"
+VETTID_ARRIVAL_PAIR=1 scripts/staging-ui-test.sh "${args[@]}" >"${WORK}/lines" 2>&1 &
 pid=$!
 started=0 start_code=none marks="" count=0 limited=0
 # One sign-in start; a 429 (the site's limit) stops the later ones. The first start's answer is the one checked at the end.
@@ -160,10 +163,12 @@ start_one() {
 agent_pair() {
   local link=$1
   mkdir -p "${AGENT_DIR}/state"; chmod 700 "${AGENT_DIR}" "${AGENT_DIR}/state"
-  : >"${AGENT_DIR}/pair.log"; chmod 600 "${AGENT_DIR}/pair.log"
+  # The connector's log stays in the work folder, removed when the script ends.
+  : >"${PAIR_LOG}"; chmod 600 "${PAIR_LOG}"
   # The connector's standard error, line by line: its six-digit code goes only to the test runner (through a file removed
   # at once); every other line is kept with each digit masked.
-  ( printf '%s\n' "${link}" | "${AGENT_DIR}/vettid-agent" pair --state-dir "${AGENT_DIR}/state" --passphrase \
+  ( set +e
+    printf '%s\n' "${link}" | "${AGENT_DIR}/vettid-agent" pair --state-dir "${AGENT_DIR}/state" --passphrase \
       --passphrase-file "${AGENT_DIR}/pass" --label "iOS staging test agent" 2>&1 >/dev/null |
     while IFS= read -r l; do
       if [[ "${l}" =~ same\ code:\ ([0-9]{3})\ ([0-9]{3}) ]]; then
@@ -171,23 +176,24 @@ agent_pair() {
         if xcrun devicectl device copy to --device "${DEVICE}" --source "${WORK}/agent_sas.txt" \
           --destination Documents/agent_sas.txt --domain-type appDataContainer \
           --domain-identifier com.vettid.app.staging.uitests.xctrunner >/dev/null 2>&1; then
-          echo "SAS sent to the runner" >>"${AGENT_DIR}/pair.log"
+          echo "SAS sent to the runner" >>"${PAIR_LOG}"
         else
-          echo "SAS copy to the runner failed" >>"${AGENT_DIR}/pair.log"
+          echo "SAS copy to the runner failed" >>"${PAIR_LOG}"
         fi
         rm -f "${WORK}/agent_sas.txt"
       else
-        printf '%s\n' "${l}" | tr '0-9' '#' >>"${AGENT_DIR}/pair.log"
+        printf '%s\n' "${l}" | tr '0-9' '#' >>"${PAIR_LOG}"
       fi
     done
-    echo "exit ${PIPESTATUS[1]}" >>"${AGENT_DIR}/pair.log" ) </dev/null &
+    echo "exit ${PIPESTATUS[1]}" >>"${PAIR_LOG}" ) </dev/null &
 }
 # The agent's ask for access: one tool call with no session.
 agent_ask() {
   local init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ios-staging-test","version":"1"}}}'
   local note='{"jsonrpc":"2.0","method":"notifications/initialized"}'
   local call='{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"leash.list_available","arguments":{}}}'
-  ( { printf '%s\n%s\n' "${init}" "${note}"; sleep 0.5; printf '%s\n' "${call}"; sleep 30; } |
+  ( set +e
+    { printf '%s\n%s\n' "${init}" "${note}"; sleep 0.5; printf '%s\n' "${call}"; sleep 30; } |
       "${AGENT_DIR}/vettid-agent" mcp --state-dir "${AGENT_DIR}/state" --passphrase-file "${AGENT_DIR}/pass" \
         >"${WORK}/mcp.out" 2>"${WORK}/mcp.err"
     if grep -q 'needs access to your vault' "${WORK}/mcp.out"; then echo "AGENT_ASK: requested"
@@ -212,21 +218,25 @@ while IFS= read -r line; do
       start_one
     done
     if [[ ${AGENT_ASK} -eq 1 ]]; then sleep "${AGENT_GAP}"; agent_ask; fi
-  elif [[ ${started} -eq 1 && ${limited} -eq 0 && "${line}" =~ ^ARRIVAL_READY[2-9]:\ yes$ ]]; then
-    start_one
   fi
 done <"${WORK}/lines"
 set +e
 wait "${pid}"
 status=$?
 set -e
-# The owed test's settings, open, pair, unpair, restore and system_look items start no sign-in.
-wait
-# Only when the pairing failed: the connector's lines with every URL, every run of 16 or more letters, digits, "-" or "_",
-# and every line naming a link, token, key, secret or "code=" replaced by [redacted] (its digits are masked already).
-if [[ "${ITEM}" == pair && -f "${AGENT_DIR}/pair.log" ]] && ! grep -q '^exit 0$' "${AGENT_DIR}/pair.log"; then
-  perl -ne 'chomp; if (/link|token|key|secret|code=/i) { $_ = "[redacted]" } else { s{[a-z][a-z0-9+.-]*://\S+}{[redacted]}gi; s{[A-Za-z0-9_-]{16,}}{[redacted]}g } print "AGENT_PAIR_LOG: $_\n"' "${AGENT_DIR}/pair.log"
+# The connector's jobs get 60 s more, then are stopped (an interrupt no longer reaches them).
+for ((k = 0; k < 60; k++)); do [[ -z "$(jobs -rp)" ]] && break; sleep 1; done
+if [[ -n "$(jobs -rp)" ]]; then
+  for j in $(jobs -rp); do pkill -P "${j}" 2>/dev/null || true; kill "${j}" 2>/dev/null || true; done
+  echo "AGENT_JOBS: timeout"
 fi
+wait || true
+# Only when the pairing failed: the connector's lines with every URL, every run of 16 or more letters, masked digits ("#"),
+# "-" or "_", and every line naming a link, token, key, secret or "code=" replaced by [redacted].
+if [[ "${ITEM}" == pair && -f "${PAIR_LOG}" ]] && ! grep -q '^exit 0$' "${PAIR_LOG}"; then
+  perl -ne 'chomp; if (/link|token|key|secret|code=/i) { $_ = "[redacted]" } else { s{[a-z][a-z0-9+.-]*://\S+}{[redacted]}gi; s{[A-Za-z0-9#_-]{16,}}{[redacted]}g } print "AGENT_PAIR_LOG: $_\n"' "${PAIR_LOG}"
+fi
+# The owed test's settings, open, pair, unpair, restore and system_look items start no sign-in.
 if [[ "${ITEM}" == settings || "${ITEM}" == open || "${ITEM}" == pair || "${ITEM}" == unpair || "${ITEM}" == restore || "${ITEM}" == system_look ]]; then exit "${status}"; fi
 if [[ ${started} -eq 0 ]]; then echo "the test never got ready; no sign-in was started" >&2; exit 1; fi
 if [[ ${limited} -eq 1 ]]; then echo "a start met the site's limit (429)" >&2; exit 1; fi

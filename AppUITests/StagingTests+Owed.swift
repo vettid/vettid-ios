@@ -17,7 +17,8 @@ import XCTest
 /// - `two` (notifications on, two starts): the banners in turn, sampled, with SpringBoard looks for a system banner;
 /// - `sheet_on` (notifications on, two starts): nothing under the account sheet; the banner after it closes;
 /// - `system_look`: no sign-in; the look at SpringBoard's banner checked against the screen, with a notification the test
-///   runner posts over the app (its positive control; the runner may ask once to send notifications);
+///   runner posts over the app (its positive control: the runner's name holds "VettID" too; the runner may ask once to
+///   send notifications);
 /// - `open`: no sign-in; the vault is unlocked and left open;
 /// - `pair`: a test agent paired through Devices & agents (the link handed to the script, the six-digit codes compared
 ///   before the approval, no access session granted);
@@ -151,6 +152,8 @@ extension StagingTests {
         print("OWED_SYSTEM_LOOKS: 15")
         print("OWED_SYSTEM_LOOKS_SHOWN: \(shown)")
         print("OWED_SYSTEM_LOOK_FIRST_AT: \(firstAt.map { String(format: "%.1f", $0) } ?? "none")")
+        // Nothing left in Notification Center.
+        center.removeDeliveredNotifications(withIdentifiers: ["system_look"])
         if shown == 0 { fail(app, "No system notification banner was found while one was due.") }
     }
 
@@ -273,6 +276,8 @@ extension StagingTests {
         guard openFromDrawer(app, item: "drawer_devices", screen: "devices", what: "Devices & agents") else { return }
         let sas = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Documents/agent_sas.txt")
         try? FileManager.default.removeItem(at: sas)
+        // Removed however the test ends, a copy that came late included.
+        addTeardownBlock { try? FileManager.default.removeItem(at: sas) }
         tap(app.buttons["pair_new"])
         tap(app.buttons["pair_agent"])
         guard waitForAny(app, ["pair_code"], timeout: 60) != nil else { return fail(app, "No pairing code was shown.") }
@@ -303,7 +308,6 @@ extension StagingTests {
             agent = (try? String(contentsOf: sas, encoding: .utf8)) ?? ""
             return agent.count == 6
         }
-        try? FileManager.default.removeItem(at: sas)
         // Only whether they match is ever reported (never either code).
         let match = phone.count == 6 && phone == agent
         print("AGENT_SAS_MATCH: \(agent.count != 6 ? "no_agent_code" : phone.count != 6 ? "no_phone_code" : match ? "yes" : "no")")
