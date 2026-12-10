@@ -95,6 +95,10 @@ if [[ ( ${AGENT_ASK} -eq 1 || "${ITEM}" == pair ) && ! -x "${AGENT_DIR}/vettid-a
 fi
 [[ "${ITEM}" =~ ^[a-z_]*$ ]] || { echo "--item: lower-case letters and _ only" >&2; exit 2; }
 # Under a due check the vault holds and pauses agents (VAULT-MESSAGING §3.6): an agent's ask cannot wait under it.
+# One start: more spend the vault's 10 sign-in asks a day, and two could wait at once.
+if [[ "${TEST}" == testStagingOwedCheck && "${ITEM}" != restore && ${STARTS} -ne 1 ]]; then
+  echo "--starts must be 1 for testStagingOwedCheck" >&2; exit 2
+fi
 if [[ "${TEST}" == testStagingOwedCheck && ${AGENT_ASK} -eq 1 ]]; then
   echo "--agent-ask does not apply to testStagingOwedCheck: the vault pauses agents while the check is due" >&2; exit 2
 fi
@@ -141,7 +145,7 @@ if [[ ${EXPECT_SYSTEM} -eq 1 ]]; then printf '\nVETTID_STAGING_ARRIVAL_EXPECT_SY
 if [[ -n "${ITEM}" ]]; then printf '\nVETTID_STAGING_OWED_ITEM=%s\n' "${ITEM}" >>"${IN}"; fi
 # The owner-check test counts one banner per waiting ask: the sign-ins leave one (a later start replaces the earlier).
 if [[ "${TEST}" == testStagingOwedCheck ]]; then
-  printf '\nVETTID_STAGING_OWED_ASKS=%s\n' "$(( STARTS > 0 ? 1 : 0 ))" >>"${IN}"
+  printf '\nVETTID_STAGING_OWED_ASKS=1\n' >>"${IN}"
 fi
 chmod 600 "${IN}"
 
@@ -248,8 +252,8 @@ if [[ "${ITEM}" == pair && -f "${PAIR_LOG}" ]] && ! grep -q '^exit 0$' "${PAIR_L
   echo "AGENT_PAIR_EXIT: $(grep -E -o '^exit [0-9]+$' "${PAIR_LOG}" | tail -1 | cut -d' ' -f2 || true)"
   echo "AGENT_PAIR_LOG_LINES: $(wc -l <"${PAIR_LOG}" | tr -d ' ')"
 fi
-# The owed test's settings, open, pair, unpair, restore and system_look items start no sign-in.
-if [[ "${ITEM}" == settings || "${ITEM}" == open || "${ITEM}" == pair || "${ITEM}" == unpair || "${ITEM}" == restore || "${ITEM}" == system_look ]]; then exit "${status}"; fi
+# The owed test's settings, open, pair, unpair, restore, system_look and system_look_ts items start no sign-in.
+if [[ "${ITEM}" == settings || "${ITEM}" == open || "${ITEM}" == pair || "${ITEM}" == unpair || "${ITEM}" == restore || "${ITEM}" == system_look || "${ITEM}" == system_look_ts ]]; then exit "${status}"; fi
 if [[ ${started} -eq 0 ]]; then echo "the test never got ready; no sign-in was started" >&2; exit 1; fi
 if [[ ${limited} -eq 1 ]]; then echo "a start met the site's limit (429)" >&2; exit 1; fi
 if [[ ${STARTS} -gt 0 && "${start_code}" != 202 ]]; then echo "the sign-in start answered ${start_code:-nothing}, not 202" >&2; exit 1; fi

@@ -19,6 +19,7 @@ import XCTest
 /// - `system_look`: no sign-in; the look at SpringBoard's banner checked against the screen, with a notification the test
 ///   runner posts over the app (its positive control: the runner's name holds "VettID" too; the runner may ask once to
 ///   send notifications);
+/// - `system_look_ts`: the same with a time-sensitive notification (iOS might mark it before the app name);
 /// - `open`: no sign-in; the vault is unlocked and left open;
 /// - `pair`: a test agent paired through Devices & agents (the link handed to the script, the six-digit codes compared
 ///   before the approval, no access session granted);
@@ -78,7 +79,7 @@ extension StagingTests {
     }
 
     /// The items that start no sign-in and leave the notification setting as it is.
-    private static let unsignedItems = ["pair", "unpair", "system_look", "open"]
+    private static let unsignedItems = ["pair", "unpair", "system_look", "system_look_ts", "open"]
 
     /// One of ``unsignedItems``, after the vault is opened at launch.
     @MainActor
@@ -90,7 +91,7 @@ extension StagingTests {
         case "open": print("OWED_OPEN: \(open ? "unlocked" : "failed")")
         case "pair" where open: pairAgent(app)
         case "unpair" where open: unpairAgent(app, pin: pin, password: password)
-        case "system_look" where open: systemLook(app)
+        case "system_look" where open, "system_look_ts" where open: systemLook(app)
         default: break
         }
     }
@@ -101,6 +102,7 @@ extension StagingTests {
     private static let offItems = ["settings", "view_return", "view_one_off", "view_observe", "list", "sheet_off", "agent_view_return"]
     private static let onItems = [
         "two", "sheet_on", "open", "view_return_on", "pair", "unpair", "agent_two", "agent_sheet_on", "system_look",
+        "system_look_ts",
     ]
 
     @MainActor
@@ -130,6 +132,9 @@ extension StagingTests {
         let content = UNMutableNotificationContent()
         content.title = "Banner look"
         content.body = "A notification from the UI test runner."
+        if ProcessInfo.processInfo.environment["VETTID_STAGING_OWED_ITEM"] == "system_look_ts" {
+            content.interruptionLevel = .timeSensitive
+        }
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 3, repeats: false)
         let added = expectation(description: "notification added")
         center.add(UNNotificationRequest(identifier: "system_look", content: content, trigger: trigger)) { _ in added.fulfill() }

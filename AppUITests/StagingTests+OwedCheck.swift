@@ -8,8 +8,9 @@ import XCTest
 /// interval, 1 hour, falls due about 2.5 minutes after a pass: the test sets it, passes a check now, waits on Messages
 /// until the next check covers the shell, raises the asks then, leaves them `VETTID_STAGING_WAIT` seconds under the check
 /// (30 by default; nothing may show then), passes it, and watches the banners of both kinds (a screenshot of the whole
-/// screen when a system banner is found). The notification setting and the member's interval are put back however the
-/// test ends; the vault is left unlocked.
+/// screen when a system banner is found). Notifications are turned on for the default item; with `notifications_off`
+/// they are turned off and back on however the test ends. The member's interval is put back however the test ends; the
+/// vault is left unlocked.
 extension StagingTests {
     @MainActor
     func testStagingOwedCheck() throws {
@@ -25,6 +26,8 @@ extension StagingTests {
         let app = launch()
         guard openAtStart(app, pin: pin, password: password) else { return }
         continueAfterFailure = true
+        // A due check hides the shell, the approvals indicator included: passed first, so an earlier ask can be seen.
+        if waitUntil(timeout: 3, { shown(app)["owner_check_pin"] != nil }) { _ = ownerCheck(app, pin: pin, password: password) }
         guard earlierAskCleared(app) else { return }
 
         // The interval now, and the shortest one; the old one is put back at the end, whatever happens.
@@ -117,15 +120,17 @@ extension StagingTests {
     private func checkBanners(_ app: XCUIApplication, pin: String, password: String, plan: CheckPlan) {
         let banner = app.descendants(matching: .any).matching(identifier: "arrival_banner").firstMatch
         let raised = Date()
-        var looks = 0
+        var looks: [String] = []
         var system: [(start: TimeInterval, end: TimeInterval)] = []
         var shots = 0
         let look = { [self] in
-            looks += 1
             let now = Date().timeIntervalSince(raised)
-            guard systemBannerShown(app) else { return }
-            // Spans 2 s apart (one per look) are joined; the screen kept for the first few.
-            if let last = system.last, now - last.end < 2.5 { system[system.count - 1].end = now } else { system.append((now, now)) }
+            let found = systemBannerShown(app)
+            looks.append(String(format: found ? "%.1f*" : "%.1f", now))
+            guard found else { return }
+            // Looks about 2 s apart, a slow one up to about 4 s: spans closer than 4 s are one banner. The screen is kept
+            // for the first few.
+            if let last = system.last, now - last.end < 4 { system[system.count - 1].end = now } else { system.append((now, now)) }
             if shots < 4 {
                 shots += 1
                 let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -138,17 +143,24 @@ extension StagingTests {
         snap(app, "check")
         look()
         let ok = ownerCheck(app, pin: pin, password: password)
-        look()
+        // The shell is back: the pass is timed here, before any look, and the watch (whose first round looks) starts at
+        // once, so the in-app banners are timed from the shell's return.
+        let passed = Date()
+        let passedAt = passed.timeIntervalSince(raised)
         print("OWED_CHECK_PASSED_AGAIN: \(ok ? "yes" : "no")")
+        print(String(format: "OWED_CHECK_PASSED_EPOCH: %.1f", passed.timeIntervalSince1970))
         if !ok { fail(app, "The check that fell due did not pass.") }
-        let passedAt = Date().timeIntervalSince(raised)
-        let underCheck = system.filter { $0.start < passedAt - 1 }
+        let watched = Date().timeIntervalSince(passed)
         let after = watch(app, banner: banner, seconds: Double(10 * plan.asks + 20), also: look)
-        let systemAfter = system.filter { $0.start >= passedAt - 1 }
+            .map { (start: $0.start + watched, end: $0.end + watched) }
+        let underCheck = system.filter { $0.start < passedAt }
+        let systemAfter = system.filter { $0.start >= passedAt }
         print("OWED_CHECK_BANNERS_AFTER: \(Self.intervals(after))")
         print("OWED_CHECK_FIRST_BANNER_AT: \(after.first.map { String(format: "%.1f", $0.start) } ?? "none")")
         print("OWED_CHECK_PENDING_AFTER: \(pendingShown(app) ? "yes" : "no")")
-        print("OWED_CHECK_SYSTEM_BANNER_LOOKS: \(looks)")
+        print("OWED_CHECK_SYSTEM_BANNER_LOOKS: \(looks.count)")
+        // Each look's time from the asks, "*" where it found a system banner.
+        print("OWED_CHECK_SYSTEM_LOOK_TIMES: \(looks.joined(separator: ","))")
         // From the asks (the in-app banners after the pass are counted from the pass).
         print("OWED_CHECK_SYSTEM_BANNERS: \(Self.intervals(system))")
         snap(app, "after_check")
