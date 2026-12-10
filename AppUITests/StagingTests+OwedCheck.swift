@@ -1,29 +1,31 @@
 import XCTest
 
-/// IOS-PLAN 0.1.96 §4.12 on a real phone: a passed daily check gives exactly one in-app banner per waiting time-critical
-/// ask. Driven by `scripts/staging-arrival-test.sh --test testStagingOwedCheck`, which starts the asks at `ARRIVAL_READY`.
-/// On staging (1 day = 1 hour) the check's shortest interval, 1 hour, falls due about 2.5 minutes after a pass: the test
-/// sets it, passes a check now, waits on Messages until the next check covers the shell, raises the asks then, leaves
-/// them `VETTID_STAGING_WAIT` seconds under the check (15 by default), passes it, and counts the banners and SpringBoard's
-/// system banners from the asks until 40 s after the pass (a screenshot of the whole screen when a system banner is found,
-/// and the spans in which it was). The interval the member had is put back however the test ends. Notifications stay as
-/// they are (allowed); the vault is left unlocked.
+/// IOS-PLAN 0.1.96 §4.12 and §6.7 (0.1.76) on a real phone: a passed daily check replays each waiting time-critical ask
+/// once. With notifications allowed the replay gets the usual options, so each ask gets a system banner and no in-app
+/// banner; with `--item notifications_off` the replay delivers no banner, so each ask gets its owed in-app banner, the
+/// first at once. Driven by `scripts/staging-arrival-test.sh --test testStagingOwedCheck`, which starts the asks at
+/// `ARRIVAL_READY` and passes their number (`VETTID_STAGING_OWED_ASKS`). On staging (1 day = 1 hour) the check's shortest
+/// interval, 1 hour, falls due about 2.5 minutes after a pass: the test sets it, passes a check now, waits on Messages
+/// until the next check covers the shell, raises the asks then, leaves them `VETTID_STAGING_WAIT` seconds under the check
+/// (30 by default; nothing may show then), passes it, and watches the banners of both kinds (a screenshot of the whole
+/// screen when a system banner is found). The notification setting and the member's interval are put back however the
+/// test ends; the vault is left unlocked.
 extension StagingTests {
     @MainActor
     func testStagingOwedCheck() throws {
         let pin = try Self.pin()
         let password = try Self.input("VETTID_STAGING_PASSWORD")
-        let under = try Self.seconds("VETTID_STAGING_WAIT", fallback: 15)
+        let under = try Self.seconds("VETTID_STAGING_WAIT", fallback: 30)
         let asks = Int(try Self.seconds("VETTID_STAGING_OWED_ASKS", fallback: 1))
+        let item = ProcessInfo.processInfo.environment["VETTID_STAGING_OWED_ITEM"] ?? ""
+        // `--item restore`: only the interval put back to the default, every 24 hours.
+        if item == "restore" { return restoreInterval(pin: pin, password: password) }
+        let off = item == "notifications_off"
+        guard prepareNotifications(off: off) else { return }
         let app = launch()
         guard openAtStart(app, pin: pin, password: password) else { return }
         continueAfterFailure = true
-        // `--item restore`: only the interval put back to the default, every 24 hours.
-        if ProcessInfo.processInfo.environment["VETTID_STAGING_OWED_ITEM"] == "restore" {
-            let done = pickInterval(app, pin: pin, password: password, label: nil, longest: true)
-            print("OWED_CHECK_INTERVAL_SET: \(done.map { Self.hours($0.chosen) } ?? "failed")")
-            return
-        }
+        guard earlierAskCleared(app) else { return }
 
         // The interval now, and the shortest one; the old one is put back at the end, whatever happens.
         guard let shortened = pickInterval(app, pin: pin, password: password, label: nil) else {
@@ -42,33 +44,77 @@ extension StagingTests {
         }
 
         // A check passed now (the app offers one when the interval gets shorter): the next falls due about 2.5 minutes later.
-        if !shortened.passed {
-            if shown(app)["owner_check"] != nil { _ = ownerCheck(app, pin: pin, password: password) }
-            openAdvancedSecurity(app)
-            let now = app.descendants(matching: .any)["owner_check_now"].firstMatch
-            guard reveal(app, now) else { return fail(app, "Settings has no \"Check now\".") }
-            now.tap()
-            confirmCheckNow(app)
-            guard waitForAny(app, ["owner_check"], timeout: 30) != nil, ownerCheck(app, pin: pin, password: password) else {
-                return fail(app, "The check now did not pass.")
-            }
-        }
+        if !shortened.passed, !passCheckNow(app, pin: pin, password: password) { return }
         let passed = Date()
         print("OWED_CHECK_PASSED: yes")
         _ = openFromDrawer(app, item: "drawer_messages", screen: "messages_screen", what: "Messages")
         // The asks only once the next check covers the shell, so that they wait under it.
-        guard waitUntil(timeout: 240, { shown(app)["owner_check"] != nil }) else {
+        guard waitUntil(timeout: 240, { shown(app)["owner_check_pin"] != nil }) else {
             return fail(app, "The check did not fall due within 4 minutes of the pass.")
         }
         print("OWED_CHECK_COVERED_AT: \(String(format: "%.1f", Date().timeIntervalSince(passed)))")
         print("ARRIVAL_READY: yes")
-        checkBanners(app, pin: pin, password: password, under: under, asks: asks)
+        checkBanners(app, pin: pin, password: password, plan: CheckPlan(under: under, asks: asks, inApp: off))
     }
 
-    /// From the asks: [under] seconds with the check covering the shell (no banner may show), the check passed, and the
-    /// banners in the 40 s after; SpringBoard looked at every 2 s. One banner per ask is about 10 s each ([asks] of them).
+    /// Settings → Advanced security → "Check now", confirmed and passed. False, with the failure recorded, when it was not.
     @MainActor
-    private func checkBanners(_ app: XCUIApplication, pin: String, password: String, under: TimeInterval, asks: Int) {
+    private func passCheckNow(_ app: XCUIApplication, pin: String, password: String) -> Bool {
+        if shown(app)["owner_check_pin"] != nil { _ = ownerCheck(app, pin: pin, password: password) }
+        // "Check now" is in Settings → Security, one screen above Advanced security, where the interval was picked.
+        let now = app.descendants(matching: .any)["owner_check_now"].firstMatch
+        if !now.exists {
+            if app.descendants(matching: .any)["owner_check_interval"].firstMatch.exists, app.buttons["top_bar_back"].exists {
+                app.buttons["top_bar_back"].tap()
+            } else {
+                openSettings(app)
+            }
+        }
+        guard reveal(app, now) else {
+            fail(app, "Settings has no \"Check now\".")
+            return false
+        }
+        now.tap()
+        confirmCheckNow(app)
+        guard waitForAny(app, ["owner_check_pin"], timeout: 30) != nil, ownerCheck(app, pin: pin, password: password) else {
+            fail(app, "The check now did not pass.")
+            return false
+        }
+        return true
+    }
+
+    /// `--item restore`: the check's interval put back to the longest choice, every 24 hours.
+    @MainActor
+    private func restoreInterval(pin: String, password: String) {
+        let app = launch()
+        guard openAtStart(app, pin: pin, password: password) else { return }
+        let done = pickInterval(app, pin: pin, password: password, label: nil, longest: true)
+        print("OWED_CHECK_INTERVAL_SET: \(done.map { Self.hours($0.chosen) } ?? "failed")")
+    }
+
+    /// The notification setting made off ([off]) or on before the launch (the app reads it then); put back on at the end
+    /// when made off. False, with the failure recorded, when it could not be set.
+    @MainActor
+    private func prepareNotifications(off: Bool) -> Bool {
+        XCUIApplication().terminate()
+        let setting = setNotifications(!off)
+        print("OWED_NOTIFICATIONS: \(setting)")
+        if off { addTeardownBlock { @MainActor in print("OWED_NOTIFICATIONS_RESTORED: \(self.setNotifications(true))") } }
+        guard setting == (off ? "off" : "on") else {
+            XCTFail("The notification setting could not be made \(off ? "off" : "on").")
+            return false
+        }
+        return true
+    }
+
+    /// From the asks: [under] seconds with the check covering the shell, the check passed, then 20 s past one 10 s banner
+    /// per ask; SpringBoard looked at every 2 s, and just before and after the check's own steps. While the check covers
+    /// the shell the shell is hidden from XCUITest (the in-app banner too); what is checked is no system banner then, and
+    /// after the pass: with [inApp] one in-app banner of about 10 s per ask ([asks]), the first within 3 s (so the asks
+    /// were waiting), and no system banner; else system banners (at least one, at most one span per ask) and no in-app
+    /// banner. The approvals indicator must show the asks waiting after the pass either way.
+    @MainActor
+    private func checkBanners(_ app: XCUIApplication, pin: String, password: String, plan: CheckPlan) {
         let banner = app.descendants(matching: .any).matching(identifier: "arrival_banner").firstMatch
         let raised = Date()
         var looks = 0
@@ -88,26 +134,53 @@ extension StagingTests {
                 add(shot)
             }
         }
-        let before = watch(app, banner: banner, seconds: under, also: look)
-        print("OWED_CHECK_BANNERS_UNDER: \(Self.intervals(before))")
+        _ = watch(app, banner: banner, seconds: plan.under, also: look)
         snap(app, "check")
-        if !before.isEmpty { fail(app, "A banner showed while the check covered the shell.") }
+        look()
         let ok = ownerCheck(app, pin: pin, password: password)
+        look()
         print("OWED_CHECK_PASSED_AGAIN: \(ok ? "yes" : "no")")
         if !ok { fail(app, "The check that fell due did not pass.") }
-        let offset = Date().timeIntervalSince(raised)
-        let after = watch(app, banner: banner, seconds: 40, also: look).map { (start: $0.start + offset, end: $0.end + offset) }
+        let passedAt = Date().timeIntervalSince(raised)
+        let underCheck = system.filter { $0.start < passedAt - 1 }
+        let after = watch(app, banner: banner, seconds: Double(10 * plan.asks + 20), also: look)
+        let systemAfter = system.filter { $0.start >= passedAt - 1 }
         print("OWED_CHECK_BANNERS_AFTER: \(Self.intervals(after))")
+        print("OWED_CHECK_FIRST_BANNER_AT: \(after.first.map { String(format: "%.1f", $0.start) } ?? "none")")
+        print("OWED_CHECK_PENDING_AFTER: \(pendingShown(app) ? "yes" : "no")")
         print("OWED_CHECK_SYSTEM_BANNER_LOOKS: \(looks)")
+        // From the asks (the in-app banners after the pass are counted from the pass).
         print("OWED_CHECK_SYSTEM_BANNERS: \(Self.intervals(system))")
         snap(app, "after_check")
-        let total = after.reduce(0) { $0 + $1.end - $1.start }
-        print("OWED_CHECK_BANNER_SECONDS: \(Int(total.rounded()))")
-        let expected = 10 * asks
-        if total < Double(expected - 4) || total > Double(expected + 5) {
-            fail(app, "The banners showed for \(Int(total)) s in all after the check, not about \(expected) s for \(asks) ask(s).")
+        print("OWED_CHECK_BANNER_SECONDS: \(Int(after.reduce(0) { $0 + $1.end - $1.start }.rounded()))")
+        judge(app, plan: plan, after: after, systemAfter: systemAfter, underCheck: underCheck)
+    }
+
+    /// The verdicts of ``checkBanners(_:pin:password:plan:)``, from the banners after the pass and the system banners'
+    /// spans under the check and after it.
+    @MainActor
+    private func judge(
+        _ app: XCUIApplication, plan: CheckPlan, after: [(start: TimeInterval, end: TimeInterval)],
+        systemAfter: [(start: TimeInterval, end: TimeInterval)], underCheck: [(start: TimeInterval, end: TimeInterval)]
+    ) {
+        if !underCheck.isEmpty { fail(app, "A system notification banner showed while the check covered the shell.") }
+        if !pendingShown(app) { fail(app, "No ask is waiting after the check; the asks did not reach the phone.") }
+        guard plan.inApp else {
+            if !after.isEmpty { fail(app, "An in-app banner showed although the replay's system banner was delivered.") }
+            if systemAfter.isEmpty || systemAfter.count > plan.asks {
+                fail(app, "\(systemAfter.count) system banner span(s) after the check, not one per ask (\(plan.asks)).")
+            }
+            return
         }
-        if !system.isEmpty { fail(app, "A system notification banner showed.") }
+        if let first = after.first, first.start > 3 {
+            fail(app, "The first banner came \(Int(first.start)) s after the pass, not at once.")
+        }
+        // One banner per ask: as many banners as asks, each about 10 s (the asks' texts are alike, so not told apart).
+        if after.count != plan.asks || after.contains(where: { $0.end - $0.start < 6 || $0.end - $0.start > 15 }) {
+            let seen = Self.intervals(after)
+            fail(app, "\(after.count) banner(s) after the check (\(seen)), not one of about 10 s for each of \(plan.asks).")
+        }
+        if !systemAfter.isEmpty { fail(app, "A system notification banner showed with notifications off.") }
     }
 
     /// Settings → the check's interval: picks [label] (the shortest choice when nil) and returns the label selected before
@@ -116,7 +189,9 @@ extension StagingTests {
     func pickInterval(
         _ app: XCUIApplication, pin: String, password: String, label: String?, longest: Bool = false
     ) -> IntervalPick? {
-        if waitUntil(timeout: 2, { shown(app)["owner_check"] != nil }) { _ = ownerCheck(app, pin: pin, password: password) }
+        // The check's keypad, not only its screen: a check just passed may still be closing.
+        if waitUntil(timeout: 2, { shown(app)["owner_check_pin"] != nil }) { _ = ownerCheck(app, pin: pin, password: password) }
+        declineCheckOffer(app, timeout: 1)
         openAdvancedSecurity(app)
         let row = app.descendants(matching: .any)["owner_check_interval"].firstMatch
         guard reveal(app, row) else { return nil }
@@ -132,25 +207,39 @@ extension StagingTests {
         // A shorter interval asks "Check now?"; its check is passed here.
         let asked = confirmCheckNow(app)
         var passed = false
-        if waitUntil(timeout: asked ? 30 : 5, { shown(app)["owner_check"] != nil }) {
+        if waitUntil(timeout: asked ? 30 : 5, { shown(app)["owner_check_pin"] != nil }) {
             passed = ownerCheck(app, pin: pin, password: password)
                 && waitUntil(timeout: 10, { shown(app)["owner_check"] == nil })
+            // When the check fell due at once, it covered the app before the "Check now?" alert showed; the alert shows
+            // once the check closes, and is declined here since the check has just passed.
+            declineCheckOffer(app, timeout: asked ? 1 : 10)
         }
-        return IntervalPick(before: current, chosen: chosen, passed: passed && asked)
+        // Passed whether or not the alert was seen in time: the check that showed was this one.
+        return IntervalPick(before: current, chosen: chosen, passed: passed)
     }
 
-    /// Taps "Check now" in the app's "Check now?" alert when it shows within 5 s; true when it did.
+    /// Taps "Check now" in the app's "Check now?" alert when it shows within 10 s (on the 16e it took about 5 s); true when
+    /// it did.
     @MainActor
     @discardableResult
     func confirmCheckNow(_ app: XCUIApplication) -> Bool {
         let button = app.alerts.buttons["Check now"].firstMatch
-        guard button.waitForExistence(timeout: 5) else { return false }
+        guard button.waitForExistence(timeout: 10) else { return false }
         button.tap()
         // Gone before the check's screen is used: a leftover alert sets off the tests' alert handler, which then taps the
         // check's own Cancel.
         _ = waitUntil(timeout: 10, { app.alerts.count == 0 })
         Thread.sleep(forTimeInterval: 1)
         return true
+    }
+
+    /// Cancels the app's "Check now?" alert when it shows within `timeout` seconds.
+    @MainActor
+    func declineCheckOffer(_ app: XCUIApplication, timeout: TimeInterval) {
+        let alert = app.alerts.containing(.button, identifier: "confirm_button").firstMatch
+        guard alert.waitForExistence(timeout: timeout), alert.buttons["Check now"].exists else { return }
+        alert.buttons["Cancel"].tap()
+        _ = waitUntil(timeout: 10, { app.alerts.count == 0 })
     }
 
     /// Settings → Advanced security, where the check's rows are (ANDROID-PLAN 0.1.124 §4).
@@ -173,8 +262,10 @@ extension StagingTests {
     /// Devices & agents → the test agent ("iOS staging test agent") → Remove, confirmed; then the list is read again.
     /// Reports `AGENT_UNPAIR: removed|not_listed|failed` and `AGENT_LISTED_AFTER: yes|no`.
     @MainActor
-    func unpairAgent(_ app: XCUIApplication) {
+    func unpairAgent(_ app: XCUIApplication, pin: String, password: String) {
         let label = "iOS staging test agent"
+        // A check that falls due while the app opens covers every page: it is passed first.
+        if waitUntil(timeout: 3, { shown(app)["owner_check_pin"] != nil }) { _ = ownerCheck(app, pin: pin, password: password) }
         guard openFromDrawer(app, item: "drawer_devices", screen: "devices", what: "Devices & agents") else { return }
         let rows = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH 'device_' AND label CONTAINS %@", label))
@@ -188,6 +279,9 @@ extension StagingTests {
             return fail(app, "The agent's page did not open.")
         }
         let remove = app.buttons.matching(NSPredicate(format: "label == 'Remove'")).firstMatch
+        if !remove.waitForExistence(timeout: 10), shown(app)["owner_check_pin"] != nil {
+            _ = ownerCheck(app, pin: pin, password: password)
+        }
         guard remove.waitForExistence(timeout: 10) else {
             print("AGENT_UNPAIR: failed")
             return fail(app, "The agent's page has no Remove.")
@@ -207,6 +301,14 @@ extension StagingTests {
         print("AGENT_LISTED_AFTER: \(gone ? "no" : "yes")")
         if !gone { fail(app, "The agent is still listed after Remove.") }
     }
+}
+
+/// How ``StagingTests/testStagingOwedCheck()`` judges the passed check: the seconds the asks wait under it, how many
+/// asks were sent, and whether the replay should give in-app banners (notifications off) or system banners.
+struct CheckPlan {
+    let under: TimeInterval
+    let asks: Int
+    let inApp: Bool
 }
 
 /// What ``StagingTests/pickInterval(_:pin:password:label:longest:)`` did: the label selected before, the one chosen, and

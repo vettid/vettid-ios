@@ -66,6 +66,7 @@ extension StagingTests {
         continueAfterFailure = true
         _ = openFromDrawer(app, item: "drawer_messages", screen: "messages_screen", what: "Messages")
         print("OWED_PENDING_BEFORE: \(pendingShown(app) ? "yes" : "no")")
+        guard earlierAskCleared(app) else { return }
         let banner = app.descendants(matching: .any).matching(identifier: "arrival_banner").firstMatch
 
         scenario(item, app: app, banner: banner)
@@ -88,7 +89,7 @@ extension StagingTests {
         // The vault opened and left open (a staging vault stays unlocked after the tests).
         case "open": print("OWED_OPEN: \(open ? "unlocked" : "failed")")
         case "pair" where open: pairAgent(app)
-        case "unpair" where open: unpairAgent(app)
+        case "unpair" where open: unpairAgent(app, pin: pin, password: password)
         case "system_look" where open: systemLook(app)
         default: break
         }
@@ -413,10 +414,17 @@ extension StagingTests {
         var looks = 0
         var system = false
         var under = false
-        let until = Date().addingTimeInterval(40)
-        while Date() < until {
+        // Unlike the daily check, the account sheet leaves the shell visible to XCUITest (the indicator is read under it),
+        // so a banner under it would be seen. SpringBoard looked at about every 2 s for the whole 40 s.
+        let start = Date()
+        var nextLook = start
+        while Date().timeIntervalSince(start) < 40 {
             if banner.exists { under = true }
-            if looks < 12 { looks += 1; if systemBannerShown(app) { system = true } }
+            if Date() >= nextLook {
+                looks += 1
+                if systemBannerShown(app) { system = true }
+                nextLook = nextLook.addingTimeInterval(2)
+            }
             Thread.sleep(forTimeInterval: 0.5)
         }
         print("OWED_BANNER_UNDER_SHEET: \(under ? "shown" : "none")")
@@ -425,7 +433,9 @@ extension StagingTests {
         snap(app, "under_sheet")
         if under { fail(app, "The banner showed under the account sheet.") }
         if system { fail(app, "A system notification banner showed.") }
-        print("OWED_PENDING_UNDER_SHEET: \(pendingShown(app) ? "yes" : "no")")
+        let pending = pendingShown(app)
+        print("OWED_PENDING_UNDER_SHEET: \(pending ? "yes" : "no")")
+        if !pending { fail(app, "No ask was waiting under the account sheet; the sign-in did not reach the phone.") }
         closeSheet(app)
         let closed = waitUntil(timeout: 5) { !app.buttons["account_lock_vault"].exists }
         print("OWED_SHEET_CLOSED: \(closed ? "yes" : "no")")
@@ -495,9 +505,20 @@ extension StagingTests {
         list.isEmpty ? "none" : list.map { String(format: "%.1f-%.1f", $0.start, $0.end) }.joined(separator: ",")
     }
 
+    /// An ask left waiting by an earlier run waited out (up to its 10 minutes): a new sign-in for the same email would
+    /// replace it, and the phone may then show neither. False, with the failure recorded, when it is still there.
+    @MainActor
+    func earlierAskCleared(_ app: XCUIApplication) -> Bool {
+        guard pendingShown(app) else { return true }
+        let cleared = waitUntil(timeout: 630) { !pendingShown(app) }
+        print("OWED_EARLIER_ASK: \(cleared ? "cleared" : "still_waiting")")
+        if !cleared { fail(app, "An earlier ask is still waiting after 10 minutes.") }
+        return cleared
+    }
+
     /// Whether the approvals indicator shows a waiting ask.
     @MainActor
-    private func pendingShown(_ app: XCUIApplication) -> Bool {
+    func pendingShown(_ app: XCUIApplication) -> Bool {
         let any = app.descendants(matching: .any)
         return any["approvals_pill"].firstMatch.exists || any["approvals_pill_urgent"].firstMatch.exists
     }

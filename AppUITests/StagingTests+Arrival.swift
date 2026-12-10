@@ -94,12 +94,13 @@ extension StagingTests {
     func systemBannerShown(_ app: XCUIApplication) -> Bool {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let any = springboard.descendants(matching: .any)
-        // The short look of this app's notification only (its label names the app), never another app's.
-        let short = NSPredicate(format: "identifier IN %@ AND label CONTAINS[c] %@", Self.bannerIDs, "VettID")
+        // The short look of this app's notification only: its label starts with the app's name ("<APP NAME>, now, …").
+        // Another app's may name VettID in its text (the sign-in's email in Mail), so a label merely holding it is not enough.
+        let short = NSPredicate(format: "identifier IN %@ AND label BEGINSWITH[c] %@", Self.bannerIDs, "VettID")
         if any.matching(short).firstMatch.exists { return true }
         // Never an icon: a home screen's top row names the app at the top of the screen too.
         let named = any.matching(NSPredicate(
-            format: "label CONTAINS[c] %@ AND elementType != %@", "VettID", NSNumber(value: XCUIElement.ElementType.icon.rawValue)
+            format: "label BEGINSWITH[c] %@ AND elementType != %@", "VettID", NSNumber(value: XCUIElement.ElementType.icon.rawValue)
         ))
         // A label naming the app: a banner only in the top quarter of the screen, and not a full-screen element.
         let height = app.frame.height > 0 ? app.frame.height : 800
