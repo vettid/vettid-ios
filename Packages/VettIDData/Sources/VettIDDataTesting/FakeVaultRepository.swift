@@ -442,6 +442,8 @@ extension FakeVaultRepository: OwnerCheckRepository {
         lastPassword = password
         lastHoldOff = holdOff
         let r = checkResults.isEmpty ? passed() : checkResults.removeFirst()
+        // As the manager: a check passed with the vault open counts in `passes` (an unlock's does not).
+        if r == .passed { ownerCheck?.passes += 1 }
         if r == .passed, let holdOff, var v = ownerCheck {
             v.hold = false
             v.holdOffUntil = holdOff.until
