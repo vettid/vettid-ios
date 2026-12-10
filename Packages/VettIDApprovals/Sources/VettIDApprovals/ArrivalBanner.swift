@@ -63,6 +63,8 @@ public final class ArrivalBanner {
     /// The asks whose notification shows no banner, by the notifier's read: their banner replaces the one showing at the next
     /// update.
     @ObservationIgnored private var replacing: Set<String> = []
+    /// The asks a passed check's replay named, not listed yet (``waitingAsk(kind:ref:itemID:)``): their items, by key.
+    @ObservationIgnored private var named: [String: String] = [:]
     /// The asks whose own request screen the member opened (``opened(_:)``): delivered, as a banner would be.
     @ObservationIgnored private var seen: Set<String> = []
     /// The arrival order of the asks in the ledger, so that one put back keeps its place.
@@ -171,7 +173,7 @@ public final class ArrivalBanner {
         laterAsksTaken(taken)
         choices.gatesOpen = open
         for k in taken.quiet { choices.choose(k, .system) }
-        record(taken.others + taken.arrivals, entries: entries, loaded: loaded, text: text)
+        record(taken.others + taken.arrivals + namedListed(entries, loaded: loaded), entries: entries, loaded: loaded, text: text)
         if active, !covered(), presented(), !due.isEmpty { watchPresentation() } else { stopWatching() }
         let replace = replacing
         replacing = []
@@ -292,6 +294,14 @@ public final class ArrivalBanner {
         lowerBarrierIfSettled()
     }
 
+    /// A passed check's replay names a waiting ask (``FeedManager/onWaitingAsk``), posted or not: one held back by the check never
+    /// arrived here, and is owed its in-app banner once listed unless the replay delivers one (IOS-PLAN 0.1.96 §4.12).
+    public func waitingAsk(kind: String, ref: String?, itemID: String) {
+        guard let key = FeedAsks.approvalKey(kind, ref: ref) else { return }
+        named[key] = itemID
+        revision += 1
+    }
+
     /// A passed daily check's replay posts [kind] [ref]'s notification again (``FeedManager/onWaitingAsk``): an owed ask of
     /// it waits for that replay (IOS-PLAN 0.1.96 §4.12). The wait ends when the notification is handed over (with a banner,
     /// delivered), when the notifier's read says it shows none (not posted, or notifications off: then the owed banner shows),
@@ -388,6 +398,19 @@ public final class ArrivalBanner {
             choices.shownSinceCheck.formIntersection(keys)
         }
         order = order.filter { k, _ in due.contains { $0.arrival.key == k } || current?.arrival.key == k }
+    }
+
+    /// The named asks listed now, as arrivals (time-critical, not delivered, showing or owed already). Once the barrier is down a
+    /// known list without one ends it (answered or expired); a read while it is up may not have it yet.
+    private func namedListed(_ entries: [PendingApproval], loaded: Bool) -> [ApprovalArrival] {
+        guard !named.isEmpty else { return [] }
+        let listed: [ApprovalArrival] = entries.compactMap { e in
+            guard let itemID = named.removeValue(forKey: e.key), let kind = ApprovalArrivals.kind(of: e), !delivered(e.key),
+                  current?.arrival.key != e.key, !due.contains(where: { $0.arrival.key == e.key }) else { return nil }
+            return ApprovalArrival(key: e.key, itemID: itemID, kind: kind, entry: e)
+        }
+        if loaded, !barrier { named = [:] }
+        return listed
     }
 
     /// Whether [key] was delivered: a banner of either kind, or its own request screen opened.
@@ -543,6 +566,7 @@ public final class ArrivalBanner {
     public func forget() {
         reset()
         due = []
+        named = [:]
         seen = []
         order = [:]
         choices.forgetDelivered()

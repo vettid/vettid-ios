@@ -1,0 +1,88 @@
+import Foundation
+import Testing
+@testable import VettIDApprovals
+@testable import VettIDData
+
+/// An ask that came while the daily check held the feed back (IOS-PLAN 0.1.96 §4.12): it never arrived here, and a passed
+/// check's replay names it (``ArrivalBanner/waitingAsk(kind:ref:itemID:)``). "An ask the replay delivers a banner for is no
+/// longer owed; one it does not (notifications off, the read failed, for example) gets its owed in-app banner."
+extension OneBannerLaterAskTests {
+    /// Notifications off: the replay posts nothing for it, and its owed in-app banner shows once the barrier is down.
+    @Test func anAskUnderTheCheckWithNotificationsOffGetsItsOwedBanner() async {
+        let b = banner()
+        b.replayBarrier(true)
+        b.waitingAsk(kind: Self.signin, ref: "a1", itemID: "i1")
+        b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current == nil, "the barrier is up")
+        b.replayBarrier(false)
+        b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current?.arrival.key == "auth:a1", "owed: no banner of either kind was delivered")
+        #expect(b.current?.arrival.itemID == "i1")
+    }
+
+    /// Notifications on: the replay's system banner is the one banner, and no in-app banner follows.
+    @Test func anAskUnderTheCheckWithNotificationsOnGetsOnlyTheReplaysBanner() async {
+        let gate = TestGate()
+        let b = heldBanner(gate)
+        defer { gate.open() }
+        b.replayBarrier(true)
+        b.waitingAsk(kind: Self.signin, ref: "a1", itemID: "i1")
+        alerting.withLock { _ = $0.insert("i1") }
+        b.replaying(kind: Self.signin, ref: "a1", itemID: "i1")
+        b.replayBarrier(false)
+        b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current == nil, "its posting is waited for")
+        var replay = Note(kind: Self.signin, ref: "a1", connectionID: "c1")
+        replay.replay = true
+        #expect(await answerNow(b, replay) == .usual, "the replay's system banner")
+        b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current == nil && b.dueKeys.isEmpty, "delivered: no second banner")
+    }
+
+    /// The list read after the pass does not have the ask yet: it stays named until the barrier is down, then a known list
+    /// without it (answered elsewhere, expired) ends it.
+    @Test func anAskUnderTheCheckWaitsForTheListAndGoesWhenNotListed() async {
+        let b = banner()
+        b.replayBarrier(true)
+        b.waitingAsk(kind: Self.signin, ref: "a1", itemID: "i1")
+        b.update(entries: [], mayShow: true, text: { $0.key })
+        b.replayBarrier(false)
+        b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current?.arrival.key == "auth:a1", "listed after the first read")
+        b.dismiss()
+
+        let c = banner()
+        c.replayBarrier(true)
+        c.waitingAsk(kind: Self.signin, ref: "a1", itemID: "i1")
+        c.replayBarrier(false)
+        c.update(entries: [], mayShow: true, text: { $0.key })
+        c.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+        #expect(c.current == nil && c.dueKeys.isEmpty, "not listed once the barrier was down: gone")
+    }
+
+    /// Its own request screen opened in front before the barrier came down: delivered, so no banner.
+    @Test func anAskUnderTheCheckWhoseScreenWasOpenedIsNotOwed() async {
+        let b = banner()
+        b.replayBarrier(true)
+        b.waitingAsk(kind: Self.signin, ref: "a1", itemID: "i1")
+        b.update(entries: [Self.a1], mayShow: false, text: { $0.key })
+        var gates = ArrivalGates()
+        gates.active = true
+        gates.inFront = true
+        b.opened("auth:a1", gates: gates)
+        b.replayBarrier(false)
+        b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current == nil && b.dueKeys.isEmpty)
+    }
+
+    /// A wipe forgets what the replay named.
+    @Test func aWipeForgetsTheAsksTheReplayNamed() async {
+        let b = banner()
+        b.replayBarrier(true)
+        b.waitingAsk(kind: Self.signin, ref: "a1", itemID: "i1")
+        b.forget()
+        b.replayBarrier(false)
+        b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current == nil && b.dueKeys.isEmpty)
+    }
+}

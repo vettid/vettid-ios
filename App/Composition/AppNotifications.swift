@@ -150,8 +150,11 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
 
     /// A passed check's replay of [item]: the notifier posts it, and an owed ask of it waits for that posting only. A replay
     /// skipped (the Notifications list or the ask's screen in front) leaves the earlier posting, whose handoff is over: nothing
-    /// waits for it.
+    /// waits for it. The in-app banner is told of the ask first, posted or not: one that came while the check held the feed
+    /// back never arrived there, and with no banner from the replay (notifications off) it is owed its in-app banner
+    /// (IOS-PLAN 0.1.96 §4.12).
     func replay(_ item: FeedItem, _ notifier: FeedNotifier?) {
+        arrivals.waitingAsk(kind: item.kind, ref: item.ref, itemID: item.itemID)
         guard let posting = notifier?.replayed(item) else { return }
         arrivals.replaying(kind: item.kind, ref: item.ref, itemID: item.itemID, posting: posting)
     }
