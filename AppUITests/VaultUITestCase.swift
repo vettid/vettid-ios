@@ -169,7 +169,10 @@ class VaultUITestCase: XCTestCase {
             field.tap()
             _ = waitUntil(timeout: 2, focused)
         }
-        field.typeText(text)
+        // Typed through the app once the field has the focus: a check the member asked for is a modal layer, which
+        // XCUITest reads as an alert that does not hold the field once the keyboard is up, so typing into the field itself
+        // ran the interruption handlers and the default one tapped the check's Cancel.
+        if focused() { XCUIApplication().typeText(text) } else { field.typeText(text) }
     }
 
     /// Polls [condition] every half second until it holds or [timeout] passes.
