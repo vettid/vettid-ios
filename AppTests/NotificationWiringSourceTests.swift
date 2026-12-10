@@ -86,9 +86,6 @@ struct NotificationWiringSourceTests {
         ])
     }
 
-    /// One banner per request (IOS-PLAN 0.1.95 §4.12): `willPresent` answers a request's notification by the banner's choices,
-    /// with the notifier's own rule for posting as what holds it back, removes it when the answer is none, and presents any
-    /// other notification as `SystemNotificationPoster` says.
     /// A passed check's replay names each waiting ask to the in-app banner before the notifier's answer, so one the replay
     /// posts nothing for (notifications off) is owed its in-app banner (IOS-PLAN 0.1.96 §4.12).
     @Test(.enabled(if: NotificationWiringSourceTests.onSimulator, "the sources are not on a phone"))
@@ -100,6 +97,9 @@ struct NotificationWiringSourceTests {
         if let named, let posted { #expect(named + 1 == posted, "named first, then the notifier's answer") }
     }
 
+    /// One banner per request (IOS-PLAN 0.1.95 §4.12): `willPresent` answers a request's notification by the banner's choices,
+    /// with the notifier's own rule for posting as what holds it back, removes it when the answer is none, and presents any
+    /// other notification as `SystemNotificationPoster` says.
     @Test(.enabled(if: NotificationWiringSourceTests.onSimulator, "the sources are not on a phone"))
     func willPresentAnswersARequestByTheBannersChoices() throws {
         try pinned("App/Composition/AppNotifications.swift", [

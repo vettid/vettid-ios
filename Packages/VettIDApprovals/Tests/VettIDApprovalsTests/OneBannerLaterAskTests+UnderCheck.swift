@@ -103,6 +103,52 @@ extension OneBannerLaterAskTests {
         #expect(b.current == nil && b.dueKeys.isEmpty, "its banner was decided at its arrival")
     }
 
+    /// Delivered for good (IOS-PLAN 0.1.96 §4.12): once its in-app banner showed, the feed sending its item again (a batch's
+    /// later ask growing it, say) brings no second banner, nor does a later check's replay.
+    @Test func anAskUnderTheCheckShownOnceIsNotOwedAgainLater() async {
+        let b = banner()
+        b.replayBarrier(true)
+        b.waitingAsk(kind: Self.signin, ref: "a1", itemID: "i1")
+        b.replayBarrier(false)
+        b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current?.arrival.key == "auth:a1")
+        await timesOut(b)
+        b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
+        b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current == nil && b.dueKeys.isEmpty, "the feed's item again")
+        b.replayBarrier(true)
+        b.waitingAsk(kind: Self.signin, ref: "a1", itemID: "i1")
+        b.replayBarrier(false)
+        b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current == nil && b.dueKeys.isEmpty, "a later check")
+    }
+
+    /// The app lock or the background (a reset) between the replay and the list keeps what the replay named.
+    @Test func aResetKeepsTheAsksTheReplayNamed() async {
+        let b = banner()
+        b.replayBarrier(true)
+        b.waitingAsk(kind: Self.signin, ref: "a1", itemID: "i1")
+        b.reset()
+        b.replayBarrier(false)
+        b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current?.arrival.key == "auth:a1")
+    }
+
+    /// Notifications allowed with the banner style None: the replay posts it, the notifier's read says no banner shows, and
+    /// the owed in-app banner shows.
+    @Test func anAskUnderTheCheckWithBannerStyleNoneGetsItsOwedBanner() async {
+        let b = banner()
+        b.replayBarrier(true)
+        b.waitingAsk(kind: Self.signin, ref: "a1", itemID: "i1")
+        let revision = b.revision
+        b.replaying(kind: Self.signin, ref: "a1", itemID: "i1")
+        b.replayBarrier(false)
+        b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+        #expect(await waitUntil { b.revision > revision + 1 }, "the read ended")
+        b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current?.arrival.key == "auth:a1")
+    }
+
     /// The banner showing runs its time out, with nothing else due.
     func timesOut(_ b: ArrivalBanner) async {
         #expect(await clock.waitForAsks(1, of: ArrivalBanner.shortDuration), "the banner's time began")

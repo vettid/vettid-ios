@@ -126,7 +126,7 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// The feed's arrivals, changes and clears, to the notifier and to the in-app banner (a replayed waiting ask,
-    /// ``FeedManager/onWaitingAsk``, goes to the notifier only).
+    /// ``FeedManager/onWaitingAsk``, is posted by the notifier and named to the in-app banner, ``replay(_:_:)``).
     private func wireArrivals(_ feed: FeedManager, _ notifier: FeedNotifier) {
         feed.onArrival = { [weak notifier, weak self] in
             self?.arrivals.arrived(kind: $0.kind, ref: $0.ref, itemID: $0.itemID)

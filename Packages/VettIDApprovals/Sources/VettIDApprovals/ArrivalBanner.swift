@@ -404,7 +404,7 @@ public final class ArrivalBanner {
     private func namedListed(_ entries: [PendingApproval], loaded: Bool) -> [ApprovalArrival] {
         guard !named.isEmpty else { return [] }
         let listed: [ApprovalArrival] = entries.compactMap { e in
-            guard let itemID = named.removeValue(forKey: e.key), let kind = ApprovalArrivals.kind(of: e), !arrivals.took(e.key),
+            guard let itemID = named.removeValue(forKey: e.key), let kind = ApprovalArrivals.kind(of: e), arrivals.take(e.key),
                   !delivered(e.key), !choices.shownSinceCheck.contains(e.key), current?.arrival.key != e.key,
                   !due.contains(where: { $0.arrival.key == e.key }) else { return nil }
             return ApprovalArrival(key: e.key, itemID: itemID, kind: kind, entry: e)
