@@ -206,7 +206,15 @@ extension StagingTests {
         declineCheckOffer(app, timeout: 1)
         openAdvancedSecurity(app)
         let row = app.descendants(matching: .any)["owner_check_interval"].firstMatch
-        guard reveal(app, row) else { return nil }
+        if !reveal(app, row) {
+            // A longer interval applies from the check after it, so the one before can still fall due here and cover the
+            // screen: passed, and the row looked for once more.
+            guard waitUntil(timeout: 5, { shown(app)["owner_check_pin"] != nil }), ownerCheck(app, pin: pin, password: password)
+            else { return nil }
+            declineCheckOffer(app, timeout: 1)
+            openAdvancedSecurity(app)
+            guard reveal(app, row) else { return nil }
+        }
         row.tap()
         let cancel = app.buttons["choice_cancel"]
         guard cancel.waitForExistence(timeout: 10) else { return nil }
