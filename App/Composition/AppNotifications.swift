@@ -126,7 +126,7 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// The feed's arrivals, changes and clears, to the notifier and to the in-app banner (a replayed waiting ask,
-    /// ``FeedManager/onWaitingAsk``, goes to the notifier only).
+    /// ``FeedManager/onWaitingAsk``, is posted by the notifier and named to the in-app banner, ``replay(_:_:)``).
     private func wireArrivals(_ feed: FeedManager, _ notifier: FeedNotifier) {
         feed.onArrival = { [weak notifier, weak self] in
             self?.arrivals.arrived(kind: $0.kind, ref: $0.ref, itemID: $0.itemID)
@@ -150,8 +150,11 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
 
     /// A passed check's replay of [item]: the notifier posts it, and an owed ask of it waits for that posting only. A replay
     /// skipped (the Notifications list or the ask's screen in front) leaves the earlier posting, whose handoff is over: nothing
-    /// waits for it.
+    /// waits for it. The in-app banner is told of the ask first, posted or not: one that came while the check held the feed
+    /// back never arrived there, and with no banner from the replay (notifications off) it is owed its in-app banner
+    /// (IOS-PLAN 0.1.96 §4.12).
     func replay(_ item: FeedItem, _ notifier: FeedNotifier?) {
+        arrivals.waitingAsk(kind: item.kind, ref: item.ref, itemID: item.itemID)
         guard let posting = notifier?.replayed(item) else { return }
         arrivals.replaying(kind: item.kind, ref: item.ref, itemID: item.itemID, posting: posting)
     }

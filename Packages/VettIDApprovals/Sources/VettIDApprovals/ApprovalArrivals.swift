@@ -391,6 +391,11 @@ public struct ApprovalArrivals: Equatable, Sendable {
     /// The key types of a batch's asks (``FeedAsks/askKinds``).
     static let batchKinds = ["auth:", "grant:", "critical:"]
 
+    /// Takes [key] as a passed check's replay named it (``ArrivalBanner/waitingAsk(kind:ref:itemID:)``): true unless its
+    /// arrival was taken already, here or by an earlier replay, whose banner was decided then (owed or delivered). Taken, it is
+    /// never an arrival again: the feed sending its item once more, or a later check's replay, owes it nothing.
+    public mutating func take(_ key: String) -> Bool { shown.insert(key).inserted }
+
     /// The vault locked, a hold or the app lock began, or the app went to the background: what waits is forgotten (it would
     /// come as a banner long after), and what was announced stays so.
     public mutating func reset() {
