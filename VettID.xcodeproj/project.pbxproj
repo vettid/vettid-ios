@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		0037DD7A8EFC27D0801DC7AC /* VettIDCalls in Frameworks */ = {isa = PBXBuildFile; productRef = B76B12BEDBC1EB9066999B04 /* VettIDCalls */; };
 		0114F589FE03C4A53FFA161B /* CallScreenSurfacesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65EB9005AC2A9B7450B243F2 /* CallScreenSurfacesTests.swift */; };
+		0129C1971F7B6AE032C7FABA /* StagingTests+Owed.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39B4AB4B72BB97ADAF9F4F12 /* StagingTests+Owed.swift */; };
 		01AF98BA1A9A48F4D0B40B20 /* VettIDNotifications in Frameworks */ = {isa = PBXBuildFile; productRef = 14A670CF662E7189011EDFDB /* VettIDNotifications */; };
 		01B22EFC531F1254BBFF19EC /* VettIDMedia in Frameworks */ = {isa = PBXBuildFile; productRef = 119A448A26B03C3DFE1408E4 /* VettIDMedia */; };
 		0312DA9D2B04CA6C9CCBA677 /* StagingTests+SignIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E64F5D58939E907529DC4FA /* StagingTests+SignIn.swift */; };
@@ -75,6 +76,7 @@
 		6C78BEF34322DEFA23FAF443 /* SecureInputTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27784FA957AF2CC5794ED472 /* SecureInputTests.swift */; };
 		732235F0D7CDBADC340E6D41 /* AppWipeTargets.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDBF1FF3D70DF0D8E826048E /* AppWipeTargets.swift */; };
 		73BB80548EC5E12691B5059B /* SecureHardware.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BC7B2415F948B243F5CAD54 /* SecureHardware.swift */; };
+		759B75F2A7AC4326D859771E /* StagingTests+OwedCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36D9DAAD0D4FA63B87FE8F25 /* StagingTests+OwedCheck.swift */; };
 		760F9317959DB02A78B5F485 /* CameraUsageDescriptionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3E562565C9E85E0B7683321 /* CameraUsageDescriptionTests.swift */; };
 		76FAB065F21D6EF0D5CEC7D6 /* NotificationTapSettlingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B1285B5880035FCD47D77B2 /* NotificationTapSettlingTests.swift */; };
 		78B69B5985C2A90BE9CDE2E3 /* AutofillUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4977836D2D29FA1872AA606 /* AutofillUITests.swift */; };
@@ -218,8 +220,10 @@
 		2D4DA90211D97D9417FAC02C /* StagingTests+Messages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StagingTests+Messages.swift"; sourceTree = "<group>"; };
 		2EAA1051D68BE8B6888B7634 /* VettIDVault */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VettIDVault; path = Packages/VettIDVault; sourceTree = SOURCE_ROOT; };
 		315C075B82D0070840AA3DE0 /* OwnerCheckCatalogUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OwnerCheckCatalogUITests.swift; sourceTree = "<group>"; };
+		36D9DAAD0D4FA63B87FE8F25 /* StagingTests+OwedCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StagingTests+OwedCheck.swift"; sourceTree = "<group>"; };
 		379BF99947832400DA30D6DC /* ApprovalDocumentDrawingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApprovalDocumentDrawingTests.swift; sourceTree = "<group>"; };
 		39A6F272A462838C1C0D7D29 /* VettIDHistory */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VettIDHistory; path = Packages/VettIDHistory; sourceTree = SOURCE_ROOT; };
+		39B4AB4B72BB97ADAF9F4F12 /* StagingTests+Owed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StagingTests+Owed.swift"; sourceTree = "<group>"; };
 		412ACBC39A6E3761D83FDE48 /* AppEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppEnvironment.swift; sourceTree = "<group>"; };
 		413317A388BA8F9F2776CB1B /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
 		461CF475BEF16D6D464D6ECE /* VaultUITestCase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultUITestCase.swift; sourceTree = "<group>"; };
@@ -425,6 +429,8 @@
 				A84B69E505CEC2E1129233E9 /* StagingTests+Connect.swift */,
 				9506AF3AA287477B16E8612D /* StagingTests+Mesh.swift */,
 				2D4DA90211D97D9417FAC02C /* StagingTests+Messages.swift */,
+				39B4AB4B72BB97ADAF9F4F12 /* StagingTests+Owed.swift */,
+				36D9DAAD0D4FA63B87FE8F25 /* StagingTests+OwedCheck.swift */,
 				1AFE8FE46F7ABE0D9CA0684B /* StagingTests+Photos.swift */,
 				24559846CBCA58120178ADCA /* StagingTests+ReleaseGate.swift */,
 				1E64F5D58939E907529DC4FA /* StagingTests+SignIn.swift */,
@@ -995,6 +1001,8 @@
 				27B46D91B919FFCEA4228483 /* StagingTests+Connect.swift in Sources */,
 				EB2DE1A4E67EB0C6E529D097 /* StagingTests+Mesh.swift in Sources */,
 				0E4BA253AB8E8655B797C7F6 /* StagingTests+Messages.swift in Sources */,
+				0129C1971F7B6AE032C7FABA /* StagingTests+Owed.swift in Sources */,
+				759B75F2A7AC4326D859771E /* StagingTests+OwedCheck.swift in Sources */,
 				92ABE83488BD43FFAE0F21B4 /* StagingTests+Photos.swift in Sources */,
 				3E536FB22BDF591219171CB0 /* StagingTests+ReleaseGate.swift in Sources */,
 				0312DA9D2B04CA6C9CCBA677 /* StagingTests+SignIn.swift in Sources */,

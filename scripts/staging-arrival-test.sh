@@ -11,6 +11,7 @@
 #
 #   scripts/staging-arrival-test.sh --device <id> --inputs <file> [--email-from <file>] [--view | --view-late]
 #                                   [--expect-system-banner] [--build] [--skip-build] [--keep-result]
+#                                   [--test testStagingOwedBanner --item <item>] [--starts <n>] [--gap <s>]
 #
 #   --device <id>        the iPhone (`xcrun devicectl list devices`)
 #   --inputs <file>      a private file outside the repository (chmod 600) with VETTID_STAGING_PIN and
@@ -26,8 +27,26 @@
 #                        skipped without inputs)
 #   --skip-build         reuse the last build-for-testing (one of --build and --skip-build is required)
 #   --keep-result        keep the result bundle, whose screenshots show the banner, the indicator and Approvals
+#   --test <test>        testStagingApprovalsArrival (the default) or testStagingOwedBanner, the owed in-app banners
+#                        (IOS-PLAN 0.1.96 §4.12), whose scenario --item names (VETTID_STAGING_OWED_ITEM; see the test)
+#   --agent-dir <dir>    a vettid-agent connector for the second connection's ask (test-only, staging-only): DIR holds
+#                        the binary (vettid-agent), its passphrase file (pass, owner-only; the connector refuses one
+#                        without at least three of lower-case, upper-case, digits and symbols) and its state (state/).
+#                        With --item pair the test's "AGENT_PAIR_LINK: <link>" line is taken out of the output and
+#                        handed to "vettid-agent pair" on standard input (never printed); the six-digit code the
+#                        connector shows is copied to the test runner's Documents/agent_sas.txt on the iPhone, for the
+#                        test to compare before it approves. With --agent-ask the connector asks for access (a tool
+#                        call over "vettid-agent mcp" with no session) --agent-gap seconds after the sign-ins start;
+#                        "AGENT_ASK: requested|<other>" reports the tool's answer
+#   --starts <n>         the sign-ins started at "ARRIVAL_READY: yes" (0 to 4, 0 only with --agent-ask; default 1),
+#                        --gap seconds apart (default 0.2). The starts are reported as "ARRIVAL_SIGNIN_START<k>: <code>";
+#                        a 429 (the site's limit) stops further starts. The service keeps one pending sign-in per email:
+#                        a later start replaces the earlier one
 #
-# The sign-in costs one of the site's 30 starts per client address per hour; this script starts one and never retries.
+# Each sign-in costs one of the site's 30 starts per client address per hour; this script starts --starts of them and
+# never retries. The vault raises at most 10 sign-in asks per 24 hours from the service's connection (VAULT-MESSAGING
+# §10.4.1, a window opened by the first ask); later ones are answered "denied" after a delay and never reach the phone,
+# though the start still answers 202. A day's runs that need a sign-in budget for that; --starts 0 --agent-ask does not.
 # The address never reaches the command line or the output: it goes to the site through a file in a private temporary
 # directory, removed however the run ends, and is not handed to the test. The match code is not used. The run takes
 # about six minutes (the request is left to expire). It exits non-zero when the test fails, never got ready, or the
@@ -40,7 +59,7 @@ HOST=${VETTID_MEMBER_HOST:-member.staging.vettid.org}
 
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
-DEVICE="" INPUTS="" EMAIL_FROM="" VIEW=0 EXPECT_SYSTEM=0 BUILD=0 SKIP=0 KEEP=0
+DEVICE="" INPUTS="" EMAIL_FROM="" VIEW=0 EXPECT_SYSTEM=0 BUILD=0 SKIP=0 KEEP=0 TEST=testStagingApprovalsArrival ITEM="" STARTS=1 GAP=0.2 AGENT_DIR="" AGENT_ASK=0 AGENT_GAP=0.2
 need() { [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || { echo "$1 needs a value (see --help)" >&2; exit 2; }; }
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -53,12 +72,37 @@ while [[ $# -gt 0 ]]; do
     --build) BUILD=1; shift ;;
     --skip-build) SKIP=1; shift ;;
     --keep-result) KEEP=1; shift ;;
+    --test) need "$1" "${2:-}"; TEST=${2:-}; shift 2 ;;
+    --item) need "$1" "${2:-}"; ITEM=${2:-}; shift 2 ;;
+    --starts) need "$1" "${2:-}"; STARTS=${2:-}; shift 2 ;;
+    --gap) need "$1" "${2:-}"; GAP=${2:-}; shift 2 ;;
+    --agent-dir) need "$1" "${2:-}"; AGENT_DIR=${2:-}; shift 2 ;;
+    --agent-ask) AGENT_ASK=1; shift ;;
+    --agent-gap) need "$1" "${2:-}"; AGENT_GAP=${2:-}; shift 2 ;;
     -h|--help) usage ;;
     *) echo "unknown argument: $1" >&2; usage ;;
   esac
 done
 [[ "${HOST}" =~ ^[a-z0-9.-]+\.staging\.vettid\.org$ ]] || { echo "refusing: VETTID_MEMBER_HOST must be a host name ending in .staging.vettid.org" >&2; exit 1; }
 if [[ ${BUILD} -eq 0 && ${SKIP} -eq 0 ]]; then echo "give --build (build first) or --skip-build (reuse the last build)" >&2; exit 2; fi
+case "${TEST}" in testStagingApprovalsArrival|testStagingOwedBanner|testStagingOwedCheck) ;; *) echo "--test: testStagingApprovalsArrival, testStagingOwedBanner or testStagingOwedCheck" >&2; exit 2 ;; esac
+[[ "${STARTS}" =~ ^[0-4]$ ]] || { echo "--starts must be 0 to 4" >&2; exit 2; }
+if [[ ${STARTS} -eq 0 && ${AGENT_ASK} -eq 0 ]]; then echo "--starts 0 needs --agent-ask (the agent's ask alone)" >&2; exit 2; fi
+[[ "${GAP}" =~ ^[0-9]{1,2}(\.[0-9]{1,2})?$ ]] || { echo "--gap must be seconds (0 to 99.99)" >&2; exit 2; }
+[[ "${AGENT_GAP}" =~ ^[0-9]{1,2}(\.[0-9]{1,2})?$ ]] || { echo "--agent-gap must be seconds (0 to 99.99)" >&2; exit 2; }
+if [[ ( ${AGENT_ASK} -eq 1 || "${ITEM}" == pair ) && ! -x "${AGENT_DIR}/vettid-agent" ]]; then
+  echo "--agent-ask and --item pair need --agent-dir with the vettid-agent binary" >&2; exit 2
+fi
+[[ "${ITEM}" =~ ^[a-z_]*$ ]] || { echo "--item: lower-case letters and _ only" >&2; exit 2; }
+# Under a due check the vault holds and pauses agents (VAULT-MESSAGING §3.6): an agent's ask cannot wait under it.
+# One start: more spend the vault's 10 sign-in asks a day, and two could wait at once.
+if [[ "${TEST}" == testStagingOwedCheck && "${ITEM}" != restore && ${STARTS} -ne 1 ]]; then
+  echo "--starts must be 1 for testStagingOwedCheck" >&2; exit 2
+fi
+if [[ "${TEST}" == testStagingOwedCheck && ${AGENT_ASK} -eq 1 ]]; then
+  echo "--agent-ask does not apply to testStagingOwedCheck: the vault pauses agents while the check is due" >&2; exit 2
+fi
+if [[ "${TEST}" == testStagingOwedBanner && -z "${ITEM}" ]]; then echo "--test testStagingOwedBanner needs --item" >&2; exit 2; fi
 [[ -n "${DEVICE}" && -n "${INPUTS}" ]] || { echo "--device and --inputs are required" >&2; usage; }
 
 private_file() {
@@ -89,18 +133,23 @@ unset EMAIL
 
 if [[ ${BUILD} -eq 1 ]]; then
   echo "== build (Staging)"
-  scripts/staging-ui-test.sh --device "${DEVICE}" --test testStagingApprovalsArrival
+  scripts/staging-ui-test.sh --device "${DEVICE}" --test "${TEST}"
 fi
 
 # The test's inputs: the private file and the option, in a temporary copy.
 IN="${WORK}/inputs"
-grep -v -E '^(VETTID_STAGING_EMAIL|VETTID_STAGING_ARRIVAL_VIEW|VETTID_STAGING_ARRIVAL_EXPECT_SYSTEM_BANNER|VETTID_STAGING_WAIT)=' \
+grep -v -E '^(VETTID_STAGING_EMAIL|VETTID_STAGING_ARRIVAL_VIEW|VETTID_STAGING_ARRIVAL_EXPECT_SYSTEM_BANNER|VETTID_STAGING_WAIT|VETTID_STAGING_OWED_ITEM|VETTID_STAGING_OWED_ASKS)=' \
   "${INPUTS}" >"${IN}" || true
 if [[ "${VIEW}" != 0 ]]; then printf '\nVETTID_STAGING_ARRIVAL_VIEW=%s\n' "${VIEW}" >>"${IN}"; fi
 if [[ ${EXPECT_SYSTEM} -eq 1 ]]; then printf '\nVETTID_STAGING_ARRIVAL_EXPECT_SYSTEM_BANNER=1\n' >>"${IN}"; fi
+if [[ -n "${ITEM}" ]]; then printf '\nVETTID_STAGING_OWED_ITEM=%s\n' "${ITEM}" >>"${IN}"; fi
+# The owner-check test counts one banner per waiting ask: the sign-ins leave one (a later start replaces the earlier).
+if [[ "${TEST}" == testStagingOwedCheck ]]; then
+  printf '\nVETTID_STAGING_OWED_ASKS=1\n' >>"${IN}"
+fi
 chmod 600 "${IN}"
 
-args=(--device "${DEVICE}" --test testStagingApprovalsArrival --inputs "${IN}" --skip-build)
+args=(--device "${DEVICE}" --test "${TEST}" --inputs "${IN}" --skip-build)
 if [[ ${KEEP} -eq 1 ]]; then args+=(--keep-result); fi
 
 # The test's lines go through a pipe, so that the sign-in starts the moment the phone is ready.
@@ -109,25 +158,105 @@ mkfifo "${WORK}/lines"
 # final lock of the vault. xcodebuild may still cancel the test on the interrupt itself: then the vault stays unlocked;
 # lock it by hand.
 trap '' INT HUP
-scripts/staging-ui-test.sh "${args[@]}" >"${WORK}/lines" 2>&1 &
+PAIR_LOG="${WORK}/pair.log"
+# Set for every run: it only lets an AGENT_PAIR_LINK line through to this script, which never prints it.
+VETTID_ARRIVAL_PAIR=1 scripts/staging-ui-test.sh "${args[@]}" >"${WORK}/lines" 2>&1 &
 pid=$!
-started=0 start_code=none marks=""
+started=0 start_code=none marks="" count=0 limited=0
+# One sign-in start; a 429 (the site's limit) stops the later ones. The first start's answer is the one checked at the end.
+start_one() {
+  count=$((count + 1))
+  local code
+  code=$(curl -sS --max-time 30 -c "${WORK}/jar${count}" -X POST -H 'Content-Type: application/json' \
+    --data-binary "@${WORK}/body" -o "${WORK}/out${count}" -w '%{http_code}' "https://${HOST}/api/signin/start") || true
+  if [[ ${count} -eq 1 ]]; then start_code=${code}; echo "ARRIVAL_SIGNIN_START: ${code:-none}"; fi
+  echo "ARRIVAL_SIGNIN_START${count}: ${code:-none}"
+  echo "ARRIVAL_SIGNIN_START${count}_EPOCH: $(perl -MTime::HiRes=time -e 'printf "%.1f", time')"
+  if [[ "${code}" == 429 ]]; then limited=1; echo "the site's sign-in limit (429): no more starts" >&2; fi
+}
+# The agent's pairing: the link to its standard input, its six-digit code to the test runner on the iPhone.
+agent_pair() {
+  local link=$1
+  mkdir -p "${AGENT_DIR}/state"; chmod 700 "${AGENT_DIR}" "${AGENT_DIR}/state"
+  # The connector's log stays in the work folder, removed when the script ends.
+  : >"${PAIR_LOG}"; chmod 600 "${PAIR_LOG}"
+  # The connector's standard error, line by line: its six-digit code goes only to the test runner (through a file removed
+  # at once); every other line is kept with each digit masked.
+  ( set +e
+    printf '%s\n' "${link}" | "${AGENT_DIR}/vettid-agent" pair --state-dir "${AGENT_DIR}/state" --passphrase \
+      --passphrase-file "${AGENT_DIR}/pass" --label "iOS staging test agent" 2>&1 >/dev/null |
+    while IFS= read -r l; do
+      if [[ "${l}" =~ same\ code:\ ([0-9]{3})\ ([0-9]{3}) ]]; then
+        printf '%s' "${BASH_REMATCH[1]}${BASH_REMATCH[2]}" >"${WORK}/agent_sas.txt"
+        if xcrun devicectl device copy to --device "${DEVICE}" --source "${WORK}/agent_sas.txt" \
+          --destination Documents/agent_sas.txt --domain-type appDataContainer \
+          --domain-identifier com.vettid.app.staging.uitests.xctrunner >/dev/null 2>&1; then
+          echo "SAS sent to the runner" >>"${PAIR_LOG}"
+        else
+          echo "SAS copy to the runner failed" >>"${PAIR_LOG}"
+        fi
+        rm -f "${WORK}/agent_sas.txt"
+      else
+        printf '%s\n' "${l}" | tr '0-9' '#' >>"${PAIR_LOG}"
+      fi
+    done
+    echo "exit ${PIPESTATUS[1]}" >>"${PAIR_LOG}" ) </dev/null &
+}
+# The agent's ask for access: one tool call with no session.
+agent_ask() {
+  local init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ios-staging-test","version":"1"}}}'
+  local note='{"jsonrpc":"2.0","method":"notifications/initialized"}'
+  local call='{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"leash.list_available","arguments":{}}}'
+  ( set +e
+    { printf '%s\n%s\n' "${init}" "${note}"; sleep 0.5; printf '%s\n' "${call}"; sleep 30; } |
+      "${AGENT_DIR}/vettid-agent" mcp --state-dir "${AGENT_DIR}/state" --passphrase-file "${AGENT_DIR}/pass" \
+        >"${WORK}/mcp.out" 2>"${WORK}/mcp.err"
+    if grep -q 'needs access to your vault' "${WORK}/mcp.out"; then echo "AGENT_ASK: requested"
+    elif grep -q -i 'did not answer' "${WORK}/mcp.out"; then echo "AGENT_ASK: no_answer"
+    elif grep -q -i 'access was requested\|already' "${WORK}/mcp.out"; then echo "AGENT_ASK: already"
+    elif grep -q -i 'wait\|too recent\|later' "${WORK}/mcp.out"; then echo "AGENT_ASK: waiting"
+    else echo "AGENT_ASK: other"; fi ) &
+  echo "AGENT_ASK_EPOCH: $(perl -MTime::HiRes=time -e 'printf "%.1f", time')"
+}
 while IFS= read -r line; do
+  if [[ "${line}" == *AGENT_PAIR_LINK:* ]]; then
+    # Never printed: straight to the connector.
+    if [[ "${ITEM}" == pair ]]; then agent_pair "${line##*AGENT_PAIR_LINK: }"; echo "AGENT_PAIR_LINK: taken"; fi
+    continue
+  fi
   printf '%s\n' "${line}"
   if [[ "${line}" == ARRIVAL_SYSTEM_BANNER_MARKS:* ]]; then marks=${line#ARRIVAL_SYSTEM_BANNER_MARKS: }; fi
   if [[ ${started} -eq 0 && "${line}" == "ARRIVAL_READY: yes" ]]; then
     started=1
-    start_code=$(curl -sS --max-time 30 -c "${WORK}/jar" -X POST -H 'Content-Type: application/json' \
-      --data-binary "@${WORK}/body" -o "${WORK}/out" -w '%{http_code}' "https://${HOST}/api/signin/start") || true
-    echo "ARRIVAL_SIGNIN_START: ${start_code:-none}"
+    for ((k = 1; k <= STARTS && limited == 0; k++)); do
+      if [[ ${k} -gt 1 ]]; then sleep "${GAP}"; fi
+      start_one
+    done
+    if [[ ${AGENT_ASK} -eq 1 ]]; then sleep "${AGENT_GAP}"; agent_ask; fi
   fi
 done <"${WORK}/lines"
 set +e
 wait "${pid}"
 status=$?
 set -e
+# The connector's jobs get 60 s more, then are stopped (an interrupt no longer reaches them).
+for ((k = 0; k < 60; k++)); do [[ -z "$(jobs -rp)" ]] && break; sleep 1; done
+if [[ -n "$(jobs -rp)" ]]; then
+  for j in $(jobs -rp); do pkill -P "${j}" 2>/dev/null || true; kill "${j}" 2>/dev/null || true; done
+  echo "AGENT_JOBS: timeout"
+fi
+wait || true
+# Only when the pairing failed: the connector's exit status and how many lines it wrote, never their text (a line may
+# hold a code or part of the link).
+if [[ "${ITEM}" == pair && -f "${PAIR_LOG}" ]] && ! grep -q '^exit 0$' "${PAIR_LOG}"; then
+  echo "AGENT_PAIR_EXIT: $(grep -E -o '^exit [0-9]+$' "${PAIR_LOG}" | tail -1 | cut -d' ' -f2 || true)"
+  echo "AGENT_PAIR_LOG_LINES: $(wc -l <"${PAIR_LOG}" | tr -d ' ')"
+fi
+# The owed test's settings, open, pair, unpair, restore, system_look and system_look_ts items start no sign-in.
+if [[ "${ITEM}" == settings || "${ITEM}" == open || "${ITEM}" == pair || "${ITEM}" == unpair || "${ITEM}" == restore || "${ITEM}" == system_look || "${ITEM}" == system_look_ts ]]; then exit "${status}"; fi
 if [[ ${started} -eq 0 ]]; then echo "the test never got ready; no sign-in was started" >&2; exit 1; fi
-if [[ "${start_code}" != 202 ]]; then echo "the sign-in start answered ${start_code:-nothing}, not 202" >&2; exit 1; fi
+if [[ ${limited} -eq 1 ]]; then echo "a start met the site's limit (429)" >&2; exit 1; fi
+if [[ ${STARTS} -gt 0 && "${start_code}" != 202 ]]; then echo "the sign-in start answered ${start_code:-nothing}, not 202" >&2; exit 1; fi
 # A banner that came was looked for within 5 s (the test fails on it too; this keeps the script's own exit honest).
 if [[ -n "${marks}" ]] && ! awk -v m="${marks}" 'BEGIN { n = split(m, a, ","); for (i = 1; i <= n; i++) if (a[i] ~ /^[0-9.]+$/ && a[i] + 0 < 5) exit 0; exit 1 }'; then
   echo "no look for a system banner within 5 s of the in-app banner (marks: ${marks})" >&2; exit 1

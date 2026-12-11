@@ -14,7 +14,8 @@
 #                     testStagingMessageReceive, testStagingPhotoSend, testStagingPhotoReceive, testStagingInvite,
 #                     testStagingApproveRequest, testStagingRotate, testStagingSendAll, testStagingWaitMessage,
 #                     testStagingTransferIn, testStagingTransferOut, testStagingSignIn, testStagingLook, testStagingCheck,
-#                     testStagingCallPlace or testStagingCallAnswer
+#                     testStagingCallPlace, testStagingCallAnswer, testStagingOwedBanner or testStagingOwedCheck
+#                     (both through scripts/staging-arrival-test.sh --test <test>)
 #   --inputs <file>   a private file outside the repository (chmod 600) with lines NAME=value for
 #                     VETTID_STAGING_EMAIL, VETTID_STAGING_CODE, VETTID_STAGING_PIN, VETTID_STAGING_PASSWORD and, for
 #                     the connect tests, VETTID_STAGING_LINK and VETTID_STAGING_SAFETY_CODE, and for the message
@@ -200,7 +201,7 @@ NAMES=(VETTID_STAGING_EMAIL VETTID_STAGING_CODE VETTID_STAGING_PIN VETTID_STAGIN
 OPTIONAL=(VETTID_STAGING_LINK VETTID_STAGING_TRANSFER_CODE VETTID_STAGING_TRANSFER_TIMEOUT VETTID_STAGING_SAFETY_CODE VETTID_STAGING_PEER_NAME VETTID_STAGING_MESSAGE VETTID_STAGING_EXPECT
   VETTID_STAGING_PHOTO_TIMEOUT VETTID_STAGING_PHOTO_EXISTING VETTID_STAGING_WAIT VETTID_STAGING_MATCH_CODE
   VETTID_STAGING_SIGNIN_LOCK VETTID_STAGING_CALL_SECONDS VETTID_STAGING_CALL_WAIT VETTID_STAGING_ITEM_NAME VETTID_STAGING_ARRIVAL_VIEW
-  VETTID_STAGING_ARRIVAL_EXPECT_SYSTEM_BANNER)
+  VETTID_STAGING_ARRIVAL_EXPECT_SYSTEM_BANNER VETTID_STAGING_OWED_ITEM VETTID_STAGING_OWED_ASKS)
 ALL=("${NAMES[@]}" "${OPTIONAL[@]}")
 BUNDLE_ID=com.vettid.app.staging
 
@@ -228,13 +229,14 @@ case "${TEST}" in
   testStagingInvite|testStagingApproveRequest|testStagingRotate|testStagingSendAll|testStagingWaitMessage) ;;
   testStagingTransferIn|testStagingTransferOut|testStagingSignIn|testStagingApprovalsArrival) ;;
   testStagingLook|testStagingCheck|testStagingCallPlace|testStagingCallAnswer|testStagingReleaseGate) ;;
+  testStagingOwedBanner|testStagingOwedCheck) ;;
   *) echo "--test must be testStagingEnroll, testStagingUnlockLock, testStagingApproveUpdate," \
        "testStagingApproveUpdateAtUnlock, testStagingCheckNow, testStagingWrongPinInPasswordChange," \
        "testStagingConnectAccept, testStagingConnectApprove, testStagingMessageSend, testStagingMessageReceive," \
        "testStagingPhotoSend, testStagingPhotoReceive, testStagingInvite, testStagingApproveRequest," \
        "testStagingRotate, testStagingSendAll, testStagingWaitMessage, testStagingTransferIn, testStagingTransferOut," \
        "testStagingSignIn, testStagingApprovalsArrival, testStagingCallPlace, testStagingCallAnswer,"  \
-       "testStagingLook or testStagingCheck" >&2
+       "testStagingLook, testStagingCheck, testStagingOwedBanner or testStagingOwedCheck" >&2
      usage ;;
 esac
 
@@ -435,6 +437,12 @@ xcodebuild test-without-building \
     if (/ARRIVAL_SYSTEM_BANNER_LOOKS: ([0-9])\s*$/) { $_ = "ARRIVAL_SYSTEM_BANNER_LOOKS: $1\n"; next }
     if (/ARRIVAL_SYSTEM_BANNER_MARKS: ([0-9]{1,2}\.[0-9](?:,[0-9]{1,2}\.[0-9]){0,2}|none)\s*$/) { $_ = "ARRIVAL_SYSTEM_BANNER_MARKS: $1\n"; next }
     if (/ARRIVAL_SYSTEM_BANNER_COST: ([0-9]{1,2}\.[0-9])\s*$/) { $_ = "ARRIVAL_SYSTEM_BANNER_COST: $1\n"; next }
+    # A pairing link goes only to scripts/staging-arrival-test.sh, which takes it out of the output; run any other way, it
+    # is never printed.
+    if (/AGENT_PAIR_LINK:/ && ($ENV{VETTID_ARRIVAL_PAIR} // "") ne "1") { $_ = "AGENT_PAIR_LINK: <redacted>\n"; next }
+    if (/(OWED_[A-Z0-9_]+): ([a-z_]+(?:,[a-z_]+){0,9}|[0-9]{10}\.[0-9]|[0-9]{1,3}(?:\.[0-9])?|[0-9]{1,3}\.[0-9]-[0-9]{1,3}\.[0-9](?:,[0-9]{1,3}\.[0-9]-[0-9]{1,3}\.[0-9]){0,9})\s*$/) {
+      $_ = "$1: $2\n"; next
+    }
     if (/ROTATE_STATE: (done|failed|none)\s*$/) { $_ = "ROTATE_STATE: $1\n"; next }
     if (/CALL_STATE: (waiting|answered|microphone|microphone_blocked|calling|ringing|connecting|reconnecting|active|ended|failed|(?:held|dropped) [0-9]+)\s*$/) {
       $_ = "CALL_STATE: $1\n"; next

@@ -81,21 +81,27 @@ extension StagingTests {
     }
 
     /// SpringBoard's notification banner: its short look's identifiers, or, as a fallback, a label naming the app ("VettID
-    /// Staging") at the top of the screen.
+    /// Staging") at the top of the screen. On iOS 27 the short look is not an `other` element, and its label names the app
+    /// in capitals ("<APP NAME>, now, <title>, <body>"), so both are looked for among elements of any type and without case.
     private static let bannerIDs = ["NotificationShortLookView", "BannerNotification"]
     /// The most elements naming the app that the fallback looks at (SpringBoard may name it elsewhere, as an icon's label).
     private static let namedLimit = 4
 
-    /// Whether the system shows a notification banner now: a query of SpringBoard's `other` elements by the banner's
-    /// identifiers; with none, the elements whose label names the app, each judged by its place (never only the first of
-    /// them, which may be another element naming the app), never a walk of its whole tree.
+    /// Whether the system shows a notification banner now: a query of SpringBoard's elements by the banner's identifiers;
+    /// with none, the elements whose label names the app, each judged by its place (never only the first of them, which
+    /// may be another element naming the app), never a walk of its whole tree.
     @MainActor
     func systemBannerShown(_ app: XCUIApplication) -> Bool {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        if springboard.otherElements.matching(NSPredicate(format: "identifier IN %@", Self.bannerIDs)).firstMatch.exists {
-            return true
-        }
-        let named = springboard.otherElements.matching(NSPredicate(format: "label CONTAINS %@", "VettID"))
+        let any = springboard.descendants(matching: .any)
+        // The short look of this app's notification only: its label starts with the app's name ("<APP NAME>, now, …").
+        // Another app's may name VettID in its text (the sign-in's email in Mail), so a label merely holding it is not enough.
+        let short = NSPredicate(format: "identifier IN %@ AND label BEGINSWITH[c] %@", Self.bannerIDs, "VettID")
+        if any.matching(short).firstMatch.exists { return true }
+        // Never an icon: a home screen's top row names the app at the top of the screen too.
+        let named = any.matching(NSPredicate(
+            format: "label BEGINSWITH[c] %@ AND elementType != %@", "VettID", NSNumber(value: XCUIElement.ElementType.icon.rawValue)
+        ))
         // A label naming the app: a banner only in the top quarter of the screen, and not a full-screen element.
         let height = app.frame.height > 0 ? app.frame.height : 800
         for i in 0..<min(named.count, Self.namedLimit) {

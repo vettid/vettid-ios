@@ -169,7 +169,10 @@ class VaultUITestCase: XCTestCase {
             field.tap()
             _ = waitUntil(timeout: 2, focused)
         }
-        field.typeText(text)
+        // Typed through the app once the field has the focus: a check the member asked for is a modal layer, which
+        // XCUITest reads as an alert that does not hold the field once the keyboard is up, so typing into the field itself
+        // ran the interruption handlers and the default one tapped the check's Cancel.
+        if focused() { XCUIApplication().typeText(text) } else { field.typeText(text) }
     }
 
     /// Polls [condition] every half second until it holds or [timeout] passes.
@@ -217,9 +220,10 @@ class VaultUITestCase: XCTestCase {
     @MainActor
     func unlock(_ app: XCUIApplication, pin: String, password: String) {
         expect(app, "unlock", timeout: Self.network)
-        // The keypad is enabled once the vault's software is checked (the preflight).
+        // The keypad is enabled once the vault's software is checked (the preflight). A vault that locked itself while idle
+        // starts first ("it is starting now. This can take a couple of minutes"), so this waits longer than a request.
         let key = app.buttons["pin_1"]
-        if !waitUntil(timeout: Self.network, { key.exists && key.isEnabled }) {
+        if !waitUntil(timeout: 300, { key.exists && key.isEnabled }) {
             return fail(app, "The unlock screen never accepted a PIN.")
         }
         enterPin(app, pin)
