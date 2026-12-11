@@ -100,10 +100,13 @@ public final class OwnerCheckSettingsViewModel {
         let seconds = Int64(hours) * Self.secondsPerHour
         let before = repo.ownerCheck?.intervalSeconds ?? OwnerCheckView.maxIntervalSeconds
         guard seconds != before else { return }
+        // Counted before the request: a check passed while it runs (the hold can come before its status read) ends
+        // the offer too.
+        let passes = repo.ownerCheck?.passes ?? 0
         act({ repo in try await repo.setCheckInterval(seconds: seconds) }, then: { m in
             if seconds < before {
                 m.offerCheck = true
-                m.offerPasses = m.repo.ownerCheck?.passes ?? 0
+                m.offerPasses = passes
             }
         })
     }

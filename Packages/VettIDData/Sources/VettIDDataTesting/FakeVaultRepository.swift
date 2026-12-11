@@ -308,6 +308,9 @@ public final class FakeVaultRepository: CustomStringConvertible {
     public var transferApproval = TestDeferred<Void>()
     /// TEST ONLY: when set, ``turnHoldOn()`` waits for it (and fails or goes on as it is completed).
     public var turnHoldOnGate: TestDeferred<Void>?
+    /// TEST ONLY: when set, ``setCheckInterval(seconds:)`` waits for it after the setting applies (the manager's
+    /// status read that follows).
+    public var setCheckIntervalGate: TestDeferred<Void>?
     public var offer = TransferOfferView(
         transferID: "01JTRANSFER000000000000000",
         qrPayload: #"{"v":2,"t":"p"}"#,
@@ -456,6 +459,7 @@ extension FakeVaultRepository: OwnerCheckRepository {
         try call("setCheckInterval")
         lastInterval = seconds
         ownerCheck?.intervalSeconds = seconds
+        if let setCheckIntervalGate { try await setCheckIntervalGate.value() }
     }
 
     public func turnHoldOn() async throws {

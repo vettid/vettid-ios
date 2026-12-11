@@ -66,6 +66,18 @@ import VettIDDataTesting
         #expect(m.state.offerCheck)
     }
 
+    @Test func aCheckPassedWhileTheShorterIntervalIsSetEndsTheOffer() async throws {
+        let gate = TestDeferred<Void>()
+        repo.setCheckIntervalGate = gate
+        let m = OwnerCheckSettingsViewModel(repo: repo)
+        m.setIntervalHours(1)
+        await Task.yield()
+        #expect(try await repo.check(pin: "1", password: "p", holdOff: nil) == .passed)
+        gate.complete(())
+        await m.settle()
+        #expect(!m.state.offerCheck)
+    }
+
     @Test func turningTheHoldOnNeedsNoCheck() async {
         repo.ownerCheck?.hold = false
         let m = OwnerCheckSettingsViewModel(repo: repo)
