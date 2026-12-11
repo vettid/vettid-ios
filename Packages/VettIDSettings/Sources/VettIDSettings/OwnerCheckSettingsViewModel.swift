@@ -60,6 +60,8 @@ public final class OwnerCheckSettingsViewModel {
     private var busy = false
     private var error: FailureKind?
     private var offerCheck = false
+    /// The checks passed (``OwnerCheckView/passes``) when the check was offered: a check passed since then ends the offer.
+    private var offerPasses = 0
     private var idleLongerNote = false
 
     @ObservationIgnored private let repo: any OwnerCheckRepository
@@ -77,7 +79,7 @@ public final class OwnerCheckSettingsViewModel {
 
     public var state: OwnerCheckSettingsState {
         OwnerCheckSettingsState(
-            view: repo.ownerCheck, busy: busy, error: error, offerCheck: offerCheck, timeScale: repo.timeScale,
+            view: repo.ownerCheck, busy: busy, error: error, offerCheck: offerStands, timeScale: repo.timeScale,
             idleLock: repo.idleLockSetting, idleLongerNote: idleLongerNote
         )
     }
@@ -98,10 +100,21 @@ public final class OwnerCheckSettingsViewModel {
         let seconds = Int64(hours) * Self.secondsPerHour
         let before = repo.ownerCheck?.intervalSeconds ?? OwnerCheckView.maxIntervalSeconds
         guard seconds != before else { return }
+        // Counted before the request: a check passed while it runs (the hold can come before its status read) ends
+        // the offer too.
+        let passes = repo.ownerCheck?.passes ?? 0
         act({ repo in try await repo.setCheckInterval(seconds: seconds) }, then: { m in
-            if seconds < before { m.offerCheck = true }
+            if seconds < before {
+                m.offerCheck = true
+                m.offerPasses = passes
+            }
         })
     }
+
+    /// The offer stands until it is dismissed or a check is passed: a shorter interval that made the check due at once
+    /// covers the app with the check first, and the offer then would ask for the check just passed (chosen; not in the
+    /// spec).
+    private var offerStands: Bool { offerCheck && (repo.ownerCheck?.passes ?? 0) <= offerPasses }
 
     /// Turning the hold back on is a plain setting; turning it off is a check (the shell's owner-check screen).
     public func turnHoldOn() { act({ repo in try await repo.turnHoldOn() }) }

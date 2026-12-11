@@ -50,6 +50,34 @@ import VettIDDataTesting
         #expect(repo.calls.filter { $0 == "setCheckInterval" }.count == sent)
     }
 
+    /// A check passed after the offer ends it: the check a shorter interval made due at once is not offered again.
+    @Test func aCheckPassedEndsTheOffer() async throws {
+        let m = OwnerCheckSettingsViewModel(repo: repo)
+        m.setIntervalHours(1)
+        await m.settle()
+        #expect(m.state.offerCheck)
+        #expect(try await repo.check(pin: "1", password: "p", holdOff: nil) == .passed)
+        #expect(!m.state.offerCheck)
+        // A later shortening offers again.
+        m.setIntervalHours(24)
+        await m.settle()
+        m.setIntervalHours(2)
+        await m.settle()
+        #expect(m.state.offerCheck)
+    }
+
+    @Test func aCheckPassedWhileTheShorterIntervalIsSetEndsTheOffer() async throws {
+        let gate = TestDeferred<Void>()
+        repo.setCheckIntervalGate = gate
+        let m = OwnerCheckSettingsViewModel(repo: repo)
+        m.setIntervalHours(1)
+        await Task.yield()
+        #expect(try await repo.check(pin: "1", password: "p", holdOff: nil) == .passed)
+        gate.complete(())
+        await m.settle()
+        #expect(!m.state.offerCheck)
+    }
+
     @Test func turningTheHoldOnNeedsNoCheck() async {
         repo.ownerCheck?.hold = false
         let m = OwnerCheckSettingsViewModel(repo: repo)
