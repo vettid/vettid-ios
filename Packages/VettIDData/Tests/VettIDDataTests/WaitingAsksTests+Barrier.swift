@@ -26,6 +26,26 @@ extension WaitingAsksTests {
         #expect(replayed == [ask.itemID], "the window stayed open")
     }
 
+    /// The keys `pending.list` listed after the check go to the banner as the replay is asked for, before the full read and
+    /// whether or not it succeeds; none with the window closed.
+    @Test func theListedKeysGoOutBeforeTheFullRead() async throws {
+        let ops = FakeFeedOps()
+        let t = now
+        let f = FeedManager(ops: { ops }, now: { t })
+        var lists: [[String]] = []
+        f.onWaitingList = { lists.append($0) }
+        f.onWaitingAsk = { _ in }
+        f.replayWaitingAsks([signIn("r0", exp: now.addingTimeInterval(200))])
+        #expect(lists.isEmpty, "no window open")
+        f.openWaitingAsks()
+        ops.failing = ["list"]
+        let listed = [signIn("r1", exp: now.addingTimeInterval(200)), signIn("r2", exp: nil)]
+        f.replayWaitingAsks(listed)
+        #expect(lists == [listed.map(\.key)], "before any full read")
+        await #expect(throws: (any Error).self) { try await f.refresh() }
+        #expect(lists.count == 1, "a failed read sends nothing more")
+    }
+
     @Test func aPausedReplayBringsTheBarrierDown() async throws {
         let ops = FakeFeedOps()
         let t = now

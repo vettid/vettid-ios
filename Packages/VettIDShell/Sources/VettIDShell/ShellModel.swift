@@ -239,9 +239,13 @@ public final class ShellModel {
     /// vettid-android's `AppShell`.
     /// [settling]: the tap waited for a cover (the app lock, the daily check, the vault unlock, a cold start, the release gate),
     /// so a request it opens settles.
-    /// [approvalKey]: the request to open instead of the item's own target (the in-app banner's View for a later ask of a batch).
+    /// [approvalKey]: the request to open instead of the item's own target (the in-app banner's View for a later ask of a batch),
+    /// or with no item (an owed ask the feed never replayed).
     public func openNotified(_ item: FeedItem?, settling: Bool = false, approvalKey: String? = nil) {
-        guard let item else { return openNotifications() }
+        guard let item else {
+            guard let approvalKey else { return openNotifications() }
+            return openFeedTarget(.approval(key: approvalKey), settling: settling)
+        }
         let t = approvalKey.map { FeedTarget.approval(key: $0) } ?? FeedKinds.target(item)
         if t == .sheet { openNotifications() } else { openFeedTarget(t, settling: settling) }
     }

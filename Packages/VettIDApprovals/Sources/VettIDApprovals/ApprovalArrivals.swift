@@ -19,6 +19,7 @@ public enum ApprovalArrivalKind: Equatable, Sendable {
 /// batch's later ask, the batch item's newest `count` among the changes it answers for; nil for a first ask.
 public struct ApprovalArrival: Equatable, Sendable {
     public var key: String
+    /// Its feed item; empty for an owed ask the feed never replayed (``ArrivalBanner/waitingList(_:)``).
     public var itemID: String
     public var kind: ApprovalArrivalKind
     public var entry: PendingApproval

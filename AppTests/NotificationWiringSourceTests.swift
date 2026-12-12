@@ -97,6 +97,16 @@ struct NotificationWiringSourceTests {
         if let named, let posted { #expect(named + 1 == posted, "named first, then the notifier's answer") }
     }
 
+    /// The keys `pending.list` listed after a passed check reach the in-app banner, which owes each untaken ask its banner
+    /// with or without a replayed item; a View with no item opens by its key without waiting for one (IOS-PLAN 0.1.96 §4.12).
+    @Test(.enabled(if: NotificationWiringSourceTests.onSimulator, "the sources are not on a phone"))
+    func theListAfterACheckReachesTheBannerAndAKeyOnlyViewOpensAtOnce() throws {
+        try pinned("App/Composition/AppNotifications.swift", [
+            "feed.onWaitingList = { [weak self] in self?.arrivals.waitingList($0) }",
+            "found: item != nil || taps.keyOnly,",
+        ])
+    }
+
     /// One banner per request (IOS-PLAN 0.1.95 §4.12): `willPresent` answers a request's notification by the banner's choices,
     /// with the notifier's own rule for posting as what holds it back, removes it when the answer is none, and presents any
     /// other notification as `SystemNotificationPoster` says.

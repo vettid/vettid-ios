@@ -144,6 +144,7 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         }
         feed.onWaitingAsk = { [weak notifier, weak self] in self?.replay($0, notifier) }
         feed.onReplayBarrier = { [weak self] in self?.arrivals.replayBarrier($0) }
+        feed.onWaitingList = { [weak self] in self?.arrivals.waitingList($0) }
         arrivals.choices.owed.bannersShow = { [weak self] in self?.bannersAllowed }
         arrivals.choices.owed.settingsRead = { [weak self] in await self?.settingsRead?.value }
     }
@@ -423,7 +424,8 @@ struct ShellNotificationsHook: ViewModifier {
         Self.coverCameUp(notifications.finishingMove(), taps: taps)
         let d = decision(
             stale: taps.isStale, active: UIApplication.shared.applicationState == .active,
-            inFront: model.inFront(appLocked: notifications.appCovered()) && notifications.shellOpen(), found: item != nil,
+            inFront: model.inFront(appLocked: notifications.appCovered()) && notifications.shellOpen(),
+            found: item != nil || taps.keyOnly,
             waitOver: taps.waitOver
         )
         let opening = apply(

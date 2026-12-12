@@ -65,6 +65,10 @@ public final class ArrivalBanner {
     @ObservationIgnored private var replacing: Set<String> = []
     /// The asks a passed check's replay named, not listed yet (``waitingAsk(kind:ref:itemID:)``): their items, by key.
     @ObservationIgnored private var named: [String: String] = [:]
+    /// The asks `pending.list` listed after a passed check (``waitingList(_:)``), not reconciled yet: each listed
+    /// time-critical one that never arrived here is owed, with no replayed item too (the feed's read failed, a batch's later
+    /// ask).
+    @ObservationIgnored private var listedAfterCheck: Set<String> = []
     /// The asks whose own request screen the member opened (``opened(_:)``): delivered, as a banner would be.
     @ObservationIgnored private var seen: Set<String> = []
     /// The arrival order of the asks in the ledger, so that one put back keeps its place.
@@ -302,6 +306,15 @@ public final class ArrivalBanner {
         revision += 1
     }
 
+    /// The asks `pending.list` listed after a passed check (``FeedManager/onWaitingList``), whether or not the feed replays
+    /// them: once the replay settles, each one that never arrived here and that no banner was delivered or shown for this
+    /// check is owed its in-app banner (IOS-PLAN 0.1.96 §4.12), by its own key. One with no replayed item (the feed's full
+    /// read failed, or a batch's later ask, whose item names the first) has no item: its View opens it by its key.
+    public func waitingList(_ keys: [String]) {
+        listedAfterCheck = Set(keys)
+        revision += 1
+    }
+
     /// A passed daily check's replay posts [kind] [ref]'s notification again (``FeedManager/onWaitingAsk``): an owed ask of
     /// it waits for that replay (IOS-PLAN 0.1.96 §4.12). The wait ends when the notification is handed over (with a banner,
     /// delivered), when the notifier's read says it shows none (not posted, or notifications off: then the owed banner shows),
@@ -344,6 +357,7 @@ public final class ArrivalBanner {
             barrier = true
             barrierEnding = false
             choices.shownSinceCheck = []
+            listedAfterCheck = []
             return
         }
         guard barrier else { return }
@@ -400,16 +414,23 @@ public final class ArrivalBanner {
         order = order.filter { k, _ in due.contains { $0.arrival.key == k } || current?.arrival.key == k }
     }
 
-    /// The named asks listed now that never arrived here, as arrivals; a known list without one ends it once the barrier is down.
+    /// The named asks listed now that never arrived here, as arrivals, and once the barrier is down with a known list, those
+    /// listed after the check (``waitingList(_:)``), with no item when the replay named none; a known list without one ends
+    /// it once the barrier is down.
     private func namedListed(_ entries: [PendingApproval], loaded: Bool) -> [ApprovalArrival] {
-        guard !named.isEmpty else { return [] }
+        let reconcile = loaded && !barrier && !listedAfterCheck.isEmpty
+        guard !named.isEmpty || reconcile else { return [] }
         let listed: [ApprovalArrival] = entries.compactMap { e in
-            guard let itemID = named.removeValue(forKey: e.key), let kind = ApprovalArrivals.kind(of: e), arrivals.take(e.key),
+            let itemID = named.removeValue(forKey: e.key) ?? (reconcile && listedAfterCheck.contains(e.key) ? "" : nil)
+            guard let itemID, let kind = ApprovalArrivals.kind(of: e), arrivals.take(e.key),
                   !delivered(e.key), !choices.shownSinceCheck.contains(e.key), current?.arrival.key != e.key,
                   !due.contains(where: { $0.arrival.key == e.key }) else { return nil }
             return ApprovalArrival(key: e.key, itemID: itemID, kind: kind, entry: e)
         }
-        if loaded, !barrier { named = [:] }
+        if loaded, !barrier {
+            named = [:]
+            listedAfterCheck = []
+        }
         return listed
     }
 
@@ -512,6 +533,7 @@ public final class ArrivalBanner {
     /// only once the member is back.
     public func view() {
         guard armed, let c = current else { return }
+        // An owed ask with no item (``waitingList(_:)``) opens by its key alone.
         taps.offer(c.arrival.itemID, approvalKey: c.arrival.key)
         takeDown(gate: false)
     }
@@ -567,34 +589,10 @@ public final class ArrivalBanner {
         reset()
         due = []
         named = [:]
+        listedAfterCheck = []
         seen = []
         order = [:]
         choices.forgetDelivered()
         choices.shownSinceCheck = []
-    }
-}
-
-/// Where the banner may show (ANDROID-PLAN §4 "The approvals indicator" 7 and 8), pure: the screen is another than Approvals or a
-/// request, nothing covers or replaces it (a full-screen flow, a call, a sheet, the app lock, the daily check) and the vault is
-/// not held or due.
-public struct ArrivalGates: Equatable, Sendable {
-    public var active = true
-    public var inFront = true
-    public var held = false
-    public var locked = false
-    public var onApprovals = false
-    public var requestOrFlow = false
-    public var call = false
-    public var sheet = false
-
-    public init() {}
-
-    public var mayShow: Bool { active && inFront && !held && !locked && !onApprovals && !requestOrFlow && !call && !sheet }
-
-    /// Whether the scene not being active is the only gate that says no.
-    public var onlyInactive: Bool {
-        var g = self
-        g.active = true
-        return !active && g.mayShow
     }
 }
