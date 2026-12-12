@@ -204,7 +204,7 @@ struct NotificationsTests {
         n.arrivals.arrived(kind: kind, ref: "b1", itemID: "i2")
         n.arrivals.update(entries: [ask("a1"), ask("b1")], mayShow: false) { $0.key }
         screen.visible = .notifications
-        n.replay(old, notifier, batch: nil)
+        n.replay(old, notifier)
         n.arrivals.update(entries: [ask("a1"), ask("b1")], mayShow: true) { $0.key }
         #expect(n.arrivals.current?.arrival.key == "auth:b1", "nothing waits for the skipped replay")
     }

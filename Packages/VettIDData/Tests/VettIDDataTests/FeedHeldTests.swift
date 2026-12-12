@@ -424,7 +424,7 @@ import VettIDDataTesting
     @Test func aReplayHeldByTheCheckIsReportedHeldUntilReleased() async throws {
         let ask = ops.add("connection.authenticate.requested", at: now, ref: "r1")
         let f = manager()
-        var lists: [[String]] = [], held: [Set<String>] = []
+        var lists: [[String]] = [], held: [HeldReplays] = []
         f.onWaitingList = { lists.append($0) }
         f.onHeldReplays = { held.append($0) }
         try await f.refresh()
@@ -433,10 +433,10 @@ import VettIDDataTesting
         state.checking = true
         f.replayWaitingAsks(approvals())
         let key = approvals()[0].key
-        #expect(state.replayed.isEmpty && lists.last == [key] && held.last == [key], "held, still listed")
+        #expect(state.replayed.isEmpty && lists.last == [key] && held.last?.keys == [key], "held, still listed")
         state.checking = false
         f.releaseHeld()
-        #expect(state.replayed == [ask.itemID] && held.last == [], "released and named")
+        #expect(state.replayed == [ask.itemID] && held.last == HeldReplays(), "released and named")
     }
 
     /// Read elsewhere between the hold and the release: the replay is dropped, and its key is no longer held, so the ask is
@@ -444,31 +444,30 @@ import VettIDDataTesting
     @Test func aHeldReplayReadBeforeItsReleaseIsDroppedAndNoLongerHeld() async throws {
         let ask = ops.add("connection.authenticate.requested", at: now, ref: "r1")
         let f = manager()
-        var held: [Set<String>] = []
+        var held: [HeldReplays] = []
         f.onHeldReplays = { held.append($0) }
         try await f.refresh()
         f.openWaitingAsks()
         try await f.refresh()
         state.checking = true
         f.replayWaitingAsks(approvals())
-        #expect(held.last == [approvals()[0].key])
+        #expect(held.last?.keys == [approvals()[0].key])
         _ = try await ops.feedUpdate(ask.itemID, status: "read")
         try await f.refresh()
         state.checking = false
         f.releaseHeld()
-        #expect(state.replayed.isEmpty && held.last == [], "dropped: owed again")
+        #expect(state.replayed.isEmpty && held.last == HeldReplays(), "dropped: owed again")
     }
 
-    /// A batch's span runs from its item's `at` to the next item of its connection and kind; none for a single ask.
-    @Test func aBatchsSpanEndsAtTheConnectionsNextItemOfItsKind() async throws {
-        let kind = "connection.authenticate.requested"
-        var first = ops.add(kind, at: now, ref: "r1")
-        _ = ops.add(kind, at: now.addingTimeInterval(30), ref: "r3")
-        let f = manager()
-        try await f.refresh()
-        #expect(f.batchSpan(of: first) == nil, "a single ask")
-        first.count = 2
-        #expect(f.batchSpan(of: first) == now..<now.addingTimeInterval(30))
+    /// What is reported held: each replayed item's own ask, and its connection, whose other asks its batch may cover.
+    @Test func heldReplaysNameTheItemsAsksAndConnections() {
+        let at = Timestamps.formatMillis(now)
+        let items = [
+            FeedItem(itemID: "i1", seq: 1, kind: "connection.authenticate.requested", at: at, status: "active", connectionID: "c1", ref: "r1"),
+            FeedItem(itemID: "i2", seq: 2, kind: "device.session.pending", at: at, status: "active", ref: "d1"),
+        ]
+        let held = HeldReplays(items)
+        #expect(held.connections == ["c1"] && held.keys.count == 2)
     }
 
     /// The feed's full read came before the gate paused the work: the replay waits for the lift's full read, then runs.

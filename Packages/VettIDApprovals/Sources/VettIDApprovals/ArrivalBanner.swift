@@ -59,10 +59,8 @@ public final class ArrivalBanner {
     @ObservationIgnored private var named: [String: String] = [:]
     /// Listed after a passed check, not reconciled yet (``waitingList(_:)``): kept across a hold until reconciled or replaced.
     @ObservationIgnored private var listedAfterCheck: Set<String> = []
-    /// Of those, the asks whose replay the release check holds (``heldReplays(_:)``): owed only once released or dropped.
-    @ObservationIgnored private var held: Set<String> = []
-    /// The batches the replay named, by their first ask's key (``credited(_:)``).
-    @ObservationIgnored var batches: [String: ReplayedBatch] = [:]
+    /// The replays the release check holds (``heldReplays(_:)``): their asks, and those their items may cover, wait.
+    @ObservationIgnored var held = HeldReplays()
     /// The asks whose own request screen the member opened (``opened(_:)``): delivered, as a banner would be.
     @ObservationIgnored private var seen: Set<String> = []
     /// The arrival order of the asks in the ledger, so that one put back keeps its place.
@@ -290,11 +288,9 @@ public final class ArrivalBanner {
 
     /// A passed check's replay names a waiting ask (``FeedManager/onWaitingAsk``), posted or not: one held back by the check never
     /// arrived here, and is owed its in-app banner once listed unless the replay delivers one (IOS-PLAN 0.1.96 §4.12).
-    /// [connectionID], [batch]: its item's connection and batch span (``FeedManager/batchSpan(of:)``), for the batch's credit.
-    public func waitingAsk(kind: String, ref: String?, itemID: String, connectionID: String? = nil, batch: Range<Date>? = nil) {
+    public func waitingAsk(kind: String, ref: String?, itemID: String) {
         guard let key = FeedAsks.approvalKey(kind, ref: ref) else { return }
         named[key] = itemID
-        if let batch, let connectionID { batches[key] = ReplayedBatch(connectionID: connectionID, span: batch) }
         fillItem(key, itemID)
         revision += 1
     }
@@ -308,9 +304,9 @@ public final class ArrivalBanner {
     }
 
     /// The replayed asks the release check holds (``FeedManager/onHeldReplays``): each waits until released and named, or dropped.
-    public func heldReplays(_ keys: Set<String>) {
-        guard keys != held else { return }
-        held = keys
+    public func heldReplays(_ now: HeldReplays) {
+        guard now != held else { return }
+        held = now
         revision += 1
     }
 
@@ -402,10 +398,9 @@ public final class ArrivalBanner {
             order[f.key] = arrivalCount
             due.append(Shown(arrival: f, text: text(f)))
         }
-        due.removeAll { delivered($0.arrival.key) || credited($0.arrival.entry) }
+        due.removeAll { delivered($0.arrival.key) }
         if loaded {
             let keys = Set(entries.map(\.key))
-            batches = batches.filter { keys.contains($0.key) }
             due.removeAll { !keys.contains($0.arrival.key) }
             seen.formIntersection(keys)
             choices.shownSinceCheck.formIntersection(keys)
@@ -420,16 +415,16 @@ public final class ArrivalBanner {
         let reconcile = loaded && !barrier && !listedAfterCheck.isEmpty
         guard !named.isEmpty || reconcile else { return [] }
         let listed: [ApprovalArrival] = entries.compactMap { e in
-            let unnamed = reconcile && listedAfterCheck.contains(e.key) && !held.contains(e.key) && !arrivals.waits(e.key)
+            let unnamed = reconcile && listedAfterCheck.contains(e.key) && !isHeld(e) && !arrivals.waits(e.key)
             let itemID = named.removeValue(forKey: e.key) ?? (unnamed ? "" : nil)
             guard let itemID, let kind = ApprovalArrivals.kind(of: e), arrivals.take(e.key),
-                  !delivered(e.key), !credited(e), !choices.shownSinceCheck.contains(e.key), current?.arrival.key != e.key,
+                  !delivered(e.key), !choices.shownSinceCheck.contains(e.key), current?.arrival.key != e.key,
                   !due.contains(where: { $0.arrival.key == e.key }) else { return nil }
             return ApprovalArrival(key: e.key, itemID: itemID, kind: kind, entry: e)
         }
         if loaded, !barrier {
             named = [:]
-            listedAfterCheck.formIntersection(held)
+            listedAfterCheck = Set(entries.filter { listedAfterCheck.contains($0.key) && isHeld($0) }.map(\.key))
         }
         return listed
     }
@@ -465,7 +460,8 @@ public final class ArrivalBanner {
     /// Listed now, not in flight, and not expired.
     private func offerable(_ s: Shown) -> Bool {
         let key = s.arrival.key
-        return !barrier && choices.isOpen(key) && !choices.waiting(key) && asking[key] == nil && replays[key] == nil
+        return !barrier && !isHeld(s.arrival.entry) && choices.isOpen(key) && !choices.waiting(key) && asking[key] == nil
+            && replays[key] == nil
             && (s.arrival.entry.exp.map { $0 > now() } ?? true)
     }
 
@@ -591,7 +587,7 @@ public final class ArrivalBanner {
         due = []
         named = [:]
         listedAfterCheck = []
-        batches = [:]
+        held = HeldReplays()
         seen = []
         order = [:]
         choices.forgetDelivered()

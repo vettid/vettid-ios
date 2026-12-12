@@ -142,7 +142,7 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
             notifier?.cleared()
             self?.feedCleared(reason)
         }
-        feed.onWaitingAsk = { [weak notifier, weak self, weak feed] in self?.replay($0, notifier, batch: feed?.batchSpan(of: $0)) }
+        feed.onWaitingAsk = { [weak notifier, weak self] in self?.replay($0, notifier) }
         feed.onReplayBarrier = { [weak self] in self?.arrivals.replayBarrier($0) }
         feed.onWaitingList = { [weak self] in self?.arrivals.waitingList($0) }
         feed.onHeldReplays = { [weak self] in self?.arrivals.heldReplays($0) }
@@ -155,8 +155,8 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// waits for it. The in-app banner is told of the ask first, posted or not: one that came while the check held the feed
     /// back never arrived there, and with no banner from the replay (notifications off) it is owed its in-app banner
     /// (IOS-PLAN 0.1.96 §4.12).
-    func replay(_ item: FeedItem, _ notifier: FeedNotifier?, batch: Range<Date>?) {
-        arrivals.waitingAsk(kind: item.kind, ref: item.ref, itemID: item.itemID, connectionID: item.connectionID, batch: batch)
+    func replay(_ item: FeedItem, _ notifier: FeedNotifier?) {
+        arrivals.waitingAsk(kind: item.kind, ref: item.ref, itemID: item.itemID)
         guard let posting = notifier?.replayed(item) else { return }
         arrivals.replaying(kind: item.kind, ref: item.ref, itemID: item.itemID, posting: posting)
     }

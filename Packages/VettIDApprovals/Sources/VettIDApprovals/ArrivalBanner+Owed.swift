@@ -1,22 +1,13 @@
 import Foundation
 import VettIDData
 
-/// A batch the replay of a passed check named (VAULT-MESSAGING §10.4.1): its connection and the span of its asks'
-/// `received_at` (``FeedManager/batchSpan(of:)``).
-struct ReplayedBatch: Equatable, Sendable {
-    var connectionID: String
-    var span: Range<Date>
-}
-
 extension ArrivalBanner {
-    /// A replay's banner delivered for a batch's item counts for every ask of that batch (IOS-PLAN 0.1.96 §4.12; chosen; not
-    /// in the spec): an ask of the same connection and kind received within the batch's span. Where the span is not known,
-    /// nothing is credited: an extra in-app banner rather than a lost one.
-    func credited(_ e: PendingApproval) -> Bool {
-        batches.contains { key, b in
-            key != e.key && choices.isDelivered(key) && b.connectionID == e.connectionID
-                && Self.kind(of: key) == Self.kind(of: e.key) && b.span.contains(e.receivedAt)
-        }
+    /// Whether [e] waits for a replay the release check holds (IOS-PLAN 0.1.96 §4.12): its own, or its connection's, whose
+    /// batch item may cover it (VAULT-MESSAGING §10.4.1).
+    func isHeld(_ e: PendingApproval) -> Bool {
+        if held.keys.contains(e.key) { return true }
+        guard let c = e.connectionID, held.connections.contains(c) else { return false }
+        return ApprovalArrivals.batchKinds.contains { e.key.hasPrefix($0) }
     }
 
     /// An owed ask queued with no item (``waitingList(_:)``) takes its item once one names it.
@@ -26,7 +17,4 @@ extension ArrivalBanner {
         a.itemID = itemID
         due[i] = Shown(arrival: a, text: due[i].text)
     }
-
-    /// The kind part of an approvals key (`auth:` of `auth:a1`).
-    private static func kind(of key: String) -> Substring { key.prefix { $0 != ":" } }
 }

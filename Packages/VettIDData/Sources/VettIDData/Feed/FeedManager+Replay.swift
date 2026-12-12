@@ -93,22 +93,26 @@ extension FeedManager {
         return approvals.map(\.key).filter { !out.contains($0) }
     }
 
-    /// The span of [item]'s batch of asks (VAULT-MESSAGING §10.4.1), by the asks' `received_at`: from its `at` to the `at` of
-    /// the connection's next item of its kind (a deleted item ends a batch), open with none. Nil for a single ask, or when a
-    /// time cannot be read: then its banner answers for its own ask only.
-    public func batchSpan(of item: FeedItem) -> Range<Date>? {
-        guard (item.count ?? 0) > 1, let from = Self.at(item) else { return nil }
-        var end = Date.distantFuture
-        for n in byID.values where n.kind == item.kind && n.connectionID == item.connectionID && n.itemID != item.itemID {
-            guard let t = Self.at(n) else { return nil }
-            if t > from { end = min(end, t) }
-        }
-        return from..<end
-    }
-
     /// A read skipped held, due or paused. Paused by the release gate, a replay waiting for it waits for the lift, but an
     /// owed banner does not wait for it.
     func gatedRead() {
         if paused(), arrivedSinceCheck != nil { onReplayBarrier(false) }
+    }
+}
+
+/// The replayed asks the release check holds (``FeedManager/onHeldReplays``): their keys, and their items' connections,
+/// since a batch's item may cover more of its connection's asks (VAULT-MESSAGING §10.4.1).
+public struct HeldReplays: Equatable, Sendable {
+    public var keys: Set<String> = []
+    public var connections: Set<String> = []
+
+    public init(keys: Set<String> = [], connections: Set<String> = []) {
+        self.keys = keys
+        self.connections = connections
+    }
+
+    init(_ items: [FeedItem]) {
+        keys = Set(items.compactMap { FeedAsks.approvalKey($0.kind, ref: $0.ref) })
+        connections = Set(items.compactMap(\.connectionID))
     }
 }
