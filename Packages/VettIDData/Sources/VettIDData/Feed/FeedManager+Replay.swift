@@ -34,11 +34,11 @@ extension FeedManager {
     /// Each ask still waiting (``WaitingAsks``, against [approvals] as `pending.list` listed them after the check) and not
     /// arrived since ``openWaitingAsks()`` is passed once to ``onWaitingAsk``, as a new arrival, after the feed's first
     /// full read since then (at once if it is in); nothing else of that read notifies. Closes the window; nothing when it
-    /// is not open, or while held or due. Their keys go to ``onWaitingList`` first (``WaitingAsks/keys(_:items:)``), and again
-    /// with the full read.
+    /// is not open, or while held or due. Their keys go to ``onWaitingList`` first, and again once the replay has run
+    /// (``owedKeys(_:since:)``).
     public func replayWaitingAsks(_ approvals: [PendingApproval]) {
-        guard arrivedSinceCheck != nil else { return }
-        onWaitingList(WaitingAsks.keys(approvals, items: byID.values))
+        guard let since = arrivedSinceCheck else { return }
+        onWaitingList(owedKeys(approvals, since: since))
         waitingReplay = approvals
         if fullReadSinceCheck { runWaitingReplay() }
     }
@@ -67,10 +67,12 @@ extension FeedManager {
             return
         }
         closeWindow()
-        // Judged again against the items read since the check, before the barrier comes down.
-        onWaitingList(WaitingAsks.keys(approvals, items: byID.values))
-        // Down after the asks were posted (each then waited for on its own), or at once with none to post.
-        defer { onReplayBarrier(false) }
+        defer {
+            // Sent again once the asks were posted or held, before the barrier comes down: a held one waits for its release.
+            onWaitingList(owedKeys(approvals, since: since))
+            // Down after the asks were posted (each then waited for on its own), or at once with none to post.
+            onReplayBarrier(false)
+        }
         guard !gated() else { return }
         for item in WaitingAsks.of(byID.values, approvals: approvals, now: now()) where !since.contains(item.itemID) {
             guard let onWaitingAsk else { return assertionFailure("onWaitingAsk is not set") }
@@ -80,6 +82,15 @@ extension FeedManager {
                 onWaitingAsk(item)
             }
         }
+    }
+
+    /// The keys of [approvals] an owed in-app banner is judged by (IOS-PLAN 0.1.96 §4.12): every ask listed after the check,
+    /// read status aside, but those that arrived live since it ([since]: their banner was decided then) and those whose item
+    /// the release check holds (named when released).
+    private func owedKeys(_ approvals: [PendingApproval], since: Set<String>) -> [String] {
+        let items = since.compactMap { byID[$0] } + heldArrivals.map(\.item)
+        let out = Set(items.compactMap { FeedAsks.approvalKey($0.kind, ref: $0.ref) })
+        return approvals.map(\.key).filter { !out.contains($0) }
     }
 
     /// A read skipped held, due or paused. Paused by the release gate, a replay waiting for it waits for the lift, but an

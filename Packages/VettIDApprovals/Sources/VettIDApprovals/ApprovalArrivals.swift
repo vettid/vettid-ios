@@ -397,6 +397,9 @@ public struct ApprovalArrivals: Equatable, Sendable {
     /// never an arrival again: the feed sending its item once more, or a later check's replay, owes it nothing.
     public mutating func take(_ key: String) -> Bool { shown.insert(key).inserted }
 
+    /// Whether [key] arrived here and waits to be taken (a live arrival not listed yet, or held while the scene is inactive).
+    func waits(_ key: String) -> Bool { waiting.contains { $0.key == key } }
+
     /// The vault locked, a hold or the app lock began, or the app went to the background: what waits is forgotten (it would
     /// come as a banner long after), and what was announced stays so.
     public mutating func reset() {

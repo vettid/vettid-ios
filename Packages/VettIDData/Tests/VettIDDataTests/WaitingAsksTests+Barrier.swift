@@ -44,6 +44,33 @@ extension WaitingAsksTests {
         #expect(lists == [listed.map(\.key)], "before any full read")
         await #expect(throws: (any Error).self) { try await f.refresh() }
         #expect(lists.count == 1, "a failed read sends nothing more")
+        ops.failing = []
+        try await f.refresh()
+        #expect(lists == [listed.map(\.key), listed.map(\.key)], "again with the full read, before the barrier comes down")
+    }
+
+    /// Read status decides nothing for the owed list (an item read elsewhere, Mark All Read); an ask that arrived live since
+    /// the check was decided then, and is left out.
+    @Test func theOwedListKeepsAReadItemsAskAndLeavesOutALiveArrival() async throws {
+        let ops = FakeFeedOps()
+        let t = now
+        let f = FeedManager(ops: { ops }, now: { t })
+        var lists: [[String]] = []
+        var barrier: [Bool] = []
+        f.onWaitingList = { lists.append($0) }
+        f.onReplayBarrier = { barrier.append($0) }
+        f.onWaitingAsk = { _ in }
+        f.onArrival = { _ in }
+        _ = ops.add(Self.signIn, at: now.addingTimeInterval(-60), ref: "r1", status: "read")
+        try await f.refresh()
+        f.openWaitingAsks()
+        let live = ops.add(Self.signIn, at: now, ref: "r2")
+        f.arrived(live)
+        let listed = [signIn("r1", exp: nil), signIn("r2", exp: nil)]
+        f.replayWaitingAsks(listed)
+        try await f.refresh()
+        #expect(lists.last == [listed[0].key], "the read item's ask stays; the live arrival is left out")
+        #expect(barrier.last == false)
     }
 
     @Test func aPausedReplayBringsTheBarrierDown() async throws {

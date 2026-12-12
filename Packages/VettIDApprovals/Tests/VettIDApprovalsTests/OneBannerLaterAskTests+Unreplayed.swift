@@ -129,15 +129,26 @@ extension OneBannerLaterAskTests {
         #expect(c.current == nil && c.dueKeys.isEmpty, "not listed once the barrier was down: ended")
     }
 
-    /// A new check starts a new list; a wipe forgets it.
-    @Test func aNewCheckOrAWipeForgetsTheList() async {
+    /// A hold and a new check keep the list until a known list reconciles it or that check's own list replaces it; a wipe
+    /// forgets it.
+    @Test func theListSurvivesANewCheckUntilReplacedAndAWipeForgetsIt() async {
         let b = banner()
         b.replayBarrier(true)
         b.waitingList(["auth:a1"])
+        b.feedCleared()
         b.replayBarrier(true)
         b.replayBarrier(false)
         b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
-        #expect(b.current == nil && b.dueKeys.isEmpty, "a new check")
+        #expect(b.current?.arrival.key == "auth:a1", "kept across the hold and the new check")
+
+        let r = banner()
+        r.replayBarrier(true)
+        r.waitingList(["auth:a1"])
+        r.replayBarrier(true)
+        r.waitingList(["auth:a2"])
+        r.replayBarrier(false)
+        r.update(entries: [Self.a1, Self.a2], mayShow: true, text: { $0.key })
+        #expect(r.current?.arrival.key == "auth:a2" && r.dueKeys.isEmpty, "the new check's list replaced it")
 
         let c = banner()
         c.replayBarrier(true)
@@ -146,6 +157,65 @@ extension OneBannerLaterAskTests {
         c.replayBarrier(false)
         c.update(entries: [Self.a1], mayShow: true, text: { $0.key })
         #expect(c.current == nil && c.dueKeys.isEmpty, "a wipe")
+    }
+
+    /// An ask that arrived here and waits to be taken (held while the scene is inactive) is not taken by the list.
+    @Test func anAskWaitingAsAnArrivalIsNotOwedByTheList() async {
+        let b = banner()
+        b.replayBarrier(true)
+        b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
+        b.update(entries: [Self.a1], mayShow: false, onlyInactive: true, active: false, text: { $0.key })
+        b.waitingList(["auth:a1"])
+        b.replayBarrier(false)
+        b.update(entries: [Self.a1], mayShow: false, onlyInactive: true, active: false, text: { $0.key })
+        #expect(b.dueKeys.isEmpty, "still waiting as an arrival")
+        b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current?.arrival.key == "auth:a1" && b.current?.arrival.itemID == "i1", "its own arrival")
+    }
+
+    /// Owed asks with the same expiry show oldest arrival first, whatever the list's order.
+    @Test func owedAsksOnATieShowOldestArrivalFirst() async {
+        let b = banner()
+        b.replayBarrier(true)
+        b.waitingList(["auth:a3", "auth:a1"])
+        b.replayBarrier(false)
+        b.update(entries: [Self.a3, Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current?.arrival.key == "auth:a1")
+        #expect(b.dueKeys == ["auth:a3"])
+    }
+
+    /// A queued owed ask with no item takes its item once the replay names it.
+    @Test func aQueuedKeyOnlyAskTakesItsItemWhenNamed() async {
+        let b = banner()
+        b.replayBarrier(true)
+        b.waitingList(["auth:a1", "auth:a2"])
+        b.replayBarrier(false)
+        b.update(entries: [Self.a1, Self.a2], mayShow: true, text: { $0.key })
+        #expect(b.current?.arrival.key == "auth:a1" && b.dueKeys == ["auth:a2"])
+        b.waitingAsk(kind: Self.signin, ref: "a2", itemID: "i2")
+        await timesOut(b)
+        b.update(entries: [Self.a1, Self.a2], mayShow: true, text: { $0.key })
+        #expect(b.current?.arrival.key == "auth:a2" && b.current?.arrival.itemID == "i2")
+    }
+
+    /// The replay of a batch's item showed its system banner: it counts for every ask of that connection's batch, so the
+    /// later ask under the check is not owed (IOS-PLAN 0.1.96 §4.12; chosen; not in the spec).
+    @Test func aBatchsReplayedSystemBannerCountsForItsLaterAsk() async {
+        let gate = TestGate()
+        let b = heldBanner(gate)
+        defer { gate.open() }
+        b.replayBarrier(true)
+        b.waitingList(["auth:a1", "auth:a2"])
+        b.waitingAsk(kind: Self.signin, ref: "a1", itemID: "batch-1")
+        alerting.withLock { _ = $0.insert("batch-1") }
+        b.replaying(kind: Self.signin, ref: "a1", itemID: "batch-1")
+        b.update(entries: [Self.a1, Self.a2], mayShow: true, text: { $0.key })
+        var replay = Note(kind: Self.signin, ref: "a1", connectionID: "c1")
+        replay.replay = true
+        #expect(await answerNow(b, replay) == .usual, "the replay's system banner")
+        b.replayBarrier(false)
+        b.update(entries: [Self.a1, Self.a2], mayShow: true, text: { $0.key })
+        #expect(b.current == nil && b.dueKeys.isEmpty, "delivered for the whole batch")
     }
 
     /// View on an owed ask with no item opens it by its key alone.

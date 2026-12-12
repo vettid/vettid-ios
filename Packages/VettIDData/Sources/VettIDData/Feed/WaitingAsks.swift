@@ -20,16 +20,6 @@ enum WaitingAsks {
             .sorted { $0.seq < $1.seq }
     }
 
-    /// The keys of [approvals] (as read after the check) an owed in-app banner is judged by: those the replay may name, and
-    /// those it cannot (no item read, a batch's later ask, which no item's `ref` names); not one whose own item is read,
-    /// archived or deleted, which the replay leaves out on purpose (IOS-PLAN 0.1.96 §4.12).
-    static func keys(_ approvals: [PendingApproval], items: some Collection<FeedItem>) -> [String] {
-        let done = Set(items.compactMap { i in
-            kinds.contains(i.kind) && i.status != FeedManager.statusActive ? FeedAsks.approvalKey(i.kind, ref: i.ref) : nil
-        })
-        return approvals.map(\.key).filter { !done.contains($0) }
-    }
-
     private static func waiting(_ item: FeedItem, _ byKey: [String: PendingApproval], _ now: Date) -> Bool {
         guard let key = FeedAsks.approvalKey(item.kind, ref: item.ref), let ask = byKey[key] else { return false }
         return ask.exp.map { $0 > now } ?? true

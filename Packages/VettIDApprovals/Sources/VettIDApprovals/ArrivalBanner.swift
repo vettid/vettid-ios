@@ -24,14 +24,6 @@ public final class ArrivalBanner {
         public let text: String
     }
 
-    /// How long a banner shows: 10 s (IOS-PLAN §4.12); with VoiceOver or Switch Control running 20 s (chosen; not in the spec).
-    /// View is uncovered for all of it only for a single request with no other notification arriving during its banner
-    /// (IOS-PLAN 0.1.95 §4.12): another request's system banner may cover it.
-    public nonisolated static let shortDuration: Duration = .seconds(10)
-    public nonisolated static let assistiveDuration: Duration = .seconds(20)
-    /// How long after it appears (or is swapped) the banner takes no tap (chosen; not in the spec: 1 s, as the request screens').
-    public nonisolated static let armDelay: Duration = .seconds(1)
-
     public private(set) var current: Shown?
     /// Whether View and the close button take taps: not for ``armDelay`` after a banner or a swap appears. The banner pushes
     /// each screen's top bar down, so its buttons stand where the top bar's buttons were a moment before, and a tap meant for
@@ -67,7 +59,7 @@ public final class ArrivalBanner {
     @ObservationIgnored private var named: [String: String] = [:]
     /// The asks `pending.list` listed after a passed check (``waitingList(_:)``), not reconciled yet: each listed
     /// time-critical one that never arrived here is owed, with no replayed item too (the feed's read failed, a batch's later
-    /// ask).
+    /// ask). Kept across a hold until a known list reconciles it or the next check's list replaces it; a lock or wipe clears it.
     @ObservationIgnored private var listedAfterCheck: Set<String> = []
     /// The asks whose own request screen the member opened (``opened(_:)``): delivered, as a banner would be.
     @ObservationIgnored private var seen: Set<String> = []
@@ -131,6 +123,7 @@ public final class ArrivalBanner {
 
     /// The feed's new item (``FeedManager/onArrival``); a replayed waiting ask is never passed here.
     public func arrived(kind: String, ref: String?, itemID: String) {
+        fillItem(FeedAsks.approvalKey(kind, ref: ref), itemID)
         arrivals.arrived(kind: kind, ref: ref, itemID: itemID, at: now())
         if arrivals.isWaiting { revision += 1 }
     }
@@ -252,11 +245,6 @@ public final class ArrivalBanner {
         }
     }
 
-    /// How long a notifier read is waited for (chosen; not in the spec).
-    nonisolated static let readLimit: Duration = .seconds(3)
-    /// How often a presentation over the shell is read again while asks are due (chosen; not in the spec).
-    nonisolated static let presentationPoll: Duration = .milliseconds(500)
-
     /// Reads the presentation over the shell again every ``presentationPoll`` until it ends, then asks for an update: the end
     /// of a sheet the shell does not see (any presented controller) lets an ask due its banner show. It stops, with nothing
     /// left running, as soon as nothing is due, the sheet closes, the app lock covers the app, an update finds the scene not
@@ -303,13 +291,22 @@ public final class ArrivalBanner {
     public func waitingAsk(kind: String, ref: String?, itemID: String) {
         guard let key = FeedAsks.approvalKey(kind, ref: ref) else { return }
         named[key] = itemID
+        fillItem(key, itemID)
         revision += 1
     }
 
+    /// An owed ask queued with no item (``waitingList(_:)``) takes its item once one names it.
+    private func fillItem(_ key: String?, _ itemID: String) {
+        guard let i = due.firstIndex(where: { $0.arrival.key == key && $0.arrival.itemID.isEmpty }) else { return }
+        var a = due[i].arrival
+        a.itemID = itemID
+        due[i] = Shown(arrival: a, text: due[i].text)
+    }
+
     /// The asks `pending.list` listed after a passed check (``FeedManager/onWaitingList``), whether or not the feed replays
-    /// them: once the replay settles, each one that never arrived here and that no banner was delivered or shown for this
-    /// check is owed its in-app banner (IOS-PLAN 0.1.96 §4.12), by its own key. One with no replayed item (the feed's full
-    /// read failed, or a batch's later ask, whose item names the first) has no item: its View opens it by its key.
+    /// them and read status aside: once the replay settles, each one that never arrived here and that no banner was delivered
+    /// or shown for this check is owed its in-app banner (IOS-PLAN 0.1.96 §4.12), by its own key. One with no replayed item
+    /// (the feed's full read failed, or a batch's later ask, whose item names the first) has no item: View opens it by key.
     public func waitingList(_ keys: [String]) {
         listedAfterCheck = Set(keys)
         revision += 1
@@ -357,7 +354,6 @@ public final class ArrivalBanner {
             barrier = true
             barrierEnding = false
             choices.shownSinceCheck = []
-            listedAfterCheck = []
             return
         }
         guard barrier else { return }
@@ -421,7 +417,8 @@ public final class ArrivalBanner {
         let reconcile = loaded && !barrier && !listedAfterCheck.isEmpty
         guard !named.isEmpty || reconcile else { return [] }
         let listed: [ApprovalArrival] = entries.compactMap { e in
-            let itemID = named.removeValue(forKey: e.key) ?? (reconcile && listedAfterCheck.contains(e.key) ? "" : nil)
+            let unnamed = reconcile && listedAfterCheck.contains(e.key) && !arrivals.waits(e.key)
+            let itemID = named.removeValue(forKey: e.key) ?? (unnamed ? "" : nil)
             guard let itemID, let kind = ApprovalArrivals.kind(of: e), arrivals.take(e.key),
                   !delivered(e.key), !choices.shownSinceCheck.contains(e.key), current?.arrival.key != e.key,
                   !due.contains(where: { $0.arrival.key == e.key }) else { return nil }
@@ -431,7 +428,8 @@ public final class ArrivalBanner {
             named = [:]
             listedAfterCheck = []
         }
-        return listed
+        // Oldest arrival first, so that ties keep the order the asks came in.
+        return listed.sorted { $0.entry.receivedAt < $1.entry.receivedAt }
     }
 
     /// Whether [key] was delivered: a banner of either kind, or its own request screen opened.

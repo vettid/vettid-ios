@@ -419,6 +419,22 @@ import VettIDDataTesting
         #expect(state.replayed == [ask.itemID] && state.arrived.isEmpty, "as a waiting ask, once")
     }
 
+    /// A replay the release check holds leaves its ask out of the owed list until it is released and named (IOS-PLAN 0.1.96
+    /// §4.12): its in-app banner never comes ahead of its replay.
+    @Test func aReplayHeldByTheCheckIsLeftOutOfTheOwedList() async throws {
+        _ = ops.add("connection.authenticate.requested", at: now, ref: "r1")
+        let f = manager()
+        var lists: [[String]] = []
+        f.onWaitingList = { lists.append($0) }
+        try await f.refresh()
+        f.openWaitingAsks()
+        try await f.refresh()
+        state.checking = true
+        f.replayWaitingAsks(approvals())
+        #expect(state.replayed.isEmpty, "held")
+        #expect(lists == [[approvals()[0].key], []], "the list sent as asked, then again without the held ask")
+    }
+
     /// The feed's full read came before the gate paused the work: the replay waits for the lift's full read, then runs.
     @Test func aWaitingAskReplayWhileThePauseWaitsForTheLiftsFullRead() async throws {
         let ask = ops.add("connection.authenticate.requested", at: now, ref: "r1")
