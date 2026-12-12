@@ -85,6 +85,16 @@ import VettIDVault
         #expect(k.path.last == .approval("grant:g3", swapped: true))
     }
 
+    /// The banner's View for an owed ask with no feed item opens that ask by its key, settling after a cover as a tap does.
+    @Test func theBannersKeyWithNoItemOpensThatAsk() {
+        let m = model
+        m.openNotified(nil, approvalKey: "auth:a2")
+        #expect(m.path == [.approval("auth:a2")])
+        let k = model
+        k.openNotified(nil, settling: true, approvalKey: "auth:a2")
+        #expect(k.path == [.approval("auth:a2", afterCover: true)])
+    }
+
     private func swappedRoutes(_ m: ShellModel) -> [ShellRoute] {
         m.path.filter { if case .approval(_, true, _, _) = $0 { true } else { false } }
     }

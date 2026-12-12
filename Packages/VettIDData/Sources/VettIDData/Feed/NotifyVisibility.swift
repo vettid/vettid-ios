@@ -32,6 +32,9 @@ public final class NotificationOpenInbox: CustomStringConvertible, CustomDebugSt
     /// The request's Approvals key the tap opens instead of the item's own target: the in-app banner names one ask of a batch
     /// (VAULT-MESSAGING §10.4.1), whose feed item names the first. Nil for a notification's tap.
     public private(set) var approvalKey: String?
+    /// The in-app banner's View for an owed ask with no feed item (an empty item): it opens by ``approvalKey`` alone, with
+    /// no item to wait for or mark read.
+    public var keyOnly: Bool { itemID == "" && approvalKey != nil }
     /// The wait for the tapped item to reach the feed is over (it came, or the time ran out): the shell decides again, with
     /// what is in front then.
     public private(set) var waitOver = false

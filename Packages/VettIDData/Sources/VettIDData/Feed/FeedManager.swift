@@ -139,7 +139,9 @@ public final class FeedManager: FeedRepository {
     /// (Rule 3) The `feed.event`s that came during the release check, in order (``FeedManager+Held``).
     @ObservationIgnored var heldEvents: [VaultMessage] = []
     /// (Rule 3) The arrivals of the release check, in order, one per item (its latest), with whether each is a waiting ask.
-    @ObservationIgnored var heldArrivals: [HeldArrival] = []
+    @ObservationIgnored var heldArrivals: [HeldArrival] = [] {
+        didSet { onHeldReplays(HeldReplays(heldArrivals.filter(\.replayed).map(\.item))) }
+    }
     /// The reads queued or under way (``read(full:quietly:queued:)``): what was held is released after them.
     @ObservationIgnored var readsRunning = 0
     /// (Rule 3) When the vault last opened (``vaultOpened(at:)``, then ``openingMarked(_:opening:)``): a held event the feed's
@@ -183,6 +185,13 @@ public final class FeedManager: FeedRepository {
     /// A waiting ask replayed after a passed check (``replayWaitingAsks(_:)``), to be posted as a new arrival (a fresh
     /// alert, not an update). Set by whoever takes ``onArrival`` (the app's notifier); nil is a wiring error.
     @ObservationIgnored public var onWaitingAsk: (@MainActor (FeedItem) -> Void)?
+    /// The keys of the asks `pending.list` listed after a passed check (``replayWaitingAsks(_:)``), as it is asked for and
+    /// before the replay runs: an owed in-app banner is judged by these, with or without a replayed item (IOS-PLAN 0.1.96
+    /// §4.12).
+    @ObservationIgnored public var onWaitingList: @MainActor ([String]) -> Void = { _ in }
+    /// The replayed asks the release check holds, as they change: each stays owed, its in-app banner waiting until it is
+    /// released (and named) or dropped (IOS-PLAN 0.1.96 §4.12); so do the asks its item may cover.
+    @ObservationIgnored public var onHeldReplays: @MainActor (HeldReplays) -> Void = { _ in }
     /// The items after each change (a read, an event, a status set here or on another device, the clear): the
     /// notifications of items read, archived or deleted anywhere go (IOS-PLAN §6.7).
     @ObservationIgnored public var onItems: @MainActor ([FeedItem]) -> Void = { _ in }

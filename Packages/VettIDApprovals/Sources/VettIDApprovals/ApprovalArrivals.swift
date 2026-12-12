@@ -19,6 +19,7 @@ public enum ApprovalArrivalKind: Equatable, Sendable {
 /// batch's later ask, the batch item's newest `count` among the changes it answers for; nil for a first ask.
 public struct ApprovalArrival: Equatable, Sendable {
     public var key: String
+    /// Its feed item; empty for an owed ask the feed never replayed (``ArrivalBanner/waitingList(_:)``).
     public var itemID: String
     public var kind: ApprovalArrivalKind
     public var entry: PendingApproval
@@ -395,6 +396,9 @@ public struct ApprovalArrivals: Equatable, Sendable {
     /// arrival was taken already, here or by an earlier replay, whose banner was decided then (owed or delivered). Taken, it is
     /// never an arrival again: the feed sending its item once more, or a later check's replay, owes it nothing.
     public mutating func take(_ key: String) -> Bool { shown.insert(key).inserted }
+
+    /// Whether [key] arrived here and waits to be taken (a live arrival not listed yet, or held while the scene is inactive).
+    func waits(_ key: String) -> Bool { waiting.contains { $0.key == key } }
 
     /// The vault locked, a hold or the app lock began, or the app went to the background: what waits is forgotten (it would
     /// come as a banner long after), and what was announced stays so.

@@ -24,14 +24,6 @@ public final class ArrivalBanner {
         public let text: String
     }
 
-    /// How long a banner shows: 10 s (IOS-PLAN §4.12); with VoiceOver or Switch Control running 20 s (chosen; not in the spec).
-    /// View is uncovered for all of it only for a single request with no other notification arriving during its banner
-    /// (IOS-PLAN 0.1.95 §4.12): another request's system banner may cover it.
-    public nonisolated static let shortDuration: Duration = .seconds(10)
-    public nonisolated static let assistiveDuration: Duration = .seconds(20)
-    /// How long after it appears (or is swapped) the banner takes no tap (chosen; not in the spec: 1 s, as the request screens').
-    public nonisolated static let armDelay: Duration = .seconds(1)
-
     public private(set) var current: Shown?
     /// Whether View and the close button take taps: not for ``armDelay`` after a banner or a swap appears. The banner pushes
     /// each screen's top bar down, so its buttons stand where the top bar's buttons were a moment before, and a tap meant for
@@ -50,7 +42,7 @@ public final class ArrivalBanner {
     /// hold). It outlives the app lock, a hold and a cleared feed; a wipe clears it (``forget()``). Each
     /// ``update(entries:mayShow:onlyInactive:active:forgets:loaded:text:)`` offers the one due its in-app banner soonest to expire
     /// (``nextDue()``).
-    @ObservationIgnored private var due: [Shown] = []
+    @ObservationIgnored var due: [Shown] = []
     /// The asks whose notifier read (``alerted``) is under way, by the read's number, and those of them whose system choice was
     /// released meanwhile: the read's answer is stale for those.
     @ObservationIgnored private var asking: [String: Int] = [:]
@@ -65,6 +57,10 @@ public final class ArrivalBanner {
     @ObservationIgnored private var replacing: Set<String> = []
     /// The asks a passed check's replay named, not listed yet (``waitingAsk(kind:ref:itemID:)``): their items, by key.
     @ObservationIgnored private var named: [String: String] = [:]
+    /// Listed after a passed check, not reconciled yet (``waitingList(_:)``): kept across a hold until reconciled or replaced.
+    @ObservationIgnored private var listedAfterCheck: Set<String> = []
+    /// The replays the release check holds (``heldReplays(_:)``): their asks, and those their items may cover, wait.
+    @ObservationIgnored var held = HeldReplays()
     /// The asks whose own request screen the member opened (``opened(_:)``): delivered, as a banner would be.
     @ObservationIgnored private var seen: Set<String> = []
     /// The arrival order of the asks in the ledger, so that one put back keeps its place.
@@ -127,6 +123,7 @@ public final class ArrivalBanner {
 
     /// The feed's new item (``FeedManager/onArrival``); a replayed waiting ask is never passed here.
     public func arrived(kind: String, ref: String?, itemID: String) {
+        fillItem(FeedAsks.approvalKey(kind, ref: ref), itemID)
         arrivals.arrived(kind: kind, ref: ref, itemID: itemID, at: now())
         if arrivals.isWaiting { revision += 1 }
     }
@@ -182,7 +179,8 @@ public final class ArrivalBanner {
             return takeDown(gate: true)
         }
         if let c = current, !entries.contains(where: { $0.key == c.arrival.key }) { dismiss() }
-        let fresh = taken.arrivals.filter { choices.choices[$0.key] != .system && !delivered($0.key) }
+        // An ask whose replay the release check holds stays owed (``isHeld(_:)``).
+        let fresh = taken.arrivals.filter { choices.choices[$0.key] != .system && !delivered($0.key) && !isHeld($0.entry) }
         if let last = fresh.last {
             for f in fresh.dropLast() { choices.choose(f.key, .system) }
             arrive(Shown(arrival: last, text: text(last)))
@@ -196,7 +194,7 @@ public final class ArrivalBanner {
         // Its own notification may be the one waiting for this choice: only the list is read.
         let replacing = due.last { s in
             let key = s.arrival.key
-            return replace.contains(key) && choices.choices[key] == nil && choices.isOpen(key)
+            return replace.contains(key) && choices.choices[key] == nil && choices.isOpen(key) && !isHeld(s.arrival.entry)
         }
         if let s = replacing {
             show(s)
@@ -248,11 +246,6 @@ public final class ArrivalBanner {
         }
     }
 
-    /// How long a notifier read is waited for (chosen; not in the spec).
-    nonisolated static let readLimit: Duration = .seconds(3)
-    /// How often a presentation over the shell is read again while asks are due (chosen; not in the spec).
-    nonisolated static let presentationPoll: Duration = .milliseconds(500)
-
     /// Reads the presentation over the shell again every ``presentationPoll`` until it ends, then asks for an update: the end
     /// of a sheet the shell does not see (any presented controller) lets an ask due its banner show. It stops, with nothing
     /// left running, as soon as nothing is due, the sheet closes, the app lock covers the app, an update finds the scene not
@@ -299,6 +292,22 @@ public final class ArrivalBanner {
     public func waitingAsk(kind: String, ref: String?, itemID: String) {
         guard let key = FeedAsks.approvalKey(kind, ref: ref) else { return }
         named[key] = itemID
+        fillItem(key, itemID)
+        revision += 1
+    }
+
+    /// The asks `pending.list` listed after a passed check (``FeedManager/onWaitingList``), replayed or not, read status aside:
+    /// once the replay settles, each that never arrived here and that no banner was delivered or shown for this check is owed
+    /// its in-app banner by its own key (IOS-PLAN 0.1.96 §4.12). One with no replayed item has none: View opens it by key.
+    public func waitingList(_ keys: [String]) {
+        listedAfterCheck = Set(keys)
+        revision += 1
+    }
+
+    /// The replayed asks the release check holds (``FeedManager/onHeldReplays``): each waits until released and named, or dropped.
+    public func heldReplays(_ now: HeldReplays) {
+        guard now != held else { return }
+        held = now
         revision += 1
     }
 
@@ -400,16 +409,24 @@ public final class ArrivalBanner {
         order = order.filter { k, _ in due.contains { $0.arrival.key == k } || current?.arrival.key == k }
     }
 
-    /// The named asks listed now that never arrived here, as arrivals; a known list without one ends it once the barrier is down.
+    /// The named asks listed now that never arrived here, as arrivals, and once the barrier is down with a known list, those
+    /// listed after the check (``waitingList(_:)``), with no item when the replay named none; a known list without one ends
+    /// it once the barrier is down.
     private func namedListed(_ entries: [PendingApproval], loaded: Bool) -> [ApprovalArrival] {
-        guard !named.isEmpty else { return [] }
+        let reconcile = loaded && !barrier && !listedAfterCheck.isEmpty
+        guard !named.isEmpty || reconcile else { return [] }
         let listed: [ApprovalArrival] = entries.compactMap { e in
-            guard let itemID = named.removeValue(forKey: e.key), let kind = ApprovalArrivals.kind(of: e), arrivals.take(e.key),
+            let unnamed = reconcile && listedAfterCheck.contains(e.key) && !isHeld(e) && !arrivals.waits(e.key)
+            let itemID = named.removeValue(forKey: e.key) ?? (unnamed ? "" : nil)
+            guard let itemID, let kind = ApprovalArrivals.kind(of: e), arrivals.take(e.key),
                   !delivered(e.key), !choices.shownSinceCheck.contains(e.key), current?.arrival.key != e.key,
                   !due.contains(where: { $0.arrival.key == e.key }) else { return nil }
             return ApprovalArrival(key: e.key, itemID: itemID, kind: kind, entry: e)
         }
-        if loaded, !barrier { named = [:] }
+        if loaded, !barrier {
+            named = [:]
+            listedAfterCheck = Set(entries.filter { listedAfterCheck.contains($0.key) && isHeld($0) }.map(\.key))
+        }
         return listed
     }
 
@@ -432,18 +449,20 @@ public final class ArrivalBanner {
     /// delivered), with no system presentation in flight (a notification of it waiting in `willPresent`, a notifier read or a
     /// passed check's replay under way), and not expired. The others follow, one each time the banner showing goes.
     private func nextDue() -> Shown? {
-        // The soonest to expire first (IOS-PLAN 0.1.96 §4.12); with no `exp`, after those with one; ties by arrival, oldest
-        // first (the ledger is oldest first).
+        // The soonest to expire first (IOS-PLAN 0.1.96 §4.12); with no `exp`, after those with one; ties by the vault's
+        // arrival time, oldest first, then by the ledger's order.
         due.filter(offerable).enumerated().min { a, b in
             let (x, y) = (a.element.arrival.entry.exp ?? .distantFuture, b.element.arrival.entry.exp ?? .distantFuture)
-            return x != y ? x < y : a.offset < b.offset
+            let (r, s) = (a.element.arrival.entry.receivedAt, b.element.arrival.entry.receivedAt)
+            return x != y ? x < y : r != s ? r < s : a.offset < b.offset
         }?.element
     }
 
     /// Listed now, not in flight, and not expired.
     private func offerable(_ s: Shown) -> Bool {
         let key = s.arrival.key
-        return !barrier && choices.isOpen(key) && !choices.waiting(key) && asking[key] == nil && replays[key] == nil
+        return !barrier && !isHeld(s.arrival.entry) && choices.isOpen(key) && !choices.waiting(key) && asking[key] == nil
+            && replays[key] == nil
             && (s.arrival.entry.exp.map { $0 > now() } ?? true)
     }
 
@@ -468,6 +487,8 @@ public final class ArrivalBanner {
     /// whose undelivered system choice gives way to it.
     private func show(_ s: Shown, reclaim: Bool = false) {
         let key = s.arrival.key
+        // Held for its replay (``isHeld(_:)``): it stays owed.
+        guard !isHeld(s.arrival.entry) else { return }
         guard !covered(), !presented() else {
             choices.choose(key, .system, listOnly: true)
             return takeDown(gate: true)
@@ -512,6 +533,7 @@ public final class ArrivalBanner {
     /// only once the member is back.
     public func view() {
         guard armed, let c = current else { return }
+        // An owed ask with no item (``waitingList(_:)``) opens by its key alone.
         taps.offer(c.arrival.itemID, approvalKey: c.arrival.key)
         takeDown(gate: false)
     }
@@ -567,34 +589,11 @@ public final class ArrivalBanner {
         reset()
         due = []
         named = [:]
+        listedAfterCheck = []
+        held = HeldReplays()
         seen = []
         order = [:]
         choices.forgetDelivered()
         choices.shownSinceCheck = []
-    }
-}
-
-/// Where the banner may show (ANDROID-PLAN §4 "The approvals indicator" 7 and 8), pure: the screen is another than Approvals or a
-/// request, nothing covers or replaces it (a full-screen flow, a call, a sheet, the app lock, the daily check) and the vault is
-/// not held or due.
-public struct ArrivalGates: Equatable, Sendable {
-    public var active = true
-    public var inFront = true
-    public var held = false
-    public var locked = false
-    public var onApprovals = false
-    public var requestOrFlow = false
-    public var call = false
-    public var sheet = false
-
-    public init() {}
-
-    public var mayShow: Bool { active && inFront && !held && !locked && !onApprovals && !requestOrFlow && !call && !sheet }
-
-    /// Whether the scene not being active is the only gate that says no.
-    public var onlyInactive: Bool {
-        var g = self
-        g.active = true
-        return !active && g.mayShow
     }
 }

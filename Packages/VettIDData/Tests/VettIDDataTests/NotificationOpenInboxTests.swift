@@ -18,6 +18,19 @@ struct NotificationOpenInboxTests {
         #expect(taps.itemID == nil && !taps.waitOver)
     }
 
+    /// The in-app banner's View for an owed ask with no feed item: it opens by its key alone; a tap or a View with an item
+    /// is not key-only.
+    @Test func aViewWithNoItemIsKeyOnly() {
+        let taps = NotificationOpenInbox()
+        taps.offer("", approvalKey: "auth:a2")
+        #expect(taps.keyOnly && taps.approvalKey == "auth:a2")
+        taps.offer("f1", approvalKey: "auth:a2")
+        #expect(!taps.keyOnly)
+        taps.consume()
+        taps.offer("")
+        #expect(!taps.keyOnly, "no key")
+    }
+
     // A tap that had to wait for a screen to go away is marked, and the request it opens settles for a second.
 
     private func mounted() -> NotificationOpenInbox {
