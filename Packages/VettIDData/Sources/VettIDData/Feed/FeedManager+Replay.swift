@@ -34,10 +34,11 @@ extension FeedManager {
     /// Each ask still waiting (``WaitingAsks``, against [approvals] as `pending.list` listed them after the check) and not
     /// arrived since ``openWaitingAsks()`` is passed once to ``onWaitingAsk``, as a new arrival, after the feed's first
     /// full read since then (at once if it is in); nothing else of that read notifies. Closes the window; nothing when it
-    /// is not open, or while held or due. Their keys go to ``onWaitingList`` first.
+    /// is not open, or while held or due. Their keys go to ``onWaitingList`` first (``WaitingAsks/keys(_:items:)``), and again
+    /// with the full read.
     public func replayWaitingAsks(_ approvals: [PendingApproval]) {
         guard arrivedSinceCheck != nil else { return }
-        onWaitingList(approvals.map(\.key))
+        onWaitingList(WaitingAsks.keys(approvals, items: byID.values))
         waitingReplay = approvals
         if fullReadSinceCheck { runWaitingReplay() }
     }
@@ -66,6 +67,8 @@ extension FeedManager {
             return
         }
         closeWindow()
+        // Judged again against the items read since the check, before the barrier comes down.
+        onWaitingList(WaitingAsks.keys(approvals, items: byID.values))
         // Down after the asks were posted (each then waited for on its own), or at once with none to post.
         defer { onReplayBarrier(false) }
         guard !gated() else { return }

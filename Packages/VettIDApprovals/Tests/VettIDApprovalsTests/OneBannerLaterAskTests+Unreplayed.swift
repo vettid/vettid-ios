@@ -8,7 +8,7 @@ import Testing
 /// key (``ArrivalBanner/waitingList(_:)``), with no item: View opens it by its key.
 extension OneBannerLaterAskTests {
     /// The feed's full read after the pass failed: nothing is replayed, and the listed ask's owed banner shows once the
-    /// barrier is down. A good retry then replays it (notifications off): no second banner.
+    /// barrier is down. A good retry then replays it (notifications off: named, its posting showing none): no second banner.
     @Test func aFailedFeedReadWithAGoodListThenAGoodRetryGivesExactlyOneBanner() async {
         let b = banner()
         b.replayBarrier(true)
@@ -20,9 +20,31 @@ extension OneBannerLaterAskTests {
         #expect(b.current?.arrival.key == "auth:a1", "owed, with no replayed item")
         #expect(b.current?.arrival.itemID == "")
         await timesOut(b)
+        b.waitingList(["auth:a1"])
         b.waitingAsk(kind: Self.signin, ref: "a1", itemID: "i1")
+        let revision = b.revision
+        b.replaying(kind: Self.signin, ref: "a1", itemID: "i1")
+        #expect(await waitUntil { b.revision > revision }, "its posting shows none")
         b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
         #expect(b.current == nil && b.dueKeys.isEmpty, "shown in this check")
+    }
+
+    /// The pending.list read failed first (the barrier down), then a retried read lists the ask: it is owed at once, and the
+    /// replay's posting that follows (notifications on) is answered by its in-app banner.
+    @Test func aListAfterTheBarrierCameDownIsOwedAndAnswersTheReplay() async {
+        let b = banner()
+        b.replayBarrier(true)
+        b.replayBarrier(false)
+        b.update(entries: [], mayShow: true, loaded: false, text: { $0.key })
+        b.waitingList(["auth:a1"])
+        b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
+        #expect(b.current?.arrival.key == "auth:a1")
+        b.waitingAsk(kind: Self.signin, ref: "a1", itemID: "i1")
+        alerting.withLock { _ = $0.insert("i1") }
+        b.replaying(kind: Self.signin, ref: "a1", itemID: "i1")
+        var replay = Note(kind: Self.signin, ref: "a1", connectionID: "c1")
+        replay.replay = true
+        #expect(await answerNow(b, replay) != .usual, "no system banner over its in-app one")
     }
 
     /// Notifications on: the owed banner showed after the failed read, and the retry's replay then gets no system banner.

@@ -46,6 +46,15 @@ import VettIDCrypto
         #expect(ids(items, approvals) == ["1", "2", "3"])
     }
 
+    /// The keys an owed banner is judged by: not one whose own item is read or archived, but one with no item (no read, a
+    /// batch's later ask) or an unread one.
+    @Test func theListedKeysLeaveOutAnAskWhoseItemIsRead() {
+        let items = [item("1", Self.signIn, status: "read"), item("2", Self.signIn), item("3", Self.signIn, status: "archived")]
+        let listed = [signIn("r1", exp: nil), signIn("r2", exp: nil), signIn("r3", exp: nil), signIn("r4", exp: nil)]
+        #expect(WaitingAsks.keys(listed, items: items) == [listed[1].key, listed[3].key])
+        #expect(WaitingAsks.keys(listed, items: [FeedItem]()) == listed.map(\.key), "no item read")
+    }
+
     @Test func anExpiredAskIsNotWaitingButOneWithoutExpIs() {
         let items = [item("1", Self.signIn), item("2", Self.held)]
         #expect(ids(items, [signIn("r1", exp: now.addingTimeInterval(-1)), device(Self.held, "r2", exp: nil)]) == ["2"])
