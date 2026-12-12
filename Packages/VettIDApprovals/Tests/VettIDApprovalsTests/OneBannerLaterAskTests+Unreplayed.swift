@@ -218,6 +218,34 @@ extension OneBannerLaterAskTests {
         #expect(b.current?.arrival.key == "auth:a2" && b.dueKeys.isEmpty, "a2's own banner")
     }
 
+    /// A replay of a batch's item carries its count, matched to the later ask queued under a cover: the replay's system
+    /// banner counts for the ask it names only, so the later ask still shows its owed banner when the cover lifts.
+    @Test func aReplaysCountDoesNotCreditAQueuedLaterAsk() async {
+        let b = banner()
+        await firstAsk(b, inApp: false)
+        b.itemsChanged(Self.batch(2))
+        b.update(entries: [Self.a1, Self.a2], mayShow: false, text: { $0.key })
+        #expect(b.dueKeys == ["auth:a2"], "queued under the cover")
+        let replay = Note(kind: Self.signin, ref: "a1", connectionID: "c1", replay: true, itemID: "batch-1", laterAsk: 2)
+        #expect(await answerNow(b, replay) == .usual, "the replay's system banner, for a1")
+        b.update(entries: [Self.a1, Self.a2], mayShow: true, text: { $0.key })
+        #expect(b.current?.arrival.key == "auth:a2", "still owed")
+    }
+
+    /// A held item's count rises from one to two with the shell in front: the later ask is a fresh arrival, but its
+    /// connection's replay is held, so it stays owed and shows once the replay is released.
+    @Test func aFreshArrivalOfAHeldConnectionStaysOwedUntilReleased() async {
+        let b = banner()
+        b.itemsChanged(Self.batch(nil))
+        b.heldReplays(HeldReplays(keys: ["auth:a1"], connections: ["c1"]))
+        b.itemsChanged(Self.batch(2))
+        b.update(entries: [Self.a1, Self.a2], mayShow: true, text: { $0.key })
+        #expect(b.current == nil && b.dueKeys.contains("auth:a2"), "held: owed, not shown")
+        b.heldReplays(HeldReplays())
+        b.update(entries: [Self.a1, Self.a2], mayShow: true, text: { $0.key })
+        #expect(b.current?.arrival.key == "auth:a2", "released: its owed banner")
+    }
+
     /// One held item with two open asks of its connection: both wait, its item may cover either. Released, the replay names
     /// its own ask; the other, dropped from the hold, is owed. A wipe forgets what is held.
     @Test func aHeldItemHoldsItsConnectionsAsksUntilReleased() async {

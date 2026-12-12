@@ -179,7 +179,8 @@ public final class ArrivalBanner {
             return takeDown(gate: true)
         }
         if let c = current, !entries.contains(where: { $0.key == c.arrival.key }) { dismiss() }
-        let fresh = taken.arrivals.filter { choices.choices[$0.key] != .system && !delivered($0.key) }
+        // An ask whose replay the release check holds stays owed (``isHeld(_:)``).
+        let fresh = taken.arrivals.filter { choices.choices[$0.key] != .system && !delivered($0.key) && !isHeld($0.entry) }
         if let last = fresh.last {
             for f in fresh.dropLast() { choices.choose(f.key, .system) }
             arrive(Shown(arrival: last, text: text(last)))
@@ -193,7 +194,7 @@ public final class ArrivalBanner {
         // Its own notification may be the one waiting for this choice: only the list is read.
         let replacing = due.last { s in
             let key = s.arrival.key
-            return replace.contains(key) && choices.choices[key] == nil && choices.isOpen(key)
+            return replace.contains(key) && choices.choices[key] == nil && choices.isOpen(key) && !isHeld(s.arrival.entry)
         }
         if let s = replacing {
             show(s)
@@ -486,6 +487,8 @@ public final class ArrivalBanner {
     /// whose undelivered system choice gives way to it.
     private func show(_ s: Shown, reclaim: Bool = false) {
         let key = s.arrival.key
+        // Held for its replay (``isHeld(_:)``): it stays owed.
+        guard !isHeld(s.arrival.entry) else { return }
         guard !covered(), !presented() else {
             choices.choose(key, .system, listOnly: true)
             return takeDown(gate: true)

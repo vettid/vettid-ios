@@ -128,7 +128,13 @@ extension BannerChoices {
         public var replay: Bool
         public var update: Bool
         public var itemID: String?
-        public var laterAsk: Int?
+        /// None on a passed check's replay, whatever count its item carries: a replay is for the ask it names only (IOS-PLAN
+        /// 0.1.96 §4.12), and its banner answers for no later ask.
+        public var laterAsk: Int? {
+            get { replay ? nil : count }
+            set { count = newValue }
+        }
+        private var count: Int?
         /// When the notification was posted (delivered to the center), for the owed request's 3 s bound.
         public var postedAt: Date?
         /// The notifier's posting of [itemID] this notification is (``FeedNotifier/posting(_:)``): a replay's wait is settled
@@ -145,7 +151,7 @@ extension BannerChoices {
             self.replay = replay
             self.update = update
             self.itemID = itemID
-            self.laterAsk = laterAsk
+            self.count = laterAsk
             self.postedAt = postedAt
             self.posting = posting
         }
