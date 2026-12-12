@@ -91,7 +91,9 @@ struct NotificationWiringSourceTests {
     @Test(.enabled(if: NotificationWiringSourceTests.onSimulator, "the sources are not on a phone"))
     func theReplayNamesEachWaitingAskEvenWhenNothingIsPosted() throws {
         let code = try codeLines("App/Composition/AppNotifications.swift")
-        let named = code.firstIndex(of: "arrivals.waitingAsk(kind: item.kind, ref: item.ref, itemID: item.itemID)")
+        let named = code.firstIndex(
+            of: "arrivals.waitingAsk(kind: item.kind, ref: item.ref, itemID: item.itemID, connectionID: item.connectionID, batch: batch)"
+        )
         let posted = code.firstIndex(of: "guard let posting = notifier?.replayed(item) else { return }")
         #expect(named != nil && posted != nil, "the replay's lines")
         if let named, let posted { #expect(named + 1 == posted, "named first, then the notifier's answer") }
@@ -103,6 +105,7 @@ struct NotificationWiringSourceTests {
     func theListAfterACheckReachesTheBannerAndAKeyOnlyViewOpensAtOnce() throws {
         try pinned("App/Composition/AppNotifications.swift", [
             "feed.onWaitingList = { [weak self] in self?.arrivals.waitingList($0) }",
+            "feed.onHeldReplays = { [weak self] in self?.arrivals.heldReplays($0) }",
             "found: item != nil || taps.keyOnly,",
         ])
     }
@@ -117,7 +120,7 @@ struct NotificationWiringSourceTests {
             "return SystemNotificationPoster.presentation(level)",
             "request, id: notification.request.identifier, level: level, posting: SystemNotificationPoster.posting(content.userInfo)",
             "let postedAt = current.flatMap { notifier?.postedAt(id, posting: $0) }",
-            "feed.onWaitingAsk = { [weak notifier, weak self] in self?.replay($0, notifier) }",
+            "feed.onWaitingAsk = { [weak notifier, weak self, weak feed] in self?.replay($0, notifier, batch: feed?.batchSpan(of: $0)) }",
             "guard let posting = notifier?.replayed(item) else { return }",
             "arrivals.replaying(kind: item.kind, ref: item.ref, itemID: item.itemID, posting: posting)",
             "itemID: id, laterAsk: mark.laterAsk, postedAt: postedAt, posting: current",

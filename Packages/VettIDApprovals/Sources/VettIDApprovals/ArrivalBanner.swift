@@ -42,7 +42,7 @@ public final class ArrivalBanner {
     /// hold). It outlives the app lock, a hold and a cleared feed; a wipe clears it (``forget()``). Each
     /// ``update(entries:mayShow:onlyInactive:active:forgets:loaded:text:)`` offers the one due its in-app banner soonest to expire
     /// (``nextDue()``).
-    @ObservationIgnored private var due: [Shown] = []
+    @ObservationIgnored var due: [Shown] = []
     /// The asks whose notifier read (``alerted``) is under way, by the read's number, and those of them whose system choice was
     /// released meanwhile: the read's answer is stale for those.
     @ObservationIgnored private var asking: [String: Int] = [:]
@@ -57,10 +57,12 @@ public final class ArrivalBanner {
     @ObservationIgnored private var replacing: Set<String> = []
     /// The asks a passed check's replay named, not listed yet (``waitingAsk(kind:ref:itemID:)``): their items, by key.
     @ObservationIgnored private var named: [String: String] = [:]
-    /// The asks `pending.list` listed after a passed check (``waitingList(_:)``), not reconciled yet: each listed
-    /// time-critical one that never arrived here is owed, with no replayed item too (the feed's read failed, a batch's later
-    /// ask). Kept across a hold until a known list reconciles it or the next check's list replaces it; a lock or wipe clears it.
+    /// Listed after a passed check, not reconciled yet (``waitingList(_:)``): kept across a hold until reconciled or replaced.
     @ObservationIgnored private var listedAfterCheck: Set<String> = []
+    /// Of those, the asks whose replay the release check holds (``heldReplays(_:)``): owed only once released or dropped.
+    @ObservationIgnored private var held: Set<String> = []
+    /// The batches the replay named, by their first ask's key (``credited(_:)``).
+    @ObservationIgnored var batches: [String: ReplayedBatch] = [:]
     /// The asks whose own request screen the member opened (``opened(_:)``): delivered, as a banner would be.
     @ObservationIgnored private var seen: Set<String> = []
     /// The arrival order of the asks in the ledger, so that one put back keeps its place.
@@ -288,27 +290,27 @@ public final class ArrivalBanner {
 
     /// A passed check's replay names a waiting ask (``FeedManager/onWaitingAsk``), posted or not: one held back by the check never
     /// arrived here, and is owed its in-app banner once listed unless the replay delivers one (IOS-PLAN 0.1.96 §4.12).
-    public func waitingAsk(kind: String, ref: String?, itemID: String) {
+    /// [connectionID], [batch]: its item's connection and batch span (``FeedManager/batchSpan(of:)``), for the batch's credit.
+    public func waitingAsk(kind: String, ref: String?, itemID: String, connectionID: String? = nil, batch: Range<Date>? = nil) {
         guard let key = FeedAsks.approvalKey(kind, ref: ref) else { return }
         named[key] = itemID
+        if let batch, let connectionID { batches[key] = ReplayedBatch(connectionID: connectionID, span: batch) }
         fillItem(key, itemID)
         revision += 1
     }
 
-    /// An owed ask queued with no item (``waitingList(_:)``) takes its item once one names it.
-    private func fillItem(_ key: String?, _ itemID: String) {
-        guard let i = due.firstIndex(where: { $0.arrival.key == key && $0.arrival.itemID.isEmpty }) else { return }
-        var a = due[i].arrival
-        a.itemID = itemID
-        due[i] = Shown(arrival: a, text: due[i].text)
-    }
-
-    /// The asks `pending.list` listed after a passed check (``FeedManager/onWaitingList``), whether or not the feed replays
-    /// them and read status aside: once the replay settles, each one that never arrived here and that no banner was delivered
-    /// or shown for this check is owed its in-app banner (IOS-PLAN 0.1.96 §4.12), by its own key. One with no replayed item
-    /// (the feed's full read failed, or a batch's later ask, whose item names the first) has no item: View opens it by key.
+    /// The asks `pending.list` listed after a passed check (``FeedManager/onWaitingList``), replayed or not, read status aside:
+    /// once the replay settles, each that never arrived here and that no banner was delivered or shown for this check is owed
+    /// its in-app banner by its own key (IOS-PLAN 0.1.96 §4.12). One with no replayed item has none: View opens it by key.
     public func waitingList(_ keys: [String]) {
         listedAfterCheck = Set(keys)
+        revision += 1
+    }
+
+    /// The replayed asks the release check holds (``FeedManager/onHeldReplays``): each waits until released and named, or dropped.
+    public func heldReplays(_ keys: Set<String>) {
+        guard keys != held else { return }
+        held = keys
         revision += 1
     }
 
@@ -400,9 +402,10 @@ public final class ArrivalBanner {
             order[f.key] = arrivalCount
             due.append(Shown(arrival: f, text: text(f)))
         }
-        due.removeAll { delivered($0.arrival.key) }
+        due.removeAll { delivered($0.arrival.key) || credited($0.arrival.entry) }
         if loaded {
             let keys = Set(entries.map(\.key))
+            batches = batches.filter { keys.contains($0.key) }
             due.removeAll { !keys.contains($0.arrival.key) }
             seen.formIntersection(keys)
             choices.shownSinceCheck.formIntersection(keys)
@@ -417,19 +420,18 @@ public final class ArrivalBanner {
         let reconcile = loaded && !barrier && !listedAfterCheck.isEmpty
         guard !named.isEmpty || reconcile else { return [] }
         let listed: [ApprovalArrival] = entries.compactMap { e in
-            let unnamed = reconcile && listedAfterCheck.contains(e.key) && !arrivals.waits(e.key)
+            let unnamed = reconcile && listedAfterCheck.contains(e.key) && !held.contains(e.key) && !arrivals.waits(e.key)
             let itemID = named.removeValue(forKey: e.key) ?? (unnamed ? "" : nil)
             guard let itemID, let kind = ApprovalArrivals.kind(of: e), arrivals.take(e.key),
-                  !delivered(e.key), !choices.shownSinceCheck.contains(e.key), current?.arrival.key != e.key,
+                  !delivered(e.key), !credited(e), !choices.shownSinceCheck.contains(e.key), current?.arrival.key != e.key,
                   !due.contains(where: { $0.arrival.key == e.key }) else { return nil }
             return ApprovalArrival(key: e.key, itemID: itemID, kind: kind, entry: e)
         }
         if loaded, !barrier {
             named = [:]
-            listedAfterCheck = []
+            listedAfterCheck.formIntersection(held)
         }
-        // Oldest arrival first, so that ties keep the order the asks came in.
-        return listed.sorted { $0.entry.receivedAt < $1.entry.receivedAt }
+        return listed
     }
 
     /// Whether [key] was delivered: a banner of either kind, or its own request screen opened.
@@ -451,11 +453,12 @@ public final class ArrivalBanner {
     /// delivered), with no system presentation in flight (a notification of it waiting in `willPresent`, a notifier read or a
     /// passed check's replay under way), and not expired. The others follow, one each time the banner showing goes.
     private func nextDue() -> Shown? {
-        // The soonest to expire first (IOS-PLAN 0.1.96 §4.12); with no `exp`, after those with one; ties by arrival, oldest
-        // first (the ledger is oldest first).
+        // The soonest to expire first (IOS-PLAN 0.1.96 §4.12); with no `exp`, after those with one; ties by the vault's
+        // arrival time, oldest first, then by the ledger's order.
         due.filter(offerable).enumerated().min { a, b in
             let (x, y) = (a.element.arrival.entry.exp ?? .distantFuture, b.element.arrival.entry.exp ?? .distantFuture)
-            return x != y ? x < y : a.offset < b.offset
+            let (r, s) = (a.element.arrival.entry.receivedAt, b.element.arrival.entry.receivedAt)
+            return x != y ? x < y : r != s ? r < s : a.offset < b.offset
         }?.element
     }
 
@@ -588,6 +591,7 @@ public final class ArrivalBanner {
         due = []
         named = [:]
         listedAfterCheck = []
+        batches = [:]
         seen = []
         order = [:]
         choices.forgetDelivered()

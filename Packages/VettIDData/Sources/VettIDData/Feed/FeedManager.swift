@@ -139,7 +139,9 @@ public final class FeedManager: FeedRepository {
     /// (Rule 3) The `feed.event`s that came during the release check, in order (``FeedManager+Held``).
     @ObservationIgnored var heldEvents: [VaultMessage] = []
     /// (Rule 3) The arrivals of the release check, in order, one per item (its latest), with whether each is a waiting ask.
-    @ObservationIgnored var heldArrivals: [HeldArrival] = []
+    @ObservationIgnored var heldArrivals: [HeldArrival] = [] {
+        didSet { onHeldReplays(Set(heldArrivals.filter(\.replayed).compactMap { FeedAsks.approvalKey($0.item.kind, ref: $0.item.ref) })) }
+    }
     /// The reads queued or under way (``read(full:quietly:queued:)``): what was held is released after them.
     @ObservationIgnored var readsRunning = 0
     /// (Rule 3) When the vault last opened (``vaultOpened(at:)``, then ``openingMarked(_:opening:)``): a held event the feed's
@@ -187,6 +189,9 @@ public final class FeedManager: FeedRepository {
     /// before the replay runs: an owed in-app banner is judged by these, with or without a replayed item (IOS-PLAN 0.1.96
     /// §4.12).
     @ObservationIgnored public var onWaitingList: @MainActor ([String]) -> Void = { _ in }
+    /// The keys of the replayed asks the release check holds, as they change: each stays owed, its in-app banner waiting
+    /// until it is released (and named) or dropped (IOS-PLAN 0.1.96 §4.12).
+    @ObservationIgnored public var onHeldReplays: @MainActor (Set<String>) -> Void = { _ in }
     /// The items after each change (a read, an event, a status set here or on another device, the clear): the
     /// notifications of items read, archived or deleted anywhere go (IOS-PLAN §6.7).
     @ObservationIgnored public var onItems: @MainActor ([FeedItem]) -> Void = { _ in }

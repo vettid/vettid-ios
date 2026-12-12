@@ -77,16 +77,9 @@ extension BannerChoices {
             // Settled by the 3 s: a result published after them is not credited.
             shows = readFirst ? owed.bannersShow() : nil
         }
-        if shows == true { markDelivered([note.key, askKey(note), relied].compactMap { $0 } + batchOf(note)) }
+        if shows == true { markDelivered([note.key, askKey(note), relied].compactMap { $0 }) }
         handed(relied, shown: shows == true)
         return true
-    }
-
-    /// A passed check's replay of a batch's item (its counts gone with the hold's clear): its system banner counts for every
-    /// ask of that connection's batch listed now (IOS-PLAN 0.1.96 §4.12; chosen; not in the spec).
-    private func batchOf(_ note: Note) -> [String] {
-        guard note.replay, let c = note.connectionID else { return [] }
-        return asks.filter { $0.value == c }.map { $0.key }
     }
 
     /// Waits for [read] or [sleep] of [limit], whichever ends first, the other cancelled: a read that ignores cancellation

@@ -48,7 +48,7 @@ public final class BannerChoices {
     private var chosen: [String] = []
     private var exps: [String: Date] = [:]
     /// The open asks of a batch's kinds (VAULT-MESSAGING §10.4.1), by key: their connection.
-    private(set) var asks: [String: String] = [:]
+    private var asks: [String: String] = [:]
     /// The approvals' drop count at the last listing (a lock, a hold or a wipe drops them).
     private var forgets: Int?
     /// The notifications waiting, by the key they wait for; a key with none has no entry.
