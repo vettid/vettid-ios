@@ -308,6 +308,14 @@ public final class FakeVaultRepository: CustomStringConvertible {
     public var transferApproval = TestDeferred<Void>()
     /// TEST ONLY: when set, ``turnHoldOn()`` waits for it (and fails or goes on as it is completed).
     public var turnHoldOnGate: TestDeferred<Void>?
+    /// TEST ONLY: when set, ``setCheckInterval(seconds:)`` waits for it after the setting applies (the manager's
+    /// status read that follows).
+    public var setCheckIntervalGate: TestDeferred<Void>?
+    /// TEST ONLY: gates for the next ``setCheckInterval(seconds:)`` calls, one each in order (before
+    /// ``setCheckIntervalGate``).
+    public var setCheckIntervalGates: [TestDeferred<Void>] = []
+    /// TEST ONLY: the ``setCheckInterval(seconds:)`` calls waiting at a gate now.
+    public private(set) var setCheckIntervalsWaiting = 0
     public var offer = TransferOfferView(
         transferID: "01JTRANSFER000000000000000",
         qrPayload: #"{"v":2,"t":"p"}"#,
@@ -442,6 +450,8 @@ extension FakeVaultRepository: OwnerCheckRepository {
         lastPassword = password
         lastHoldOff = holdOff
         let r = checkResults.isEmpty ? passed() : checkResults.removeFirst()
+        // As the manager: a check passed with the vault open counts in `passes` (an unlock's does not).
+        if r == .passed { ownerCheck?.passes += 1 }
         if r == .passed, let holdOff, var v = ownerCheck {
             v.hold = false
             v.holdOffUntil = holdOff.until
@@ -454,6 +464,12 @@ extension FakeVaultRepository: OwnerCheckRepository {
         try call("setCheckInterval")
         lastInterval = seconds
         ownerCheck?.intervalSeconds = seconds
+        let gate = setCheckIntervalGates.isEmpty ? setCheckIntervalGate : setCheckIntervalGates.removeFirst()
+        if let gate {
+            setCheckIntervalsWaiting += 1
+            defer { setCheckIntervalsWaiting -= 1 }
+            try await gate.value()
+        }
     }
 
     public func turnHoldOn() async throws {
