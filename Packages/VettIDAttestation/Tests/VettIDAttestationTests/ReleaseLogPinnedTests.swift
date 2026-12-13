@@ -76,6 +76,10 @@ import VettIDCrypto
             #expect(throws: (any Error).self, "\(bad)") { _ = try ReleaseLogPinned.loadProduction(in: try copy { try Data(bad.utf8).write(to: $0.appendingPathComponent("pins.json")) }) }
         }
         #expect(throws: (any Error).self) { _ = try ReleaseLogPinned.loadProduction(in: try copy { try Data("{}".utf8).write(to: $0.appendingPathComponent("trusted_root.json")) }) }
+        // A root that parses and lists the same log, but is not the pinned file (one byte more), is refused too.
+        #expect(throws: (any Error).self) {
+            _ = try ReleaseLogPinned.loadProduction(in: try copy { try (try bundled("trusted_root.json") + Data("\n".utf8)).write(to: $0.appendingPathComponent("trusted_root.json")) })
+        }
     }
 }
 
