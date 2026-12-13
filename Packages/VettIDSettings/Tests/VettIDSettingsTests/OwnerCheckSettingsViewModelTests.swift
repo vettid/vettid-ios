@@ -71,11 +71,74 @@ import VettIDDataTesting
         repo.setCheckIntervalGate = gate
         let m = OwnerCheckSettingsViewModel(repo: repo)
         m.setIntervalHours(1)
-        await Task.yield()
+        #expect(await eventually { repo.setCheckIntervalsWaiting == 1 })
         #expect(try await repo.check(pin: "1", password: "p", holdOff: nil) == .passed)
         gate.complete(())
         await m.settle()
         #expect(!m.state.offerCheck)
+    }
+
+    /// A failed check keeps the offer; a passed one then ends it.
+    @Test func aFailedCheckKeepsTheOffer() async throws {
+        #expect(try await repo.check(pin: "1", password: "p", holdOff: nil) == .passed)
+        let m = OwnerCheckSettingsViewModel(repo: repo)
+        m.setIntervalHours(4)
+        await m.settle()
+        #expect(m.state.offerCheck)
+        repo.checkResults = [.badPin(checksLeft: 2)]
+        #expect(try await repo.check(pin: "2", password: "p", holdOff: nil) == .badPin(checksLeft: 2))
+        #expect(m.state.offerCheck)
+        #expect(try await repo.check(pin: "1", password: "p", holdOff: nil) == .passed)
+        #expect(!m.state.offerCheck)
+    }
+
+    /// Two shortenings at once: the older finishing last keeps the newer offer, counted from the newer request.
+    @Test func anOlderShorteningFinishingLastKeepsTheNewerOffer() async throws {
+        let first = TestDeferred<Void>(), second = TestDeferred<Void>()
+        repo.setCheckIntervalGates = [first, second]
+        let m = OwnerCheckSettingsViewModel(repo: repo)
+        await m.settle()
+        m.setIntervalHours(8)
+        #expect(await eventually { repo.setCheckIntervalsWaiting == 1 })
+        #expect(try await repo.check(pin: "1", password: "p", holdOff: nil) == .passed)
+        m.setIntervalHours(4)
+        #expect(await eventually { repo.setCheckIntervalsWaiting == 2 })
+        second.complete()
+        #expect(await eventually { repo.setCheckIntervalsWaiting == 1 })
+        #expect(await eventually { m.state.offerCheck })
+        first.complete()
+        await m.settle()
+        #expect(m.state.offerCheck)
+    }
+
+    /// A dismissed offer is not brought back by an older shortening finishing after it.
+    @Test func anOlderShorteningFinishingAfterADismissOffersNothing() async {
+        let first = TestDeferred<Void>(), second = TestDeferred<Void>()
+        repo.setCheckIntervalGates = [first, second]
+        let m = OwnerCheckSettingsViewModel(repo: repo)
+        await m.settle()
+        m.setIntervalHours(8)
+        m.setIntervalHours(4)
+        #expect(await eventually { repo.setCheckIntervalsWaiting == 2 })
+        second.complete()
+        #expect(await eventually { m.state.offerCheck })
+        m.dismissOffer()
+        first.complete()
+        await m.settle()
+        #expect(!m.state.offerCheck)
+    }
+
+    /// With no owner-check view, nothing is offered, and a view read later with no pass since brings it back.
+    @Test func noViewOffersNothing() async {
+        let m = OwnerCheckSettingsViewModel(repo: repo)
+        m.setIntervalHours(4)
+        await m.settle()
+        #expect(m.state.offerCheck)
+        let view = repo.ownerCheck
+        repo.ownerCheck = nil
+        #expect(!m.state.offerCheck)
+        repo.ownerCheck = view
+        #expect(m.state.offerCheck)
     }
 
     @Test func turningTheHoldOnNeedsNoCheck() async {
