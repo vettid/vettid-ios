@@ -87,8 +87,8 @@ struct AppEnvironment: Equatable, Sendable {
     }
 
     /// The release log values this build pins (VAULT-MESSAGING §11.10.1; IOS-PLAN §4.22), in VettIDAttestation per channel,
-    /// never in an xcconfig: production's (in ``AltTrust/production``) and staging's are ``ReleaseLogPinned``'s; Debug and
-    /// the dev stack never pin them, so their attestation screen shows line 2 "Not checked".
+    /// never in an xcconfig: production's (in ``AltTrust/production``) and staging's are ``ReleaseLogPinned``'s (production pins them, staging not yet);
+    /// Debug and the dev stack never pin them, so their attestation screen shows line 2 "Not checked".
     var releaseLog: ReleaseLogPins? {
         switch kind {
         case .production: ReleaseLogPinned.production

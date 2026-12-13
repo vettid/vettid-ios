@@ -84,7 +84,7 @@ public struct EnclaveRecord: Equatable, Sendable {
     }
 
     /// [c]'s state on the screen. Line 2 ("Logged publicly") reads "Passed" only with the entry it verified: in a build that
-    /// does not check the log (a Debug build, or a channel whose values are not pinned yet) the manifest goes on to the
+    /// does not check the log (a Debug build, or staging, whose values are not pinned yet) the manifest goes on to the
     /// enclave's checks with no entry, and line 2 reads "Not checked", never "Passed" (IOS-PLAN §4.22).
     public func result(_ c: AttestationCheck) -> CheckResult {
         let r = results[c] ?? .notRun

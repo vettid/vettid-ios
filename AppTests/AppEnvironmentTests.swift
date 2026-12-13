@@ -87,25 +87,33 @@ struct AppEnvironmentTests {
         #expect(try #require(AppEnvironment(infoDictionary: dev)).timeScales == .development)
     }
 
-    /// IOS-PLAN §4.22: the release log values are VettIDAttestation's per channel, never the Info.plist's. Production has
-    /// no TrustedRoot yet and staging no cutover serial, so no build pins them: each ignores `tlog`, and its attestation
-    /// screen shows line 2 "Not checked", never "Passed". Debug and the dev stack never pin them.
-    @Test func noBuildPinsTheReleaseLogYet() throws {
+    /// IOS-PLAN §4.22: the release log values are VettIDAttestation's per channel, never the Info.plist's. Production pins
+    /// them (`rekor.sigstore.dev`, cutover serial 1, the bundled TrustedRoot); staging has no cutover serial yet, so its
+    /// builds ignore `tlog` and their attestation screen shows line 2 "Not checked", never "Passed". Debug and the dev
+    /// stack never pin them.
+    @Test func onlyProductionPinsTheReleaseLog() throws {
         for kind in ["production", "staging", "debug", "devstack"] {
             var info = Self.production
             info["VettIDEnvironment"] = kind
             let env = try #require(AppEnvironment(infoDictionary: info))
             let trust = try env.trust()
-            #expect(env.releaseLog == nil && trust.releaseLog == nil, "\(kind)")
+            if kind == "production" {
+                let pins = try #require(env.releaseLog)
+                #expect(pins.host == "rekor.sigstore.dev" && pins.fromSerial == 1, "\(kind)")
+                #expect(trust.releaseLog?.host == pins.host && trust.releaseLog?.fromSerial == pins.fromSerial, "\(kind)")
+            } else {
+                #expect(env.releaseLog == nil && trust.releaseLog == nil, "\(kind)")
+            }
         }
-        #expect(AltTrust.production.releaseLog == nil && ReleaseLogPinned.production == nil && ReleaseLogPinned.staging == nil)
+        #expect(AltTrust.production.releaseLog?.host == "rekor.sigstore.dev" && ReleaseLogPinned.staging == nil)
+        // The tests run a Debug build: it never pins them.
         let current = try AppEnvironment.current.trust()
         #expect(current.releaseLog == nil)
     }
 
-    /// The Info.plist's VettIDReleaseLogProduction says what ReleaseLogPinned.production is ("unpinned" while it is nil):
-    /// scripts/release-check.sh reads it to refuse shipping a Release archive whose production pins nothing (IOS-PLAN
-    /// §4.22, VAULT-RELEASES §7.1 step 2), so it must never drift from the value the code uses.
+    /// The Info.plist's VettIDReleaseLogProduction says what ReleaseLogPinned.production is ("pinned": it is set):
+    /// scripts/release-check.sh reads it, with the bundled pins, to refuse shipping a Release archive whose production
+    /// pins nothing (IOS-PLAN §4.22, VAULT-RELEASES §7.1 step 2), so it must never drift from the value the code uses.
     @Test func theInfoPlistSaysWhetherProductionPinsTheReleaseLog() {
         let marker = Bundle.main.object(forInfoDictionaryKey: "VettIDReleaseLogProduction") as? String
         #expect(marker == (ReleaseLogPinned.production == nil ? "unpinned" : "pinned"))

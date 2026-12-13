@@ -23,7 +23,7 @@ public struct AltTrust: Sendable {
         self.releaseLog = releaseLog
     }
 
-    /// Production's anchors: the release log values are ``ReleaseLogPinned/production`` (none yet).
+    /// Production's anchors: the release log values are ``ReleaseLogPinned/production`` (pinned).
     public static var production: AltTrust {
         AltTrust(nitroRoots: [NitroRoot.der], manifestKeys: ManifestKeys.production, releaseLog: ReleaseLogPinned.production)
     }

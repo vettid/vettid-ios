@@ -90,11 +90,11 @@ targets:
         VettIDManifestHost: $(VETTID_MANIFEST_HOST)
         VettIDManifestKeys: $(VETTID_MANIFEST_KEYS)
         VettIDVotesHost: $(VETTID_VOTES_HOST)
-        # Whether production pins the release log check's values (IOS-PLAN §4.22, VAULT-RELEASES §7.1 step 2): "unpinned"
-        # while VettIDAttestation's ReleaseLogPinned.production is nil, "pinned" once it is set; AppTests holds the two equal.
-        # scripts/release-check.sh refuses to ship a Release archive that says "unpinned" (--ship, and
-        # scripts/testflight-archive.sh Release).
-        VettIDReleaseLogProduction: unpinned
+        # Whether production pins the release log check's values (IOS-PLAN §4.22, VAULT-RELEASES §7.1 step 2): "pinned"
+        # since VettIDAttestation's ReleaseLogPinned.production is set ("unpinned" would mean it is nil); AppTests holds the
+        # two equal. scripts/release-check.sh refuses to ship a Release archive unless this says "pinned" and the compiled
+        # app holds the production pins (--ship, and scripts/testflight-archive.sh Release).
+        VettIDReleaseLogProduction: pinned
         # Calls (owner decisions, Ground Control #10740 a and #12192 a): audio, so that a live call keeps going when VettID
         # leaves the foreground, and voip, without which CallKit refuses the app's provider (no call starts or rings); nothing
         # else (no fetch, no processing). scripts/release-check.sh requires exactly these two.
@@ -167,11 +167,11 @@ targets:
         CURRENT_PROJECT_VERSION: 1
         # The entitlements above, in every configuration.
         CODE_SIGN_ENTITLEMENTS: Config/VettID-production.entitlements
-    # No Release archive while production pins no release log values (IOS-PLAN §4.22, VAULT-RELEASES §7.1 step 2):
-    # Xcode's Product > Archive and `xcodebuild archive` (ACTION install) of Release fail here when the built Info.plist's
-    # VettIDReleaseLogProduction is not "pinned". Builds and tests (ACTION build) and the other configurations are not
-    # gated. scripts/release-check.sh archives Release to check it (unsigned, VETTID_RELEASE_CHECK_ARCHIVE=YES); that
-    # setting is honored only when code signing is off, so a signed archive never passes unpinned.
+    # No Release archive unless the compiled app holds the production release log pins (IOS-PLAN §4.22, VAULT-RELEASES
+    # §7.1 step 2): Xcode's Product > Archive and `xcodebuild archive` (ACTION install) of Release run
+    # scripts/release-check.sh --release-log-gate on the built app, which checks the bundled TrustedRoot, the bundled pins,
+    # that no staging root is in the app, and the Info.plist marker. Builds and tests (ACTION build) and the other
+    # configurations are not gated. There is no escape: scripts/release-check.sh's own unsigned archives pass it too.
     postBuildScripts:
       - name: Release log gate
         basedOnDependencyAnalysis: false
@@ -179,13 +179,9 @@ targets:
           - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
         script: |
           if [ "${ACTION}" = install ] && [ "${CONFIGURATION}" = Release ]; then
-            state=$(/usr/libexec/PlistBuddy -c 'Print :VettIDReleaseLogProduction' "${TARGET_BUILD_DIR}/${INFOPLIST_PATH}" 2>/dev/null || true)
-            if [ "${state}" != pinned ]; then
-              if [ "${VETTID_RELEASE_CHECK_ARCHIVE:-}" = YES ] && [ "${CODE_SIGNING_ALLOWED}" = NO ]; then
-                echo "warning: an unsigned Release archive for scripts/release-check.sh only: VettIDReleaseLogProduction '${state}', not shippable"
-                exit 0
-              fi
-              echo "error: no Release archive while production pins no release log values (VettIDReleaseLogProduction '${state}', expected pinned; IOS-PLAN §4.22, VAULT-RELEASES §7.1 step 2)"
+            if ! gate=$("${SRCROOT}/scripts/release-check.sh" --release-log-gate "${TARGET_BUILD_DIR}/${WRAPPER_NAME}" 2>&1); then
+              echo "error: no Release archive without the production release log pins (IOS-PLAN §4.22, VAULT-RELEASES §7.1 step 2)"
+              echo "${gate}" | sed 's/^/error: /'
               exit 1
             fi
           fi

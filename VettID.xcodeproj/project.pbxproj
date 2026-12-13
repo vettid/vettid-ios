@@ -869,7 +869,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "if [ \"${ACTION}\" = install ] && [ \"${CONFIGURATION}\" = Release ]; then\n  state=$(/usr/libexec/PlistBuddy -c 'Print :VettIDReleaseLogProduction' \"${TARGET_BUILD_DIR}/${INFOPLIST_PATH}\" 2>/dev/null || true)\n  if [ \"${state}\" != pinned ]; then\n    if [ \"${VETTID_RELEASE_CHECK_ARCHIVE:-}\" = YES ] && [ \"${CODE_SIGNING_ALLOWED}\" = NO ]; then\n      echo \"warning: an unsigned Release archive for scripts/release-check.sh only: VettIDReleaseLogProduction '${state}', not shippable\"\n      exit 0\n    fi\n    echo \"error: no Release archive while production pins no release log values (VettIDReleaseLogProduction '${state}', expected pinned; IOS-PLAN §4.22, VAULT-RELEASES §7.1 step 2)\"\n    exit 1\n  fi\nfi\n";
+			shellScript = "if [ \"${ACTION}\" = install ] && [ \"${CONFIGURATION}\" = Release ]; then\n  if ! gate=$(\"${SRCROOT}/scripts/release-check.sh\" --release-log-gate \"${TARGET_BUILD_DIR}/${WRAPPER_NAME}\" 2>&1); then\n    echo \"error: no Release archive without the production release log pins (IOS-PLAN §4.22, VAULT-RELEASES §7.1 step 2)\"\n    echo \"${gate}\" | sed 's/^/error: /'\n    exit 1\n  fi\nfi\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 

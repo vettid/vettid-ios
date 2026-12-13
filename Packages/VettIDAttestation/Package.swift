@@ -11,7 +11,12 @@ let package = Package(
         .package(path: "../VettIDCrypto"),
     ],
     targets: [
-        .target(name: "VettIDAttestation", dependencies: ["VettIDCrypto"]),
+        .target(
+            name: "VettIDAttestation",
+            dependencies: ["VettIDCrypto"],
+            exclude: ["Resources/releaselog-pins/SOURCE.md"],
+            resources: [.copy("Resources/releaselog-pins")]
+        ),
         .testTarget(
             name: "VettIDAttestationTests",
             dependencies: ["VettIDAttestation", "VettIDCrypto"],

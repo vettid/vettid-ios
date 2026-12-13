@@ -10,7 +10,7 @@ import VettIDCrypto
 /// Where the release log check runs and what it keeps (VAULT-MESSAGING §11.10.1 "When", "What is kept"; IOS-PLAN §4.22):
 /// after the manifest's signature, format and serial rule, before the serial is stored, in the manifest manager and the
 /// canary installation; the verified entry kept with the manifest and recorded as the attestation screen's line 2. A build
-/// that does not pin the values (production today, Debug always) ignores `tlog`, keeps no entry, and its line 2 reads
+/// that does not pin the values (staging today, Debug always) ignores `tlog`, keeps no entry, and its line 2 reads
 /// "Not checked", never "Passed". Under the synthetic log of ``TestReleaseLog``, pinned as a channel's values are.
 @Suite struct ReleaseLogWiringTests {
     let log = TestReleaseLog()
@@ -124,26 +124,31 @@ import VettIDCrypto
 
     // MARK: A build that does not pin them
 
-    /// Production pins no release log values yet (no production TrustedRoot exists): its builds must not show the line
-    /// as passed, nor skip the check as if it had passed. `tlog` is ignored (absent, broken or valid alike), nothing is
-    /// kept as a logged entry, and line 2 reads "Not checked".
-    @Test func productionPinsNothingAndNeverShowsTheLogAsPassed() throws {
-        #expect(ReleaseLogPinned.production == nil)
-        let v = try verifier(ReleaseLogPinned.production)
-        #expect(!v.checksReleaseLog)
+    /// Production pins the release log check (``ReleaseLogPinned/production``: `rekor.sigstore.dev`, `C` = 1), so a
+    /// production build never skips it: a manifest at serial 1 or above with no `tlog`, or a broken one, or one logged in
+    /// a log the production root does not list, is refused, and the attestation screen's line 2 is never "Not checked".
+    @Test func productionChecksTheLogAndRefusesWhatItCannotCheck() throws {
+        let pinned = try #require(ReleaseLogPinned.production)
+        #expect(pinned.host == "rekor.sigstore.dev" && pinned.fromSerial == 1)
+        let v = try verifier(pinned)
+        #expect(v.checksReleaseLog)
         var broken = TestReleaseLog.Scenario()
-        broken.tlog = .raw(Array("not a bundle".utf8))
+        broken.tlog = .notBase64
         var absent = TestReleaseLog.Scenario()
         absent.tlog = .absent
-        for s in [TestReleaseLog.Scenario(), broken, absent] {
+        // The synthetic log is not one of the production root's.
+        let expected: [(TestReleaseLog.Scenario, ReleaseLogFailure)] = [(absent, .tlogMissing), (broken, .bundleMalformed), (TestReleaseLog.Scenario(), .logUnknown)]
+        for (s, why) in expected {
             let served = try log.serve(s)
             let store = InMemoryReleaseStateStore()
-            let m = try ReleaseManifestManager(verifier: v, store: store).accept(served, now: t0)
-            #expect(m.loggedEntry == nil && store.highestSerial == 5)
-            #expect(try CanaryManifests.check(verifier: v, served: served, seen: 0, published: nil).loggedEntry == nil)
-            let r = try record(m)
-            #expect(r.result(.log) == .notRun && r.result(.log) != .passed && r.loggedEntry == nil)
-            #expect(r.result(.manifest) == .passed && r.result(.match) == .passed && r.failed == nil)
+            let mgr = ReleaseManifestManager(verifier: v, store: store)
+            #expect(failure { _ = try mgr.accept(served, now: t0) } == why)
+            #expect(store.highestSerial == 0 && store.servedManifest == nil)
+            #expect(failure { _ = try CanaryManifests.check(verifier: v, served: served, seen: 0, published: nil) } == why)
+            // The refusal is recorded on line 2 as failed, never as "Not checked" or passed.
+            let m = try verifier(try pins()).verify(served)
+            let r = EnclaveRecord.logFailed(why, manifest: m, at: t0)
+            #expect(r.result(.log) == .failed && r.result(.log) != .notRun && r.result(.log) != .passed && r.loggedEntry == nil)
         }
     }
 
