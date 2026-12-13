@@ -167,6 +167,9 @@ targets:
         CURRENT_PROJECT_VERSION: 1
         # The entitlements above, in every configuration.
         CODE_SIGN_ENTITLEMENTS: Config/VettID-production.entitlements
+        # The "Release log gate" build phase reads the whole built app (every bundle of it), which Xcode's script sandbox
+        # does not allow a directory input to cover; that phase is the only script of this target.
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
     # No Release archive unless the compiled app holds the production release log pins (IOS-PLAN §4.22, VAULT-RELEASES
     # §7.1 step 2): Xcode's Product > Archive and `xcodebuild archive` (ACTION install) of Release run
     # scripts/release-check.sh --release-log-gate on the built app, which checks the bundled TrustedRoot, the bundled pins,
@@ -176,6 +179,7 @@ targets:
       - name: Release log gate
         basedOnDependencyAnalysis: false
         inputFiles:
+          - $(SRCROOT)/scripts/release-check.sh
           - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
         script: |
           if [ "${ACTION}" = install ] && [ "${CONFIGURATION}" = Release ]; then
