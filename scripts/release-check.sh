@@ -135,13 +135,13 @@ files_naming() {
   rm -f "${errf}" "${listing}"
 }
 
-# entries_named <app> <name>: the app's entries of that name of any type (a symbolic link named so counts), through show_name;
-# fails when the app cannot be enumerated.
+# entries_named <app> <name> [-iname]: the app's entries of that name of any type (a symbolic link named so counts), through
+# show_name; with -iname, entries whose name matches in any case; fails when the app cannot be enumerated.
 entries_named() {
-  local app=$1 name=$2 listing errf line
+  local app=$1 name=$2 match=${3:--name} listing errf line
   errf=$(mktemp)
   listing=$(mktemp)
-  if ! find "${app}" -name "${name}" -print0 2>"${errf}" >"${listing}"; then
+  if ! find "${app}" "${match}" "${name}" -print0 2>"${errf}" >"${listing}"; then
     echo "could not enumerate ${app}: $(head -n 1 "${errf}")" >&2
     rm -f "${errf}" "${listing}"
     return 1
@@ -202,15 +202,20 @@ check_release_log_pinned() {
   local app=$1 staging_hash=${2:-${STAGING_ROOT_SHA256}} state problems=() pins_dir copies
   require_app_dir "${app}" || return 1
   pins_dir="${app}/${PINS_DIR}"
-  # Every entry of that name, of any type (a symbolic link named so is one too), anywhere in the app.
-  # Exactly one, and it is the top-level one this check reads (a missing one is reported below).
+  # Every entry whose name is that name in any case, of any type (a symbolic link named so is one too), anywhere in the app: the
+  # whole enumeration must be the one top-level entry of exactly that name (an entry of another case, which a case-insensitive
+  # volume would also find through the exact name, is refused, and so is a missing or a second one).
   local found
-  if found=$(entries_named "${app}" "${PINS_DIR}" 2>&1); then
+  if found=$(entries_named "${app}" "${PINS_DIR}" -iname 2>&1); then
     copies=$(grep -c . <<<"${found}" || true)
-    if [[ "${copies}" -gt 1 ]]; then
-      problems+=("${copies} ${PINS_DIR} folders in the app, expected one at its top level")
-    elif [[ "${copies}" -eq 1 && "${found}" != "${PINS_DIR}" ]]; then
-      problems+=("the one ${PINS_DIR} entry in the app is at ${found}, expected at its top level")
+    if [[ "${found}" == "${PINS_DIR}" ]]; then
+      :
+    elif [[ "${copies}" -gt 1 ]]; then
+      problems+=("${copies} ${PINS_DIR} folders in the app (any case: ${found//$'\n'/, }), expected exactly one at its top level")
+    elif [[ "${copies}" -eq 1 ]]; then
+      problems+=("the one ${PINS_DIR} entry in the app is at ${found}, expected at its top level, named exactly so")
+    elif [[ -e "${pins_dir}" ]]; then
+      problems+=("the app's listing holds no ${PINS_DIR} entry though ${pins_dir} exists, expected it at its top level")
     fi
   else
     problems+=("${found}")
@@ -1648,6 +1653,18 @@ PY
     'python3 -I -c "import sys; p=sys.argv[1]; b=open(p,\"rb\").read(); k=b\"releaselog-pins-production\"; assert k in b; open(p,\"wb\").write(b.replace(k, b\"releaselog-pins-prodXXXXXXX\"))" "${gate_copy}/VettID"'
   gate_case fail "2 releaselog-pins-production folders" "a Release app with a second pins folder" \
     'cp -R "${gate_pins}" "${gate_copy}/Frameworks/releaselog-pins-production"'
+  # A pins folder named in another case is refused, with the right folder or without it. On a case-insensitive volume the other
+  # case cannot sit beside the right folder at the top level, so the copy goes one level down there.
+  case_probe="${OUT}/planted/case-probe"
+  rm -rf "${case_probe}"
+  mkdir -p "${case_probe}"
+  other_case_at=
+  [[ -e "${OUT}/planted/CASE-PROBE" ]] && other_case_at=Frameworks/
+  rm -rf "${case_probe}"
+  gate_case fail "is at ReleaseLog-Pins-Production, expected at its top level" "a Release app whose pins folder is named in another case" \
+    'mv "${gate_pins}" "${gate_copy}/tmp-pins" && mv "${gate_copy}/tmp-pins" "${gate_copy}/ReleaseLog-Pins-Production"'
+  gate_case fail "2 releaselog-pins-production folders" "a Release app with the right pins folder and a copy named in another case" \
+    'cp -R "${gate_pins}" "${gate_copy}/${other_case_at}ReleaseLog-Pins-Production"'
   gate_case fail "holds no releaselog-pins-production folder at its top level" "a Release app whose only pins folder is not at the top level" \
     'mkdir "${gate_copy}/Frameworks/nested" && mv "${gate_pins}" "${gate_copy}/Frameworks/nested/"'
   gate_case fail "is at Frameworks/nested/releaselog-pins-production, expected at its top level" "a Release app whose only pins folder is nested" \
