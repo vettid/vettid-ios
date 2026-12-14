@@ -68,7 +68,7 @@ public enum ReleaseLogPinned {
 
     /// Loads and checks the production pins from [bundle]'s `releaselog-pins-production/`; throws for a missing file, a
     /// value other than the constants above, or a root of another SHA-256 or that does not parse.
-    public static func loadProduction(in bundle: Bundle) throws -> ReleaseLogPins {
+    static func loadProduction(in bundle: Bundle) throws -> ReleaseLogPins {
         func file(_ name: String) throws -> Data {
             guard let url = bundle.url(forResource: name, withExtension: nil, subdirectory: productionDirectory) else {
                 throw AttestationError.format("release log pins: no \(name)")

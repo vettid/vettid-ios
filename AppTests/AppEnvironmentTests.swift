@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 import VettIDAltChan
-import VettIDAttestation
+@testable import VettIDAttestation
 @testable import VettID
 
 struct AppEnvironmentTests {
