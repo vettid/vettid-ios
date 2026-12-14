@@ -163,6 +163,12 @@ trim_app_path() {
 require_app_dir() {
   local app
   trim_app_path app "$1"
+  # `link/.` and `link/..` name what the link points at (or its parent) without being the link: only the app folder's own
+  # name is accepted as the last component.
+  if [[ "${app##*/}" == . || "${app##*/}" == .. ]]; then
+    echo "${app}: the app path ends in '${app##*/}', expected the app folder itself" >&2
+    return 1
+  fi
   if [[ -L "${app}" ]]; then
     echo "${app}: the app path is a symbolic link, expected the app folder itself" >&2
     return 1
@@ -1992,6 +1998,17 @@ PY
       scripts/release-check.sh "${mode}" "${good}${slashes}" >/dev/null ||
         { echo "self-test FAILED: ${mode} refused the real ${mode_app#* } app given with '${slashes}' after its path" >&2; exit 1; }
     done
+    # A last component of . or .. names the folder a link points at without being the link, and is refused after any slashes.
+    ln -s "${good}" "${app_link}"
+    for dots in "/." "/./" "/.." "/../"; do
+      if errors=$(scripts/release-check.sh "${mode}" "${app_link}${dots}" 2>&1 >/dev/null); then
+        echo "self-test FAILED: ${mode} accepted an app path ending in '${dots}' after a symbolic link to a good app" >&2
+        exit 1
+      fi
+      grep -qF "the app path ends in" <<<"${errors}" ||
+        { echo "self-test FAILED: ${mode} refused '${dots}' after a symbolic link for another reason: ${errors}" >&2; exit 1; }
+    done
+    rm -f "${app_link}"
     slash_app="${OUT}/planted/slash-app/VettID.app"
     rm -rf "$(dirname "${slash_app}")"
     mkdir -p "$(dirname "${slash_app}")"
