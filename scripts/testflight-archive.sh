@@ -35,7 +35,10 @@ name="VettID-${config}-${build}"
 # and no unchecked or refused archive reaches the Organizer's folder.
 mkdir -p "${archives}"
 work=$(mktemp -d "${archives}/.testflight-archive.XXXXXX")
-trap 'rm -rf "${work}"' EXIT
+# claimed names the folder this run made as its claim (below); the trap removes it too, so that a failure at any point after
+# the claim leaves nothing of this run behind, and nothing of another run's is ever named here.
+claimed=
+trap 'rm -rf "${work}"; [[ -z "${claimed}" ]] || rm -rf "${claimed}"' EXIT
 out="${work}/${name}.xcarchive"
 
 xcodebuild archive \
@@ -66,15 +69,12 @@ fi
 # archive for the Organizer) last. A failure removes the claim, which this run made, and nothing else.
 mkdir -p "${day_dir}"
 final="${day_dir}/${name}.xcarchive"
-claimed=
 n=1
-until mkdir "${final}" 2>/dev/null; do
+until mkdir "${final}" 2>/dev/null && claimed=${final}; do
   [[ -e "${final}" || -L "${final}" ]] || { echo "could not claim ${final}" >&2; exit 1; }
   n=$((n + 1))
   final="${day_dir}/${name}-${n}.xcarchive"
 done
-claimed=${final}
-trap 'rm -rf "${work}"; [[ -z "${claimed}" ]] || rm -rf "${claimed}"' EXIT
 shopt -s dotglob nullglob
 for entry in "${out}"/*; do
   [[ "${entry##*/}" != Info.plist ]] || continue

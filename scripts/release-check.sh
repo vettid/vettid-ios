@@ -2094,12 +2094,22 @@ SHIM
     { echo "self-test FAILED: testflight-archive.sh did not keep the new archive under the next free name" >&2; exit 1; }
   [[ "$(find "${tf}/out" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" == 1 ]] ||
     { echo "self-test FAILED: testflight-archive.sh left its working folder behind" >&2; exit 1; }
-  # Two runs at the same time, in the same minute: both pass their checks and reach the move together (a mv shim waits a second
-  # first, so that a name chosen before the move would be the same for both). Both archives end up whole under distinct names,
-  # neither inside the other, and no claim or working folder is left.
-  rm -rf "${tf}/out"
-  mkdir -p "${tf}/out" "${tf}/slow"
-  printf '#!/bin/sh\nsleep 1\nexec /bin/mv "$@"\n' >"${tf}/slow/mv"
+  # Two runs at the same time, in the same minute: both pass their checks and reach the move together. A mv shim makes them
+  # meet there: each run leaves a marker named for its own process, then waits (up to 20 seconds) until a marker of the other
+  # run is there too, so that a name chosen before the move would be the same for both. Both archives end up whole under
+  # distinct names, neither inside the other, and no claim or working folder is left.
+  rm -rf "${tf}/out" "${tf}/meet"
+  mkdir -p "${tf}/out" "${tf}/slow" "${tf}/meet"
+  cat >"${tf}/slow/mv" <<MEET
+#!/bin/sh
+touch "$(pwd)/${tf}/meet/\${PPID}"
+i=0
+while [ "\$(ls "$(pwd)/${tf}/meet" | wc -l)" -lt 2 ] && [ "\${i}" -lt 200 ]; do
+  sleep 0.1
+  i=\$((i + 1))
+done
+exec /bin/mv "\$@"
+MEET
   chmod +x "${tf}/slow/mv"
   (PATH="$(pwd)/${tf}/slow:${PATH}" tf_archive >/dev/null 2>&1) &
   tf_first=$!
@@ -2115,6 +2125,19 @@ SHIM
     "$(find "${tf_day}" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" == 2 &&
     -z "$(find "${tf_day}" -mindepth 2 -name '*.xcarchive' -print -quit)" ]] ||
     { echo "self-test FAILED: two overlapping testflight-archive.sh runs nested an archive or left files behind" >&2; exit 1; }
+  # A run that fails after it claimed its name (its mv fails) removes the claim and its working folder, and leaves the archives
+  # already there whole.
+  mkdir -p "${tf}/failmv"
+  printf '#!/bin/sh\nexit 1\n' >"${tf}/failmv/mv"
+  chmod +x "${tf}/failmv/mv"
+  if PATH="$(pwd)/${tf}/failmv:${PATH}" tf_archive >/dev/null 2>&1; then
+    echo "self-test FAILED: testflight-archive.sh succeeded although moving the archive failed" >&2
+    exit 1
+  fi
+  [[ "$(find "${tf}/out" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" == 1 &&
+    "$(find "${tf_day}" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" == 2 &&
+    -f "${tf_target}/Info.plist" && -f "${tf_day}/VettID-Staging-202601020304-2.xcarchive/Info.plist" ]] ||
+    { echo "self-test FAILED: a testflight-archive.sh run whose move failed left its claim or working folder behind, or touched an archive" >&2; exit 1; }
   rm -rf "${tf}"
   echo "self-test: testflight-archive.sh Staging keeps an archive without production pins, refuses and removes one that holds them, never touches an earlier archive of the same name, and keeps two overlapping runs apart"
   rm -rf "$(dirname "${gate_copy}")" "${staging_root}"
