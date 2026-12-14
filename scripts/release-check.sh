@@ -1839,8 +1839,29 @@ SHIM
     { echo "self-test FAILED: testflight-archive.sh did not keep the new archive under the next free name" >&2; exit 1; }
   [[ "$(find "${tf}/out" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" == 1 ]] ||
     { echo "self-test FAILED: testflight-archive.sh left its working folder behind" >&2; exit 1; }
+  # Two runs at the same time, in the same minute: both pass their checks and reach the move together (a mv shim waits a second
+  # first, so that a name chosen before the move would be the same for both). Both archives end up whole under distinct names,
+  # neither inside the other, and no claim or working folder is left.
+  rm -rf "${tf}/out"
+  mkdir -p "${tf}/out" "${tf}/slow"
+  printf '#!/bin/sh\nsleep 1\nexec /bin/mv "$@"\n' >"${tf}/slow/mv"
+  chmod +x "${tf}/slow/mv"
+  (PATH="$(pwd)/${tf}/slow:${PATH}" tf_archive >/dev/null 2>&1) &
+  tf_first=$!
+  (PATH="$(pwd)/${tf}/slow:${PATH}" tf_archive >/dev/null 2>&1) &
+  tf_second=$!
+  wait "${tf_first}" && wait "${tf_second}" ||
+    { echo "self-test FAILED: one of two overlapping testflight-archive.sh runs failed" >&2; exit 1; }
+  for kept in "${tf_target}" "${tf_day}/VettID-Staging-202601020304-2.xcarchive"; do
+    [[ -f "${kept}/Info.plist" && -d "${kept}/Products/Applications/VettID.app" && -d "${kept}/dSYMs" ]] ||
+      { echo "self-test FAILED: two overlapping testflight-archive.sh runs left ${kept##*/} incomplete or missing" >&2; exit 1; }
+  done
+  [[ "$(find "${tf}/out" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" == 1 &&
+    "$(find "${tf_day}" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" == 2 &&
+    -z "$(find "${tf_day}" -mindepth 2 -name '*.xcarchive' -print -quit)" ]] ||
+    { echo "self-test FAILED: two overlapping testflight-archive.sh runs nested an archive or left files behind" >&2; exit 1; }
   rm -rf "${tf}"
-  echo "self-test: testflight-archive.sh Staging keeps an archive without production pins, refuses and removes one that holds them, and never touches an earlier archive of the same name"
+  echo "self-test: testflight-archive.sh Staging keeps an archive without production pins, refuses and removes one that holds them, never touches an earlier archive of the same name, and keeps two overlapping runs apart"
   rm -rf "$(dirname "${gate_copy}")" "${staging_root}"
   echo "self-test: the release log gate passes the real Release app and refuses each missing or wrong pin, a planted staging root and a marker that is not pinned"
   # --ship, and the check without it, really run the gate: this script, run whole on this run's archives (an xcodebuild
