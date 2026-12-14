@@ -878,7 +878,12 @@ if gate.get("shellScript") != EXPECTED_PHASE["shellScript"]:
     sys.exit("the VettID target's script phase 'Release log gate' is not exactly the release log gate (scripts/release-check.sh --release-log-gate and nothing else)")
 if gate != EXPECTED_PHASE:
     sys.exit("the VettID target's script phase 'Release log gate' differs from the expected build phase (shell, inputs, outputs, flags or other keys)")
-products = [obj(pid, "a package product of VettID").get("productName", "<unresolved " + pid + ">") for pid in target.get("packageProductDependencies", [])]
+products = []
+for pid in target.get("packageProductDependencies", []):
+    dep = obj(pid, "a package product of VettID")
+    if dep.get("isa") != "XCSwiftPackageProductDependency":
+        sys.exit("the VettID target's package product " + pid + " is a " + str(dep.get("isa")) + ", expected XCSwiftPackageProductDependency")
+    products.append(dep.get("productName", "<unresolved " + pid + ">"))
 sources_phases = [o for _, o in phases if o.get("isa") == "PBXSourcesBuildPhase"]
 if not products or len(sources_phases) != 1:
     sys.exit("the VettID target's package products or Sources phase not found")
@@ -1397,6 +1402,9 @@ elif case in ("escaped-id", "escaped-key", "decoy", "hidden-key", "duplicate-pha
     else:
         t = re.search(r"/\* VettID \*/ = \{\n\t\t\tisa = PBXNativeTarget;", text)
         sys.stdout.write(text[:t.end()] + "\n\t\t\tbuildPhases = (\n\t\t\t);" + text[t.end():])
+elif case == "product-isa":
+    assert text.count("isa = XCSwiftPackageProductDependency;") > 1
+    sys.stdout.write(text.replace("isa = XCSwiftPackageProductDependency;", "isa = PBXReferenceProxy;"))
 elif case in ("before-resources", "before-sources"):
     gate = re.search(r"\n\t\t\t\t\w+ /\* Release log gate \*/,", text)
     name = "Resources" if case == "before-resources" else "Sources"
@@ -1464,6 +1472,8 @@ PY
   expect_phase_refused "a repeated key after a // line that holds /*" "more than once"
   plant_phase duplicate-phases
   expect_phase_refused "a second buildPhases key in the VettID target" "more than once"
+  plant_phase product-isa
+  expect_phase_refused "package products that are another kind of object" "expected XCSwiftPackageProductDependency"
   plant_phase decoy
   check_app_target "${planted_pbx}" >/dev/null 2>&1 ||
     { echo "self-test FAILED: the target check refused a project file with a // line that looks like the gate's definition" >&2; exit 1; }
