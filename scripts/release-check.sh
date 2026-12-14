@@ -96,7 +96,7 @@ files_with_sha256() {
 # files_naming <app> <text>: the app's files (relative paths) that contain the bytes [text]. grep's status 1 is "none"; any
 # other failure (2: an unreadable file or directory) fails with the reason.
 files_naming() {
-  local app=$1 text=$2 listing errf rc=0
+  local app=$1 text=$2 listing errf line rc=0
   errf=$(mktemp)
   listing=$(grep -rlaF -- "${text}" "${app}" 2>"${errf}") || rc=$?
   if [[ ${rc} -gt 1 ]]; then
@@ -105,12 +105,12 @@ files_naming() {
     return 1
   fi
   rm -f "${errf}"
-  [[ -z "${listing}" ]] || sed "s#^${app}/##" <<<"${listing}"
+  while IFS= read -r line; do [[ -z "${line}" ]] || echo "${line#"${app}/"}"; done <<<"${listing}"
 }
 
 # dirs_named <app> <name>: the app's directories of that name; fails when the app cannot be enumerated.
 dirs_named() {
-  local app=$1 name=$2 listing errf
+  local app=$1 name=$2 listing errf line
   errf=$(mktemp)
   if ! listing=$(find "${app}" -type d -name "${name}" 2>"${errf}"); then
     echo "could not enumerate ${app}: $(head -n 1 "${errf}")" >&2
@@ -118,7 +118,7 @@ dirs_named() {
     return 1
   fi
   rm -f "${errf}"
-  [[ -z "${listing}" ]] || sed "s#^${app}/##" <<<"${listing}"
+  while IFS= read -r line; do [[ -z "${line}" ]] || echo "${line#"${app}/"}"; done <<<"${listing}"
 }
 
 # entries_named <app> <name>: the app's entries of that name of any type (a symbolic link named so counts); fails when the app
@@ -137,7 +137,7 @@ entries_named() {
 
 # check_no_production_pins <app>: a Staging (or Debug) app carries no production pins: no file whose sha256 is the production
 # root's, and no releaselog-pins-production folder (VAULT-RELEASES §7.1, IOS-PLAN §4.22: each build carries its own
-# environment's root only). The root's hash is PINNED_ROOT_SHA256 unless [ROOT_HASH_OVERRIDE] names another (the self-test).
+# environment's root only). The root's hash is PINNED_ROOT_SHA256, or the optional second argument when given (the self-test's).
 check_no_production_pins() {
   local app=$1 hash=${2:-${PINNED_ROOT_SHA256}} problems=() f out
   if out=$(files_with_sha256 "${app}" "${hash}" 2>&1); then
