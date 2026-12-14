@@ -49,6 +49,19 @@
 #                                         that gate alone, on a built app
 set -euo pipefail
 
+# The repository root, whatever the caller's directory is (Xcode runs the build phase in the project directory).
+REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+PINNED_BUNDLE_ID=com.vettid.app
+
+# The release log check's synthetic TEST material (IOS-PLAN §4.22): the vectors' synthetic/ directory, the scan's only
+# pattern source (in the test target's resources, never in an app: the scan itself refuses an app that holds them).
+SYNTHETIC_DIR=Packages/VettIDAttestation/Tests/VettIDAttestationTests/Resources/releaselog-vectors/synthetic
+
+# check_no_synthetic <app>: every file of the app, as bytes, holds none of the synthetic root or keys in any encoding.
+check_no_synthetic() {
+  python3 -I "${REPO_ROOT}/scripts/synthetic-scan.py" "${REPO_ROOT}/${SYNTHETIC_DIR}" "$1"
+}
+
 # The production release log pins every Release app must carry (the VettID target's ReleaseLogPins/releaselog-pins-production,
 # vettid.org vault/release-log/production at commit d93357045d5dd805551ba9cc41b38c2c8eeed377; ReleaseLogPinned.production
 # holds the same constants in code). The one place this script names them.
@@ -163,6 +176,16 @@ PY
   while IFS= read -r f; do
     problems+=("a staging TrustedRoot is in the Release app (names ${STAGING_HOST#rekor.}): ${f#"${app}"/}")
   done < <(grep -rlaF "${STAGING_HOST#rekor.}" "${app}" 2>/dev/null || true)
+  # What the archive is: the production app (not another environment's, nor another app), free of the release log check's
+  # synthetic TEST material, as --ship already requires of its own archives.
+  local v
+  v=$(/usr/libexec/PlistBuddy -c 'Print :VettIDEnvironment' "${app}/Info.plist" 2>/dev/null || true)
+  [[ "${v}" == production ]] || problems+=("Info.plist VettIDEnvironment is '${v}', expected production")
+  v=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${app}/Info.plist" 2>/dev/null || true)
+  [[ "${v}" == "${PINNED_BUNDLE_ID}" ]] || problems+=("Info.plist CFBundleIdentifier is '${v}', expected ${PINNED_BUNDLE_ID}")
+  if ! v=$(check_no_synthetic "${app}" 2>&1 >/dev/null); then
+    problems+=("the app holds synthetic release log TEST material: ${v}")
+  fi
   state=$(/usr/libexec/PlistBuddy -c 'Print :VettIDReleaseLogProduction' "${app}/Info.plist" 2>/dev/null || true)
   [[ "${state}" == pinned ]] || problems+=("Info.plist VettIDReleaseLogProduction is '${state}', expected pinned")
   if [[ ${#problems[@]} -gt 0 ]]; then
@@ -331,15 +354,6 @@ check_environment() {
     return 1
   fi
   echo "${app}: VettIDEnvironment ${expected}"
-}
-
-# The release log check's synthetic TEST material (IOS-PLAN §4.22): the vectors' synthetic/ directory, the scan's only
-# pattern source (in the test target's resources, never in an app: the scan itself refuses an app that holds them).
-SYNTHETIC_DIR=Packages/VettIDAttestation/Tests/VettIDAttestationTests/Resources/releaselog-vectors/synthetic
-
-# check_no_synthetic <app>: every file of the app, as bytes, holds none of the synthetic root or keys in any encoding.
-check_no_synthetic() {
-  python3 -I scripts/synthetic-scan.py "${SYNTHETIC_DIR}" "$1"
 }
 
 check_release() {
@@ -1342,6 +1356,12 @@ PY
     'cp -R "${gate_pins}" "${gate_copy}/Frameworks/releaselog-pins-production"'
   gate_case fail "holds no releaselog-pins-production folder at its top level" "a Release app whose only pins folder is not at the top level" \
     'mkdir "${gate_copy}/Frameworks/nested" && mv "${gate_pins}" "${gate_copy}/Frameworks/nested/"'
+  gate_case fail "VettIDEnvironment is 'staging', expected production" "a Release app that says it is staging" \
+    '/usr/libexec/PlistBuddy -c "Set :VettIDEnvironment staging" "${gate_copy}/Info.plist"'
+  gate_case fail "CFBundleIdentifier is 'com.vettid.other'" "a Release app with another bundle id" \
+    '/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.vettid.other" "${gate_copy}/Info.plist"'
+  gate_case fail "holds synthetic release log TEST material" "a Release app holding the synthetic root" \
+    'cp "${REPO_ROOT}/${SYNTHETIC_DIR}/trusted_root.json" "${gate_copy}/synthetic.dat"'
   gate_case fail "is 'unpinned'" "a Release app whose marker says unpinned (pins present)" '/usr/libexec/PlistBuddy -c "Set :VettIDReleaseLogProduction unpinned" "${gate_copy}/Info.plist"'
   gate_case fail "is '', expected pinned" "a Release app whose marker is missing" '/usr/libexec/PlistBuddy -c "Delete :VettIDReleaseLogProduction" "${gate_copy}/Info.plist"'
   gate_case fail "is 'other'" "a Release app whose marker says another value" '/usr/libexec/PlistBuddy -c "Set :VettIDReleaseLogProduction other" "${gate_copy}/Info.plist"'
