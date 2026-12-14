@@ -13,7 +13,7 @@ import VettIDTesting
 /// The release log check in the alternate channel's flows (VAULT-MESSAGING §11.10.1): every manifest a build that pins the
 /// values would use, served or canary, is checked after its signature, format and serial rule and before anything is
 /// sealed or sent; a failure is handled as a failed signature (fetched once more, then refused, line 2 failed). A build
-/// that does not pin them (production today) ignores `tlog` and keeps no entry.
+/// that does not pin them (staging today) ignores `tlog` and keeps no entry.
 @Suite struct AltChannelReleaseLogTests {
     let vaultID = "0123456789abcdef0123456789abcdef"
 
@@ -243,13 +243,14 @@ import VettIDTesting
         try AltChannelFlow.requireLogged(logged, checksReleaseLog: true)
     }
 
-    /// Production pins no release log values (``ReleaseLogPinned/production``): its manifests are used as before, `tlog`
-    /// absent or broken alike, with no entry, and the record's line 2 is "Not checked", never "Passed".
-    @Test func productionIgnoresTlogAndNeverRecordsTheLogAsPassed() async throws {
-        #expect(AltTrust.production.releaseLog == nil)
+    /// A build that pins no release log values (staging today, ``ReleaseLogPinned/staging``; Debug): its manifests are
+    /// used as before, `tlog` absent or broken alike, with no entry, and the record's line 2 is "Not checked", never
+    /// "Passed". Production pins them (``ReleaseLogPinned/production(in:)``).
+    @Test func aBuildThatPinsNothingIgnoresTlogAndNeverRecordsTheLogAsPassed() async throws {
+        #expect(ReleaseLogPinned.staging == nil)
         let log = TestReleaseLogServing()
         let sink = RecordSink()
-        let (api, p, f) = try setUp(releaseLog: AltTrust.production.releaseLog, serving: log, records: sink)
+        let (api, p, f) = try setUp(releaseLog: ReleaseLogPinned.staging, serving: log, records: sink)
         for served in [true, false] {
             api.tlogServed = served
             let m = try await f.manifest(seen: 0)

@@ -99,7 +99,7 @@ import VettIDUI
 
     /// Line 2, "Logged publicly" (VAULT-MESSAGING §11.10.1; ANDROID-PLAN 0.1.151): with the entry, "Passed" with its log's
     /// host and index and when it was logged; a log failure, line 1 "Passed", line 2 "Failed" and the rest "Not checked";
-    /// a build that does not check the log (Debug, and production until its values are pinned) "Not checked", never
+    /// a build that does not check the log (Debug, and staging until its values are pinned) "Not checked", never
     /// "Passed", with no entry shown.
     @Test func lineTwoLoggedPublicly() {
         let logged = record()

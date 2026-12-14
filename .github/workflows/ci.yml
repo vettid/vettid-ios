@@ -51,6 +51,12 @@ jobs:
         run: |
           xcodegen generate --quiet
           git diff --exit-code -- VettID.xcodeproj App/Info.plist
+      # The production release log root is vettid.org's file, byte for byte (IOS-PLAN §4.22; VAULT-RELEASES §7.1). A fetch
+      # that fails fails the step; the release check's pinned sha256 is the offline guard beside it.
+      - name: the bundled production release log root matches vettid.org master
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/vettid/vettid.org/master/vault/release-log/production/trusted_root.json \
+            | cmp - ReleaseLogPins/releaselog-pins-production/trusted_root.json
       - name: SwiftLint
         run: swiftlint lint --strict
       - name: pure packages (swift test on macOS)

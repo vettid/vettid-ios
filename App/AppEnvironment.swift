@@ -27,10 +27,13 @@ struct AppEnvironment: Equatable, Sendable {
     let manifestKeys: [String]
     /// The public votes site (`votes.vettid.org`, `votes.staging.vettid.org`); nil on the dev stack, which has none.
     let votesHost: String?
+    /// The bundle that holds this build's release log pins (`releaselog-pins-production/`, in a Release build only); the
+    /// tests pass a bundle of their own. Asked only in the production environment.
+    let pinsBundle: Bundle
 
     /// Reads the environment from an Info.plist dictionary; `nil` when a
     /// key is missing or unknown.
-    init?(infoDictionary: [String: Any]) {
+    init?(infoDictionary: [String: Any], pinsBundle: Bundle = .main) {
         guard
             let raw = infoDictionary["VettIDEnvironment"] as? String,
             let kind = Kind(rawValue: raw),
@@ -49,6 +52,7 @@ struct AppEnvironment: Equatable, Sendable {
         self.manifestKeys = keys.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         let votes = ((infoDictionary["VettIDVotesHost"] as? String) ?? "").trimmingCharacters(in: .whitespaces)
         self.votesHost = votes.isEmpty ? nil : votes
+        self.pinsBundle = pinsBundle
     }
 
     /// This build's environment. A build without one is misconfigured.
@@ -79,7 +83,7 @@ struct AppEnvironment: Equatable, Sendable {
     /// (AppDevStack/DevStackWiring.swift); the VettID app built in the DevStack configuration pins what Debug pins and
     /// verifies nothing the dev stack serves.
     func trust() throws -> AltTrust {
-        guard kind != .production else { return .production }
+        guard kind != .production else { return .production(releaseLog: releaseLog) }
         return AltTrust(
             nitroRoots: [NitroRoot.der], manifestKeys: try manifestKeys.map { try ManifestKey(base64: $0) }, timeScales: timeScales,
             releaseLog: releaseLog
@@ -87,11 +91,13 @@ struct AppEnvironment: Equatable, Sendable {
     }
 
     /// The release log values this build pins (VAULT-MESSAGING §11.10.1; IOS-PLAN §4.22), in VettIDAttestation per channel,
-    /// never in an xcconfig: production's (in ``AltTrust/production``) and staging's are ``ReleaseLogPinned``'s; Debug and
-    /// the dev stack never pin them, so their attestation screen shows line 2 "Not checked".
+    /// never in an xcconfig: production's are loaded from the Release build's own resources (``ReleaseLogPinned/production(in:)``,
+    /// asked only here, in the production environment) and staging's are ``ReleaseLogPinned/staging`` (not yet). Debug,
+    /// Staging and the dev stack hold no production pins and never ask for them; their attestation screen shows line 2 "Not
+    /// checked".
     var releaseLog: ReleaseLogPins? {
         switch kind {
-        case .production: ReleaseLogPinned.production
+        case .production: ReleaseLogPinned.production(in: pinsBundle)
         case .staging: ReleaseLogPinned.staging
         case .debug, .devstack: nil
         }

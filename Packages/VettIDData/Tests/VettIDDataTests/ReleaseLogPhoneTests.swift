@@ -161,9 +161,9 @@ import VettIDKeys
         #expect(canary.canaryManifest == nil)
     }
 
-    /// A phone that pins nothing (production today) installs and uses the same documents, `tlog` ignored.
+    /// A phone that pins nothing (staging today) installs and uses the same documents, `tlog` ignored.
     @Test func withoutPinsTheSameCanaryInstalls() async throws {
-        #expect(AltTrust.production.releaseLog == nil)
+        #expect(ReleaseLogPinned.staging == nil)
         let service = try FakeVaultService()
         service.publishedSerial = nil
         let phone = try TestVaultPhone(service: service)
