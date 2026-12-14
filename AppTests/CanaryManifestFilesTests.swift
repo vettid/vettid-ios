@@ -68,7 +68,8 @@ import VettIDData
             .appendingPathComponent("Packages/VettIDAttestation/Tests/VettIDAttestationTests/Resources/manifest")
             .appendingPathComponent("staging-pcr-manifest-serial17.json")
         let doc = try [UInt8](Data(contentsOf: fixture))
-        let release = try #require(AppEnvironment(infoDictionary: AppEnvironmentTests.production, pinsBundle: AppEnvironmentTests.testPins)).trust()
+        let env = AppEnvironment(infoDictionary: AppEnvironmentTests.production, pinsBundle: AppEnvironmentTests.testPins)
+        let release = try #require(env).trust()
         #expect(throws: AttestationError.manifestKey) {
             let v = ManifestVerifier(pinned: release.manifestKeys, releaseLog: release.releaseLog)
             _ = try CanaryManifests.check(verifier: v, served: doc, seen: 0, published: nil)
