@@ -111,7 +111,8 @@ struct AppEnvironmentTests {
                 let env = try #require(AppEnvironment(infoDictionary: info))
                 let held = Bundle.main.url(forResource: "pins.json", withExtension: nil, subdirectory: ReleaseLogPinned.productionDirectory)
                 #expect(held == nil, "\(kind)")
-                #expect(env.releaseLog == nil && (try env.trust()).releaseLog == nil, "\(kind)")
+                let trust = try env.trust()
+                #expect(env.releaseLog == nil && trust.releaseLog == nil, "\(kind)")
             }
         }
         #expect(ReleaseLogPinned.staging == nil)
