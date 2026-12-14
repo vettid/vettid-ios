@@ -79,47 +79,75 @@ PINNED_FROM_SERIAL=1
 STAGING_ROOT_SHA256=44deb991d4bbf2150751ccee235d9810bce4434383c26d8898c1bcadbace6ed8
 STAGING_HOST=rekor.sigstage.dev
 
-# files_with_sha256 <app> <sha256>: the app's regular files (relative paths) whose sha256 it is. Fails, printing why, when the
-# app cannot be enumerated or a file cannot be read: "could not look" is a failure, never "found nothing".
-files_with_sha256() {
-  local app=$1 hash=$2 listing errf
-  errf=$(mktemp)
-  if ! listing=$(find "${app}" -type f -exec shasum -a 256 {} + 2>"${errf}"); then
-    echo "could not hash every file of ${app}: $(head -n 1 "${errf}")" >&2
-    rm -f "${errf}"
-    return 1
-  fi
-  rm -f "${errf}"
-  awk -v h="${hash}" -v root="${app}/" '$1 == h { sub(/^[^ ]+  /, ""); sub("^" root, ""); print }' <<<"${listing}"
+# show_name <relative path>: the path as one line of text. A name that holds a newline or a backslash (a file may) is shown with
+# those written as \n and \\, so that every name stays one line and none is mistaken for two.
+show_name() {
+  local name=$1
+  name=${name//\\/\\\\}
+  printf '%s\n' "${name//$'\n'/\\n}"
 }
 
-# files_naming <app> <text>: the app's files (relative paths) that contain the bytes [text]. grep's status 1 is "none"; any
-# other failure (2: an unreadable file or directory) fails with the reason.
+# files_with_sha256 <app> <sha256>: the app's regular files (relative paths, through show_name) whose sha256 it is. Fails,
+# printing why, when the app cannot be enumerated or a file cannot be read: "could not look" is a failure, never "found
+# nothing". The names come from the file system, never from a tool's printed output (shasum writes a backslash or a newline
+# in a name as an escape, which would hide the file).
+files_with_sha256() {
+  local app=$1 hash=$2
+  python3 -I - "${app}" "${hash}" <<'PY'
+import hashlib, os, stat, sys
+app, want = sys.argv[1], sys.argv[2]
+def fail(err):
+    sys.stderr.write("could not hash every file of %s: %s\n" % (app, err))
+    sys.exit(1)
+def walk_error(e):
+    fail(e)
+for top, dirs, files in os.walk(app, onerror=walk_error, followlinks=False):
+    for name in files:
+        path = os.path.join(top, name)
+        try:
+            if not stat.S_ISREG(os.lstat(path).st_mode):
+                continue
+            h = hashlib.sha256()
+            with open(path, "rb") as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    h.update(chunk)
+        except OSError as e:
+            fail(e)
+        if h.hexdigest() == want:
+            rel = os.path.relpath(path, app).replace("\\", "\\\\").replace("\n", "\\n")
+            sys.stdout.write(rel + "\n")
+PY
+}
+
+# files_naming <app> <text>: the app's files (relative paths, through show_name) that contain the bytes [text]. grep's status 1
+# is "none"; any other failure (2: an unreadable file or directory) fails with the reason.
 files_naming() {
   local app=$1 text=$2 listing errf line rc=0
   errf=$(mktemp)
-  listing=$(grep -rlaF -- "${text}" "${app}" 2>"${errf}") || rc=$?
+  listing=$(mktemp)
+  grep -rlaF --null -- "${text}" "${app}" 2>"${errf}" >"${listing}" || rc=$?
   if [[ ${rc} -gt 1 ]]; then
     echo "could not search every file of ${app}: $(head -n 1 "${errf}")" >&2
-    rm -f "${errf}"
+    rm -f "${errf}" "${listing}"
     return 1
   fi
-  rm -f "${errf}"
-  while IFS= read -r line; do [[ -z "${line}" ]] || printf '%s\n' "${line#"${app}/"}"; done <<<"${listing}"
+  while IFS= read -r -d '' line; do show_name "${line#"${app}/"}"; done <"${listing}"
+  rm -f "${errf}" "${listing}"
 }
 
-# entries_named <app> <name>: the app's entries of that name of any type (a symbolic link named so counts); fails when the app
-# cannot be enumerated.
+# entries_named <app> <name>: the app's entries of that name of any type (a symbolic link named so counts), through show_name;
+# fails when the app cannot be enumerated.
 entries_named() {
   local app=$1 name=$2 listing errf line
   errf=$(mktemp)
-  if ! listing=$(find "${app}" -name "${name}" 2>"${errf}"); then
+  listing=$(mktemp)
+  if ! find "${app}" -name "${name}" -print0 2>"${errf}" >"${listing}"; then
     echo "could not enumerate ${app}: $(head -n 1 "${errf}")" >&2
-    rm -f "${errf}"
+    rm -f "${errf}" "${listing}"
     return 1
   fi
-  rm -f "${errf}"
-  while IFS= read -r line; do [[ -z "${line}" ]] || printf '%s\n' "${line#"${app}/"}"; done <<<"${listing}"
+  while IFS= read -r -d '' line; do show_name "${line#"${app}/"}"; done <"${listing}"
+  rm -f "${errf}" "${listing}"
 }
 
 # check_no_production_pins <app>: a Staging (or Debug) app carries no production pins: no file whose sha256 is the production
@@ -1634,6 +1662,25 @@ PY
     exit 1
   fi
   grep -qF "(sha256): staging.bin" <<<"${errors}" || { echo "self-test FAILED: refused without naming the hash match: ${errors}" >&2; exit 1; }
+  # The same scan, for files whose names shasum's printed output would escape (a backslash, a newline).
+  rm -f "${gate_copy}/staging.bin"
+  odd_names=('back\slash.bin')
+  odd_shown=('back\\slash.bin')
+  if printf x >"${gate_copy}/probe"$'\n'"name" 2>/dev/null; then
+    rm -f "${gate_copy}/probe"$'\n'"name"
+    odd_names+=("new"$'\n'"line.bin")
+    odd_shown+=('new\nline.bin')
+  fi
+  for ((n = 0; n < ${#odd_names[@]}; n++)); do
+    printf 'synthetic bytes standing for the staging root\n' >"${gate_copy}/${odd_names[n]}"
+    if errors=$(check_release_log_pinned "${gate_copy}" "${synthetic_hash}" 2>&1 >/dev/null); then
+      echo "self-test FAILED: the release log gate accepted the staging root's hash under the name ${odd_shown[n]}" >&2
+      exit 1
+    fi
+    grep -qF -- "(sha256): ${odd_shown[n]}" <<<"${errors}" ||
+      { echo "self-test FAILED: refused the staging root named ${odd_shown[n]} without naming it: ${errors}" >&2; exit 1; }
+    rm "${gate_copy}/${odd_names[n]}"
+  done
   # The mirror check: a Staging app holding the production root (by hash, under any name) or the pins folder is refused.
   check_no_production_pins "$(app_of Staging)" >/dev/null ||
     { echo "self-test FAILED: the production pins check refused the Staging app" >&2; exit 1; }
@@ -1649,6 +1696,25 @@ PY
   fi
   grep -qF "other.bin" <<<"${errors}" || { echo "self-test FAILED: refused without naming the root: ${errors}" >&2; exit 1; }
   rm "${gate_copy}/other.bin"
+  # The same root under names that shasum's printed output writes as escapes (a backslash, a newline): still found, and named
+  # as one line each.
+  odd_names=('back\slash.bin')
+  odd_shown=('back\\slash.bin')
+  if printf x >"${gate_copy}/probe"$'\n'"name" 2>/dev/null; then
+    rm -f "${gate_copy}/probe"$'\n'"name"
+    odd_names+=("new"$'\n'"line.bin")
+    odd_shown+=('new\nline.bin')
+  fi
+  for ((n = 0; n < ${#odd_names[@]}; n++)); do
+    cp "$(app_of Release)/releaselog-pins-production/trusted_root.json" "${gate_copy}/${odd_names[n]}"
+    if errors=$(check_no_production_pins "${gate_copy}" 2>&1 >/dev/null); then
+      echo "self-test FAILED: the production pins check accepted a Staging app holding the production root under the name ${odd_shown[n]}" >&2
+      exit 1
+    fi
+    grep -qF -- "${odd_shown[n]}" <<<"${errors}" ||
+      { echo "self-test FAILED: refused the root named ${odd_shown[n]} without naming it: ${errors}" >&2; exit 1; }
+    rm "${gate_copy}/${odd_names[n]}"
+  done
   mkdir "${gate_copy}/${PINS_DIR}"
   if errors=$(check_no_production_pins "${gate_copy}" 2>&1 >/dev/null); then
     echo "self-test FAILED: the production pins check accepted a Staging app with the pins folder" >&2
