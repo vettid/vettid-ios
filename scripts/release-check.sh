@@ -1248,6 +1248,8 @@ PY
   gate_case fail "holds no releaselog-pins/production" "a Release app without the pins folder (marker pinned)" 'rm -rf "${gate_pins}"'
   gate_case fail "has sha256" "a Release app whose root is another file" 'cp "${staging_root}" "${gate_pins}/trusted_root.json"'
   gate_case fail "has sha256" "a Release app whose root has one byte changed" 'printf " " >>"${gate_pins}/trusted_root.json"'
+  gate_case fail "has sha256" "a Release app whose root has a character changed (same size, same log)" \
+    'sed "s/SHA2_256/SHA2_257/" "${gate_pins}/trusted_root.json" >"${gate_pins}/changed.json" && mv "${gate_pins}/changed.json" "${gate_pins}/trusted_root.json"'
   gate_case fail "from_serial '2'" "a Release app whose pins say from_serial 2" \
     'printf "{\"channel\":\"production\",\"host\":\"rekor.sigstore.dev\",\"from_serial\":2}\n" >"${gate_pins}/pins.json"'
   gate_case fail "host 'rekor.sigstage.dev'" "a Release app whose pins name another host" \
