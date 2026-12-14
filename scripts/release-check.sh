@@ -668,78 +668,137 @@ GATE
 # The VettID app target (whatever the scheme) links exactly APP_PRODUCTS (each product id resolved to its productName)
 # and compiles no file of AppDevStack/, read from the project file: its package products and its Sources phase. Its one script
 # phase, "Release log gate", has exactly the body of GATE_SCRIPT (no other command before, after or inside it).
+# The project file is read as plutil parses it (`plutil -convert json`): the target is found by its name, its buildPhases ids are
+# resolved through the project's objects (the /* ... */ comments are never read as data), and the last phase must be the gate
+# phase with exactly the expected fields. plutil may merge a duplicated key or object id silently, so the raw text is scanned
+# for those two as well (a duplicate object id, a duplicate key inside the gate phase's object) and either is refused.
 check_app_target() {
   local pbxproj=$1
   python3 -I - "${pbxproj}" AppDevStack "${APP_PRODUCTS}" "${GATE_SCRIPT}" <<'PY'
-import os, re, sys
-text = open(sys.argv[1]).read()
-devstack = {f for f in os.listdir(sys.argv[2]) if f.endswith(".swift")}
-allowed = set(sys.argv[3].split())
-m = re.search(r"\n\t\t(\w+) /\* VettID \*/ = \{\n\t\t\tisa = PBXNativeTarget;(.*?)\n\t\t\};", text, re.S)
-if not m:
-    sys.exit("no VettID target in the project file")
-target = m.group(2)
-def listed(key, block):
-    l = re.search(r"\t" + key + r" = \((.*?)\);", block, re.S)
-    return re.findall(r"(\w+) /\* (.*?) \*/", l.group(1)) if l else []
-def product(pid):
-    d = re.search(r"\n\t\t" + pid + r" /\* .*? \*/ = \{\n\t\t\tisa = XCSwiftPackageProductDependency;(.*?)\n\t\t\};", text, re.S)
-    n = re.search(r"\n\t\t\tproductName = \"?([^\";]+)\"?;", d.group(1)) if d else None
-    return n.group(1) if n else "<unresolved " + pid + ">"
-# The gate phase's whole object, exactly as xcodegen writes it (everything after the id and name line; {script} is the
-# script as the project file's string literal holds it). Every key counts: a different shell, a missing alwaysOutOfDate, a
-# phase that runs only in deployment post-processing, or an input or output path would each change what runs and when.
-EXPECTED_PHASE = (
-    "\n\t\t\tisa = PBXShellScriptBuildPhase;"
-    "\n\t\t\talwaysOutOfDate = 1;"
-    "\n\t\t\tbuildActionMask = 2147483647;"
-    "\n\t\t\tfiles = (\n\t\t\t);"
-    "\n\t\t\tinputFileListPaths = (\n\t\t\t);"
-    "\n\t\t\tinputPaths = (\n\t\t\t\t\"$(SRCROOT)/scripts/release-check.sh\","
-    "\n\t\t\t\t\"$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)\",\n\t\t\t);"
-    "\n\t\t\tname = \"Release log gate\";"
-    "\n\t\t\toutputFileListPaths = (\n\t\t\t);"
-    "\n\t\t\toutputPaths = (\n\t\t\t);"
-    "\n\t\t\trunOnlyForDeploymentPostprocessing = 0;"
-    "\n\t\t\tshellPath = /bin/sh;"
-    "\n\t\t\tshellScript = \"{script}\";"
-)
-ESCAPES = {"n": "\n", "t": "\t", '"': '"', "\\": "\\"}
-def decode(literal):
-    def one(e):
-        if e.group(1) not in ESCAPES:
-            sys.exit("the gate phase's shellScript holds the escape \\" + e.group(1) + ", which the check does not read")
-        return ESCAPES[e.group(1)]
-    return re.sub(r"\\(.)", one, literal, flags=re.S)
-def encode(script):
-    return script.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\t", "\\t")
-scripts = []
-gate_id = None
-for pid, name in listed("buildPhases", target):
-    d = re.search(r"\n\t\t" + pid + r" /\* .*? \*/ = \{\n\t\t\tisa = (\w+);", text)
-    if d and d.group(1) == "PBXShellScriptBuildPhase":
-        scripts.append(name)
-        gate_id = pid
-        body = re.search(r"\n\t\t" + pid + r" /\* .*? \*/ = \{(.*?)\n\t\t\};", text, re.S).group(1)
-        if body.count("\n\t\t\tshellScript = ") != 1:
-            sys.exit("the VettID target's script phase '" + name + "' has " + str(body.count("\n\t\t\tshellScript = ")) + " shellScript keys, expected one")
-        script = re.search(r"\n\t\t\tshellScript = \"((?:[^\"\\]|\\.)*)\";(?:\n|$)", body, re.S)
-        decoded = decode(script.group(1)) if script else None
-        if decoded != sys.argv[4] + "\n":
-            sys.exit("the VettID target's script phase '" + name + "' is not exactly the release log gate (scripts/release-check.sh --release-log-gate and nothing else)")
-        if body != EXPECTED_PHASE.replace("{script}", encode(sys.argv[4] + "\n")):
-            sys.exit("the VettID target's script phase '" + name + "' differs from the expected build phase (shell, inputs, outputs, flags or other keys)")
-if scripts != ["Release log gate"]:
-    sys.exit("the VettID target's shell script phases are " + repr(scripts) + ", expected only 'Release log gate'")
-order = [pid for pid, _ in listed("buildPhases", target)]
-if order[-1] != gate_id:
+import json, os, re, subprocess, sys
+path, devstack_dir, allowed, gate_script = sys.argv[1], sys.argv[2], set(sys.argv[3].split()), sys.argv[4]
+devstack = {f for f in os.listdir(devstack_dir) if f.endswith(".swift")}
+text = open(path, encoding="utf-8").read()
+
+COMMENT = r"/\*(?:(?!\*/).)*\*/"
+
+def scan(body, want_end=False):
+    """Walks the project file's syntax (strings, lists, braces and comments are tracked, so a name is seen wherever on its
+    line it is). Returns the keys at the top level of `body`, and with want_end the index of the brace that closes it."""
+    keys, depth, i, n, start = [], 0, 0, len(body), 0
+    while i < n:
+        c = body[i]
+        if body.startswith("/*", i):
+            end = body.find("*/", i + 2)
+            if end < 0:
+                sys.exit("the project file has an unterminated comment")
+            i = end + 2
+            continue
+        if c == '"':
+            i += 1
+            while i < n and body[i] != '"':
+                i += 2 if body[i] == "\\" else 1
+            if i >= n:
+                sys.exit("the project file has an unterminated string")
+        elif c in "({":
+            depth += 1
+        elif c in ")}":
+            if depth == 0 and want_end:
+                return keys, i
+            depth -= 1
+        elif c == "=" and depth == 0:
+            keys.append(re.sub(COMMENT, "", body[start:i]).strip().strip('"'))
+        elif c == ";" and depth == 0:
+            start = i + 1
+        i += 1
+    if want_end:
+        sys.exit("the project file has an unclosed brace")
+    return keys
+
+def body_of(text, definition):
+    """The text between the braces of the first `definition = {` found in text."""
+    m = re.search(definition + r" = \{", text)
+    if not m:
+        return None
+    rest = text[m.end():]
+    return rest[:scan(rest, True)[1]]
+
+# Raw text: a duplicate object id, among the keys of the project's objects.
+objects_body = body_of(text, r"(?m)^\tobjects")
+if objects_body is None:
+    sys.exit("the project file's objects are not found in its text")
+ids = [re.sub(r"\s.*", "", k) for k in scan(objects_body)]
+dup = sorted({i for i in ids if ids.count(i) > 1})
+if dup:
+    sys.exit("the project file defines the object id " + ", ".join(dup) + " more than once")
+
+try:
+    parsed = subprocess.run(["plutil", "-convert", "json", "-o", "-", path], capture_output=True, check=True)
+    project = json.loads(parsed.stdout)
+except (subprocess.CalledProcessError, OSError, ValueError) as e:
+    sys.exit("the project file does not parse: " + str(getattr(e, "stderr", b"") or e))
+objects = project["objects"]
+
+targets = [(i, o) for i, o in objects.items() if o.get("isa") == "PBXNativeTarget" and o.get("name") == "VettID"]
+if len(targets) != 1:
+    sys.exit("the project file has " + str(len(targets)) + " native targets named VettID, expected one")
+tid, target = targets[0]
+if tid not in objects.get(project["rootObject"], {}).get("targets", []):
+    sys.exit("the VettID target is not a target of the project")
+
+def obj(oid, what):
+    if oid not in objects:
+        sys.exit("the project file has no object " + oid + " (" + what + ")")
+    return objects[oid]
+
+# The gate phase's whole object, as xcodegen writes it (the script as the project's string holds it, once decoded). Every key
+# counts: a different shell, a missing alwaysOutOfDate, a phase that runs only in deployment post-processing, or an input or
+# output path would each change what runs and when.
+EXPECTED_PHASE = {
+    "isa": "PBXShellScriptBuildPhase",
+    "name": "Release log gate",
+    "alwaysOutOfDate": "1",
+    "buildActionMask": "2147483647",
+    "files": [],
+    "inputFileListPaths": [],
+    "inputPaths": ["$(SRCROOT)/scripts/release-check.sh", "$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)"],
+    "outputFileListPaths": [],
+    "outputPaths": [],
+    "runOnlyForDeploymentPostprocessing": "0",
+    "shellPath": "/bin/sh",
+    "shellScript": gate_script + "\n",
+}
+phase_ids = target.get("buildPhases", [])
+phases = [(pid, obj(pid, "a build phase of VettID")) for pid in phase_ids]
+if not phases:
+    sys.exit("the VettID target has no build phases")
+scripts = [(pid, o) for pid, o in phases if o.get("isa") == "PBXShellScriptBuildPhase"]
+if [o.get("name") for _, o in scripts] != ["Release log gate"]:
+    sys.exit("the VettID target's shell script phases are " + repr([o.get("name") for _, o in scripts]) + ", expected only 'Release log gate'")
+gate_id, gate = scripts[0]
+if phases[-1][0] != gate_id:
     sys.exit("the 'Release log gate' phase is not the last build phase of the VettID target (it must run after Sources, Resources and Frameworks)")
-products = [product(pid) for pid, _ in listed("packageProductDependencies", target)]
-phases = [i for i, name in listed("buildPhases", target) if name == "Sources"]
-if not products or len(phases) != 1:
+if gate.get("shellScript") != EXPECTED_PHASE["shellScript"]:
+    sys.exit("the VettID target's script phase 'Release log gate' is not exactly the release log gate (scripts/release-check.sh --release-log-gate and nothing else)")
+if gate != EXPECTED_PHASE:
+    sys.exit("the VettID target's script phase 'Release log gate' differs from the expected build phase (shell, inputs, outputs, flags or other keys)")
+# Raw text: a key repeated inside the gate phase's own object.
+raw = body_of(objects_body, r"(?<![0-9A-Za-z])" + gate_id + r"(?: " + COMMENT + r")?")
+if raw is None:
+    sys.exit("the gate phase's object is not found in the project file's text")
+keys = scan(raw)
+repeated = sorted({k for k in keys if keys.count(k) > 1})
+if repeated:
+    sys.exit("the VettID target's script phase has the key " + ", ".join(repeated) + " more than once")
+
+products = [obj(pid, "a package product of VettID").get("productName", "<unresolved " + pid + ">") for pid in target.get("packageProductDependencies", [])]
+sources_phases = [o for _, o in phases if o.get("isa") == "PBXSourcesBuildPhase"]
+if not products or len(sources_phases) != 1:
     sys.exit("the VettID target's package products or Sources phase not found")
-phase = re.search(r"\n\t\t" + phases[0] + r" /\* Sources \*/ = \{(.*?)\n\t\t\};", text, re.S).group(1)
-sources = [re.sub(r" in Sources$", "", name) for _, name in listed("files", phase)]
+sources = []
+for bid in sources_phases[0].get("files", []):
+    ref = obj(obj(bid, "a source file of VettID").get("fileRef", ""), "a source file reference")
+    sources.append(os.path.basename(ref.get("path") or ref.get("name") or ""))
 if not sources:
     sys.exit("the VettID target's Sources phase is empty")
 if set(products) != allowed or len(products) != len(allowed):
@@ -1166,7 +1225,7 @@ if [[ ${SELF_TEST} -eq 1 ]]; then
   planted_pbx="${OUT}/planted/project.pbxproj"
   for swap in "s|productName = VettIDKeys;|productName = VettIDKeysTesting;|" \
     "s|productName = VettIDDevices;|productName = VettIDCalls;|" \
-    "s|/\* AppDelegate.swift in Sources \*/|/* DevStackWiring.swift in Sources */|"; do
+    "s|path = AppDelegate.swift;|path = DevStackWiring.swift;|"; do
     sed "${swap}" VettID.xcodeproj/project.pbxproj >"${planted_pbx}"
     if cmp -s "${planted_pbx}" VettID.xcodeproj/project.pbxproj; then
       echo "self-test FAILED: '${swap}' changed nothing in the project file" >&2
@@ -1177,7 +1236,7 @@ if [[ ${SELF_TEST} -eq 1 ]]; then
       exit 1
     fi
   done
-  sed 's|/\* Release log gate \*/|/* Another gate */|' VettID.xcodeproj/project.pbxproj >"${planted_pbx}"
+  sed 's|name = "Release log gate";|name = "Another gate";|' VettID.xcodeproj/project.pbxproj >"${planted_pbx}"
   if cmp -s "${planted_pbx}" VettID.xcodeproj/project.pbxproj || check_app_target "${planted_pbx}" >/dev/null 2>&1; then
     echo "self-test FAILED: the target check accepted a VettID target whose script phase is not the release log gate" >&2
     exit 1
@@ -1219,6 +1278,19 @@ text = open("VettID.xcodeproj/project.pbxproj").read()
 if case == "replace":
     assert text.count(old) == 1, old
     sys.stdout.write(text.replace(old, new))
+elif case == "swap-comments":
+    # The gate's entry in the target's list says "Frameworks", and the Frameworks entry says "Release log gate": by their
+    # comments the gate is still last, by their ids it is not.
+    gate = re.search(r"\n\t\t\t\t(\w+) /\* Release log gate \*/,", text)
+    fw = [a for a in re.finditer(r"\n\t\t\t\t(\w+) /\* Frameworks \*/,\n\t\t\t\t\w+ /\* Release log gate \*/,", text)][-1]
+    assert fw.end() == gate.end()
+    sys.stdout.write(text[:fw.start()] + "\n\t\t\t\t" + gate.group(1) + " /* Frameworks */,\n\t\t\t\t" + fw.group(1) + " /* Release log gate */," + text[gate.end():])
+elif case == "duplicate-id":
+    # A second object with the gate's id, ahead of the real one and with another script: plutil keeps one of the two.
+    m = re.search(r"\n\t\t(\w+) /\* Release log gate \*/ = \{\n.*?\n\t\t\};", text, re.S)
+    bad = m.group(0).replace("shellPath = /bin/sh;", "shellPath = /usr/bin/true;")
+    assert bad != m.group(0)
+    sys.stdout.write(text[:m.start()] + bad + text[m.start():])
 elif case in ("before-resources", "before-sources"):
     gate = re.search(r"\n\t\t\t\t\w+ /\* Release log gate \*/,", text)
     name = "Resources" if case == "before-resources" else "Sources"
@@ -1262,20 +1334,24 @@ PY
   expect_phase_refused "the phase moved before Resources" "not the last build phase"
   plant_phase before-sources
   expect_phase_refused "the phase moved before Sources" "not the last build phase"
-  # The script is decoded strictly: an escape other than \n, \t, \" and \\ is refused, not mapped to the bare character, and the
-  # phase holds one shellScript key.
+  # The script is the parsed one (the raw text is never decoded by this check): an escape the parse reads as another character
+  # (\r, \a) makes it differ from the gate's text, and the phase holds one shellScript key.
   for esc in 'r' 'a'; do
     plant_phase replace 'echo \"error: no Release' "echo \\${esc}\\\"error: no Release"
-    expect_phase_refused "the escape \\${esc} in its script" "which the check does not read"
+    expect_phase_refused "the escape \\${esc} in its script" "is not exactly the release log gate"
   done
   plant_phase replace '			shellPath = /bin/sh;
 ' '			shellPath = /bin/sh;
 			shellScript = "true";
 '
-  expect_phase_refused "a second shellScript key" "2 shellScript keys, expected one"
+  expect_phase_refused "a second shellScript key" "the key shellScript more than once"
+  plant_phase swap-comments
+  expect_phase_refused "a comment that says it is the gate on another phase's id" "not the last build phase"
+  plant_phase duplicate-id
+  expect_phase_refused "a second object with the gate's id" "more than once"
   check_app_target VettID.xcodeproj/project.pbxproj >/dev/null ||
     { echo "self-test FAILED: the target check refused the real project file" >&2; exit 1; }
-  echo "self-test: the target check refuses a VettID target with a TEST product, the call code, the dev stack wiring, another script phase, a gate phase that does not run the gate or one with an extra command"
+  echo "self-test: the target check refuses a VettID target with a TEST product, the call code, the dev stack wiring, another script phase, a gate phase that does not run the gate, one with an extra command, a comment that names the gate on another phase's id, or a duplicate object id"
   # A required string removed (renamed in place, same length) from a copy of each app must fail the check.
   unplant() {
     local config=$1 checker=$2 required=$3
