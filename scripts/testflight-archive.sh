@@ -35,7 +35,10 @@ name="VettID-${config}-${build}"
 # and no unchecked or refused archive reaches the Organizer's folder.
 mkdir -p "${archives}"
 work=$(mktemp -d "${archives}/.testflight-archive.XXXXXX")
-trap 'rm -rf "${work}"' EXIT
+# claimed names the folder this run made as its claim (below); the trap removes it too, so that a failure at any point after
+# the claim leaves nothing of this run behind, and nothing of another run's is ever named here.
+claimed=
+trap 'rm -rf "${work}"; [[ -z "${claimed}" ]] || rm -rf "${claimed}"' EXIT
 out="${work}/${name}.xcarchive"
 
 xcodebuild archive \
@@ -60,15 +63,27 @@ if [[ "${config}" == Staging ]]; then
   scripts/release-check.sh --no-production-pins "${app}"
 fi
 
-# Into place, never over an archive that is already there (a second run in the same minute): the next free name.
+# Into place, never over an archive that is already there (a second run in the same minute, or one running at the same time):
+# the name is claimed with mkdir, which fails when the name exists, so two runs never take the same one; the next free name is
+# tried after a failed claim. The archive's contents move into the claimed folder, its Info.plist (which makes a folder an
+# archive for the Organizer) last. A failure removes the claim, which this run made, and nothing else.
 mkdir -p "${day_dir}"
 final="${day_dir}/${name}.xcarchive"
 n=1
-while [[ -e "${final}" || -L "${final}" ]]; do
+until mkdir "${final}" 2>/dev/null && claimed=${final}; do
+  [[ -e "${final}" || -L "${final}" ]] || { echo "could not claim ${final}" >&2; exit 1; }
   n=$((n + 1))
   final="${day_dir}/${name}-${n}.xcarchive"
 done
-mv -n "${out}" "${final}"
-[[ ! -e "${out}" && -d "${final}" ]] || { echo "could not move the archive to ${final}" >&2; exit 1; }
+shopt -s dotglob nullglob
+for entry in "${out}"/*; do
+  [[ "${entry##*/}" != Info.plist ]] || continue
+  mv -n "${entry}" "${final}/"
+done
+mv -n "${out}/Info.plist" "${final}/"
+shopt -u dotglob nullglob
+rmdir "${out}" 2>/dev/null || true
+[[ ! -e "${out}" && -d "${final}" && -f "${final}/Info.plist" && -d "${final}/Products" ]] || { echo "could not move the archive to ${final}" >&2; exit 1; }
+claimed=
 echo "archived ${config} build ${build} (icon ${icon}): ${final}"
 echo "next: Xcode > Window > Organizer > Archives: Validate App, then Distribute App"
