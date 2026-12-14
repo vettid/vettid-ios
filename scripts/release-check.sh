@@ -105,20 +105,7 @@ files_naming() {
     return 1
   fi
   rm -f "${errf}"
-  while IFS= read -r line; do [[ -z "${line}" ]] || echo "${line#"${app}/"}"; done <<<"${listing}"
-}
-
-# dirs_named <app> <name>: the app's directories of that name; fails when the app cannot be enumerated.
-dirs_named() {
-  local app=$1 name=$2 listing errf line
-  errf=$(mktemp)
-  if ! listing=$(find "${app}" -type d -name "${name}" 2>"${errf}"); then
-    echo "could not enumerate ${app}: $(head -n 1 "${errf}")" >&2
-    rm -f "${errf}"
-    return 1
-  fi
-  rm -f "${errf}"
-  while IFS= read -r line; do [[ -z "${line}" ]] || echo "${line#"${app}/"}"; done <<<"${listing}"
+  while IFS= read -r line; do [[ -z "${line}" ]] || printf '%s\n' "${line#"${app}/"}"; done <<<"${listing}"
 }
 
 # entries_named <app> <name>: the app's entries of that name of any type (a symbolic link named so counts); fails when the app
@@ -132,12 +119,12 @@ entries_named() {
     return 1
   fi
   rm -f "${errf}"
-  while IFS= read -r line; do [[ -z "${line}" ]] || echo "${line#"${app}/"}"; done <<<"${listing}"
+  while IFS= read -r line; do [[ -z "${line}" ]] || printf '%s\n' "${line#"${app}/"}"; done <<<"${listing}"
 }
 
 # check_no_production_pins <app>: a Staging (or Debug) app carries no production pins: no file whose sha256 is the production
-# root's, and no releaselog-pins-production folder (VAULT-RELEASES §7.1, IOS-PLAN §4.22: each build carries its own
-# environment's root only). The root's hash is PINNED_ROOT_SHA256, or the optional second argument when given (the self-test's).
+# root's, and no entry named releaselog-pins-production of any type, a symbolic link included (VAULT-RELEASES §7.1, IOS-PLAN
+# §4.22: each build carries its own environment's root only). The root's hash is PINNED_ROOT_SHA256, or the optional second argument when given (the self-test's).
 check_no_production_pins() {
   local app=$1 hash=${2:-${PINNED_ROOT_SHA256}} problems=() f out
   if out=$(files_with_sha256 "${app}" "${hash}" 2>&1); then
@@ -145,8 +132,8 @@ check_no_production_pins() {
   else
     problems+=("${out}")
   fi
-  if out=$(dirs_named "${app}" "${PINS_DIR}" 2>&1); then
-    while IFS= read -r f; do [[ -z "${f}" ]] || problems+=("the app holds a ${PINS_DIR} folder: ${f}"); done <<<"${out}"
+  if out=$(entries_named "${app}" "${PINS_DIR}" 2>&1); then
+    while IFS= read -r f; do [[ -z "${f}" ]] || problems+=("the app holds a ${PINS_DIR} entry: ${f}"); done <<<"${out}"
   else
     problems+=("${out}")
   fi
@@ -1505,6 +1492,8 @@ PY
   gate_case fail "a staging TrustedRoot is in the Release app" "a Release app with a staging root planted in it" 'cp "${staging_root}" "${gate_copy}/staging.json"'
   gate_case fail "names sigstage.dev" "a Release app with a staging-like file of another extension (escaped slashes)" \
     'printf "{\"baseUrl\":\"https:\\/\\/rekor.sigstage.dev\"}\n" >"${gate_copy}/staging.txt"'
+  gate_case fail "names sigstage.dev" "a Release app with a staging-like file named like an echo option" \
+    'printf "https://rekor.sigstage.dev\n" >"${gate_copy}/-n"'
   gate_case fail "does not hold the pinned root sha256" "a Release app whose executable lacks the pinned hash" \
     'python3 -I -c "import sys; p=sys.argv[1]; b=open(p,\"rb\").read(); k=sys.argv[2].encode(); assert k in b; open(p,\"wb\").write(b.replace(k, b\"0\"*len(k)))" "${gate_copy}/VettID" "${PINNED_ROOT_SHA256}"'
   gate_case fail "does not name releaselog-pins-production" "a Release app whose executable lacks the pins path" \
@@ -1566,7 +1555,15 @@ PY
     echo "self-test FAILED: the production pins check accepted a Staging app with the pins folder" >&2
     exit 1
   fi
-  grep -qF "holds a ${PINS_DIR} folder" <<<"${errors}" || { echo "self-test FAILED: refused without naming the folder: ${errors}" >&2; exit 1; }
+  grep -qF "holds a ${PINS_DIR} entry" <<<"${errors}" || { echo "self-test FAILED: refused without naming the folder: ${errors}" >&2; exit 1; }
+  # A symbolic link of that name, to a folder of another name, is refused too.
+  mv "${gate_copy}/${PINS_DIR}" "${gate_copy}/other-pins"
+  ln -s other-pins "${gate_copy}/${PINS_DIR}"
+  if errors=$(check_no_production_pins "${gate_copy}" 2>&1 >/dev/null); then
+    echo "self-test FAILED: the production pins check accepted a Staging app with a symbolic link named ${PINS_DIR}" >&2
+    exit 1
+  fi
+  grep -qF "holds a ${PINS_DIR} entry" <<<"${errors}" || { echo "self-test FAILED: refused the link without naming it: ${errors}" >&2; exit 1; }
   echo "self-test: the staging root hash scan, and the check that a Staging app holds no production pins, refuse what they should"
   # scripts/testflight-archive.sh Staging runs that mirror check on the archive it made: run whole on this run's Staging archive
   # (an xcodebuild shim hands it over instead of archiving again, with the build number the script asked for), it keeps the
@@ -1601,7 +1598,7 @@ SHIM
     echo "self-test FAILED: testflight-archive.sh kept a Staging archive that holds the production pins folder" >&2
     exit 1
   fi
-  grep -qF "holds a ${PINS_DIR} folder" <<<"${errors}" ||
+  grep -qF "holds a ${PINS_DIR} entry" <<<"${errors}" ||
     { echo "self-test FAILED: testflight-archive.sh refused the Staging archive for another reason: ${errors}" >&2; exit 1; }
   [[ -z "$(find "${tf}/out" -name '*.xcarchive' -maxdepth 2 -print -quit)" ]] ||
     { echo "self-test FAILED: testflight-archive.sh left the refused Staging archive behind" >&2; exit 1; }
