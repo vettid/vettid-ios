@@ -150,11 +150,26 @@ entries_named() {
   rm -f "${errf}" "${listing}"
 }
 
+# require_app_dir <app>: the app path is a real directory, never a symbolic link (a link could point at a good app now and
+# at another later, and find would not descend into it) and never a file.
+require_app_dir() {
+  local app=$1
+  if [[ -L "${app}" ]]; then
+    echo "${app}: the app path is a symbolic link, expected the app folder itself" >&2
+    return 1
+  fi
+  if [[ ! -d "${app}" ]]; then
+    echo "${app}: the app path is not a directory" >&2
+    return 1
+  fi
+}
+
 # check_no_production_pins <app>: a Staging (or Debug) app carries no production pins: no file whose sha256 is the production
 # root's, and no entry named releaselog-pins-production of any type, a symbolic link included (VAULT-RELEASES §7.1, IOS-PLAN
 # §4.22: each build carries its own environment's root only). The root's hash is PINNED_ROOT_SHA256, or the optional second argument when given (the self-test's).
 check_no_production_pins() {
   local app=$1 hash=${2:-${PINNED_ROOT_SHA256}} problems=() f out
+  require_app_dir "${app}" || return 1
   if out=$(files_with_sha256 "${app}" "${hash}" 2>&1); then
     while IFS= read -r f; do [[ -z "${f}" ]] || problems+=("a production release log root is in the app (sha256 ${hash:0:8}…): ${f}"); done <<<"${out}"
   else
@@ -185,15 +200,21 @@ check_no_production_pins() {
 # python3 (it also runs in the VettID target's build phase).
 check_release_log_pinned() {
   local app=$1 staging_hash=${2:-${STAGING_ROOT_SHA256}} state problems=() pins_dir copies
+  require_app_dir "${app}" || return 1
   pins_dir="${app}/${PINS_DIR}"
   # Every entry of that name, of any type (a symbolic link named so is one too), anywhere in the app.
-  if copies=$(entries_named "${app}" "${PINS_DIR}" 2>&1); then
-    copies=$(grep -c . <<<"${copies}" || true)
+  # Exactly one, and it is the top-level one this check reads (a missing one is reported below).
+  local found
+  if found=$(entries_named "${app}" "${PINS_DIR}" 2>&1); then
+    copies=$(grep -c . <<<"${found}" || true)
+    if [[ "${copies}" -gt 1 ]]; then
+      problems+=("${copies} ${PINS_DIR} folders in the app, expected one at its top level")
+    elif [[ "${copies}" -eq 1 && "${found}" != "${PINS_DIR}" ]]; then
+      problems+=("the one ${PINS_DIR} entry in the app is at ${found}, expected at its top level")
+    fi
   else
-    problems+=("${copies}")
-    copies=0
+    problems+=("${found}")
   fi
-  [[ "${copies}" -le 1 ]] || problems+=("${copies} ${PINS_DIR} folders in the app, expected one at its top level")
   local root="${pins_dir}/trusted_root.json" pins="${pins_dir}/pins.json"
   # The pins folder, and the two files in it, are real (never symbolic links, which could point at the right bytes elsewhere
   # now and at others later); only a real file is read.
@@ -1629,6 +1650,8 @@ PY
     'cp -R "${gate_pins}" "${gate_copy}/Frameworks/releaselog-pins-production"'
   gate_case fail "holds no releaselog-pins-production folder at its top level" "a Release app whose only pins folder is not at the top level" \
     'mkdir "${gate_copy}/Frameworks/nested" && mv "${gate_pins}" "${gate_copy}/Frameworks/nested/"'
+  gate_case fail "is at Frameworks/nested/releaselog-pins-production, expected at its top level" "a Release app whose only pins folder is nested" \
+    'mkdir "${gate_copy}/Frameworks/nested" && mv "${gate_pins}" "${gate_copy}/Frameworks/nested/"'
   gate_case fail "VettIDEnvironment is 'staging', expected production" "a Release app that says it is staging" \
     '/usr/libexec/PlistBuddy -c "Set :VettIDEnvironment staging" "${gate_copy}/Info.plist"'
   gate_case fail "CFBundleIdentifier is 'com.vettid.other'" "a Release app with another bundle id" \
@@ -1729,6 +1752,31 @@ PY
     exit 1
   fi
   grep -qF "holds a ${PINS_DIR} entry" <<<"${errors}" || { echo "self-test FAILED: refused the link without naming it: ${errors}" >&2; exit 1; }
+  # The app path itself: a symbolic link to a good app, or a file, is refused by both modes, which the real apps pass.
+  app_link="${OUT}/planted/app-link"
+  for mode_app in "--release-log-gate Release" "--no-production-pins Staging"; do
+    mode=${mode_app% *}
+    good="$(pwd)/$(app_of "${mode_app#* }")"
+    scripts/release-check.sh "${mode}" "${good}" >/dev/null ||
+      { echo "self-test FAILED: ${mode} refused the real ${mode_app#* } app" >&2; exit 1; }
+    rm -rf "${app_link}"
+    ln -s "${good}" "${app_link}"
+    if errors=$(scripts/release-check.sh "${mode}" "${app_link}" 2>&1 >/dev/null); then
+      echo "self-test FAILED: ${mode} accepted an app path that is a symbolic link to a good app" >&2
+      exit 1
+    fi
+    grep -qF "is a symbolic link" <<<"${errors}" ||
+      { echo "self-test FAILED: ${mode} refused a symbolic link to the app for another reason: ${errors}" >&2; exit 1; }
+    rm -f "${app_link}"
+    printf x >"${app_link}"
+    if errors=$(scripts/release-check.sh "${mode}" "${app_link}" 2>&1 >/dev/null); then
+      echo "self-test FAILED: ${mode} accepted an app path that is a file" >&2
+      exit 1
+    fi
+    grep -qF "is not a directory" <<<"${errors}" ||
+      { echo "self-test FAILED: ${mode} refused a file as the app for another reason: ${errors}" >&2; exit 1; }
+    rm -f "${app_link}"
+  done
   echo "self-test: the staging root hash scan, and the check that a Staging app holds no production pins, refuse what they should"
   # scripts/testflight-archive.sh Staging runs that mirror check on the archive it made: run whole on this run's Staging archive
   # (an xcodebuild shim hands it over instead of archiving again, with the build number the script asked for), it keeps the
