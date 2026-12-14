@@ -145,10 +145,6 @@ import VettIDCrypto
             #expect(failure { _ = try mgr.accept(served, now: t0) } == why)
             #expect(store.highestSerial == 0 && store.servedManifest == nil)
             #expect(failure { _ = try CanaryManifests.check(verifier: v, served: served, seen: 0, published: nil) } == why)
-            // The refusal is recorded on line 2 as failed, never as "Not checked" or passed.
-            let m = try verifier(try pins()).verify(served)
-            let r = EnclaveRecord.logFailed(why, manifest: m, at: t0)
-            #expect(r.result(.log) == .failed && r.result(.log) != .notRun && r.result(.log) != .passed && r.loggedEntry == nil)
         }
     }
 

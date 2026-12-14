@@ -172,8 +172,10 @@ targets:
         ENABLE_USER_SCRIPT_SANDBOXING: NO
     # No Release archive unless the compiled app holds the production release log pins (IOS-PLAN §4.22, VAULT-RELEASES
     # §7.1 step 2): Xcode's Product > Archive and `xcodebuild archive` (ACTION install) of Release run
-    # scripts/release-check.sh --release-log-gate on the built app, which checks the bundled TrustedRoot, the bundled pins,
-    # that no staging root is in the app, and the Info.plist marker. Builds and tests (ACTION build) and the other
+    # scripts/release-check.sh --release-log-gate on the built app, which checks the bundled TrustedRoot and pins (with their
+    # types), that the executable holds the loader's constants (the pinned sha256 and the resource path), that no file of the
+    # app is or names a staging root, and the Info.plist marker. It does not prove that AppEnvironment maps production to
+    # the pins: the unit tests hold that wiring. Builds and tests (ACTION build) and the other
     # configurations are not gated. There is no escape: scripts/release-check.sh's own unsigned archives pass it too.
     postBuildScripts:
       - name: Release log gate

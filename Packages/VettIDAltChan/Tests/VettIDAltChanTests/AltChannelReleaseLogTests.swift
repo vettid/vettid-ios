@@ -13,7 +13,7 @@ import VettIDTesting
 /// The release log check in the alternate channel's flows (VAULT-MESSAGING §11.10.1): every manifest a build that pins the
 /// values would use, served or canary, is checked after its signature, format and serial rule and before anything is
 /// sealed or sent; a failure is handled as a failed signature (fetched once more, then refused, line 2 failed). A build
-/// that does not pin them (production today) ignores `tlog` and keeps no entry.
+/// that does not pin them (staging today) ignores `tlog` and keeps no entry.
 @Suite struct AltChannelReleaseLogTests {
     let vaultID = "0123456789abcdef0123456789abcdef"
 

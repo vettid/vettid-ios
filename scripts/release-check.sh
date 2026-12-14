@@ -31,12 +31,13 @@
 # AppDevStack/; and the VettIDDevStack targets must be simulator only.
 #
 # A Release archive must also carry the production pins of the release log check (IOS-PLAN §4.22, VAULT-RELEASES §7.1
-# step 2), derived from the compiled app and not only from its marker: the bundled production TrustedRoot (the pinned
-# sha256, listing https://rekor.sigstore.dev), the bundled pins (channel production, that host, cutover serial 1), no
-# staging root anywhere in the app, and VettIDReleaseLogProduction "pinned" (check_release_log_pinned). That gate runs on
-# every archive of this check, and fails the check with --ship or without; scripts/testflight-archive.sh Release runs it
-# on its archive, and the VettID target's "Release log gate" build phase fails every Release archive (Xcode's Product >
-# Archive, `xcodebuild archive`) that does not pass it, with no escape.
+# step 2), derived from the compiled app and not only from its marker (check_release_log_pinned, which says exactly what
+# is and is not confirmed: the bundled TrustedRoot and pins, the loader's constants in the executable, no staging root in
+# any file, the marker). It does not prove that AppEnvironment maps production to the pins: the unit tests hold that. That
+# gate runs on every archive of this check, and fails the check with --ship or without; scripts/testflight-archive.sh
+# Release runs it on its archive, and the VettID target's "Release log gate" build phase fails every Release archive
+# (Xcode's Product > Archive, `xcodebuild archive`) that does not pass it, with no escape. check_app_target requires that
+# phase to be the target's only script phase (its script sandbox is off).
 #
 #   scripts/release-check.sh              build both, check both
 #   scripts/release-check.sh --self-test  also plant a TEST string and a
@@ -59,16 +60,25 @@ PINNED_FROM_SERIAL=1
 STAGING_ROOT_SHA256=44deb991d4bbf2150751ccee235d9810bce4434383c26d8898c1bcadbace6ed8
 STAGING_HOST=rekor.sigstage.dev
 
-# check_release_log_pinned <app>: a Release app ships only when the compiled app itself holds the production pins (the
-# bundled TrustedRoot of the pinned hash that lists https://rekor.sigstore.dev, and the bundled pins naming the production
-# channel, that host and the cutover serial), holds no staging root, and its Info.plist marker says "pinned". Every
-# problem is printed; any fails the check. Needs only macOS tools (it also runs in the VettID target's build phase).
+# check_release_log_pinned <app>: what a Release app must carry for production's release log pins. Confirmed, from the
+# compiled app: the one VettIDAttestation resource bundle, at its exact path, holds releaselog-pins/production with the
+# TrustedRoot of the pinned sha256 and size listing https://rekor.sigstore.dev, and pins.json with the production channel,
+# that host and the integer cutover serial 1 (types checked, as the loader reads them); the app executable holds the pinned
+# sha256 hex and the "releaselog-pins/production" path as literals (the loader's constants, so the code that loads the pins
+# is in the binary); no regular file of the app is the staging root or contains "sigstage.dev"; and the Info.plist marker
+# says "pinned". NOT confirmed: that AppEnvironment maps production to those pins and that nothing returns nil in their
+# place (a later `case .production: nil` would pass this gate); the unit tests (AppEnvironmentTests, ReleaseLogPinnedTests,
+# ReleaseLogWiringTests) hold that wiring. Every problem is printed; any fails the check. Needs only macOS tools and
+# python3 (it also runs in the VettID target's build phase).
 check_release_log_pinned() {
-  local app=$1 state problems=() pins_dir
-  pins_dir=$(find "${app}" -type d -path '*VettIDAttestation_VettIDAttestation.bundle/releaselog-pins/production' -print -quit 2>/dev/null || true)
+  local app=$1 state problems=() bundle_dir pins_dir bundles
+  bundle_dir="${app}/VettIDAttestation_VettIDAttestation.bundle"
+  pins_dir="${bundle_dir}/releaselog-pins/production"
+  bundles=$(find "${app}" -type d -name VettIDAttestation_VettIDAttestation.bundle 2>/dev/null | wc -l | tr -d ' ')
+  [[ "${bundles}" -le 1 ]] || problems+=("${bundles} VettIDAttestation resource bundles in the app, expected one at its top level")
   local root="${pins_dir}/trusted_root.json" pins="${pins_dir}/pins.json"
-  if [[ -z "${pins_dir}" ]]; then
-    problems+=("the VettIDAttestation resource bundle holds no releaselog-pins/production")
+  if [[ ! -d "${pins_dir}" ]]; then
+    problems+=("the VettIDAttestation resource bundle holds no releaselog-pins/production at ${pins_dir#"${app}"/}")
   fi
   if [[ ! -f "${root}" ]]; then
     problems+=("the production TrustedRoot (releaselog-pins/production/trusted_root.json) is not bundled")
@@ -87,21 +97,51 @@ check_release_log_pinned() {
   if [[ ! -f "${pins}" ]]; then
     problems+=("the production pins (releaselog-pins/production/pins.json) are not bundled")
   else
-    local v
-    v=$(plutil -extract channel raw -o - "${pins}" 2>/dev/null || true)
-    [[ "${v}" == "${PINNED_CHANNEL}" ]] || problems+=("the bundled pins name channel '${v}', expected ${PINNED_CHANNEL}")
-    v=$(plutil -extract host raw -o - "${pins}" 2>/dev/null || true)
-    [[ "${v}" == "${PINNED_HOST}" ]] || problems+=("the bundled pins name host '${v}', expected ${PINNED_HOST}")
-    v=$(plutil -extract from_serial raw -o - "${pins}" 2>/dev/null || true)
-    [[ "${v}" == "${PINNED_FROM_SERIAL}" ]] || problems+=("the bundled pins name from_serial '${v}', expected ${PINNED_FROM_SERIAL}")
+    local msg
+    if ! msg=$(python3 -I - "${pins}" "${PINNED_CHANNEL}" "${PINNED_HOST}" "${PINNED_FROM_SERIAL}" 2>&1 <<'PY'
+import json, sys
+path, channel, host, serial = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+try:
+    d = json.load(open(path))
+except Exception as e:
+    sys.exit("the bundled pins do not parse: %s" % e)
+if not isinstance(d, dict):
+    sys.exit("the bundled pins are not an object")
+bad = []
+if not isinstance(d.get("channel"), str) or d["channel"] != channel:
+    bad.append("channel %r, expected the string %s" % (d.get("channel"), channel))
+if not isinstance(d.get("host"), str) or d["host"] != host:
+    bad.append("host %r, expected the string %s" % (d.get("host"), host))
+v = d.get("from_serial")
+if isinstance(v, bool) or not isinstance(v, int) or v != serial:
+    bad.append("from_serial %r, expected the integer %d" % (v, serial))
+if bad:
+    sys.exit("the bundled pins name " + "; ".join(bad))
+PY
+    ); then
+      problems+=("${msg}")
+    fi
   fi
-  # No staging root anywhere in a Release app: not by hash, and no JSON file that lists the staging log.
+  # The code: the executable holds the loader's constants (the pinned sha256 hex and the resource subdirectory).
+  local exe="${app}/VettID" strings_out
+  if [[ ! -f "${exe}" ]]; then
+    problems+=("the app executable VettID is missing")
+  else
+    strings_out=$(strings -a "${exe}" 2>/dev/null || true)
+    grep -cF "${PINNED_ROOT_SHA256}" <<<"${strings_out}" >/dev/null ||
+      problems+=("the app executable does not hold the pinned root sha256 ${PINNED_ROOT_SHA256} (the loader is not in the binary)")
+    grep -cF "releaselog-pins/production" <<<"${strings_out}" >/dev/null ||
+      problems+=("the app executable does not name releaselog-pins/production (the loader is not in the binary)")
+  fi
+  # No staging root in any regular file of a Release app: not by hash, and none containing the staging host's name (no
+  # scheme, so that escaped slashes and binaries are caught too).
   local f
   while IFS= read -r f; do
-    if [[ "$(shasum -a 256 "${f}" | cut -d' ' -f1)" == "${STAGING_ROOT_SHA256}" ]] || grep -qF "https://${STAGING_HOST}" "${f}"; then
-      problems+=("a staging TrustedRoot is in the Release app: ${f#"${app}"/}")
-    fi
-  done < <(find "${app}" -type f -name '*.json')
+    problems+=("a staging TrustedRoot is in the Release app (sha256): ${f#"${app}"/}")
+  done < <(find "${app}" -type f -exec shasum -a 256 {} + | awk -v h="${STAGING_ROOT_SHA256}" '$1 == h { sub(/^[^ ]+  /, ""); print }')
+  while IFS= read -r f; do
+    problems+=("a staging TrustedRoot is in the Release app (names ${STAGING_HOST#rekor.}): ${f#"${app}"/}")
+  done < <(grep -rlaF "${STAGING_HOST#rekor.}" "${app}" 2>/dev/null || true)
   state=$(/usr/libexec/PlistBuddy -c 'Print :VettIDReleaseLogProduction' "${app}/Info.plist" 2>/dev/null || true)
   [[ "${state}" == pinned ]] || problems+=("Info.plist VettIDReleaseLogProduction is '${state}', expected pinned")
   if [[ ${#problems[@]} -gt 0 ]]; then
@@ -172,7 +212,6 @@ archive() {
     -archivePath "${OUT}/${config}.xcarchive" \
     -derivedDataPath "${OUT}/DerivedData" \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= \
-    VETTID_RELEASE_CHECK_ARCHIVE=YES \
     -quiet
 }
 
@@ -449,6 +488,13 @@ def product(pid):
     d = re.search(r"\n\t\t" + pid + r" /\* .*? \*/ = \{\n\t\t\tisa = XCSwiftPackageProductDependency;(.*?)\n\t\t\};", text, re.S)
     n = re.search(r"\n\t\t\tproductName = \"?([^\";]+)\"?;", d.group(1)) if d else None
     return n.group(1) if n else "<unresolved " + pid + ">"
+scripts = []
+for pid, name in listed("buildPhases", target):
+    d = re.search(r"\n\t\t" + pid + r" /\* .*? \*/ = \{\n\t\t\tisa = (\w+);", text)
+    if d and d.group(1) == "PBXShellScriptBuildPhase":
+        scripts.append(name)
+if scripts != ["Release log gate"]:
+    sys.exit("the VettID target's shell script phases are " + repr(scripts) + ", expected only 'Release log gate'")
 products = [product(pid) for pid, _ in listed("packageProductDependencies", target)]
 phases = [i for i, name in listed("buildPhases", target) if name == "Sources"]
 if not products or len(phases) != 1:
@@ -891,7 +937,12 @@ if [[ ${SELF_TEST} -eq 1 ]]; then
       exit 1
     fi
   done
-  echo "self-test: the target check refuses a VettID target with a TEST product, the call code or the dev stack wiring"
+  sed 's|/\* Release log gate \*/|/* Another gate */|' VettID.xcodeproj/project.pbxproj >"${planted_pbx}"
+  if cmp -s "${planted_pbx}" VettID.xcodeproj/project.pbxproj || check_app_target "${planted_pbx}" >/dev/null 2>&1; then
+    echo "self-test FAILED: the target check accepted a VettID target whose script phase is not the release log gate" >&2
+    exit 1
+  fi
+  echo "self-test: the target check refuses a VettID target with a TEST product, the call code, the dev stack wiring or another script phase"
   # A required string removed (renamed in place, same length) from a copy of each app must fail the check.
   unplant() {
     local config=$1 checker=$2 required=$3
@@ -1250,13 +1301,25 @@ PY
   gate_case fail "has sha256" "a Release app whose root has one byte changed" 'printf " " >>"${gate_pins}/trusted_root.json"'
   gate_case fail "has sha256" "a Release app whose root has a character changed (same size, same log)" \
     'sed "s/SHA2_256/SHA2_257/" "${gate_pins}/trusted_root.json" >"${gate_pins}/changed.json" && mv "${gate_pins}/changed.json" "${gate_pins}/trusted_root.json"'
-  gate_case fail "from_serial '2'" "a Release app whose pins say from_serial 2" \
+  gate_case fail "from_serial 2," "a Release app whose pins say from_serial 2" \
     'printf "{\"channel\":\"production\",\"host\":\"rekor.sigstore.dev\",\"from_serial\":2}\n" >"${gate_pins}/pins.json"'
+  gate_case fail "from_serial '1', expected the integer" "a Release app whose pins say from_serial as a string" \
+    'printf "{\"channel\":\"production\",\"host\":\"rekor.sigstore.dev\",\"from_serial\":\"1\"}\n" >"${gate_pins}/pins.json"'
   gate_case fail "host 'rekor.sigstage.dev'" "a Release app whose pins name another host" \
     'printf "{\"channel\":\"production\",\"host\":\"rekor.sigstage.dev\",\"from_serial\":1}\n" >"${gate_pins}/pins.json"'
   gate_case fail "channel 'staging'" "a Release app whose pins name another channel" \
     'printf "{\"channel\":\"staging\",\"host\":\"rekor.sigstore.dev\",\"from_serial\":1}\n" >"${gate_pins}/pins.json"'
   gate_case fail "a staging TrustedRoot is in the Release app" "a Release app with a staging root planted in it" 'cp "${staging_root}" "${gate_copy}/staging.json"'
+  gate_case fail "names sigstage.dev" "a Release app with a staging-like file of another extension (escaped slashes)" \
+    'printf "{\"baseUrl\":\"https:\\/\\/rekor.sigstage.dev\"}\n" >"${gate_copy}/staging.txt"'
+  gate_case fail "does not hold the pinned root sha256" "a Release app whose executable lacks the pinned hash" \
+    'python3 -I -c "import sys; p=sys.argv[1]; b=open(p,\"rb\").read(); k=sys.argv[2].encode(); assert k in b; open(p,\"wb\").write(b.replace(k, b\"0\"*len(k)))" "${gate_copy}/VettID" "${PINNED_ROOT_SHA256}"'
+  gate_case fail "does not name releaselog-pins/production" "a Release app whose executable lacks the pins path" \
+    'python3 -I -c "import sys; p=sys.argv[1]; b=open(p,\"rb\").read(); k=b\"releaselog-pins/production\"; assert k in b; open(p,\"wb\").write(b.replace(k, b\"releaselog-pins/prodXXXXXX\"))" "${gate_copy}/VettID"'
+  gate_case fail "2 VettIDAttestation resource bundles" "a Release app with a second VettIDAttestation resource bundle" \
+    'cp -R "${gate_copy}/VettIDAttestation_VettIDAttestation.bundle" "${gate_copy}/Frameworks/VettIDAttestation_VettIDAttestation.bundle"'
+  gate_case fail "holds no releaselog-pins/production at" "a Release app whose only bundle is not at the top level" \
+    'mkdir "${gate_copy}/Frameworks/nested" && mv "${gate_copy}/VettIDAttestation_VettIDAttestation.bundle" "${gate_copy}/Frameworks/nested/"'
   gate_case fail "is 'unpinned'" "a Release app whose marker says unpinned (pins present)" '/usr/libexec/PlistBuddy -c "Set :VettIDReleaseLogProduction unpinned" "${gate_copy}/Info.plist"'
   gate_case fail "is '', expected pinned" "a Release app whose marker is missing" '/usr/libexec/PlistBuddy -c "Delete :VettIDReleaseLogProduction" "${gate_copy}/Info.plist"'
   gate_case fail "is 'other'" "a Release app whose marker says another value" '/usr/libexec/PlistBuddy -c "Set :VettIDReleaseLogProduction other" "${gate_copy}/Info.plist"'
@@ -1310,6 +1373,8 @@ SHIM
   echo "self-test: the release check runs the release log gate (passes the Release archive, refuses one whose pins were removed)"
   # The VettID target's build phase: archiving Release with an Info.plist that says "unpinned" fails at the gate (the
   # compiled code is reused from this run's DerivedData); the archive of this run, made through the same phase, passed it.
+  # (INFOPLIST_FILE on the command line applies to every target; xcodebuild has no per-target override, so the failure
+  # must name the unpinned marker, which only the VettID target's own gate can say.)
   planted_plist="${OUT}/planted/Info-unpinned.plist"
   mkdir -p "${OUT}/planted"
   cp App/Info.plist "${planted_plist}"
@@ -1324,7 +1389,8 @@ SHIM
     exit 1
   fi
   rm -rf "${gate_archive}" "${planted_plist}"
-  grep -qF 'no Release archive without the production release log pins' <<<"${errors}" ||
+  grep -qF 'no Release archive without the production release log pins' <<<"${errors}" &&
+    grep -qF "VettIDReleaseLogProduction is 'unpinned', expected pinned" <<<"${errors}" ||
     { echo "self-test FAILED: the unpinned Release archive failed for another reason: ${errors}" >&2; exit 1; }
   echo "self-test: the VettID target's release log gate fails an unpinned Release archive"
   unstore Release AppIcon "with the non-production icon name" \
