@@ -76,17 +76,63 @@ PINNED_FROM_SERIAL=1
 STAGING_ROOT_SHA256=44deb991d4bbf2150751ccee235d9810bce4434383c26d8898c1bcadbace6ed8
 STAGING_HOST=rekor.sigstage.dev
 
+# files_with_sha256 <app> <sha256>: the app's regular files (relative paths) whose sha256 it is. Fails, printing why, when the
+# app cannot be enumerated or a file cannot be read: "could not look" is a failure, never "found nothing".
+files_with_sha256() {
+  local app=$1 hash=$2 listing errf
+  errf=$(mktemp)
+  if ! listing=$(find "${app}" -type f -exec shasum -a 256 {} + 2>"${errf}"); then
+    echo "could not hash every file of ${app}: $(head -n 1 "${errf}")" >&2
+    rm -f "${errf}"
+    return 1
+  fi
+  rm -f "${errf}"
+  awk -v h="${hash}" -v root="${app}/" '$1 == h { sub(/^[^ ]+  /, ""); sub("^" root, ""); print }' <<<"${listing}"
+}
+
+# files_naming <app> <text>: the app's files (relative paths) that contain the bytes [text]. grep's status 1 is "none"; any
+# other failure (2: an unreadable file or directory) fails with the reason.
+files_naming() {
+  local app=$1 text=$2 listing errf rc=0
+  errf=$(mktemp)
+  listing=$(grep -rlaF -- "${text}" "${app}" 2>"${errf}") || rc=$?
+  if [[ ${rc} -gt 1 ]]; then
+    echo "could not search every file of ${app}: $(head -n 1 "${errf}")" >&2
+    rm -f "${errf}"
+    return 1
+  fi
+  rm -f "${errf}"
+  [[ -z "${listing}" ]] || sed "s#^${app}/##" <<<"${listing}"
+}
+
+# dirs_named <app> <name>: the app's directories of that name; fails when the app cannot be enumerated.
+dirs_named() {
+  local app=$1 name=$2 listing errf
+  errf=$(mktemp)
+  if ! listing=$(find "${app}" -type d -name "${name}" 2>"${errf}"); then
+    echo "could not enumerate ${app}: $(head -n 1 "${errf}")" >&2
+    rm -f "${errf}"
+    return 1
+  fi
+  rm -f "${errf}"
+  [[ -z "${listing}" ]] || sed "s#^${app}/##" <<<"${listing}"
+}
+
 # check_no_production_pins <app>: a Staging (or Debug) app carries no production pins: no file whose sha256 is the production
 # root's, and no releaselog-pins-production folder (VAULT-RELEASES §7.1, IOS-PLAN §4.22: each build carries its own
 # environment's root only). The root's hash is PINNED_ROOT_SHA256 unless [ROOT_HASH_OVERRIDE] names another (the self-test).
 check_no_production_pins() {
-  local app=$1 hash=${2:-${PINNED_ROOT_SHA256}} problems=() f
-  while IFS= read -r f; do
-    problems+=("a production release log root is in the app (sha256 ${hash:0:8}…): ${f#"${app}"/}")
-  done < <(find "${app}" -type f -exec shasum -a 256 {} + | awk -v h="${hash}" '$1 == h { sub(/^[^ ]+  /, ""); print }')
-  while IFS= read -r f; do
-    problems+=("the app holds a ${PINS_DIR} folder: ${f#"${app}"/}")
-  done < <(find "${app}" -type d -name "${PINS_DIR}")
+  local app=$1 hash=${2:-${PINNED_ROOT_SHA256}} problems=() f out
+  if out=$(files_with_sha256 "${app}" "${hash}" 2>&1); then
+    while IFS= read -r f; do [[ -z "${f}" ]] || problems+=("a production release log root is in the app (sha256 ${hash:0:8}…): ${f}"); done <<<"${out}"
+  else
+    problems+=("${out}")
+  fi
+  if out=$(dirs_named "${app}" "${PINS_DIR}" 2>&1); then
+    while IFS= read -r f; do [[ -z "${f}" ]] || problems+=("the app holds a ${PINS_DIR} folder: ${f}"); done <<<"${out}"
+  else
+    problems+=("${out}")
+  fi
   if [[ ${#problems[@]} -gt 0 ]]; then
     local p
     for p in "${problems[@]}"; do echo "${app}: ${p}" >&2; done
@@ -108,7 +154,12 @@ check_no_production_pins() {
 check_release_log_pinned() {
   local app=$1 staging_hash=${2:-${STAGING_ROOT_SHA256}} state problems=() pins_dir copies
   pins_dir="${app}/${PINS_DIR}"
-  copies=$(find "${app}" -type d -name "${PINS_DIR}" 2>/dev/null | wc -l | tr -d ' ')
+  if copies=$(dirs_named "${app}" "${PINS_DIR}" 2>&1); then
+    copies=$(grep -c . <<<"${copies}" || true)
+  else
+    problems+=("${copies}")
+    copies=0
+  fi
   [[ "${copies}" -le 1 ]] || problems+=("${copies} ${PINS_DIR} folders in the app, expected one at its top level")
   local root="${pins_dir}/trusted_root.json" pins="${pins_dir}/pins.json"
   if [[ ! -d "${pins_dir}" ]]; then
@@ -169,13 +220,17 @@ PY
   fi
   # No staging root in any regular file of a Release app: not by hash, and none containing the staging host's name (no
   # scheme, so that escaped slashes and binaries are caught too).
-  local f
-  while IFS= read -r f; do
-    problems+=("a staging TrustedRoot is in the Release app (sha256): ${f#"${app}"/}")
-  done < <(find "${app}" -type f -exec shasum -a 256 {} + | awk -v h="${staging_hash}" '$1 == h { sub(/^[^ ]+  /, ""); print }')
-  while IFS= read -r f; do
-    problems+=("a staging TrustedRoot is in the Release app (names ${STAGING_HOST#rekor.}): ${f#"${app}"/}")
-  done < <(grep -rlaF "${STAGING_HOST#rekor.}" "${app}" 2>/dev/null || true)
+  local f out
+  if out=$(files_with_sha256 "${app}" "${staging_hash}" 2>&1); then
+    while IFS= read -r f; do [[ -z "${f}" ]] || problems+=("a staging TrustedRoot is in the Release app (sha256): ${f}"); done <<<"${out}"
+  else
+    problems+=("${out}")
+  fi
+  if out=$(files_naming "${app}" "${STAGING_HOST#rekor.}" 2>&1); then
+    while IFS= read -r f; do [[ -z "${f}" ]] || problems+=("a staging TrustedRoot is in the Release app (names ${STAGING_HOST#rekor.}): ${f}"); done <<<"${out}"
+  else
+    problems+=("${out}")
+  fi
   # What the archive is: the production app (not another environment's, nor another app), free of the release log check's
   # synthetic TEST material, as --ship already requires of its own archives.
   local v
@@ -1362,6 +1417,12 @@ PY
     '/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.vettid.other" "${gate_copy}/Info.plist"'
   gate_case fail "holds synthetic release log TEST material" "a Release app holding the synthetic root" \
     'cp "${REPO_ROOT}/${SYNTHETIC_DIR}/trusted_root.json" "${gate_copy}/synthetic.dat"'
+  gate_case fail "could not hash every file" "a Release app with a file that cannot be read" \
+    'printf x >"${gate_copy}/unreadable.bin"; chmod 000 "${gate_copy}/unreadable.bin"'
+  gate_case fail "could not search every file" "a Release app with a file that cannot be searched" \
+    'printf x >"${gate_copy}/unreadable.bin"; chmod 000 "${gate_copy}/unreadable.bin"'
+  gate_case fail "could not" "a Release app with a directory that cannot be listed" \
+    'mkdir "${gate_copy}/locked"; chmod 000 "${gate_copy}/locked"'
   gate_case fail "is 'unpinned'" "a Release app whose marker says unpinned (pins present)" '/usr/libexec/PlistBuddy -c "Set :VettIDReleaseLogProduction unpinned" "${gate_copy}/Info.plist"'
   gate_case fail "is '', expected pinned" "a Release app whose marker is missing" '/usr/libexec/PlistBuddy -c "Delete :VettIDReleaseLogProduction" "${gate_copy}/Info.plist"'
   gate_case fail "is 'other'" "a Release app whose marker says another value" '/usr/libexec/PlistBuddy -c "Set :VettIDReleaseLogProduction other" "${gate_copy}/Info.plist"'
