@@ -106,7 +106,7 @@ import VettIDTesting
         let on = ProtectedDataFlag(available: true)
         let m = VaultManager(config: VaultManagerConfig(
             apiOrigin: server.baseURL, manifestURL: server.baseURL + MemberApiClient.manifestPath, relayURL: server.baseURL,
-            trust: .production, transport: HTTPTransport(session: server.session), directory: dir,
+            trust: .production(releaseLog: nil), transport: HTTPTransport(session: server.session), directory: dir,
             keys: VaultKeys(appKeys: h, seedWrap: h, wrapped: InMemoryWrapped(), phone: h, files: InMemoryFiles()),
             attester: h, protectedData: on, enrolledAttestation: .nitro(roots: []), deviceName: "iPhone", prepare: {}
         ))
