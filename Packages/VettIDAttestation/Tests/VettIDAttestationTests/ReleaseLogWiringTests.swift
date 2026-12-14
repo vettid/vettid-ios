@@ -124,11 +124,11 @@ import VettIDCrypto
 
     // MARK: A build that does not pin them
 
-    /// Production pins the release log check (``ReleaseLogPinned/production``: `rekor.sigstore.dev`, `C` = 1), so a
+    /// Production pins the release log check (``ReleaseLogPinned/production(in:)``: `rekor.sigstore.dev`, `C` = 1), so a
     /// production build never skips it: a manifest at serial 1 or above with no `tlog`, or a broken one, or one logged in
     /// a log the production root does not list, is refused, and the attestation screen's line 2 is never "Not checked".
     @Test func productionChecksTheLogAndRefusesWhatItCannotCheck() throws {
-        let pinned = try #require(ReleaseLogPinned.production)
+        let pinned = try ReleaseLogPinnedTests.productionPins()
         #expect(pinned.host == "rekor.sigstore.dev" && pinned.fromSerial == 1)
         let v = try verifier(pinned)
         #expect(v.checksReleaseLog)

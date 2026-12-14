@@ -33,7 +33,7 @@ public enum ManifestKeys {
 }
 
 /// The release log check's pinned values per channel (VAULT-MESSAGING §11.10.1 "What is pinned"; IOS-PLAN §4.22), beside
-/// the manifest keys: the channel's Sigstore TrustedRoot (a bundled resource, byte for byte a file of vettid.org
+/// the manifest keys: the channel's Sigstore TrustedRoot (a resource of the app, in its own environment's builds only, byte for byte a file of vettid.org
 /// `vault/release-log/<channel>/` on `master`), its Rekor v1 host and its cutover serial `C`. Never fetched, never in an
 /// xcconfig, changed only by an app release.
 ///
@@ -47,27 +47,30 @@ public enum ReleaseLogPinned {
     /// SHA-256 of vettid.org `vault/release-log/production/trusted_root.json` (6,787 bytes).
     static let productionRootSHA256Hex = "6494e21ea73fa7ee769f85f57d5a3e6a08725eae1e38c755fc3517c9e6bc0b66"
 
-    /// Production (`rekor.sigstore.dev`, `C` = 1): the bundled TrustedRoot of `Resources/releaselog-pins/production/` and
-    /// the values beside it. The resource-file design (a `pins.json` that scripts/release-check.sh reads from the
-    /// compiled app too) is (chosen; not in the spec). A missing or wrong resource stops the app: it is a build defect
-    /// that the Release archive gate catches before shipping, and it must never read as "no pins" (line 2 "Not checked")
-    /// in production.
-    public static let production: ReleaseLogPins? = {
+    /// The folder of the production pins in the app bundle (a resource of the VettID app target in the Release
+    /// configuration only; project.yml). A staging pin later gets `releaselog-pins-staging`, in Staging only.
+    public static let productionDirectory = "releaselog-pins-production"
+
+    /// Production (`rekor.sigstore.dev`, `C` = 1): the TrustedRoot and values of [bundle]'s `releaselog-pins-production/`,
+    /// which only a Release build holds. The app asks only in the production environment, so Debug and Staging never
+    /// ask. A missing or wrong resource stops the app: it is a build defect that the Release archive gate catches before
+    /// shipping, and it must never read as "no pins" (line 2 "Not checked") in production, so nothing here yields nil.
+    /// The resource-file design (a `pins.json` that scripts/release-check.sh reads from the compiled app too) is (chosen;
+    /// not in the spec). The expected hash and values stay in code in every configuration: they are a hash and strings,
+    /// not a root, and a build of another environment never asks for them.
+    public static func production(in bundle: Bundle) -> ReleaseLogPins {
         do {
-            return try loadProduction(in: resourceBundle)
+            return try loadProduction(in: bundle)
         } catch {
             preconditionFailure("the production release log pins are missing or wrong in the app: \(error)")
         }
-    }()
+    }
 
-    /// This package's resource bundle (the tests look into it).
-    static var resourceBundle: Bundle { Bundle.module }
-
-    /// Loads and checks the production pins from [bundle]'s `releaselog-pins/production/`; throws for a missing file, a
+    /// Loads and checks the production pins from [bundle]'s `releaselog-pins-production/`; throws for a missing file, a
     /// value other than the constants above, or a root of another SHA-256 or that does not parse.
-    static func loadProduction(in bundle: Bundle) throws -> ReleaseLogPins {
+    public static func loadProduction(in bundle: Bundle) throws -> ReleaseLogPins {
         func file(_ name: String) throws -> Data {
-            guard let url = bundle.url(forResource: name, withExtension: nil, subdirectory: "releaselog-pins/production") else {
+            guard let url = bundle.url(forResource: name, withExtension: nil, subdirectory: productionDirectory) else {
                 throw AttestationError.format("release log pins: no \(name)")
             }
             return try Data(contentsOf: url)

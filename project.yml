@@ -79,6 +79,13 @@ targets:
     sources:
       - path: App
         excludes: [Info.plist, Sounds/SOURCE.md]
+      # Production's release log pins (the TrustedRoot and pins.json; IOS-PLAN §4.22, VAULT-RELEASES §7.1): a resource of the
+      # Release configuration only. Every other configuration excludes the folder (EXCLUDED_SOURCE_FILE_NAMES below), so a
+      # build carries its own environment's root and never another's. A staging pin later goes in
+      # ReleaseLogPins/releaselog-pins-staging, excluded in Release and the others but Staging, the same way.
+      - path: ReleaseLogPins/releaselog-pins-production
+        type: folder
+        buildPhase: resources
     info:
       path: App/Info.plist
       properties:
@@ -91,8 +98,7 @@ targets:
         VettIDManifestKeys: $(VETTID_MANIFEST_KEYS)
         VettIDVotesHost: $(VETTID_VOTES_HOST)
         # Whether production pins the release log check's values (IOS-PLAN §4.22, VAULT-RELEASES §7.1 step 2): "pinned"
-        # since VettIDAttestation's ReleaseLogPinned.production is set ("unpinned" would mean it is nil); AppTests holds the
-        # two equal. scripts/release-check.sh refuses to ship a Release archive unless this says "pinned" and the compiled
+        # since the Release build bundles the pins ("unpinned" would mean it does not); AppTests holds it "pinned". scripts/release-check.sh refuses to ship a Release archive unless this says "pinned" and the compiled
         # app holds the production pins (--ship, and scripts/testflight-archive.sh Release).
         VettIDReleaseLogProduction: pinned
         # Calls (owner decisions, Ground Control #10740 a and #12192 a): audio, so that a live call keeps going when VettID
@@ -170,6 +176,13 @@ targets:
         # The "Release log gate" build phase reads the whole built app (every bundle of it), which Xcode's script sandbox
         # does not allow a directory input to cover; that phase is the only script of this target.
         ENABLE_USER_SCRIPT_SANDBOXING: NO
+      configs:
+        Debug:
+          EXCLUDED_SOURCE_FILE_NAMES: releaselog-pins-production
+        DevStack:
+          EXCLUDED_SOURCE_FILE_NAMES: releaselog-pins-production
+        Staging:
+          EXCLUDED_SOURCE_FILE_NAMES: releaselog-pins-production
     # No Release archive unless the compiled app holds the production release log pins (IOS-PLAN §4.22, VAULT-RELEASES
     # §7.1 step 2): Xcode's Product > Archive and `xcodebuild archive` (ACTION install) of Release run
     # scripts/release-check.sh --release-log-gate on the built app, which checks the bundled TrustedRoot and pins (with their
@@ -310,7 +323,12 @@ targets:
   VettIDTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [AppTests]
+    sources:
+      - AppTests
+      # The tests' own copy of the production pins (the app holds them in Release only).
+      - path: ReleaseLogPins/releaselog-pins-production
+        type: folder
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(VETTID_APP_BUNDLE_ID).tests

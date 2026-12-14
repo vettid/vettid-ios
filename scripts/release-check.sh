@@ -49,39 +49,60 @@
 #                                         that gate alone, on a built app
 set -euo pipefail
 
-# The production release log pins every Release app must carry (VettIDAttestation's Resources/releaselog-pins/production,
+# The production release log pins every Release app must carry (the VettID target's ReleaseLogPins/releaselog-pins-production,
 # vettid.org vault/release-log/production at commit d93357045d5dd805551ba9cc41b38c2c8eeed377; ReleaseLogPinned.production
 # holds the same constants in code). The one place this script names them.
 PINNED_ROOT_SHA256=6494e21ea73fa7ee769f85f57d5a3e6a08725eae1e38c755fc3517c9e6bc0b66
 PINNED_ROOT_SIZE=6787
 PINNED_CHANNEL=production
+# The folder of the pins in the app (a resource of the VettID target in Release only; project.yml), also a constant of
+# ReleaseLogPinned.productionDirectory.
+PINS_DIR=releaselog-pins-production
 PINNED_HOST=rekor.sigstore.dev
 PINNED_FROM_SERIAL=1
 STAGING_ROOT_SHA256=44deb991d4bbf2150751ccee235d9810bce4434383c26d8898c1bcadbace6ed8
 STAGING_HOST=rekor.sigstage.dev
 
-# check_release_log_pinned <app>: what a Release app must carry for production's release log pins. Confirmed, from the
-# compiled app: the one VettIDAttestation resource bundle, at its exact path, holds releaselog-pins/production with the
+# check_no_production_pins <app>: a Staging (or Debug) app carries no production pins: no file whose sha256 is the production
+# root's, and no releaselog-pins-production folder (VAULT-RELEASES §7.1, IOS-PLAN §4.22: each build carries its own
+# environment's root only). The root's hash is PINNED_ROOT_SHA256 unless [ROOT_HASH_OVERRIDE] names another (the self-test).
+check_no_production_pins() {
+  local app=$1 hash=${2:-${PINNED_ROOT_SHA256}} problems=() f
+  while IFS= read -r f; do
+    problems+=("a production release log root is in the app (sha256 ${hash:0:8}…): ${f#"${app}"/}")
+  done < <(find "${app}" -type f -exec shasum -a 256 {} + | awk -v h="${hash}" '$1 == h { sub(/^[^ ]+  /, ""); print }')
+  while IFS= read -r f; do
+    problems+=("the app holds a ${PINS_DIR} folder: ${f#"${app}"/}")
+  done < <(find "${app}" -type d -name "${PINS_DIR}")
+  if [[ ${#problems[@]} -gt 0 ]]; then
+    local p
+    for p in "${problems[@]}"; do echo "${app}: ${p}" >&2; done
+    return 1
+  fi
+  echo "${app}: no production release log pins"
+}
+
+# check_release_log_pinned <app> [staging root sha256]: what a Release app must carry for production's release log pins. Confirmed, from the
+# compiled app: the app's top-level releaselog-pins-production folder (the only one in the app) holds the
 # TrustedRoot of the pinned sha256 and size listing https://rekor.sigstore.dev, and pins.json with the production channel,
 # that host and the integer cutover serial 1 (types checked, as the loader reads them); the app executable holds the pinned
-# sha256 hex and the "releaselog-pins/production" path as literals (the loader's constants, so the code that loads the pins
+# sha256 hex and the "releaselog-pins-production" folder name as literals (the loader's constants, so the code that loads the pins
 # is in the binary); no regular file of the app is the staging root or contains "sigstage.dev"; and the Info.plist marker
 # says "pinned". NOT confirmed: that AppEnvironment maps production to those pins and that nothing returns nil in their
 # place (a later `case .production: nil` would pass this gate); the unit tests (AppEnvironmentTests, ReleaseLogPinnedTests,
 # ReleaseLogWiringTests) hold that wiring. Every problem is printed; any fails the check. Needs only macOS tools and
 # python3 (it also runs in the VettID target's build phase).
 check_release_log_pinned() {
-  local app=$1 state problems=() bundle_dir pins_dir bundles
-  bundle_dir="${app}/VettIDAttestation_VettIDAttestation.bundle"
-  pins_dir="${bundle_dir}/releaselog-pins/production"
-  bundles=$(find "${app}" -type d -name VettIDAttestation_VettIDAttestation.bundle 2>/dev/null | wc -l | tr -d ' ')
-  [[ "${bundles}" -le 1 ]] || problems+=("${bundles} VettIDAttestation resource bundles in the app, expected one at its top level")
+  local app=$1 staging_hash=${2:-${STAGING_ROOT_SHA256}} state problems=() pins_dir copies
+  pins_dir="${app}/${PINS_DIR}"
+  copies=$(find "${app}" -type d -name "${PINS_DIR}" 2>/dev/null | wc -l | tr -d ' ')
+  [[ "${copies}" -le 1 ]] || problems+=("${copies} ${PINS_DIR} folders in the app, expected one at its top level")
   local root="${pins_dir}/trusted_root.json" pins="${pins_dir}/pins.json"
   if [[ ! -d "${pins_dir}" ]]; then
-    problems+=("the VettIDAttestation resource bundle holds no releaselog-pins/production at ${pins_dir#"${app}"/}")
+    problems+=("the app holds no ${PINS_DIR} folder at its top level")
   fi
   if [[ ! -f "${root}" ]]; then
-    problems+=("the production TrustedRoot (releaselog-pins/production/trusted_root.json) is not bundled")
+    problems+=("the production TrustedRoot (${PINS_DIR}/trusted_root.json) is not bundled")
   else
     local sum
     sum=$(shasum -a 256 "${root}" | cut -d' ' -f1)
@@ -95,7 +116,7 @@ check_release_log_pinned() {
     [[ ${found} -eq 1 ]] || problems+=("the bundled TrustedRoot lists no tlog with baseUrl https://${PINNED_HOST}")
   fi
   if [[ ! -f "${pins}" ]]; then
-    problems+=("the production pins (releaselog-pins/production/pins.json) are not bundled")
+    problems+=("the production pins (${PINS_DIR}/pins.json) are not bundled")
   else
     local msg
     if ! msg=$(python3 -I - "${pins}" "${PINNED_CHANNEL}" "${PINNED_HOST}" "${PINNED_FROM_SERIAL}" 2>&1 <<'PY'
@@ -130,15 +151,15 @@ PY
     strings_out=$(strings -a "${exe}" 2>/dev/null || true)
     grep -cF "${PINNED_ROOT_SHA256}" <<<"${strings_out}" >/dev/null ||
       problems+=("the app executable does not hold the pinned root sha256 ${PINNED_ROOT_SHA256} (the loader is not in the binary)")
-    grep -cF "releaselog-pins/production" <<<"${strings_out}" >/dev/null ||
-      problems+=("the app executable does not name releaselog-pins/production (the loader is not in the binary)")
+    grep -cF "${PINS_DIR}" <<<"${strings_out}" >/dev/null ||
+      problems+=("the app executable does not name ${PINS_DIR} (the loader is not in the binary)")
   fi
   # No staging root in any regular file of a Release app: not by hash, and none containing the staging host's name (no
   # scheme, so that escaped slashes and binaries are caught too).
   local f
   while IFS= read -r f; do
     problems+=("a staging TrustedRoot is in the Release app (sha256): ${f#"${app}"/}")
-  done < <(find "${app}" -type f -exec shasum -a 256 {} + | awk -v h="${STAGING_ROOT_SHA256}" '$1 == h { sub(/^[^ ]+  /, ""); print }')
+  done < <(find "${app}" -type f -exec shasum -a 256 {} + | awk -v h="${staging_hash}" '$1 == h { sub(/^[^ ]+  /, ""); print }')
   while IFS= read -r f; do
     problems+=("a staging TrustedRoot is in the Release app (names ${STAGING_HOST#rekor.}): ${f#"${app}"/}")
   done < <(grep -rlaF "${STAGING_HOST#rekor.}" "${app}" 2>/dev/null || true)
@@ -715,6 +736,7 @@ check_archive_products Release
 check_archive_products Staging
 check_release "$(app_of Release)"
 check_staging "$(app_of Staging)"
+check_no_production_pins "$(app_of Staging)"
 check_store_files "$(app_of Release)" AppIcon
 check_store_files "$(app_of Staging)" AppIcon-NonProduction
 check_shipping_plist "$(app_of Release)" Release
@@ -1268,7 +1290,7 @@ PY
   # present, is refused, naming what is missing (synthetic copies of the app, each with one change). A marker that says
   # "pinned" is not enough: the pins are read from the compiled app.
   gate_copy="${OUT}/planted/Release-release-log/VettID.app"
-  gate_pins="${gate_copy}/VettIDAttestation_VettIDAttestation.bundle/releaselog-pins/production"
+  gate_pins="${gate_copy}/releaselog-pins-production"
   staging_root="${OUT}/planted/staging_trusted_root.json"
   # gate_case <expected: pass|fail> <what a refusal must name ("" for none)> <description> <change run in the copy>
   gate_case() {
@@ -1292,11 +1314,11 @@ PY
   # The planted staging root: a root that lists the staging log. The self-test makes it from the production root by naming
   # the staging log, so that no copy of the real staging file is in this repository.
   sed 's#https://rekor.sigstore.dev#https://rekor.sigstage.dev#' \
-    "$(app_of Release)/VettIDAttestation_VettIDAttestation.bundle/releaselog-pins/production/trusted_root.json" >"${staging_root}"
+    "$(app_of Release)/releaselog-pins-production/trusted_root.json" >"${staging_root}"
   gate_case pass "" "the real Release app" ":"
   gate_case fail "trusted_root.json) is not bundled" "a Release app whose bundled root was removed (marker pinned)" 'rm "${gate_pins}/trusted_root.json"'
   gate_case fail "pins.json) are not bundled" "a Release app whose bundled pins were removed (marker pinned)" 'rm "${gate_pins}/pins.json"'
-  gate_case fail "holds no releaselog-pins/production" "a Release app without the pins folder (marker pinned)" 'rm -rf "${gate_pins}"'
+  gate_case fail "holds no releaselog-pins-production folder" "a Release app without the pins folder (marker pinned)" 'rm -rf "${gate_pins}"'
   gate_case fail "has sha256" "a Release app whose root is another file" 'cp "${staging_root}" "${gate_pins}/trusted_root.json"'
   gate_case fail "has sha256" "a Release app whose root has one byte changed" 'printf " " >>"${gate_pins}/trusted_root.json"'
   gate_case fail "has sha256" "a Release app whose root has a character changed (same size, same log)" \
@@ -1314,17 +1336,51 @@ PY
     'printf "{\"baseUrl\":\"https:\\/\\/rekor.sigstage.dev\"}\n" >"${gate_copy}/staging.txt"'
   gate_case fail "does not hold the pinned root sha256" "a Release app whose executable lacks the pinned hash" \
     'python3 -I -c "import sys; p=sys.argv[1]; b=open(p,\"rb\").read(); k=sys.argv[2].encode(); assert k in b; open(p,\"wb\").write(b.replace(k, b\"0\"*len(k)))" "${gate_copy}/VettID" "${PINNED_ROOT_SHA256}"'
-  gate_case fail "does not name releaselog-pins/production" "a Release app whose executable lacks the pins path" \
-    'python3 -I -c "import sys; p=sys.argv[1]; b=open(p,\"rb\").read(); k=b\"releaselog-pins/production\"; assert k in b; open(p,\"wb\").write(b.replace(k, b\"releaselog-pins/prodXXXXXX\"))" "${gate_copy}/VettID"'
-  gate_case fail "2 VettIDAttestation resource bundles" "a Release app with a second VettIDAttestation resource bundle" \
-    'cp -R "${gate_copy}/VettIDAttestation_VettIDAttestation.bundle" "${gate_copy}/Frameworks/VettIDAttestation_VettIDAttestation.bundle"'
-  gate_case fail "holds no releaselog-pins/production at" "a Release app whose only bundle is not at the top level" \
-    'mkdir "${gate_copy}/Frameworks/nested" && mv "${gate_copy}/VettIDAttestation_VettIDAttestation.bundle" "${gate_copy}/Frameworks/nested/"'
+  gate_case fail "does not name releaselog-pins-production" "a Release app whose executable lacks the pins path" \
+    'python3 -I -c "import sys; p=sys.argv[1]; b=open(p,\"rb\").read(); k=b\"releaselog-pins-production\"; assert k in b; open(p,\"wb\").write(b.replace(k, b\"releaselog-pins-prodXXXXXXX\"))" "${gate_copy}/VettID"'
+  gate_case fail "2 releaselog-pins-production folders" "a Release app with a second pins folder" \
+    'cp -R "${gate_pins}" "${gate_copy}/Frameworks/releaselog-pins-production"'
+  gate_case fail "holds no releaselog-pins-production folder at its top level" "a Release app whose only pins folder is not at the top level" \
+    'mkdir "${gate_copy}/Frameworks/nested" && mv "${gate_pins}" "${gate_copy}/Frameworks/nested/"'
   gate_case fail "is 'unpinned'" "a Release app whose marker says unpinned (pins present)" '/usr/libexec/PlistBuddy -c "Set :VettIDReleaseLogProduction unpinned" "${gate_copy}/Info.plist"'
   gate_case fail "is '', expected pinned" "a Release app whose marker is missing" '/usr/libexec/PlistBuddy -c "Delete :VettIDReleaseLogProduction" "${gate_copy}/Info.plist"'
   gate_case fail "is 'other'" "a Release app whose marker says another value" '/usr/libexec/PlistBuddy -c "Set :VettIDReleaseLogProduction other" "${gate_copy}/Info.plist"'
   gate_case fail "is 'unpinned'" "an unpinned Release app whose pins were also removed" \
     '/usr/libexec/PlistBuddy -c "Set :VettIDReleaseLogProduction unpinned" "${gate_copy}/Info.plist"; rm -rf "${gate_pins}"'
+  # The staging root's hash scan on its own: a file of arbitrary bytes (no "sigstage.dev" text) whose hash the scan is
+  # given as the staging root's (the real staging root is not in this repository).
+  rm -rf "$(dirname "${gate_copy}")"
+  mkdir -p "$(dirname "${gate_copy}")"
+  cp -R "$(app_of Release)" "${gate_copy}"
+  printf 'synthetic bytes standing for the staging root\n' >"${gate_copy}/staging.bin"
+  synthetic_hash=$(shasum -a 256 "${gate_copy}/staging.bin" | cut -d' ' -f1)
+  check_release_log_pinned "${gate_copy}" >/dev/null 2>&1 ||
+    { echo "self-test FAILED: the release log gate refused a Release app with only a synthetic file" >&2; exit 1; }
+  if errors=$(check_release_log_pinned "${gate_copy}" "${synthetic_hash}" 2>&1 >/dev/null); then
+    echo "self-test FAILED: the release log gate accepted a file with the staging root's hash" >&2
+    exit 1
+  fi
+  grep -qF "(sha256): staging.bin" <<<"${errors}" || { echo "self-test FAILED: refused without naming the hash match: ${errors}" >&2; exit 1; }
+  # The mirror check: a Staging app holding the production root (by hash, under any name) or the pins folder is refused.
+  check_no_production_pins "$(app_of Staging)" >/dev/null ||
+    { echo "self-test FAILED: the production pins check refused the Staging app" >&2; exit 1; }
+  rm -rf "$(dirname "${gate_copy}")"
+  mkdir -p "$(dirname "${gate_copy}")"
+  cp -R "$(app_of Staging)" "${gate_copy}"
+  cp "$(app_of Release)/releaselog-pins-production/trusted_root.json" "${gate_copy}/other.bin"
+  if errors=$(check_no_production_pins "${gate_copy}" 2>&1 >/dev/null); then
+    echo "self-test FAILED: the production pins check accepted a Staging app holding the production root" >&2
+    exit 1
+  fi
+  grep -qF "other.bin" <<<"${errors}" || { echo "self-test FAILED: refused without naming the root: ${errors}" >&2; exit 1; }
+  rm "${gate_copy}/other.bin"
+  mkdir "${gate_copy}/${PINS_DIR}"
+  if errors=$(check_no_production_pins "${gate_copy}" 2>&1 >/dev/null); then
+    echo "self-test FAILED: the production pins check accepted a Staging app with the pins folder" >&2
+    exit 1
+  fi
+  grep -qF "holds a ${PINS_DIR} folder" <<<"${errors}" || { echo "self-test FAILED: refused without naming the folder: ${errors}" >&2; exit 1; }
+  echo "self-test: the staging root hash scan, and the check that a Staging app holds no production pins, refuse what they should"
   rm -rf "$(dirname "${gate_copy}")" "${staging_root}"
   echo "self-test: the release log gate passes the real Release app and refuses each missing or wrong pin, a planted staging root and a marker that is not pinned"
   # --ship, and the check without it, really run the gate: this script, run whole on this run's archives (an xcodebuild
@@ -1357,7 +1413,7 @@ SHIM
       { echo "self-test FAILED: the release check refused the pinned Release archive (${flag:-no flag})" >&2; exit 1; }
   done
   cp -R "${probe}/archives/Release.xcarchive" "${probe}/pristine.xcarchive"
-  probe_pins="${probe}/archives/Release.xcarchive/Products/Applications/VettID.app/VettIDAttestation_VettIDAttestation.bundle/releaselog-pins/production"
+  probe_pins="${probe}/archives/Release.xcarchive/Products/Applications/VettID.app/releaselog-pins-production"
   rm "${probe_pins}/trusted_root.json"
   for flag in --ship ""; do
     if errors=$(PATH="${probe}/bin:${PATH}" RELEASE_CHECK_SHIP_PROBE=1 scripts/release-check.sh ${flag} 2>&1 >/dev/null); then

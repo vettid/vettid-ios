@@ -16,7 +16,7 @@ import VettIDCrypto
         #expect(!TimeScalePolicy.staging.accepts(2) && !TimeScalePolicy.staging.accepts(3_600))
         #expect(TimeScalePolicy.development.accepts(1) && TimeScalePolicy.development.accepts(3_600))
         #expect(TimeScalePolicy.development.accepts(86_400) && !TimeScalePolicy.development.accepts(86_401))
-        #expect(AltTrust.production.timeScales == .production)
+        #expect(AltTrust.production(releaseLog: nil).timeScales == .production)
         #expect(throws: TimeScaleRefused(scale: 24)) { try TimeScalePolicy.production.check(24) }
     }
 
