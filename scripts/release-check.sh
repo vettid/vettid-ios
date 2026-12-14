@@ -118,6 +118,20 @@ dirs_named() {
   [[ -z "${listing}" ]] || sed "s#^${app}/##" <<<"${listing}"
 }
 
+# entries_named <app> <name>: the app's entries of that name of any type (a symbolic link named so counts); fails when the app
+# cannot be enumerated.
+entries_named() {
+  local app=$1 name=$2 listing errf line
+  errf=$(mktemp)
+  if ! listing=$(find "${app}" -name "${name}" 2>"${errf}"); then
+    echo "could not enumerate ${app}: $(head -n 1 "${errf}")" >&2
+    rm -f "${errf}"
+    return 1
+  fi
+  rm -f "${errf}"
+  while IFS= read -r line; do [[ -z "${line}" ]] || echo "${line#"${app}/"}"; done <<<"${listing}"
+}
+
 # check_no_production_pins <app>: a Staging (or Debug) app carries no production pins: no file whose sha256 is the production
 # root's, and no releaselog-pins-production folder (VAULT-RELEASES §7.1, IOS-PLAN §4.22: each build carries its own
 # environment's root only). The root's hash is PINNED_ROOT_SHA256 unless [ROOT_HASH_OVERRIDE] names another (the self-test).
@@ -154,7 +168,8 @@ check_no_production_pins() {
 check_release_log_pinned() {
   local app=$1 staging_hash=${2:-${STAGING_ROOT_SHA256}} state problems=() pins_dir copies
   pins_dir="${app}/${PINS_DIR}"
-  if copies=$(dirs_named "${app}" "${PINS_DIR}" 2>&1); then
+  # Every entry of that name, of any type (a symbolic link named so is one too), anywhere in the app.
+  if copies=$(entries_named "${app}" "${PINS_DIR}" 2>&1); then
     copies=$(grep -c . <<<"${copies}" || true)
   else
     problems+=("${copies}")
@@ -162,12 +177,32 @@ check_release_log_pinned() {
   fi
   [[ "${copies}" -le 1 ]] || problems+=("${copies} ${PINS_DIR} folders in the app, expected one at its top level")
   local root="${pins_dir}/trusted_root.json" pins="${pins_dir}/pins.json"
-  if [[ ! -d "${pins_dir}" ]]; then
+  # The pins folder, and the two files in it, are real (never symbolic links, which could point at the right bytes elsewhere
+  # now and at others later); only a real file is read.
+  local pins_link=0 root_ok=0 pins_ok=0
+  if [[ -L "${pins_dir}" ]]; then
+    pins_link=1
+    problems+=("${PINS_DIR} is a symbolic link, expected a real folder")
+  elif [[ ! -d "${pins_dir}" ]]; then
     problems+=("the app holds no ${PINS_DIR} folder at its top level")
   fi
-  if [[ ! -f "${root}" ]]; then
-    problems+=("the production TrustedRoot (${PINS_DIR}/trusted_root.json) is not bundled")
-  else
+  if [[ ${pins_link} -eq 0 ]]; then
+    if [[ -L "${root}" ]]; then
+      problems+=("${PINS_DIR}/trusted_root.json is a symbolic link, expected a regular file")
+    elif [[ ! -f "${root}" ]]; then
+      problems+=("the production TrustedRoot (${PINS_DIR}/trusted_root.json) is not bundled")
+    else
+      root_ok=1
+    fi
+    if [[ -L "${pins}" ]]; then
+      problems+=("${PINS_DIR}/pins.json is a symbolic link, expected a regular file")
+    elif [[ ! -f "${pins}" ]]; then
+      problems+=("the production pins (${PINS_DIR}/pins.json) are not bundled")
+    else
+      pins_ok=1
+    fi
+  fi
+  if [[ ${root_ok} -eq 1 ]]; then
     local sum
     sum=$(shasum -a 256 "${root}" | cut -d' ' -f1)
     [[ "${sum}" == "${PINNED_ROOT_SHA256}" ]] || problems+=("the bundled TrustedRoot has sha256 ${sum}, expected ${PINNED_ROOT_SHA256}")
@@ -179,9 +214,7 @@ check_release_log_pinned() {
     done
     [[ ${found} -eq 1 ]] || problems+=("the bundled TrustedRoot lists no tlog with baseUrl https://${PINNED_HOST}")
   fi
-  if [[ ! -f "${pins}" ]]; then
-    problems+=("the production pins (${PINS_DIR}/pins.json) are not bundled")
-  else
+  if [[ ${pins_ok} -eq 1 ]]; then
     local msg
     if ! msg=$(python3 -I - "${pins}" "${PINNED_CHANNEL}" "${PINNED_HOST}" "${PINNED_FROM_SERIAL}" 2>&1 <<'PY'
 import json, sys
@@ -1400,6 +1433,15 @@ PY
   gate_case fail "trusted_root.json) is not bundled" "a Release app whose bundled root was removed (marker pinned)" 'rm "${gate_pins}/trusted_root.json"'
   gate_case fail "pins.json) are not bundled" "a Release app whose bundled pins were removed (marker pinned)" 'rm "${gate_pins}/pins.json"'
   gate_case fail "holds no releaselog-pins-production folder" "a Release app without the pins folder (marker pinned)" 'rm -rf "${gate_pins}"'
+  # Symbolic links to the right bytes elsewhere (outside the app) are refused too: the folder, and each of the two files.
+  link_target="${OUT}/planted/pins-elsewhere"
+  gate_case fail "is a symbolic link" "a Release app whose pins folder is a symbolic link to the right bytes" \
+    'rm -rf "${link_target}" && cp -R "${gate_pins}" "${link_target}" && rm -rf "${gate_pins}" && ln -s "$(cd "${link_target}" && pwd)" "${gate_pins}"'
+  gate_case fail "releaselog-pins-production/trusted_root.json is a symbolic link" "a Release app whose trusted_root.json is a symbolic link to the right bytes" \
+    'rm -rf "${link_target}" && mkdir -p "${link_target}" && cp "${gate_pins}/trusted_root.json" "${link_target}/" && ln -sf "$(cd "${link_target}" && pwd)/trusted_root.json" "${gate_pins}/trusted_root.json"'
+  gate_case fail "releaselog-pins-production/pins.json is a symbolic link" "a Release app whose pins.json is a symbolic link to the right bytes" \
+    'rm -rf "${link_target}" && mkdir -p "${link_target}" && cp "${gate_pins}/pins.json" "${link_target}/" && ln -sf "$(cd "${link_target}" && pwd)/pins.json" "${gate_pins}/pins.json"'
+  rm -rf "${link_target}"
   gate_case fail "has sha256" "a Release app whose root is another file" 'cp "${staging_root}" "${gate_pins}/trusted_root.json"'
   gate_case fail "has sha256" "a Release app whose root has one byte changed" 'printf " " >>"${gate_pins}/trusted_root.json"'
   gate_case fail "has sha256" "a Release app whose root has a character changed (same size, same log)" \
