@@ -1291,6 +1291,7 @@ SHIM
     PATH="${probe}/bin:${PATH}" RELEASE_CHECK_SHIP_PROBE=1 scripts/release-check.sh ${flag} >/dev/null ||
       { echo "self-test FAILED: the release check refused the pinned Release archive (${flag:-no flag})" >&2; exit 1; }
   done
+  cp -R "${probe}/archives/Release.xcarchive" "${probe}/pristine.xcarchive"
   probe_pins="${probe}/archives/Release.xcarchive/Products/Applications/VettID.app/VettIDAttestation_VettIDAttestation.bundle/releaselog-pins/production"
   rm "${probe_pins}/trusted_root.json"
   for flag in --ship ""; do
@@ -1300,6 +1301,9 @@ SHIM
     fi
     grep -qF 'NOT SHIPPABLE' <<<"${errors}" || { echo "self-test FAILED: refused for another reason: ${errors}" >&2; exit 1; }
   done
+  # The runs above left their copies as this run's archives: the Release one is the one as built again.
+  rm -rf "${OUT}/Release.xcarchive"
+  cp -R "${probe}/pristine.xcarchive" "${OUT}/Release.xcarchive"
   rm -rf "${probe}"
   echo "self-test: the release check runs the release log gate (passes the Release archive, refuses one whose pins were removed)"
   # The VettID target's build phase: archiving Release with an Info.plist that says "unpinned" fails at the gate (the

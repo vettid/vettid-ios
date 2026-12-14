@@ -14,7 +14,7 @@ let package = Package(
         .target(
             name: "VettIDAttestation",
             dependencies: ["VettIDCrypto"],
-            exclude: ["Resources/releaselog-pins/SOURCE.md"],
+            exclude: ["Resources/SOURCE.md"],
             resources: [.copy("Resources/releaselog-pins")]
         ),
         .testTarget(
