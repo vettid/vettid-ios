@@ -621,19 +621,50 @@ def product(pid):
     d = re.search(r"\n\t\t" + pid + r" /\* .*? \*/ = \{\n\t\t\tisa = XCSwiftPackageProductDependency;(.*?)\n\t\t\};", text, re.S)
     n = re.search(r"\n\t\t\tproductName = \"?([^\";]+)\"?;", d.group(1)) if d else None
     return n.group(1) if n else "<unresolved " + pid + ">"
+# The gate phase's whole object, exactly as xcodegen writes it (everything after the id and name line; {script} is the
+# script as the project file's string literal holds it). Every key counts: a different shell, a missing alwaysOutOfDate, a
+# phase that runs only in deployment post-processing, or an input or output path would each change what runs and when.
+EXPECTED_PHASE = (
+    "\n\t\t\tisa = PBXShellScriptBuildPhase;"
+    "\n\t\t\talwaysOutOfDate = 1;"
+    "\n\t\t\tbuildActionMask = 2147483647;"
+    "\n\t\t\tfiles = (\n\t\t\t);"
+    "\n\t\t\tinputFileListPaths = (\n\t\t\t);"
+    "\n\t\t\tinputPaths = (\n\t\t\t\t\"$(SRCROOT)/scripts/release-check.sh\","
+    "\n\t\t\t\t\"$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)\",\n\t\t\t);"
+    "\n\t\t\tname = \"Release log gate\";"
+    "\n\t\t\toutputFileListPaths = (\n\t\t\t);"
+    "\n\t\t\toutputPaths = (\n\t\t\t);"
+    "\n\t\t\trunOnlyForDeploymentPostprocessing = 0;"
+    "\n\t\t\tshellPath = /bin/sh;"
+    "\n\t\t\tshellScript = \"{script}\";"
+)
+ESCAPES = {"n": "\n", "t": "\t", '"': '"', "\\": "\\"}
+def decode(literal):
+    def one(e):
+        return ESCAPES.get(e.group(1), e.group(1))
+    return re.sub(r"\\(.)", one, literal, flags=re.S)
+def encode(script):
+    return script.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\t", "\\t")
 scripts = []
+gate_id = None
 for pid, name in listed("buildPhases", target):
     d = re.search(r"\n\t\t" + pid + r" /\* .*? \*/ = \{\n\t\t\tisa = (\w+);", text)
     if d and d.group(1) == "PBXShellScriptBuildPhase":
         scripts.append(name)
+        gate_id = pid
         body = re.search(r"\n\t\t" + pid + r" /\* .*? \*/ = \{(.*?)\n\t\t\};", text, re.S).group(1)
-        script = re.search(r"\n\t\t\tshellScript = \"((?:[^\"\\]|\\.)*)\";(?:\n|$)", body)
-        escapes = {"n": "\n", "t": "\t"}
-        decoded = re.sub(r"\\(.)", lambda e: escapes.get(e.group(1), e.group(1)), script.group(1)) if script else None
+        script = re.search(r"\n\t\t\tshellScript = \"((?:[^\"\\]|\\.)*)\";(?:\n|$)", body, re.S)
+        decoded = decode(script.group(1)) if script else None
         if decoded != sys.argv[4] + "\n":
             sys.exit("the VettID target's script phase '" + name + "' is not exactly the release log gate (scripts/release-check.sh --release-log-gate and nothing else)")
+        if body != EXPECTED_PHASE.replace("{script}", encode(sys.argv[4] + "\n")):
+            sys.exit("the VettID target's script phase '" + name + "' differs from the expected build phase (shell, inputs, outputs, flags or other keys)")
 if scripts != ["Release log gate"]:
     sys.exit("the VettID target's shell script phases are " + repr(scripts) + ", expected only 'Release log gate'")
+order = [pid for pid, _ in listed("buildPhases", target)]
+if order[-1] != gate_id:
+    sys.exit("the 'Release log gate' phase is not the last build phase of the VettID target (it must run after Sources, Resources and Frameworks)")
 products = [product(pid) for pid, _ in listed("packageProductDependencies", target)]
 phases = [i for i, name in listed("buildPhases", target) if name == "Sources"]
 if not products or len(phases) != 1:
@@ -1109,6 +1140,59 @@ PY
         { echo "self-test FAILED: refused a gate phase with an extra command for another reason: ${errors}" >&2; exit 1; }
     done
   done
+  # The gate phase's other keys, and its place among the phases, are compared too: each of these makes the gate a no-op or runs
+  # it before the app is whole. Each case plants one change in a copy of the project file.
+  plant_phase() {
+    python3 -I - "$1" "${2:-}" "${3:-}" >"${planted_pbx}" <<'PY'
+import re, sys
+case, old, new = sys.argv[1], sys.argv[2], sys.argv[3]
+text = open("VettID.xcodeproj/project.pbxproj").read()
+if case == "replace":
+    assert text.count(old) == 1, old
+    sys.stdout.write(text.replace(old, new))
+elif case in ("before-resources", "before-sources"):
+    gate = re.search(r"\n\t\t\t\t\w+ /\* Release log gate \*/,", text)
+    name = "Resources" if case == "before-resources" else "Sources"
+    # The nearest such entry above the gate's: the same target's build phases.
+    anchor = [a for a in re.finditer(r"\n\t\t\t\t\w+ /\* " + name + r" \*/,", text) if a.start() < gate.start()][-1]
+    sys.stdout.write(text[:anchor.start()] + gate.group(0) + text[anchor.start():gate.start()] + text[gate.end():])
+PY
+  }
+  expect_phase_refused() {
+    local label=$1 want=$2
+    if cmp -s "${planted_pbx}" VettID.xcodeproj/project.pbxproj || errors=$(check_app_target "${planted_pbx}" 2>&1 >/dev/null); then
+      echo "self-test FAILED: the target check accepted a gate phase with ${label}" >&2
+      exit 1
+    fi
+    grep -qF -- "${want}" <<<"${errors}" ||
+      { echo "self-test FAILED: refused a gate phase with ${label} for another reason: ${errors}" >&2; exit 1; }
+  }
+  plant_phase replace 'shellPath = /bin/sh;' 'shellPath = /usr/bin/true;'
+  expect_phase_refused "another shellPath" "differs from the expected build phase"
+  plant_phase replace $'\t\t\talwaysOutOfDate = 1;\n' ''
+  expect_phase_refused "alwaysOutOfDate removed" "differs from the expected build phase"
+  plant_phase replace 'runOnlyForDeploymentPostprocessing = 0;
+			shellPath' 'runOnlyForDeploymentPostprocessing = 1;
+			shellPath'
+  expect_phase_refused "runOnlyForDeploymentPostprocessing = 1" "differs from the expected build phase"
+  plant_phase replace '				"$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)",
+			);
+			name = "Release log gate";' '				"$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)",
+				"$(SRCROOT)/extra",
+			);
+			name = "Release log gate";'
+  expect_phase_refused "an input path added" "differs from the expected build phase"
+  plant_phase replace '			outputPaths = (
+			);
+			runOnly' '			outputPaths = (
+				"$(DERIVED_FILE_DIR)/gate",
+			);
+			runOnly'
+  expect_phase_refused "an output path added" "differs from the expected build phase"
+  plant_phase before-resources
+  expect_phase_refused "the phase moved before Resources" "not the last build phase"
+  plant_phase before-sources
+  expect_phase_refused "the phase moved before Sources" "not the last build phase"
   check_app_target VettID.xcodeproj/project.pbxproj >/dev/null ||
     { echo "self-test FAILED: the target check refused the real project file" >&2; exit 1; }
   echo "self-test: the target check refuses a VettID target with a TEST product, the call code, the dev stack wiring, another script phase, a gate phase that does not run the gate or one with an extra command"
