@@ -25,7 +25,9 @@ if [[ "${config}" == Release ]]; then
 fi
 
 build=$(date -u +%Y%m%d%H%M)
-out="${HOME}/Library/Developer/Xcode/Archives/${build:0:4}-${build:4:2}-${build:6:2}/VettID-${config}-${build}.xcarchive"
+# TESTFLIGHT_ARCHIVE_ROOT replaces the Organizer's archive folder (the release check's self-test keeps its probe archives out of it).
+archives=${TESTFLIGHT_ARCHIVE_ROOT:-${HOME}/Library/Developer/Xcode/Archives}
+out="${archives}/${build:0:4}-${build:4:2}-${build:6:2}/VettID-${config}-${build}.xcarchive"
 
 # Any failure from here on removes the archive, so that no unchecked or refused archive is left for the Organizer.
 done=0
@@ -47,6 +49,10 @@ version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "${app}/Info.plist
 # No Release archive ships without the production release log pins in the compiled app (IOS-PLAN §4.22, VAULT-RELEASES §7.1 step 2).
 if [[ "${config}" == Release ]]; then
   scripts/release-check.sh --release-log-gate "${app}"
+fi
+# No Staging archive carries production's pins (IOS-PLAN §4.22, VAULT-RELEASES §7.1: each build holds its own environment's root only).
+if [[ "${config}" == Staging ]]; then
+  scripts/release-check.sh --no-production-pins "${app}"
 fi
 done=1
 echo "archived ${config} build ${build} (icon ${icon}): ${out}"

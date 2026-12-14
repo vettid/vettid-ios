@@ -47,6 +47,9 @@
 #                                         always runs; kept for the callers)
 #   scripts/release-check.sh --release-log-gate <VettID.app>
 #                                         that gate alone, on a built app
+#   scripts/release-check.sh --no-production-pins <VettID.app>
+#                                         the mirror check alone, on a built Staging app (a Staging archive of
+#                                         scripts/testflight-archive.sh goes through it before it is kept)
 set -euo pipefail
 
 # The repository root, whatever the caller's directory is (Xcode runs the build phase in the project directory).
@@ -292,6 +295,12 @@ if [[ "${1:-}" == "--release-log-gate" ]]; then
   exit
 fi
 
+if [[ "${1:-}" == "--no-production-pins" ]]; then
+  [[ -n "${2:-}" ]] || { echo "usage: $0 --no-production-pins <VettID.app>" >&2; exit 2; }
+  check_no_production_pins "$2"
+  exit
+fi
+
 cd "$(dirname "$0")/.."
 
 OUT=build/release-check
@@ -301,7 +310,7 @@ case "${1:-}" in
   --self-test) SELF_TEST=1 ;;
   --ship) SHIP=1 ;;
   "") ;;
-  *) echo "usage: $0 [--self-test | --ship | --release-log-gate <VettID.app>]" >&2; exit 2 ;;
+  *) echo "usage: $0 [--self-test | --ship | --release-log-gate <VettID.app> | --no-production-pins <VettID.app>]" >&2; exit 2 ;;
 esac
 
 # Strings no Release or Staging app may contain.
@@ -1559,6 +1568,45 @@ PY
   fi
   grep -qF "holds a ${PINS_DIR} folder" <<<"${errors}" || { echo "self-test FAILED: refused without naming the folder: ${errors}" >&2; exit 1; }
   echo "self-test: the staging root hash scan, and the check that a Staging app holds no production pins, refuse what they should"
+  # scripts/testflight-archive.sh Staging runs that mirror check on the archive it made: run whole on this run's Staging archive
+  # (an xcodebuild shim hands it over instead of archiving again, with the build number the script asked for), it keeps the
+  # archive as built, and with a production pins folder planted in it fails naming the folder and removes the archive.
+  tf="${OUT}/planted/testflight-probe"
+  rm -rf "${tf}"
+  mkdir -p "${tf}/bin" "${tf}/out"
+  cat >"${tf}/bin/xcodebuild" <<SHIM
+#!/usr/bin/env bash
+set -euo pipefail
+path= build=
+for arg in "\$@"; do
+  case "\${arg}" in CURRENT_PROJECT_VERSION=*) build=\${arg#CURRENT_PROJECT_VERSION=} ;; esac
+done
+while [[ \$# -gt 0 ]]; do
+  case "\$1" in -archivePath) path=\$2; shift ;; esac
+  shift
+done
+mkdir -p "\$(dirname "\${path}")"
+cp -R "$(pwd)/${tf}/archive.xcarchive" "\${path}"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion \${build}" "\${path}/Products/Applications/VettID.app/Info.plist"
+SHIM
+  chmod +x "${tf}/bin/xcodebuild"
+  tf_archive() { PATH="$(pwd)/${tf}/bin:${PATH}" TESTFLIGHT_ARCHIVE_ROOT="$(pwd)/${tf}/out" scripts/testflight-archive.sh Staging; }
+  cp -R "${OUT}/Staging.xcarchive" "${tf}/archive.xcarchive"
+  tf_archive >/dev/null 2>&1 || { echo "self-test FAILED: testflight-archive.sh refused the Staging archive as built" >&2; exit 1; }
+  [[ -n "$(find "${tf}/out" -name '*.xcarchive' -maxdepth 2 -print -quit)" ]] ||
+    { echo "self-test FAILED: testflight-archive.sh kept no Staging archive" >&2; exit 1; }
+  rm -rf "${tf}/out"
+  mkdir -p "${tf}/out" "${tf}/archive.xcarchive/Products/Applications/VettID.app/${PINS_DIR}"
+  if errors=$(tf_archive 2>&1 >/dev/null); then
+    echo "self-test FAILED: testflight-archive.sh kept a Staging archive that holds the production pins folder" >&2
+    exit 1
+  fi
+  grep -qF "holds a ${PINS_DIR} folder" <<<"${errors}" ||
+    { echo "self-test FAILED: testflight-archive.sh refused the Staging archive for another reason: ${errors}" >&2; exit 1; }
+  [[ -z "$(find "${tf}/out" -name '*.xcarchive' -maxdepth 2 -print -quit)" ]] ||
+    { echo "self-test FAILED: testflight-archive.sh left the refused Staging archive behind" >&2; exit 1; }
+  rm -rf "${tf}"
+  echo "self-test: testflight-archive.sh Staging keeps an archive without production pins and refuses and removes one that holds them"
   rm -rf "$(dirname "${gate_copy}")" "${staging_root}"
   echo "self-test: the release log gate passes the real Release app and refuses each missing or wrong pin, a planted staging root and a marker that is not pinned"
   # --ship, and the check without it, really run the gate: this script, run whole on this run's archives (an xcodebuild
