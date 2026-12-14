@@ -150,10 +150,19 @@ entries_named() {
   rm -f "${errf}" "${listing}"
 }
 
+# trim_app_path <variable> <path>: sets the variable to the path without its trailing slashes (a lone "/" stays), so that
+# `app/` with app a symbolic link is judged as the link it is, and the path is a right prefix of the relative names listed.
+trim_app_path() {
+  local trimmed=$2
+  while [[ "${trimmed}" == */ && "${trimmed}" != / ]]; do trimmed=${trimmed%/}; done
+  printf -v "$1" '%s' "${trimmed}"
+}
+
 # require_app_dir <app>: the app path is a real directory, never a symbolic link (a link could point at a good app now and
 # at another later, and find would not descend into it) and never a file.
 require_app_dir() {
-  local app=$1
+  local app
+  trim_app_path app "$1"
   if [[ -L "${app}" ]]; then
     echo "${app}: the app path is a symbolic link, expected the app folder itself" >&2
     return 1
@@ -168,7 +177,8 @@ require_app_dir() {
 # root's, and no entry named releaselog-pins-production of any type, a symbolic link included (VAULT-RELEASES §7.1, IOS-PLAN
 # §4.22: each build carries its own environment's root only). The root's hash is PINNED_ROOT_SHA256, or the optional second argument when given (the self-test's).
 check_no_production_pins() {
-  local app=$1 hash=${2:-${PINNED_ROOT_SHA256}} problems=() f out
+  local app hash=${2:-${PINNED_ROOT_SHA256}} problems=() f out
+  trim_app_path app "$1"
   require_app_dir "${app}" || return 1
   if out=$(files_with_sha256 "${app}" "${hash}" 2>&1); then
     while IFS= read -r f; do [[ -z "${f}" ]] || problems+=("a production release log root is in the app (sha256 ${hash:0:8}…): ${f}"); done <<<"${out}"
@@ -199,7 +209,8 @@ check_no_production_pins() {
 # ReleaseLogWiringTests) hold that wiring. Every problem is printed; any fails the check. Needs only macOS tools and
 # python3 (it also runs in the VettID target's build phase).
 check_release_log_pinned() {
-  local app=$1 staging_hash=${2:-${STAGING_ROOT_SHA256}} state problems=() pins_dir copies
+  local app staging_hash=${2:-${STAGING_ROOT_SHA256}} state problems=() pins_dir copies
+  trim_app_path app "$1"
   require_app_dir "${app}" || return 1
   pins_dir="${app}/${PINS_DIR}"
   # Every entry whose name is that name in any case, of any type (a symbolic link named so is one too), anywhere in the app: the
@@ -1793,6 +1804,29 @@ PY
     grep -qF "is not a directory" <<<"${errors}" ||
       { echo "self-test FAILED: ${mode} refused a file as the app for another reason: ${errors}" >&2; exit 1; }
     rm -f "${app_link}"
+    # The same paths with trailing slashes: a symbolic link with one is refused as the link it is, the good app passes with one
+    # or several, and the relative names a refusal lists are relative to the app, not to a path with the slash left on.
+    for slashes in / //; do
+      ln -s "${good}" "${app_link}"
+      if errors=$(scripts/release-check.sh "${mode}" "${app_link}${slashes}" 2>&1 >/dev/null); then
+        echo "self-test FAILED: ${mode} accepted '${slashes}' after an app path that is a symbolic link to a good app" >&2
+        exit 1
+      fi
+      grep -qF "is a symbolic link" <<<"${errors}" ||
+        { echo "self-test FAILED: ${mode} refused a symbolic link to the app with '${slashes}' for another reason: ${errors}" >&2; exit 1; }
+      rm -f "${app_link}"
+      scripts/release-check.sh "${mode}" "${good}${slashes}" >/dev/null ||
+        { echo "self-test FAILED: ${mode} refused the real ${mode_app#* } app given with '${slashes}' after its path" >&2; exit 1; }
+    done
+    slash_app="${OUT}/planted/slash-app/VettID.app"
+    rm -rf "$(dirname "${slash_app}")"
+    mkdir -p "$(dirname "${slash_app}")"
+    cp -R "${good}" "${slash_app}"
+    mkdir -p "${slash_app}/Frameworks/nested/${PINS_DIR}"
+    errors=$(scripts/release-check.sh "${mode}" "$(pwd)/${slash_app}/" 2>&1 >/dev/null) && errors=
+    grep -qE "(: |, )Frameworks/nested/${PINS_DIR}(,|\\)|\$)" <<<"${errors}" ||
+      { echo "self-test FAILED: ${mode} did not list the nested pins folder relative to the app when given a path with a slash: ${errors}" >&2; exit 1; }
+    rm -rf "$(dirname "${slash_app}")"
   done
   echo "self-test: the staging root hash scan, and the check that a Staging app holds no production pins, refuse what they should"
   # scripts/testflight-archive.sh Staging runs that mirror check on the archive it made: run whole on this run's Staging archive
