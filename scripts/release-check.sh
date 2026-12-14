@@ -251,6 +251,16 @@ check_release_log_pinned() {
   elif [[ ! -d "${pins_dir}" ]]; then
     problems+=("the app holds no ${PINS_DIR} folder at its top level")
   fi
+  # The folder lists exactly the two files, by their exact names (an entry of another case, or any other entry, is refused).
+  if [[ ${pins_link} -eq 0 && -d "${pins_dir}" ]]; then
+    local names
+    if names=$(find "${pins_dir}" -mindepth 1 -maxdepth 1 -print0 2>&1 | while IFS= read -r -d '' f; do show_name "${f##*/}"; done | LC_ALL=C sort); then
+      [[ "${names}" == $'pins.json\ntrusted_root.json' ]] ||
+        problems+=("${PINS_DIR} lists '${names//$'\n'/, }', expected exactly pins.json and trusted_root.json")
+    else
+      problems+=("could not list ${PINS_DIR}")
+    fi
+  fi
   if [[ ${pins_link} -eq 0 ]]; then
     if [[ -L "${root}" ]]; then
       problems+=("${PINS_DIR}/trusted_root.json is a symbolic link, expected a regular file")
@@ -1860,6 +1870,10 @@ PY
     'mv "${gate_pins}" "${gate_copy}/tmp-pins" && mv "${gate_copy}/tmp-pins" "${gate_copy}/ReleaseLog-Pins-Production"'
   gate_case fail "2 releaselog-pins-production folders" "a Release app with the right pins folder and a copy named in another case" \
     'cp -R "${gate_pins}" "${gate_copy}/${other_case_at}ReleaseLog-Pins-Production"'
+  gate_case fail "lists 'Pins.json, trusted_root.json'" "a Release app whose pins file is named Pins.json" \
+    'mv "${gate_pins}/pins.json" "${gate_pins}/tmp.json" && mv "${gate_pins}/tmp.json" "${gate_pins}/Pins.json"'
+  gate_case fail "expected exactly pins.json and trusted_root.json" "a Release app whose pins folder holds an extra file" \
+    'printf x >"${gate_pins}/extra.json"'
   gate_case fail "holds no releaselog-pins-production folder at its top level" "a Release app whose only pins folder is not at the top level" \
     'mkdir "${gate_copy}/Frameworks/nested" && mv "${gate_pins}" "${gate_copy}/Frameworks/nested/"'
   gate_case fail "is at Frameworks/nested/releaselog-pins-production, expected at its top level" "a Release app whose only pins folder is nested" \
