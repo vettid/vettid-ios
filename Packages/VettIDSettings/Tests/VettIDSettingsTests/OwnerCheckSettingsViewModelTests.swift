@@ -128,6 +128,38 @@ import VettIDDataTesting
         #expect(!m.state.offerCheck)
     }
 
+    /// VAULT-MESSAGING §3.6.2: a longer interval takes effect at the next check and does not move the deadline, so the
+    /// check offered with an earlier shortening is still owed: a lengthening keeps the offer.
+    @Test func aLengtheningKeepsTheOffer() async {
+        let m = OwnerCheckSettingsViewModel(repo: repo)
+        m.setIntervalHours(4)
+        await m.settle()
+        #expect(m.state.offerCheck)
+        m.setIntervalHours(8)
+        await m.settle()
+        #expect(repo.lastInterval == 28_800 && m.state.offerCheck)
+    }
+
+    /// A shortening, then a lengthening before it finishes: whichever finishes last, the shortening moved the deadline
+    /// (§3.6.2) and the check is offered.
+    @Test(arguments: [false, true])
+    func aShorteningOverlappedByALengtheningOffers(shorteningFinishesFirst: Bool) async {
+        repo.ownerCheck?.intervalSeconds = 4 * 3_600
+        let shortening = TestDeferred<Void>(), lengthening = TestDeferred<Void>()
+        repo.setCheckIntervalGates = [shortening, lengthening]
+        let m = OwnerCheckSettingsViewModel(repo: repo)
+        await m.settle()
+        m.setIntervalHours(2)
+        #expect(await eventually { repo.setCheckIntervalsWaiting == 1 })
+        m.setIntervalHours(8)
+        #expect(await eventually { repo.setCheckIntervalsWaiting == 2 })
+        (shorteningFinishesFirst ? shortening : lengthening).complete()
+        #expect(await eventually { repo.setCheckIntervalsWaiting == 1 })
+        (shorteningFinishesFirst ? lengthening : shortening).complete()
+        await m.settle()
+        #expect(m.state.offerCheck)
+    }
+
     /// With no owner-check view, nothing is offered, and a view read later with no pass since brings it back.
     @Test func noViewOffersNothing() async {
         let m = OwnerCheckSettingsViewModel(repo: repo)
