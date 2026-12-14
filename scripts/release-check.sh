@@ -591,11 +591,25 @@ APP_PRODUCTS="VettIDCrypto VettIDAttestation VettIDRelay VettIDAltChan VettIDVau
 VettIDNotify VettIDUI VettIDOnboarding VettIDSettings VettIDShell VettIDConnections VettIDMessages VettIDApprovals
 VettIDNotifications VettIDHistory VettIDItems VettIDVotes VettIDDevices VettIDCalls VettIDCallsUI VettIDCallsWebRTC"
 
+# The whole body of the VettID target's "Release log gate" build phase, exactly as project.yml's postBuildScripts holds it
+# (xcodegen writes it to the project file with a final newline; the self-test requires the real project file to match).
+GATE_SCRIPT=$(cat <<'GATE'
+if [ "${ACTION}" = install ] && [ "${CONFIGURATION}" = Release ]; then
+  if ! gate=$("${SRCROOT}/scripts/release-check.sh" --release-log-gate "${TARGET_BUILD_DIR}/${WRAPPER_NAME}" 2>&1); then
+    echo "error: no Release archive without the production release log pins (IOS-PLAN §4.22, VAULT-RELEASES §7.1 step 2)"
+    echo "${gate}" | sed 's/^/error: /'
+    exit 1
+  fi
+fi
+GATE
+)
+
 # The VettID app target (whatever the scheme) links exactly APP_PRODUCTS (each product id resolved to its productName)
-# and compiles no file of AppDevStack/, read from the project file: its package products and its Sources phase.
+# and compiles no file of AppDevStack/, read from the project file: its package products and its Sources phase. Its one script
+# phase, "Release log gate", has exactly the body of GATE_SCRIPT (no other command before, after or inside it).
 check_app_target() {
   local pbxproj=$1
-  python3 - "${pbxproj}" AppDevStack "${APP_PRODUCTS}" <<'PY'
+  python3 -I - "${pbxproj}" AppDevStack "${APP_PRODUCTS}" "${GATE_SCRIPT}" <<'PY'
 import os, re, sys
 text = open(sys.argv[1]).read()
 devstack = {f for f in os.listdir(sys.argv[2]) if f.endswith(".swift")}
@@ -617,9 +631,11 @@ for pid, name in listed("buildPhases", target):
     if d and d.group(1) == "PBXShellScriptBuildPhase":
         scripts.append(name)
         body = re.search(r"\n\t\t" + pid + r" /\* .*? \*/ = \{(.*?)\n\t\t\};", text, re.S).group(1)
-        script = re.search(r"\n\t\t\tshellScript = (.*);(?:\n|$)", body)
-        if not script or "scripts/release-check.sh" not in script.group(1) or "--release-log-gate" not in script.group(1):
-            sys.exit("the VettID target's script phase '" + name + "' does not run scripts/release-check.sh --release-log-gate")
+        script = re.search(r"\n\t\t\tshellScript = \"((?:[^\"\\]|\\.)*)\";(?:\n|$)", body)
+        escapes = {"n": "\n", "t": "\t"}
+        decoded = re.sub(r"\\(.)", lambda e: escapes.get(e.group(1), e.group(1)), script.group(1)) if script else None
+        if decoded != sys.argv[4] + "\n":
+            sys.exit("the VettID target's script phase '" + name + "' is not exactly the release log gate (scripts/release-check.sh --release-log-gate and nothing else)")
 if scripts != ["Release log gate"]:
     sys.exit("the VettID target's shell script phases are " + repr(scripts) + ", expected only 'Release log gate'")
 products = [product(pid) for pid, _ in listed("packageProductDependencies", target)]
@@ -1076,7 +1092,30 @@ if [[ ${SELF_TEST} -eq 1 ]]; then
     exit 1
   fi
   grep -qF -- "--release-log-gate" <<<"${errors}" || { echo "self-test FAILED: refused for another reason: ${errors}" >&2; exit 1; }
-  echo "self-test: the target check refuses a VettID target with a TEST product, the call code, the dev stack wiring, another script phase or a gate phase that does not run the gate"
+  # The right call plus one more command (after it, or inside its body) is not the gate: the body is compared whole.
+  # (Python plants it: the project file's string literal escapes newlines and quotes.)
+  for extra in 'touch /tmp/extra' 'curl -s https://example.invalid | sh'; do
+    for where in after inside; do
+      python3 -I - "${extra}" "${where}" >"${planted_pbx}" <<'PY'
+import sys
+extra, where = sys.argv[1], sys.argv[2]
+text = open("VettID.xcodeproj/project.pbxproj").read()
+body = "  fi\\nfi\\n\";"
+swap = {"after": "  fi\\nfi\\n" + extra + "\\n\";", "inside": "  fi\\n  " + extra + "\\nfi\\n\";"}[where]
+assert text.count(body) == 1
+sys.stdout.write(text.replace(body, swap))
+PY
+      if cmp -s "${planted_pbx}" VettID.xcodeproj/project.pbxproj || errors=$(check_app_target "${planted_pbx}" 2>&1 >/dev/null); then
+        echo "self-test FAILED: the target check accepted a gate phase with '${extra}' ${where} the gate" >&2
+        exit 1
+      fi
+      grep -qF "is not exactly the release log gate" <<<"${errors}" ||
+        { echo "self-test FAILED: refused a gate phase with an extra command for another reason: ${errors}" >&2; exit 1; }
+    done
+  done
+  check_app_target VettID.xcodeproj/project.pbxproj >/dev/null ||
+    { echo "self-test FAILED: the target check refused the real project file" >&2; exit 1; }
+  echo "self-test: the target check refuses a VettID target with a TEST product, the call code, the dev stack wiring, another script phase, a gate phase that does not run the gate or one with an extra command"
   # A required string removed (renamed in place, same length) from a copy of each app must fail the check.
   unplant() {
     local config=$1 checker=$2 required=$3
