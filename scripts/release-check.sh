@@ -642,7 +642,9 @@ EXPECTED_PHASE = (
 ESCAPES = {"n": "\n", "t": "\t", '"': '"', "\\": "\\"}
 def decode(literal):
     def one(e):
-        return ESCAPES.get(e.group(1), e.group(1))
+        if e.group(1) not in ESCAPES:
+            sys.exit("the gate phase's shellScript holds the escape \\" + e.group(1) + ", which the check does not read")
+        return ESCAPES[e.group(1)]
     return re.sub(r"\\(.)", one, literal, flags=re.S)
 def encode(script):
     return script.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\t", "\\t")
@@ -654,6 +656,8 @@ for pid, name in listed("buildPhases", target):
         scripts.append(name)
         gate_id = pid
         body = re.search(r"\n\t\t" + pid + r" /\* .*? \*/ = \{(.*?)\n\t\t\};", text, re.S).group(1)
+        if body.count("\n\t\t\tshellScript = ") != 1:
+            sys.exit("the VettID target's script phase '" + name + "' has " + str(body.count("\n\t\t\tshellScript = ")) + " shellScript keys, expected one")
         script = re.search(r"\n\t\t\tshellScript = \"((?:[^\"\\]|\\.)*)\";(?:\n|$)", body, re.S)
         decoded = decode(script.group(1)) if script else None
         if decoded != sys.argv[4] + "\n":
@@ -1193,6 +1197,17 @@ PY
   expect_phase_refused "the phase moved before Resources" "not the last build phase"
   plant_phase before-sources
   expect_phase_refused "the phase moved before Sources" "not the last build phase"
+  # The script is decoded strictly: an escape other than \n, \t, \" and \\ is refused, not mapped to the bare character, and the
+  # phase holds one shellScript key.
+  for esc in 'r' 'a'; do
+    plant_phase replace 'echo \"error: no Release' "echo \\${esc}\\\"error: no Release"
+    expect_phase_refused "the escape \\${esc} in its script" "which the check does not read"
+  done
+  plant_phase replace '			shellPath = /bin/sh;
+' '			shellPath = /bin/sh;
+			shellScript = "true";
+'
+  expect_phase_refused "a second shellScript key" "2 shellScript keys, expected one"
   check_app_target VettID.xcodeproj/project.pbxproj >/dev/null ||
     { echo "self-test FAILED: the target check refused the real project file" >&2; exit 1; }
   echo "self-test: the target check refuses a VettID target with a TEST product, the call code, the dev stack wiring, another script phase, a gate phase that does not run the gate or one with an extra command"
