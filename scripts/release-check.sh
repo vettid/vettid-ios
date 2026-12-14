@@ -583,6 +583,10 @@ for pid, name in listed("buildPhases", target):
     d = re.search(r"\n\t\t" + pid + r" /\* .*? \*/ = \{\n\t\t\tisa = (\w+);", text)
     if d and d.group(1) == "PBXShellScriptBuildPhase":
         scripts.append(name)
+        body = re.search(r"\n\t\t" + pid + r" /\* .*? \*/ = \{(.*?)\n\t\t\};", text, re.S).group(1)
+        script = re.search(r"\n\t\t\tshellScript = (.*);(?:\n|$)", body)
+        if not script or "scripts/release-check.sh" not in script.group(1) or "--release-log-gate" not in script.group(1):
+            sys.exit("the VettID target's script phase '" + name + "' does not run scripts/release-check.sh --release-log-gate")
 if scripts != ["Release log gate"]:
     sys.exit("the VettID target's shell script phases are " + repr(scripts) + ", expected only 'Release log gate'")
 products = [product(pid) for pid, _ in listed("packageProductDependencies", target)]
@@ -1033,7 +1037,13 @@ if [[ ${SELF_TEST} -eq 1 ]]; then
     echo "self-test FAILED: the target check accepted a VettID target whose script phase is not the release log gate" >&2
     exit 1
   fi
-  echo "self-test: the target check refuses a VettID target with a TEST product, the call code, the dev stack wiring or another script phase"
+  sed 's|--release-log-gate|--noop|' VettID.xcodeproj/project.pbxproj >"${planted_pbx}"
+  if cmp -s "${planted_pbx}" VettID.xcodeproj/project.pbxproj || errors=$(check_app_target "${planted_pbx}" 2>&1 >/dev/null); then
+    echo "self-test FAILED: the target check accepted a gate phase that does not run the gate" >&2
+    exit 1
+  fi
+  grep -qF -- "--release-log-gate" <<<"${errors}" || { echo "self-test FAILED: refused for another reason: ${errors}" >&2; exit 1; }
+  echo "self-test: the target check refuses a VettID target with a TEST product, the call code, the dev stack wiring, another script phase or a gate phase that does not run the gate"
   # A required string removed (renamed in place, same length) from a copy of each app must fail the check.
   unplant() {
     local config=$1 checker=$2 required=$3
