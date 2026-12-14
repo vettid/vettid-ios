@@ -1374,6 +1374,8 @@ PY
   # gate_case <expected: pass|fail> <what a refusal must name ("" for none)> <description> <change run in the copy>
   gate_case() {
     local expect=$1 names=$2 what=$3 change=$4 errors
+    # A case plants an unreadable directory: make the copy writable again before removing it.
+    chmod -R u+rwx "$(dirname "${gate_copy}")" 2>/dev/null || true
     rm -rf "$(dirname "${gate_copy}")"
     mkdir -p "$(dirname "${gate_copy}")"
     cp -R "$(app_of Release)" "${gate_copy}"
@@ -1440,6 +1442,8 @@ PY
     '/usr/libexec/PlistBuddy -c "Set :VettIDReleaseLogProduction unpinned" "${gate_copy}/Info.plist"; rm -rf "${gate_pins}"'
   # The staging root's hash scan on its own: a file of arbitrary bytes (no "sigstage.dev" text) whose hash the scan is
   # given as the staging root's (the real staging root is not in this repository).
+  # A case plants an unreadable directory: make the copy writable again before removing it.
+  chmod -R u+rwx "$(dirname "${gate_copy}")" 2>/dev/null || true
   rm -rf "$(dirname "${gate_copy}")"
   mkdir -p "$(dirname "${gate_copy}")"
   cp -R "$(app_of Release)" "${gate_copy}"
@@ -1455,6 +1459,8 @@ PY
   # The mirror check: a Staging app holding the production root (by hash, under any name) or the pins folder is refused.
   check_no_production_pins "$(app_of Staging)" >/dev/null ||
     { echo "self-test FAILED: the production pins check refused the Staging app" >&2; exit 1; }
+  # A case plants an unreadable directory: make the copy writable again before removing it.
+  chmod -R u+rwx "$(dirname "${gate_copy}")" 2>/dev/null || true
   rm -rf "$(dirname "${gate_copy}")"
   mkdir -p "$(dirname "${gate_copy}")"
   cp -R "$(app_of Staging)" "${gate_copy}"
