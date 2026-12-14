@@ -48,7 +48,7 @@ struct AppEnvironmentTests {
         var planted = Self.production
         planted["VettIDManifestKeys"] = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEok8gqeC5VcGx4KL+B5fL7UgENBXf"
             + "+59RigkR0TZ0NqjiWM2VK6V1+paNoqRTBx7nXXN3L/2ehjsTb31GGVkEAw=="
-        let pinned = try #require(AppEnvironment(infoDictionary: planted)).trust().manifestKeys.map(\.keyID)
+        let pinned = try #require(AppEnvironment(infoDictionary: planted, pinsBundle: Self.testPins)).trust().manifestKeys.map(\.keyID)
         #expect(pinned == ManifestKeys.production.map(\.keyID))
     }
 
@@ -66,7 +66,7 @@ struct AppEnvironmentTests {
 
     /// STAGING-TIME-SCALE §4 item 4: a Release build accepts only real time; Staging and Debug 1 and 24; DevStack its own.
     @Test func eachBuildAcceptsItsTimeScales() throws {
-        let release = try #require(AppEnvironment(infoDictionary: Self.production))
+        let release = try #require(AppEnvironment(infoDictionary: Self.production, pinsBundle: Self.testPins))
         let releaseTrust = try release.trust()
         #expect(release.timeScales == .production && releaseTrust.timeScales == .production)
         #expect(!releaseTrust.timeScales.accepts(24))
@@ -89,8 +89,8 @@ struct AppEnvironmentTests {
 
     /// The tests' own copy of the production pins folder (the same `ReleaseLogPins/releaselog-pins-production` the Release
     /// build bundles; a Debug app holds none).
-    private final class BundleToken {}
-    private static var testPins: Bundle { Bundle(for: BundleToken.self) }
+    final class BundleToken {}
+    static var testPins: Bundle { Bundle(for: BundleToken.self) }
 
     /// IOS-PLAN §4.22: the release log values are VettIDAttestation's per channel, never the Info.plist's. Production loads
     /// its pins (`rekor.sigstore.dev`, cutover serial 1, the TrustedRoot) from the pins bundle, a Release build's own
