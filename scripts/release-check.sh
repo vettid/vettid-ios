@@ -668,10 +668,11 @@ GATE
 # The VettID app target (whatever the scheme) links exactly APP_PRODUCTS (each product id resolved to its productName)
 # and compiles no file of AppDevStack/, read from the project file: its package products and its Sources phase. Its one script
 # phase, "Release log gate", has exactly the body of GATE_SCRIPT (no other command before, after or inside it).
-# The project file is read as plutil parses it (`plutil -convert json`): the target is found by its name, its buildPhases ids are
-# resolved through the project's objects (the /* ... */ comments are never read as data), and the last phase must be the gate
-# phase with exactly the expected fields. plutil may merge a duplicated key or object id silently, so the raw text is scanned
-# for those two as well (a duplicate object id, a duplicate key inside the gate phase's object) and either is refused.
+# The project file is read by a strict reader of its OpenStep syntax in this function, whose tree must equal plutil's
+# (`plutil -convert json`) exactly; every check below is made on that one tree. The reader refuses a key repeated in any
+# dictionary at any depth (an object id, a key of the gate phase or of the target), which plutil would merge silently, an
+# escape it does not know and trailing text. The target is found by its name and its buildPhases ids are resolved through the
+# objects (comments are never read as data); the last phase must be the gate phase with exactly the expected fields.
 check_app_target() {
   local pbxproj=$1
   python3 -I - "${pbxproj}" AppDevStack "${APP_PRODUCTS}" "${GATE_SCRIPT}" <<'PY'
@@ -680,63 +681,138 @@ path, devstack_dir, allowed, gate_script = sys.argv[1], sys.argv[2], set(sys.arg
 devstack = {f for f in os.listdir(devstack_dir) if f.endswith(".swift")}
 text = open(path, encoding="utf-8").read()
 
-COMMENT = r"/\*(?:(?!\*/).)*\*/"
+class Bad(Exception):
+    pass
 
-def scan(body, want_end=False):
-    """Walks the project file's syntax (strings, lists, braces and comments are tracked, so a name is seen wherever on its
-    line it is). Returns the keys at the top level of `body`, and with want_end the index of the brace that closes it."""
-    keys, depth, i, n, start = [], 0, 0, len(body), 0
-    while i < n:
-        c = body[i]
-        if body.startswith("/*", i):
-            end = body.find("*/", i + 2)
-            if end < 0:
-                sys.exit("the project file has an unterminated comment")
-            i = end + 2
-            continue
+SIMPLE = {"a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v", '"': '"', "\\": "\\"}
+BARE = re.compile(r"[A-Za-z0-9_$+/:.\-<>*@#%^&!?~|]+")
+
+def parse_plist(src):
+    r"""A strict reader of the project file's OpenStep syntax: /* */ and // comments, quoted strings with the escapes
+    CoreFoundation reads (octal \ooo, \Uxxxx, \a \b \f \n \r \t \v \" \\), bare tokens, dictionaries, arrays, `;` and `,`.
+    Every value is a string, a list or a dict. A key repeated in any dictionary, at any depth (compared after decoding),
+    an escape it does not know, or text after the top-level value is refused."""
+    n = len(src)
+    pos = 0
+
+    def skip():
+        nonlocal pos
+        while pos < n:
+            if src[pos] in " \t\r\n":
+                pos += 1
+            elif src.startswith("/*", pos):
+                end = src.find("*/", pos + 2)
+                if end < 0:
+                    raise Bad("an unterminated comment")
+                pos = end + 2
+            elif src.startswith("//", pos):
+                end = src.find("\n", pos)
+                pos = n if end < 0 else end + 1
+            else:
+                break
+
+    def string():
+        nonlocal pos
+        pos += 1
+        out = []
+        while True:
+            if pos >= n:
+                raise Bad("an unterminated string")
+            c = src[pos]
+            if c == '"':
+                pos += 1
+                return "".join(out)
+            if c != "\\":
+                out.append(c)
+                pos += 1
+                continue
+            pos += 1
+            if pos >= n:
+                raise Bad("an unterminated string")
+            e = src[pos]
+            if e in SIMPLE:
+                out.append(SIMPLE[e])
+                pos += 1
+            elif e in "01234567":
+                m = re.compile(r"[0-7]{1,3}").match(src, pos)
+                out.append(chr(int(m.group(0), 8)))
+                pos = m.end()
+            elif e == "U":
+                m = re.compile(r"[0-9A-Fa-f]{4}").match(src, pos + 1)
+                if not m:
+                    raise Bad("a \\U escape without four hex digits")
+                out.append(chr(int(m.group(0), 16)))
+                pos = m.end()
+            else:
+                raise Bad("the escape \\" + e + ", which the check does not read")
+
+    def value():
+        nonlocal pos
+        skip()
+        if pos >= n:
+            raise Bad("a missing value")
+        c = src[pos]
         if c == '"':
-            i += 1
-            while i < n and body[i] != '"':
-                i += 2 if body[i] == "\\" else 1
-            if i >= n:
-                sys.exit("the project file has an unterminated string")
-        elif c in "({":
-            depth += 1
-        elif c in ")}":
-            if depth == 0 and want_end:
-                return keys, i
-            depth -= 1
-        elif c == "=" and depth == 0:
-            keys.append(re.sub(COMMENT, "", body[start:i]).strip().strip('"'))
-        elif c == ";" and depth == 0:
-            start = i + 1
-        i += 1
-    if want_end:
-        sys.exit("the project file has an unclosed brace")
-    return keys
+            return string()
+        if c == "{":
+            pos += 1
+            d = {}
+            while True:
+                skip()
+                if pos < n and src[pos] == "}":
+                    pos += 1
+                    return d
+                key = value()
+                if not isinstance(key, str):
+                    raise Bad("a key that is not a string")
+                if key in d:
+                    raise Bad("the key '" + key + "' more than once")
+                skip()
+                if pos >= n or src[pos] != "=":
+                    raise Bad("a key without '='")
+                pos += 1
+                d[key] = value()
+                skip()
+                if pos >= n or src[pos] != ";":
+                    raise Bad("a value without ';'")
+                pos += 1
+        if c == "(":
+            pos += 1
+            items = []
+            while True:
+                skip()
+                if pos < n and src[pos] == ")":
+                    pos += 1
+                    return items
+                items.append(value())
+                skip()
+                if pos < n and src[pos] == ",":
+                    pos += 1
+                elif pos >= n or src[pos] != ")":
+                    raise Bad("an array item without ','")
+        m = BARE.match(src, pos)
+        if not m:
+            raise Bad("an unexpected character " + repr(c))
+        pos = m.end()
+        return m.group(0)
 
-def body_of(text, definition):
-    """The text between the braces of the first `definition = {` found in text."""
-    m = re.search(definition + r" = \{", text)
-    if not m:
-        return None
-    rest = text[m.end():]
-    return rest[:scan(rest, True)[1]]
-
-# Raw text: a duplicate object id, among the keys of the project's objects.
-objects_body = body_of(text, r"(?m)^\tobjects")
-if objects_body is None:
-    sys.exit("the project file's objects are not found in its text")
-ids = [re.sub(r"\s.*", "", k) for k in scan(objects_body)]
-dup = sorted({i for i in ids if ids.count(i) > 1})
-if dup:
-    sys.exit("the project file defines the object id " + ", ".join(dup) + " more than once")
+    top = value()
+    skip()
+    if pos != n:
+        raise Bad("text after the project's top-level value")
+    return top
 
 try:
     parsed = subprocess.run(["plutil", "-convert", "json", "-o", "-", path], capture_output=True, check=True)
-    project = json.loads(parsed.stdout)
+    plutil_tree = json.loads(parsed.stdout)
 except (subprocess.CalledProcessError, OSError, ValueError) as e:
     sys.exit("the project file does not parse: " + str(getattr(e, "stderr", b"") or e))
+try:
+    project = parse_plist(text)
+except Bad as e:
+    sys.exit("the project file is refused: " + str(e))
+if project != plutil_tree:
+    sys.exit("the project file reads differently for the strict reader of this check and for plutil")
 objects = project["objects"]
 
 targets = [(i, o) for i, o in objects.items() if o.get("isa") == "PBXNativeTarget" and o.get("name") == "VettID"]
@@ -782,15 +858,6 @@ if gate.get("shellScript") != EXPECTED_PHASE["shellScript"]:
     sys.exit("the VettID target's script phase 'Release log gate' is not exactly the release log gate (scripts/release-check.sh --release-log-gate and nothing else)")
 if gate != EXPECTED_PHASE:
     sys.exit("the VettID target's script phase 'Release log gate' differs from the expected build phase (shell, inputs, outputs, flags or other keys)")
-# Raw text: a key repeated inside the gate phase's own object.
-raw = body_of(objects_body, r"(?<![0-9A-Za-z])" + gate_id + r"(?: " + COMMENT + r")?")
-if raw is None:
-    sys.exit("the gate phase's object is not found in the project file's text")
-keys = scan(raw)
-repeated = sorted({k for k in keys if keys.count(k) > 1})
-if repeated:
-    sys.exit("the VettID target's script phase has the key " + ", ".join(repeated) + " more than once")
-
 products = [obj(pid, "a package product of VettID").get("productName", "<unresolved " + pid + ">") for pid in target.get("packageProductDependencies", [])]
 sources_phases = [o for _, o in phases if o.get("isa") == "PBXSourcesBuildPhase"]
 if not products or len(sources_phases) != 1:
@@ -1291,6 +1358,25 @@ elif case == "duplicate-id":
     bad = m.group(0).replace("shellPath = /bin/sh;", "shellPath = /usr/bin/true;")
     assert bad != m.group(0)
     sys.stdout.write(text[:m.start()] + bad + text[m.start():])
+elif case in ("escaped-id", "escaped-key", "decoy", "hidden-key", "duplicate-phases"):
+    m = re.search(r"\n\t\t(\w+) /\* Release log gate \*/ = \{\n.*?\n\t\t\};", text, re.S)
+    gid = m.group(1)
+    if case == "escaped-id":
+        # The same id as a quoted string with an octal escape for its last character (plutil reads it as the id).
+        assert gid.endswith("9")
+        bad = m.group(0).replace(gid + " /* Release log gate */", '"' + gid[:-1] + '\\071"', 1).replace("shellPath = /bin/sh;", "shellPath = /usr/bin/true;")
+        sys.stdout.write(text[:m.start()] + bad + text[m.start():])
+    elif case == "escaped-key":
+        sys.stdout.write(text.replace("\t\t\tshellPath = /bin/sh;\n", "\t\t\tshellPath = /bin/sh;\n\t\t\t\"shell\\120ath\" = /usr/bin/true;\n", 1))
+    elif case == "decoy":
+        # A // line that looks like the gate's definition is a comment, and changes nothing.
+        sys.stdout.write(text[:m.start()] + "\n\t\t// " + gid + " /* Release log gate */ = {" + text[m.start():])
+    elif case == "hidden-key":
+        # A // line holding the start of a block comment hides nothing from a reader that knows // comments.
+        sys.stdout.write(text.replace("\t\t\tshellPath = /bin/sh;\n", "\t\t\tshellPath = /bin/sh;\n\t\t\t// /*\n\t\t\tshellPath = /usr/bin/true;\n", 1))
+    else:
+        t = re.search(r"/\* VettID \*/ = \{\n\t\t\tisa = PBXNativeTarget;", text)
+        sys.stdout.write(text[:t.end()] + "\n\t\t\tbuildPhases = (\n\t\t\t);" + text[t.end():])
 elif case in ("before-resources", "before-sources"):
     gate = re.search(r"\n\t\t\t\t\w+ /\* Release log gate \*/,", text)
     name = "Resources" if case == "before-resources" else "Sources"
@@ -1344,14 +1430,26 @@ PY
 ' '			shellPath = /bin/sh;
 			shellScript = "true";
 '
-  expect_phase_refused "a second shellScript key" "the key shellScript more than once"
+  expect_phase_refused "a second shellScript key" "more than once"
   plant_phase swap-comments
   expect_phase_refused "a comment that says it is the gate on another phase's id" "not the last build phase"
   plant_phase duplicate-id
   expect_phase_refused "a second object with the gate's id" "more than once"
+  # What plutil reads as a duplicate, written another way, and what only looks like one, are all judged on the one parsed tree.
+  plant_phase escaped-id
+  expect_phase_refused "a second object whose id is written with an octal escape" "more than once"
+  plant_phase escaped-key
+  expect_phase_refused "a shellPath key written with an octal escape" "more than once"
+  plant_phase hidden-key
+  expect_phase_refused "a repeated key after a // line that holds /*" "more than once"
+  plant_phase duplicate-phases
+  expect_phase_refused "a second buildPhases key in the VettID target" "more than once"
+  plant_phase decoy
+  check_app_target "${planted_pbx}" >/dev/null 2>&1 ||
+    { echo "self-test FAILED: the target check refused a project file with a // line that looks like the gate's definition" >&2; exit 1; }
   check_app_target VettID.xcodeproj/project.pbxproj >/dev/null ||
     { echo "self-test FAILED: the target check refused the real project file" >&2; exit 1; }
-  echo "self-test: the target check refuses a VettID target with a TEST product, the call code, the dev stack wiring, another script phase, a gate phase that does not run the gate, one with an extra command, a comment that names the gate on another phase's id, or a duplicate object id"
+  echo "self-test: the target check refuses a VettID target with a TEST product, the call code, the dev stack wiring, another script phase, a gate phase that does not run the gate, one with an extra command, a comment that names the gate on another phase's id, a duplicate object id, or an escaped, hidden or nested duplicate key"
   # A required string removed (renamed in place, same length) from a copy of each app must fail the check.
   unplant() {
     local config=$1 checker=$2 required=$3
