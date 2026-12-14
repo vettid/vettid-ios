@@ -83,7 +83,7 @@ struct AppEnvironment: Equatable, Sendable {
     /// (AppDevStack/DevStackWiring.swift); the VettID app built in the DevStack configuration pins what Debug pins and
     /// verifies nothing the dev stack serves.
     func trust() throws -> AltTrust {
-        guard kind != .production else { return .production(releaseLog: releaseLog) }
+        guard kind != .production else { return .production(releaseLog: ReleaseLogPinned.production(in: pinsBundle)) }
         return AltTrust(
             nitroRoots: [NitroRoot.der], manifestKeys: try manifestKeys.map { try ManifestKey(base64: $0) }, timeScales: timeScales,
             releaseLog: releaseLog

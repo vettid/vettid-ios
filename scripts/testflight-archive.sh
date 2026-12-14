@@ -25,11 +25,18 @@ if [[ "${config}" == Release ]]; then
 fi
 
 build=$(date -u +%Y%m%d%H%M)
-out="${HOME}/Library/Developer/Xcode/Archives/${build:0:4}-${build:4:2}-${build:6:2}/VettID-${config}-${build}.xcarchive"
+# TESTFLIGHT_ARCHIVE_ROOT replaces the Organizer's archive folder (the release check's self-test keeps its probe archives out of it).
+archives=${TESTFLIGHT_ARCHIVE_ROOT:-${HOME}/Library/Developer/Xcode/Archives}
+day_dir="${archives}/${build:0:4}-${build:4:2}-${build:6:2}"
+name="VettID-${config}-${build}"
 
-# Any failure from here on removes the archive, so that no unchecked or refused archive is left for the Organizer.
-done=0
-trap '[[ ${done} -eq 1 ]] || rm -rf "${out}"' EXIT
+# The archive is made, and checked, in a folder that belongs to this run alone, and moves to its place only after every check
+# has passed. Any failure removes that folder and nothing else: an archive of an earlier run, checked or not, is never touched,
+# and no unchecked or refused archive reaches the Organizer's folder.
+mkdir -p "${archives}"
+work=$(mktemp -d "${archives}/.testflight-archive.XXXXXX")
+trap 'rm -rf "${work}"' EXIT
+out="${work}/${name}.xcarchive"
 
 xcodebuild archive \
   -project VettID.xcodeproj -scheme VettID -configuration "${config}" \
@@ -48,6 +55,20 @@ version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "${app}/Info.plist
 if [[ "${config}" == Release ]]; then
   scripts/release-check.sh --release-log-gate "${app}"
 fi
-done=1
-echo "archived ${config} build ${build} (icon ${icon}): ${out}"
+# No Staging archive carries production's pins (IOS-PLAN §4.22, VAULT-RELEASES §7.1: each build holds its own environment's root only).
+if [[ "${config}" == Staging ]]; then
+  scripts/release-check.sh --no-production-pins "${app}"
+fi
+
+# Into place, never over an archive that is already there (a second run in the same minute): the next free name.
+mkdir -p "${day_dir}"
+final="${day_dir}/${name}.xcarchive"
+n=1
+while [[ -e "${final}" || -L "${final}" ]]; do
+  n=$((n + 1))
+  final="${day_dir}/${name}-${n}.xcarchive"
+done
+mv -n "${out}" "${final}"
+[[ ! -e "${out}" && -d "${final}" ]] || { echo "could not move the archive to ${final}" >&2; exit 1; }
+echo "archived ${config} build ${build} (icon ${icon}): ${final}"
 echo "next: Xcode > Window > Organizer > Archives: Validate App, then Distribute App"
