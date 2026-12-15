@@ -698,6 +698,18 @@ check_app_target() {
   python3 -I - "${pbxproj}" AppDevStack "${APP_PRODUCTS}" "${GATE_SCRIPT}" <<'PY'
 import json, os, re, subprocess, sys
 path, devstack_dir, allowed, gate_script = sys.argv[1], sys.argv[2], set(sys.argv[3].split()), sys.argv[4]
+
+# A project file the reader cannot make sense of (bytes that are not UTF-8, an `objects` that is not a dictionary, an id that
+# resolves to nothing, a missing key) is refused with one line naming the problem, never a traceback. Anything that reaches
+# here is a malformed project: the exit is non-zero and the shell refuses it.
+def refuse_malformed(kind, value, _traceback):
+    if issubclass(kind, (UnicodeDecodeError, ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError, OSError)):
+        detail = " ".join(str(value).split())[:200]
+        sys.stderr.write("the project file is malformed (" + kind.__name__ + (": " + detail if detail else "") + ")\n")
+        os._exit(1)
+    sys.__excepthook__(kind, value, _traceback)
+
+sys.excepthook = refuse_malformed
 devstack = {f for f in os.listdir(devstack_dir) if f.endswith(".swift")}
 text = open(path, encoding="utf-8").read()
 
@@ -1328,6 +1340,25 @@ if [[ ${SELF_TEST} -eq 1 ]]; then
       exit 1
     fi
   done
+  # A malformed project file is refused with one line naming the problem and no traceback: bytes that are not UTF-8 (a decode
+  # error), an `objects` that is a list (a type error), a VettID target in a project without its rootObject (a key error).
+  printf '// \377\376\n{ archiveVersion = 1; objects = { }; }\n' >"${planted_pbx}"
+  expect_malformed() {
+    local what=$1 errors
+    if errors=$(check_app_target "${planted_pbx}" 2>&1 >/dev/null); then
+      echo "self-test FAILED: the target check accepted ${what}" >&2
+      exit 1
+    fi
+    grep -qF "the project file is malformed (" <<<"${errors}" && ! grep -qF "Traceback" <<<"${errors}" &&
+      [[ "$(grep -c . <<<"${errors}")" == 1 ]] ||
+      { echo "self-test FAILED: ${what} was not refused with one line naming the problem: ${errors}" >&2; exit 1; }
+  }
+  expect_malformed "a project file that is not UTF-8 (decode error)"
+  printf '{ archiveVersion = 1; objects = ( ); rootObject = ROOT; }\n' >"${planted_pbx}"
+  expect_malformed "a project file whose objects is a list (type error)"
+  printf '{ archiveVersion = 1; objects = { T1 = { isa = PBXNativeTarget; name = VettID; }; }; }\n' >"${planted_pbx}"
+  expect_malformed "a project file without its rootObject (key error)"
+  echo "self-test: the target check refuses a malformed project file (decode, type and key errors) in one line, with no traceback"
   sed 's|name = "Release log gate";|name = "Another gate";|' VettID.xcodeproj/project.pbxproj >"${planted_pbx}"
   if cmp -s "${planted_pbx}" VettID.xcodeproj/project.pbxproj || check_app_target "${planted_pbx}" >/dev/null 2>&1; then
     echo "self-test FAILED: the target check accepted a VettID target whose script phase is not the release log gate" >&2
