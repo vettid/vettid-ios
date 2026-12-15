@@ -2337,12 +2337,14 @@ MEET
   # still between its checks and its claim: this run makes the folder again and publishes. The stat shim stands in for the
   # other run, removing the day folder once it has read its device.
   mkdir -p "${tf}/gonestat" "${tf}/goneout"
-  printf '#!/bin/sh\nfor a; do p=$a; done\n/usr/bin/stat "$@" || exit 1\ncase "$p" in */goneout/*) rmdir "$p" ;; esac\n' >"${tf}/gonestat/stat"
+  printf '#!/bin/sh\nfor a; do p=$a; done\n/usr/bin/stat "$@" || exit 1\ncase "$p" in */goneout/*) rmdir "$p" && touch "$0.removed" ;; esac\n' >"${tf}/gonestat/stat"
   chmod +x "${tf}/gonestat/stat"
   if ! errors=$(TESTFLIGHT_ARCHIVE_STAT="$(pwd)/${tf}/gonestat/stat" tf_archive_in "$(pwd)/${tf}/goneout" 2>&1 >/dev/null); then
     echo "self-test FAILED: testflight-archive.sh did not publish after another run removed the day folder: ${errors}" >&2
     exit 1
   fi
+  [[ -e "${tf}/gonestat/stat.removed" ]] ||
+    { echo "self-test FAILED: the stat shim did not remove the day folder, so the case tested nothing" >&2; exit 1; }
   [[ -f "${tf}/goneout/2026-01-02/VettID-Staging-202601020304.xcarchive/Info.plist" &&
     -z "$(find "${tf_parent}" -maxdepth 1 -name '.testflight-archive.*' -print -quit)" ]] ||
     { echo "self-test FAILED: after another run removed the day folder the archive is not in its place, or a working folder was left" >&2; exit 1; }
