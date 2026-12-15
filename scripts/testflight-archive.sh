@@ -30,15 +30,19 @@ archives=${TESTFLIGHT_ARCHIVE_ROOT:-${HOME}/Library/Developer/Xcode/Archives}
 day_dir="${archives}/${build:0:4}-${build:4:2}-${build:6:2}"
 name="VettID-${config}-${build}"
 
-# The archive is made, and checked, in a folder that belongs to this run alone, and moves to its place only after every check
-# has passed. Any failure removes that folder and nothing else: an archive of an earlier run, checked or not, is never touched,
-# and no unchecked or refused archive reaches the Organizer's folder.
+# The archive is made, and checked, in a folder that belongs to this run alone, beside the Archives folder (in its parent, so on
+# the same volume and the move into place stays a rename within it) and never inside it: the Organizer's folder holds no
+# temporary file of this run at any point. The archive moves to its place only after every check has passed. Any failure removes
+# that folder and nothing else: an archive of an earlier run, checked or not, is never touched, and no unchecked or refused
+# archive reaches the Organizer's folder.
 mkdir -p "${archives}"
-work=$(mktemp -d "${archives}/.testflight-archive.XXXXXX")
+archives_parent=$(cd "${archives}/.." && pwd -P)
 # claimed names the folder this run made as its claim (below); the trap removes it too, so that a failure at any point after
-# the claim leaves nothing of this run behind, and nothing of another run's is ever named here.
-claimed=
-trap 'rm -rf "${work}"; [[ -z "${claimed}" ]] || rm -rf "${claimed}"' EXIT
+# the claim leaves nothing of this run behind, and nothing of another run's is ever named here. The trap is set before the
+# working folder is made, so that no failure after it leaves the folder behind.
+work= claimed=
+trap '[[ -z "${work}" ]] || rm -rf "${work}"; [[ -z "${claimed}" ]] || rm -rf "${claimed}"' EXIT
+work=$(mktemp -d "${archives_parent}/.testflight-archive.XXXXXX")
 out="${work}/${name}.xcarchive"
 
 xcodebuild archive \

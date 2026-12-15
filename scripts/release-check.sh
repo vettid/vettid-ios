@@ -2127,8 +2127,8 @@ SHIM
     { echo "self-test FAILED: testflight-archive.sh wrote into an earlier archive of the same name" >&2; exit 1; }
   [[ -d "${tf_day}/VettID-Staging-202601020304-2.xcarchive/Products" ]] ||
     { echo "self-test FAILED: testflight-archive.sh did not keep the new archive under the next free name" >&2; exit 1; }
-  [[ "$(find "${tf}/out" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" == 1 ]] ||
-    { echo "self-test FAILED: testflight-archive.sh left its working folder behind" >&2; exit 1; }
+  [[ "$(find "${tf}/out" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" == 1 && -z "$(find "${tf}" -maxdepth 1 -name '.testflight-archive.*' -print -quit)" ]] ||
+    { echo "self-test FAILED: testflight-archive.sh left its working folder behind, or made it inside the archives folder" >&2; exit 1; }
   # Two runs at the same time, in the same minute: both pass their checks and reach the move together. A mv shim makes them
   # meet there: each run leaves a marker named for its own process, then waits (up to 20 seconds) until a marker of the other
   # run is there too, so that a name chosen before the move would be the same for both. Both archives end up whole under
