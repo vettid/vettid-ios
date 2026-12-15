@@ -2151,7 +2151,21 @@ SHIM
   chmod +x "${tf}/bin/date"
   tf_day="${tf}/out/2026-01-02"
   tf_target="${tf_day}/VettID-Staging-202601020304.xcarchive"
-  tf_archive() { PATH="$(pwd)/${tf}/bin:${PATH}" TESTFLIGHT_ARCHIVE_ROOT="$(pwd)/${tf}/out" scripts/testflight-archive.sh Staging; }
+  tf_archive_in() { PATH="$(pwd)/${tf}/bin:${PATH}" TESTFLIGHT_ARCHIVE_ROOT="$1" scripts/testflight-archive.sh Staging; }
+  tf_archive() { tf_archive_in "$(pwd)/${tf}/out"; }
+  # The mv shims log each move's source; every source must lie in a working folder (.testflight-archive.*) that is a direct
+  # child of the expected folder, the physical parent of the archives folder (given as a path with no link in it).
+  tf_parent_is() {
+    local expected=$1 log=$2 line
+    [[ -s "${log}" ]] || return 1
+    while IFS= read -r line; do
+      case "${line}" in
+        */.testflight-archive.*/*) [[ "${line%%/.testflight-archive.*}" == "${expected}" ]] || return 1 ;;
+        *) return 1 ;;
+      esac
+    done <"${log}"
+  }
+  tf_parent=$(cd -P "${tf}" && pwd -P)
   cp -R "${OUT}/Staging.xcarchive" "${tf}/archive.xcarchive"
   tf_archive >/dev/null 2>&1 || { echo "self-test FAILED: testflight-archive.sh refused the Staging archive as built" >&2; exit 1; }
   [[ -n "$(find "${tf}/out" -name '*.xcarchive' -maxdepth 2 -print -quit)" ]] ||
@@ -2196,7 +2210,7 @@ SHIM
 touch "$(pwd)/${tf}/meet/\${PPID}"
 printf '%s\\n' "\$2" >>"$(pwd)/${tf}/mvlog"
 i=0
-while [ "\$(ls "$(pwd)/${tf}/meet" | grep -vc expired)" -lt 2 ] && [ "\${i}" -lt 200 ]; do
+while [ "\$(ls "$(pwd)/${tf}/meet" | grep -vc expired)" -lt 2 ] && [ "\${i}" -lt "\${TF_MEET_LIMIT:-200}" ]; do
   sleep 0.1
   i=\$((i + 1))
 done
@@ -2211,13 +2225,12 @@ MEET
   tf_first=$!
   (PATH="$(pwd)/${tf}/slow:${PATH}" tf_archive >/dev/null 2>&1) &
   tf_second=$!
-  # Both runs are always waited for (each ends by itself within the barrier's 20 seconds); a barrier that expired before both
+  # Both runs are always waited for (each ends by itself within the barrier's 20 seconds, by default); a barrier that expired before both
   # runs had left their markers is a failure of its own, named as such, and no run is left behind.
   tf_first_status=0 tf_second_status=0
   wait "${tf_first}" || tf_first_status=$?
   wait "${tf_second}" || tf_second_status=$?
   if [[ -e "${tf}/meet/expired" || "$(find "${tf}/meet" -type f ! -name expired | wc -l | tr -d ' ')" != 2 ]]; then
-    kill "${tf_first}" "${tf_second}" 2>/dev/null || true
     echo "self-test FAILED: the two overlapping testflight-archive.sh runs did not both reach the move within the barrier's 20 seconds" >&2
     exit 1
   fi
@@ -2225,8 +2238,10 @@ MEET
     { echo "self-test FAILED: one of two overlapping testflight-archive.sh runs failed" >&2; exit 1; }
   # The move's sources (the mv shim logged each one) show where the working archive was: beside the archives folder, never
   # inside it.
-  [[ -s "${tf}/mvlog" ]] && ! grep -qF -- "$(pwd)/${tf}/out/" "${tf}/mvlog" ||
-    { echo "self-test FAILED: testflight-archive.sh built its working archive inside the archives folder: $(head -n 1 "${tf}/mvlog" 2>/dev/null)" >&2; exit 1; }
+  tf_parent_is "${tf_parent}" "${tf}/mvlog" ||
+    { echo "self-test FAILED: testflight-archive.sh did not build its working archive directly in ${tf_parent}: $(head -n 1 "${tf}/mvlog" 2>/dev/null)" >&2; exit 1; }
+  [[ -z "$(find "${tf_parent}" -maxdepth 1 -name '.testflight-archive.*' -print -quit)" ]] ||
+    { echo "self-test FAILED: two overlapping testflight-archive.sh runs left a working folder behind" >&2; exit 1; }
   for kept in "${tf_target}" "${tf_day}/VettID-Staging-202601020304-2.xcarchive"; do
     [[ -f "${kept}/Info.plist" && -d "${kept}/Products/Applications/VettID.app" && -d "${kept}/dSYMs" ]] ||
       { echo "self-test FAILED: two overlapping testflight-archive.sh runs left ${kept##*/} incomplete or missing" >&2; exit 1; }
@@ -2235,6 +2250,56 @@ MEET
     "$(find "${tf_day}" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" == 2 &&
     -z "$(find "${tf_day}" -mindepth 2 -name '*.xcarchive' -print -quit)" ]] ||
     { echo "self-test FAILED: two overlapping testflight-archive.sh runs nested an archive or left files behind" >&2; exit 1; }
+  # The barrier itself holds: one run alone at the shim (the other is withheld) waits out a short barrier (20 steps of 0.1
+  # second, through TF_MEET_LIMIT) for a partner that never comes, then fails without moving anything. A shim that stops
+  # waiting, or that lets the run through, is caught here; the run is waited for, so none is left behind.
+  rm -rf "${tf}/meet" "${tf}/negout"
+  mkdir -p "${tf}/meet" "${tf}/negout"
+  tf_start=${SECONDS}
+  (TF_MEET_LIMIT=20 PATH="$(pwd)/${tf}/slow:${PATH}" tf_archive_in "$(pwd)/${tf}/negout" >/dev/null 2>&1) &
+  tf_single=$!
+  tf_single_status=0
+  wait "${tf_single}" || tf_single_status=$?
+  tf_waited=$((SECONDS - tf_start))
+  if [[ "${tf_single_status}" == 0 || ! -e "${tf}/meet/expired" ]] || kill -0 "${tf_single}" 2>/dev/null ||
+    [[ -n "$(find "${tf}/negout" -name '*.xcarchive' -print -quit)" ||
+      -n "$(find "${tf_parent}" -maxdepth 1 -name '.testflight-archive.*' -print -quit)" ]]; then
+    echo "self-test FAILED: a testflight-archive.sh run alone at the barrier did not fail without moving, or left a claim or working folder" >&2
+    exit 1
+  fi
+  [[ "${tf_waited}" -ge 2 ]] ||
+    { echo "self-test FAILED: a testflight-archive.sh run alone at the barrier did not wait for a partner" >&2; exit 1; }
+  rm -rf "${tf}/meet" "${tf}/negout"
+  # An Archives folder that is a symbolic link: the working folder is made directly in the physical parent of the folder it
+  # points to (not in the parent of the link, and not above it), and no working folder is left behind.
+  mkdir -p "${tf}/linkdir" "${tf}/elsewhere/real" "${tf}/logmv"
+  ln -s "$(pwd)/${tf}/elsewhere/real" "${tf}/linkdir/archives"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$2" >>"%s/mvlog-link"\nexec /bin/mv "$@"\n' "$(pwd)/${tf}" >"${tf}/logmv/mv"
+  chmod +x "${tf}/logmv/mv"
+  rm -f "${tf}/mvlog-link"
+  PATH="$(pwd)/${tf}/logmv:${PATH}" tf_archive_in "$(pwd)/${tf}/linkdir/archives" >/dev/null 2>&1 ||
+    { echo "self-test FAILED: testflight-archive.sh refused an archives folder that is a symbolic link" >&2; exit 1; }
+  tf_elsewhere=$(cd -P "${tf}/elsewhere" && pwd -P)
+  tf_parent_is "${tf_elsewhere}" "${tf}/mvlog-link" ||
+    { echo "self-test FAILED: with a linked archives folder the working archive was not built directly in ${tf_elsewhere}: $(head -n 1 "${tf}/mvlog-link" 2>/dev/null)" >&2; exit 1; }
+  [[ -f "${tf}/elsewhere/real/2026-01-02/VettID-Staging-202601020304.xcarchive/Info.plist" ]] &&
+    [[ -z "$(find "${tf_elsewhere}" "${tf}/linkdir" "${tf_parent}" -maxdepth 1 -name '.testflight-archive.*' -print -quit)" ]] ||
+    { echo "self-test FAILED: with a linked archives folder the archive is not in its place, or a working folder was left behind" >&2; exit 1; }
+  rm -rf "${tf}/linkdir" "${tf}/elsewhere" "${tf}/logmv" "${tf}/mvlog-link"
+  # A working folder that is on another volume than the day folder (an archives folder that is a mount point) is refused before
+  # anything is built, naming the problem. A stat shim reports another device for the working folder.
+  mkdir -p "${tf}/difvol" "${tf}/volout"
+  printf '#!/bin/sh\ncase "$3" in */.testflight-archive.*) echo 1; exit 0 ;; esac\nexec /usr/bin/stat "$@"\n' >"${tf}/difvol/stat"
+  chmod +x "${tf}/difvol/stat"
+  if errors=$(PATH="$(pwd)/${tf}/difvol:${PATH}" tf_archive_in "$(pwd)/${tf}/volout" 2>&1 >/dev/null); then
+    echo "self-test FAILED: testflight-archive.sh went on although the working folder is on another volume than the archives" >&2
+    exit 1
+  fi
+  grep -qF "are on different volumes" <<<"${errors}" &&
+    [[ -z "$(find "${tf}/volout" -name '*.xcarchive' -print -quit)" &&
+      -z "$(find "${tf_parent}" -maxdepth 1 -name '.testflight-archive.*' -print -quit)" ]] ||
+    { echo "self-test FAILED: the refusal for another volume did not name it, or left a working folder or a claim: ${errors}" >&2; exit 1; }
+  rm -rf "${tf}/difvol" "${tf}/volout"
   # A run that fails after it claimed its name (its mv fails) removes the claim and its working folder, and leaves the archives
   # already there whole.
   mkdir -p "${tf}/failmv"
@@ -2248,6 +2313,8 @@ MEET
     "$(find "${tf_day}" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" == 2 &&
     -f "${tf_target}/Info.plist" && -f "${tf_day}/VettID-Staging-202601020304-2.xcarchive/Info.plist" ]] ||
     { echo "self-test FAILED: a testflight-archive.sh run whose move failed left its claim or working folder behind, or touched an archive" >&2; exit 1; }
+  [[ -z "$(find "${tf_parent}" -maxdepth 1 -name '.testflight-archive.*' -print -quit)" ]] ||
+    { echo "self-test FAILED: a testflight-archive.sh run whose move failed left its working folder behind" >&2; exit 1; }
   rm -rf "${tf}"
   echo "self-test: testflight-archive.sh Staging keeps an archive without production pins, refuses and removes one that holds them, never touches an earlier archive of the same name, and keeps two overlapping runs apart"
   rm -rf "$(dirname "${gate_copy}")" "${staging_root}"
