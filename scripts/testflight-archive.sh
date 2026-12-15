@@ -94,9 +94,18 @@ fi
 # the name is claimed with mkdir, which fails when the name exists, so two runs never take the same one; the next free name is
 # tried after a failed claim. The archive's contents move into the claimed folder, its Info.plist (which makes a folder an
 # archive for the Organizer) last. A failure removes the claim, which this run made, and nothing else.
+# Another run that started on the same new day may have taken the day folder for its own and removed it, still empty, when it
+# failed: a claim that finds the day folder gone makes it again and tries once more, a few times at most. When this run makes
+# it, a failure of this run removes it too.
 final="${day_dir}/${name}.xcarchive"
-n=1
+n=1 remade=0
 until mkdir "${final}" 2>/dev/null && claimed=${final}; do
+  if [[ ! -d "${day_dir}" && ${remade} -lt 3 ]]; then
+    remade=$((remade + 1))
+    mkdir -p "${day_dir}"
+    day_made=${day_dir}
+    continue
+  fi
   [[ -e "${final}" || -L "${final}" ]] || { echo "could not claim ${final}" >&2; exit 1; }
   n=$((n + 1))
   final="${day_dir}/${name}-${n}.xcarchive"
