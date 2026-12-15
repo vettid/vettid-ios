@@ -31,18 +31,25 @@ day_dir="${archives}/${build:0:4}-${build:4:2}-${build:6:2}"
 name="VettID-${config}-${build}"
 
 # The archive is made, and checked, in a folder that belongs to this run alone, beside the Archives folder and never inside it:
-# in its physical parent (the parent of the folder Archives points to, when it is a symbolic link), so on the same volume, and
-# the move into place stays a rename within it. The Organizer's folder holds no temporary file of this run at any point. The archive moves to its place only after every check has passed. Any failure removes
-# that folder and nothing else: an archive of an earlier run, checked or not, is never touched, and no unchecked or refused
-# archive reaches the Organizer's folder.
+# in its physical parent (the parent of the folder Archives points to, when it is a symbolic link). The temporary folder is
+# never inside the Organizer's folder. The move into place is meant to be a rename on one volume, so the run refuses, before
+# it builds anything, when the working folder and the day folder are on different volumes (an Archives folder that is a mount
+# point, say). The archive moves to its place only after every check has passed. Any failure removes that folder and nothing
+# else: an archive of an earlier run, checked or not, is never touched, and no unchecked or refused archive reaches the
+# Organizer's folder.
 mkdir -p "${archives}"
-archives_parent=$(cd -P "${archives}/.." && pwd -P)
+archives_parent=$(CDPATH= cd -P -- "${archives}/.." && pwd -P)
 # claimed names the folder this run made as its claim (below); the trap removes it too, so that a failure at any point after
 # the claim leaves nothing of this run behind, and nothing of another run's is ever named here. The trap is set before the
 # working folder is made, so that no failure after it leaves the folder behind.
 work= claimed=
 trap '[[ -z "${work}" ]] || rm -rf "${work}"; [[ -z "${claimed}" ]] || rm -rf "${claimed}"' EXIT
 work=$(mktemp -d "${archives_parent}/.testflight-archive.XXXXXX")
+mkdir -p "${day_dir}"
+if [[ "$(stat -f %d "${work}")" != "$(stat -f %d "${day_dir}")" ]]; then
+  echo "the working folder ${work} and ${day_dir} are on different volumes: the archive would be copied, not renamed, into place" >&2
+  exit 1
+fi
 out="${work}/${name}.xcarchive"
 
 xcodebuild archive \
@@ -71,7 +78,6 @@ fi
 # the name is claimed with mkdir, which fails when the name exists, so two runs never take the same one; the next free name is
 # tried after a failed claim. The archive's contents move into the claimed folder, its Info.plist (which makes a folder an
 # archive for the Organizer) last. A failure removes the claim, which this run made, and nothing else.
-mkdir -p "${day_dir}"
 final="${day_dir}/${name}.xcarchive"
 n=1
 until mkdir "${final}" 2>/dev/null && claimed=${final}; do
