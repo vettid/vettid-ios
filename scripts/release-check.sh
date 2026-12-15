@@ -2139,10 +2139,14 @@ SHIM
 #!/bin/sh
 touch "$(pwd)/${tf}/meet/\${PPID}"
 i=0
-while [ "\$(ls "$(pwd)/${tf}/meet" | wc -l)" -lt 2 ] && [ "\${i}" -lt 200 ]; do
+while [ "\$(ls "$(pwd)/${tf}/meet" | grep -vc expired)" -lt 2 ] && [ "\${i}" -lt 200 ]; do
   sleep 0.1
   i=\$((i + 1))
 done
+if [ "\$(ls "$(pwd)/${tf}/meet" | grep -vc expired)" -lt 2 ]; then
+  touch "$(pwd)/${tf}/meet/expired"
+  exit 1
+fi
 exec /bin/mv "\$@"
 MEET
   chmod +x "${tf}/slow/mv"
@@ -2150,7 +2154,17 @@ MEET
   tf_first=$!
   (PATH="$(pwd)/${tf}/slow:${PATH}" tf_archive >/dev/null 2>&1) &
   tf_second=$!
-  wait "${tf_first}" && wait "${tf_second}" ||
+  # Both runs are always waited for (each ends by itself within the barrier's 20 seconds); a barrier that expired before both
+  # runs had left their markers is a failure of its own, named as such, and no run is left behind.
+  tf_first_status=0 tf_second_status=0
+  wait "${tf_first}" || tf_first_status=$?
+  wait "${tf_second}" || tf_second_status=$?
+  if [[ -e "${tf}/meet/expired" || "$(find "${tf}/meet" -type f ! -name expired | wc -l | tr -d ' ')" != 2 ]]; then
+    kill "${tf_first}" "${tf_second}" 2>/dev/null || true
+    echo "self-test FAILED: the two overlapping testflight-archive.sh runs did not both reach the move within the barrier's 20 seconds" >&2
+    exit 1
+  fi
+  [[ "${tf_first_status}" == 0 && "${tf_second_status}" == 0 ]] ||
     { echo "self-test FAILED: one of two overlapping testflight-archive.sh runs failed" >&2; exit 1; }
   for kept in "${tf_target}" "${tf_day}/VettID-Staging-202601020304-2.xcarchive"; do
     [[ -f "${kept}/Info.plist" && -d "${kept}/Products/Applications/VettID.app" && -d "${kept}/dSYMs" ]] ||
