@@ -696,21 +696,29 @@ GATE
 check_app_target() {
   local pbxproj=$1
   python3 -I - "${pbxproj}" AppDevStack "${APP_PRODUCTS}" "${GATE_SCRIPT}" <<'PY'
-import json, os, re, subprocess, sys
+import json, os, re, subprocess, sys, traceback
 path, devstack_dir, allowed, gate_script = sys.argv[1], sys.argv[2], set(sys.argv[3].split()), sys.argv[4]
 
-# A project file the reader cannot make sense of (bytes that are not UTF-8, an `objects` that is not a dictionary, an id that
-# resolves to nothing, a missing key) is refused with one line naming the problem, never a traceback. Anything that reaches
-# here is a malformed project: the exit is non-zero and the shell refuses it.
-def refuse_malformed(kind, value, _traceback):
+devstack = {f for f in os.listdir(devstack_dir) if f.endswith(".swift")}
+
+def one_line(value):
+    return " ".join(str(value).split())[:200]
+
+# A project file the reader cannot make sense of (a file that cannot be read, bytes that are not UTF-8, an `objects` that is
+# not a dictionary, an id that resolves to nothing, a missing key, nesting too deep to read) is refused with one line naming
+# the problem and the line of this check that met it, never a traceback. It is installed after the check's own folder was
+# listed, so that a missing folder of the check is not reported as a malformed project. Anything that reaches it is a
+# malformed project: the exit is non-zero and the shell refuses it.
+def refuse_malformed(kind, value, trace):
     if issubclass(kind, (UnicodeDecodeError, ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError, OSError)):
-        detail = " ".join(str(value).split())[:200]
-        sys.stderr.write("the project file is malformed (" + kind.__name__ + (": " + detail if detail else "") + ")\n")
+        frames = traceback.extract_tb(trace)
+        where = ", line " + str(frames[-1].lineno) if frames else ""
+        detail = one_line(value)
+        sys.stderr.write("the project file is malformed (" + kind.__name__ + (": " + detail if detail else "") + where + ")\n")
         os._exit(1)
-    sys.__excepthook__(kind, value, _traceback)
+    sys.__excepthook__(kind, value, trace)
 
 sys.excepthook = refuse_malformed
-devstack = {f for f in os.listdir(devstack_dir) if f.endswith(".swift")}
 text = open(path, encoding="utf-8").read()
 
 class Bad(Exception):
@@ -838,11 +846,11 @@ try:
     parsed = subprocess.run(["plutil", "-convert", "json", "-o", "-", path], capture_output=True, check=True)
     plutil_tree = json.loads(parsed.stdout)
 except (subprocess.CalledProcessError, OSError, ValueError) as e:
-    sys.exit("the project file does not parse: " + str(getattr(e, "stderr", b"") or e))
+    sys.exit("the project file does not parse: " + one_line(getattr(e, "stderr", b"") or e))
 try:
     project = parse_plist(text)
 except Bad as e:
-    sys.exit("the project file is refused: " + str(e))
+    sys.exit("the project file is refused: " + one_line(e))
 if project != plutil_tree:
     sys.exit("the project file reads differently for the strict reader of this check and for plutil")
 objects = project["objects"]
@@ -856,7 +864,7 @@ if tid not in objects.get(project["rootObject"], {}).get("targets", []):
 
 def obj(oid, what):
     if oid not in objects:
-        sys.exit("the project file has no object " + oid + " (" + what + ")")
+        sys.exit("the project file has no object " + one_line(oid) + " (" + what + ")")
     return objects[oid]
 
 # The gate phase's whole object, as xcodegen writes it (the script as the project's string holds it, once decoded). Every key
@@ -894,7 +902,7 @@ products = []
 for pid in target.get("packageProductDependencies", []):
     dep = obj(pid, "a package product of VettID")
     if dep.get("isa") != "XCSwiftPackageProductDependency":
-        sys.exit("the VettID target's package product " + pid + " is a " + str(dep.get("isa")) + ", expected XCSwiftPackageProductDependency")
+        sys.exit("the VettID target's package product " + one_line(pid) + " is a " + one_line(dep.get("isa")) + ", expected XCSwiftPackageProductDependency")
     products.append(dep.get("productName", "<unresolved " + pid + ">"))
 sources_phases = [o for _, o in phases if o.get("isa") == "PBXSourcesBuildPhase"]
 if not products or len(sources_phases) != 1:
@@ -1340,25 +1348,42 @@ if [[ ${SELF_TEST} -eq 1 ]]; then
       exit 1
     fi
   done
-  # A malformed project file is refused with one line naming the problem and no traceback: bytes that are not UTF-8 (a decode
-  # error), an `objects` that is a list (a type error), a VettID target in a project without its rootObject (a key error).
-  printf '// \377\376\n{ archiveVersion = 1; objects = { }; }\n' >"${planted_pbx}"
-  expect_malformed() {
-    local what=$1 errors
-    if errors=$(check_app_target "${planted_pbx}" 2>&1 >/dev/null); then
+  # A malformed project file is refused with one line naming the problem and no traceback: a file that is not there (an OS
+  # error), bytes that are not UTF-8 (a decode error), an `objects` that is a list (an attribute error), a rootObject that is
+  # a list (a type error), a VettID target in a project without its rootObject (a key error), nesting too deep to read (a
+  # recursion error); and a refusal of the strict reader stays on one line when the key it names holds a line break.
+  expect_one_line() {
+    local what=$1 marker=$2 file=${3:-${planted_pbx}} errors
+    if errors=$(check_app_target "${file}" 2>&1 >/dev/null); then
       echo "self-test FAILED: the target check accepted ${what}" >&2
       exit 1
     fi
-    grep -qF "the project file is malformed (" <<<"${errors}" && ! grep -qF "Traceback" <<<"${errors}" &&
-      [[ "$(grep -c . <<<"${errors}")" == 1 ]] ||
+    grep -qF "${marker}" <<<"${errors}" && ! grep -qF "Traceback" <<<"${errors}" &&
+      [[ "$(grep -c . <<<"${errors}")" == 1 && "$(wc -l <<<"${errors}" | tr -d ' ')" == 1 ]] ||
       { echo "self-test FAILED: ${what} was not refused with one line naming the problem: ${errors}" >&2; exit 1; }
   }
+  expect_malformed() { expect_one_line "$1" "the project file is malformed (" "${2:-${planted_pbx}}"; }
+  rm -f "${planted_pbx}.missing"
+  expect_malformed "a project file that is not there (OS error)" "${planted_pbx}.missing"
+  printf '// \377\376\n{ archiveVersion = 1; objects = { }; }\n' >"${planted_pbx}"
   expect_malformed "a project file that is not UTF-8 (decode error)"
   printf '{ archiveVersion = 1; objects = ( ); rootObject = ROOT; }\n' >"${planted_pbx}"
-  expect_malformed "a project file whose objects is a list (type error)"
+  expect_malformed "a project file whose objects is a list (attribute error)"
+  printf '{ archiveVersion = 1; objects = { T1 = { isa = PBXNativeTarget; name = VettID; }; }; rootObject = ( ); }\n' >"${planted_pbx}"
+  expect_malformed "a project file whose rootObject is a list (type error)"
   printf '{ archiveVersion = 1; objects = { T1 = { isa = PBXNativeTarget; name = VettID; }; }; }\n' >"${planted_pbx}"
   expect_malformed "a project file without its rootObject (key error)"
-  echo "self-test: the target check refuses a malformed project file (decode, type and key errors) in one line, with no traceback"
+  # plutil itself refuses nesting past 512 levels, so a file the strict reader cannot recurse through never gets that far with
+  # the real plutil: a plutil that accepts anything (it prints an empty dictionary) lets the reader meet the nesting.
+  mkdir -p "${OUT}/planted/plutil-any"
+  printf '#!/bin/sh\necho "{}"\n' >"${OUT}/planted/plutil-any/plutil"
+  chmod +x "${OUT}/planted/plutil-any/plutil"
+  python3 -I -c 'import sys; sys.stdout.write("{ archiveVersion = 1; objects = { }; deep = " + "(" * 5000 + ")" * 5000 + "; }\n")' >"${planted_pbx}"
+  PATH="$(pwd)/${OUT}/planted/plutil-any:${PATH}" expect_malformed "a project file nested too deep to read (recursion error)"
+  rm -rf "${OUT}/planted/plutil-any"
+  printf '{ archiveVersion = 1; objects = { }; "a\\nb" = 1; "a\\nb" = 2; }\n' >"${planted_pbx}"
+  expect_one_line "a project file with a repeated key that holds a line break" "the project file"
+  echo "self-test: the target check refuses a malformed project file (OS, decode, attribute, type, key and recursion errors) and a repeated key with a line break in one line, with no traceback"
   sed 's|name = "Release log gate";|name = "Another gate";|' VettID.xcodeproj/project.pbxproj >"${planted_pbx}"
   if cmp -s "${planted_pbx}" VettID.xcodeproj/project.pbxproj || check_app_target "${planted_pbx}" >/dev/null 2>&1; then
     echo "self-test FAILED: the target check accepted a VettID target whose script phase is not the release log gate" >&2
