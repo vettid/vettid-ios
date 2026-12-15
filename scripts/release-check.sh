@@ -195,7 +195,7 @@ check_no_production_pins() {
   else
     problems+=("${out}")
   fi
-  if out=$(entries_named "${app}" "${PINS_DIR}" 2>&1); then
+  if out=$(entries_named "${app}" "${PINS_DIR}" -iname 2>&1); then
     while IFS= read -r f; do [[ -z "${f}" ]] || problems+=("the app holds a ${PINS_DIR} entry: ${f}"); done <<<"${out}"
   else
     problems+=("${out}")
@@ -1980,6 +1980,17 @@ PY
     exit 1
   fi
   grep -qF "holds a ${PINS_DIR} entry" <<<"${errors}" || { echo "self-test FAILED: refused without naming the folder: ${errors}" >&2; exit 1; }
+  # The same folder named in another case is refused too, on a case-sensitive volume as on any other.
+  rmdir "${gate_copy}/${PINS_DIR}"
+  mkdir "${gate_copy}/ReleaseLog-Pins-Production"
+  if errors=$(check_no_production_pins "${gate_copy}" 2>&1 >/dev/null); then
+    echo "self-test FAILED: the production pins check accepted a Staging app with a pins folder in another case" >&2
+    exit 1
+  fi
+  grep -qF "ReleaseLog-Pins-Production" <<<"${errors}" ||
+    { echo "self-test FAILED: refused the mixed-case pins folder without naming it: ${errors}" >&2; exit 1; }
+  rmdir "${gate_copy}/ReleaseLog-Pins-Production"
+  mkdir "${gate_copy}/${PINS_DIR}"
   # A symbolic link of that name, to a folder of another name, is refused too.
   mv "${gate_copy}/${PINS_DIR}" "${gate_copy}/other-pins"
   ln -s other-pins "${gate_copy}/${PINS_DIR}"
