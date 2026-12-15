@@ -711,7 +711,7 @@ def one_line(value):
 # malformed project: the exit is non-zero and the shell refuses it.
 def refuse_malformed(kind, value, trace):
     if issubclass(kind, (UnicodeDecodeError, ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError, OSError)):
-        frames = traceback.extract_tb(trace)
+        frames = [f for f in traceback.extract_tb(trace) if f.filename == "<stdin>"]
         where = ", line " + str(frames[-1].lineno) if frames else ""
         detail = one_line(value)
         sys.stderr.write("the project file is malformed (" + kind.__name__ + (": " + detail if detail else "") + where + ")\n")
@@ -914,7 +914,7 @@ for bid in sources_phases[0].get("files", []):
 if not sources:
     sys.exit("the VettID target's Sources phase is empty")
 if set(products) != allowed or len(products) != len(allowed):
-    sys.exit("the VettID target links " + ", ".join(sorted(set(products) ^ allowed)) + " against the allowlist")
+    sys.exit("the VettID target links " + one_line(", ".join(sorted(set(products) ^ allowed))) + " against the allowlist")
 bad = [f for f in sources if f in devstack]
 if bad:
     sys.exit("the VettID target compiles TEST-only " + ", ".join(bad))
@@ -2261,7 +2261,7 @@ MEET
   tf_single_status=0
   wait "${tf_single}" || tf_single_status=$?
   tf_waited=$((SECONDS - tf_start))
-  if [[ "${tf_single_status}" == 0 || ! -e "${tf}/meet/expired" ]] || kill -0 "${tf_single}" 2>/dev/null ||
+  if [[ "${tf_single_status}" == 0 || ! -e "${tf}/meet/expired" ]] ||
     [[ -n "$(find "${tf}/negout" -name '*.xcarchive' -print -quit)" ||
       -n "$(find "${tf_parent}" -maxdepth 1 -name '.testflight-archive.*' -print -quit)" ]]; then
     echo "self-test FAILED: a testflight-archive.sh run alone at the barrier did not fail without moving, or left a claim or working folder" >&2
@@ -2289,9 +2289,10 @@ MEET
   # A working folder that is on another volume than the day folder (an archives folder that is a mount point) is refused before
   # anything is built, naming the problem. A stat shim reports another device for the working folder.
   mkdir -p "${tf}/difvol" "${tf}/volout"
-  printf '#!/bin/sh\ncase "$3" in */.testflight-archive.*) echo 1; exit 0 ;; esac\nexec /usr/bin/stat "$@"\n' >"${tf}/difvol/stat"
+  # The shim is named through TESTFLIGHT_ARCHIVE_STAT, the script's override for this self-test; it looks at the last argument.
+  printf '#!/bin/sh\nfor a; do p=$a; done\ncase "$p" in */.testflight-archive.*) echo 1; exit 0 ;; esac\nexec /usr/bin/stat "$@"\n' >"${tf}/difvol/stat"
   chmod +x "${tf}/difvol/stat"
-  if errors=$(PATH="$(pwd)/${tf}/difvol:${PATH}" tf_archive_in "$(pwd)/${tf}/volout" 2>&1 >/dev/null); then
+  if errors=$(TESTFLIGHT_ARCHIVE_STAT="$(pwd)/${tf}/difvol/stat" tf_archive_in "$(pwd)/${tf}/volout" 2>&1 >/dev/null); then
     echo "self-test FAILED: testflight-archive.sh went on although the working folder is on another volume than the archives" >&2
     exit 1
   fi
@@ -2299,7 +2300,39 @@ MEET
     [[ -z "$(find "${tf}/volout" -name '*.xcarchive' -print -quit)" &&
       -z "$(find "${tf_parent}" -maxdepth 1 -name '.testflight-archive.*' -print -quit)" ]] ||
     { echo "self-test FAILED: the refusal for another volume did not name it, or left a working folder or a claim: ${errors}" >&2; exit 1; }
+  [[ ! -e "${tf}/volout/2026-01-02" ]] ||
+    { echo "self-test FAILED: a refused run left the day folder it made" >&2; exit 1; }
   rm -rf "${tf}/difvol" "${tf}/volout"
+  # A day folder that is a symbolic link to a folder on another volume is refused too (the check follows the link, and reads the
+  # physical folder), leaving no working folder, no archive and no claim. The shim reports another device for any path in "othervol".
+  mkdir -p "${tf}/lnkvol" "${tf}/lnkout" "${tf}/othervol/real"
+  printf '#!/bin/sh\nfor a; do p=$a; done\ncase "$p" in */othervol/*) echo 7; exit 0 ;; esac\nexec /usr/bin/stat "$@"\n' >"${tf}/lnkvol/stat"
+  chmod +x "${tf}/lnkvol/stat"
+  ln -s "$(pwd)/${tf}/othervol/real" "${tf}/lnkout/2026-01-02"
+  if errors=$(TESTFLIGHT_ARCHIVE_STAT="$(pwd)/${tf}/lnkvol/stat" tf_archive_in "$(pwd)/${tf}/lnkout" 2>&1 >/dev/null); then
+    echo "self-test FAILED: testflight-archive.sh went on although the day folder is a link to another volume" >&2
+    exit 1
+  fi
+  grep -qF "are on different volumes" <<<"${errors}" &&
+    [[ -z "$(find "${tf}/othervol" "${tf}/lnkout" -name '*.xcarchive' -print -quit)" &&
+      -z "$(find "${tf_parent}" -maxdepth 1 -name '.testflight-archive.*' -print -quit)" ]] ||
+    { echo "self-test FAILED: the refusal for a linked day folder on another volume did not name it, or left a working folder or a claim: ${errors}" >&2; exit 1; }
+  rm -rf "${tf}/lnkvol" "${tf}/lnkout" "${tf}/othervol"
+  # A stat that fails, or prints nothing, is never taken for the same volume: the run is refused, and leaves nothing (the day
+  # folder this run made included).
+  mkdir -p "${tf}/badstat" "${tf}/badout"
+  for tf_bad in 'exit 1' 'exit 0'; do
+    printf '#!/bin/sh\n%s\n' "${tf_bad}" >"${tf}/badstat/stat"
+    chmod +x "${tf}/badstat/stat"
+    if errors=$(TESTFLIGHT_ARCHIVE_STAT="$(pwd)/${tf}/badstat/stat" tf_archive_in "$(pwd)/${tf}/badout" 2>&1 >/dev/null); then
+      echo "self-test FAILED: testflight-archive.sh went on although stat gave no device (${tf_bad})" >&2
+      exit 1
+    fi
+    [[ -n "${errors}" && -z "$(find "${tf}/badout" -name '*.xcarchive' -print -quit)" && ! -e "${tf}/badout/2026-01-02" &&
+      -z "$(find "${tf_parent}" -maxdepth 1 -name '.testflight-archive.*' -print -quit)" ]] ||
+      { echo "self-test FAILED: a failing stat (${tf_bad}) was not refused with a message, or left a working folder, claim or day folder: ${errors}" >&2; exit 1; }
+  done
+  rm -rf "${tf}/badstat" "${tf}/badout"
   # A run that fails after it claimed its name (its mv fails) removes the claim and its working folder, and leaves the archives
   # already there whole.
   mkdir -p "${tf}/failmv"
