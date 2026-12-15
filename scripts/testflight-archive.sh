@@ -30,15 +30,42 @@ archives=${TESTFLIGHT_ARCHIVE_ROOT:-${HOME}/Library/Developer/Xcode/Archives}
 day_dir="${archives}/${build:0:4}-${build:4:2}-${build:6:2}"
 name="VettID-${config}-${build}"
 
-# The archive is made, and checked, in a folder that belongs to this run alone, and moves to its place only after every check
-# has passed. Any failure removes that folder and nothing else: an archive of an earlier run, checked or not, is never touched,
-# and no unchecked or refused archive reaches the Organizer's folder.
+# The archive is made, and checked, in a folder that belongs to this run alone, beside the Archives folder and never inside it:
+# in its physical parent (the parent of the folder Archives points to, when it is a symbolic link). The temporary folder is
+# never inside the Organizer's folder. The move into place is meant to be a rename on one volume, so the run refuses, before
+# it builds anything, when the working folder and the day folder are on different volumes (an Archives folder that is a mount
+# point, say). The archive moves to its place only after every check has passed. Any failure removes that folder, and the day
+# folder when this run made it and it is still empty, and nothing else: an archive of an earlier run, checked or not, is never
+# touched, and no unchecked or refused archive reaches the Organizer's folder.
 mkdir -p "${archives}"
-work=$(mktemp -d "${archives}/.testflight-archive.XXXXXX")
+archives_parent=$(CDPATH= cd -P -- "${archives}/.." && pwd -P)
 # claimed names the folder this run made as its claim (below); the trap removes it too, so that a failure at any point after
-# the claim leaves nothing of this run behind, and nothing of another run's is ever named here.
-claimed=
-trap 'rm -rf "${work}"; [[ -z "${claimed}" ]] || rm -rf "${claimed}"' EXIT
+# the claim leaves nothing of this run behind, and nothing of another run's is ever named here. The trap is set before the
+# working folder is made, so that no failure after it leaves the folder behind.
+# day_made names the day folder when this run made it (rmdir removes it only while it is empty).
+work= claimed= day_made=
+trap '[[ -z "${work}" ]] || rm -rf "${work}"; [[ -z "${claimed}" ]] || rm -rf "${claimed}"; [[ -z "${day_made}" ]] || rmdir "${day_made}" 2>/dev/null || true' EXIT
+work=$(mktemp -d "${archives_parent}/.testflight-archive.XXXXXX")
+# The day folder is resolved physically (it may be a symbolic link), and the check and the move both use that path.
+day_existed=1
+[[ -d "${day_dir}" ]] || day_existed=
+mkdir -p "${day_dir}"
+day_dir=$(CDPATH= cd -P -- "${day_dir}" && pwd -P) || { echo "could not resolve the day folder ${day_dir}" >&2; exit 1; }
+[[ -n "${day_existed}" ]] || day_made=${day_dir}
+# The device ids come from /usr/bin/stat (following links), never from PATH's. TESTFLIGHT_ARCHIVE_STAT replaces it for the release
+# check's self-test only. Each id is read by a checked command and must be all digits, or the run refuses: a failing stat is
+# never taken for "the same volume".
+stat_cmd=${TESTFLIGHT_ARCHIVE_STAT:-/usr/bin/stat}
+work_dev=$("${stat_cmd}" -L -f %d "${work}") || { echo "could not read the device of the working folder ${work}" >&2; exit 1; }
+day_dev=$("${stat_cmd}" -L -f %d "${day_dir}") || { echo "could not read the device of ${day_dir}" >&2; exit 1; }
+if [[ ! "${work_dev}" =~ ^[0-9]+$ || ! "${day_dev}" =~ ^[0-9]+$ ]]; then
+  echo "the device of ${work} or ${day_dir} is not a number: refusing to compare them" >&2
+  exit 1
+fi
+if [[ "${work_dev}" != "${day_dev}" ]]; then
+  echo "the working folder ${work} and ${day_dir} are on different volumes: the archive would be copied, not renamed, into place" >&2
+  exit 1
+fi
 out="${work}/${name}.xcarchive"
 
 xcodebuild archive \
@@ -67,7 +94,6 @@ fi
 # the name is claimed with mkdir, which fails when the name exists, so two runs never take the same one; the next free name is
 # tried after a failed claim. The archive's contents move into the claimed folder, its Info.plist (which makes a folder an
 # archive for the Organizer) last. A failure removes the claim, which this run made, and nothing else.
-mkdir -p "${day_dir}"
 final="${day_dir}/${name}.xcarchive"
 n=1
 until mkdir "${final}" 2>/dev/null && claimed=${final}; do

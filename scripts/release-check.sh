@@ -195,7 +195,7 @@ check_no_production_pins() {
   else
     problems+=("${out}")
   fi
-  if out=$(entries_named "${app}" "${PINS_DIR}" 2>&1); then
+  if out=$(entries_named "${app}" "${PINS_DIR}" -iname 2>&1); then
     while IFS= read -r f; do [[ -z "${f}" ]] || problems+=("the app holds a ${PINS_DIR} entry: ${f}"); done <<<"${out}"
   else
     problems+=("${out}")
@@ -696,9 +696,29 @@ GATE
 check_app_target() {
   local pbxproj=$1
   python3 -I - "${pbxproj}" AppDevStack "${APP_PRODUCTS}" "${GATE_SCRIPT}" <<'PY'
-import json, os, re, subprocess, sys
+import json, os, re, subprocess, sys, traceback
 path, devstack_dir, allowed, gate_script = sys.argv[1], sys.argv[2], set(sys.argv[3].split()), sys.argv[4]
+
 devstack = {f for f in os.listdir(devstack_dir) if f.endswith(".swift")}
+
+def one_line(value):
+    return " ".join(str(value).split())[:200]
+
+# A project file the reader cannot make sense of (a file that cannot be read, bytes that are not UTF-8, an `objects` that is
+# not a dictionary, an id that resolves to nothing, a missing key, nesting too deep to read) is refused with one line naming
+# the problem and the line of this check that met it, never a traceback. It is installed after the check's own folder was
+# listed, so that a missing folder of the check is not reported as a malformed project. Anything that reaches it is a
+# malformed project: the exit is non-zero and the shell refuses it.
+def refuse_malformed(kind, value, trace):
+    if issubclass(kind, (UnicodeDecodeError, ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError, OSError)):
+        frames = [f for f in traceback.extract_tb(trace) if f.filename == "<stdin>"]
+        where = ", line " + str(frames[-1].lineno) if frames else ""
+        detail = one_line(value)
+        sys.stderr.write("the project file is malformed (" + kind.__name__ + (": " + detail if detail else "") + where + ")\n")
+        os._exit(1)
+    sys.__excepthook__(kind, value, trace)
+
+sys.excepthook = refuse_malformed
 text = open(path, encoding="utf-8").read()
 
 class Bad(Exception):
@@ -826,11 +846,11 @@ try:
     parsed = subprocess.run(["plutil", "-convert", "json", "-o", "-", path], capture_output=True, check=True)
     plutil_tree = json.loads(parsed.stdout)
 except (subprocess.CalledProcessError, OSError, ValueError) as e:
-    sys.exit("the project file does not parse: " + str(getattr(e, "stderr", b"") or e))
+    sys.exit("the project file does not parse: " + one_line(getattr(e, "stderr", b"") or e))
 try:
     project = parse_plist(text)
 except Bad as e:
-    sys.exit("the project file is refused: " + str(e))
+    sys.exit("the project file is refused: " + one_line(e))
 if project != plutil_tree:
     sys.exit("the project file reads differently for the strict reader of this check and for plutil")
 objects = project["objects"]
@@ -844,7 +864,7 @@ if tid not in objects.get(project["rootObject"], {}).get("targets", []):
 
 def obj(oid, what):
     if oid not in objects:
-        sys.exit("the project file has no object " + oid + " (" + what + ")")
+        sys.exit("the project file has no object " + one_line(oid) + " (" + what + ")")
     return objects[oid]
 
 # The gate phase's whole object, as xcodegen writes it (the script as the project's string holds it, once decoded). Every key
@@ -882,7 +902,7 @@ products = []
 for pid in target.get("packageProductDependencies", []):
     dep = obj(pid, "a package product of VettID")
     if dep.get("isa") != "XCSwiftPackageProductDependency":
-        sys.exit("the VettID target's package product " + pid + " is a " + str(dep.get("isa")) + ", expected XCSwiftPackageProductDependency")
+        sys.exit("the VettID target's package product " + one_line(pid) + " is a " + one_line(dep.get("isa")) + ", expected XCSwiftPackageProductDependency")
     products.append(dep.get("productName", "<unresolved " + pid + ">"))
 sources_phases = [o for _, o in phases if o.get("isa") == "PBXSourcesBuildPhase"]
 if not products or len(sources_phases) != 1:
@@ -894,7 +914,7 @@ for bid in sources_phases[0].get("files", []):
 if not sources:
     sys.exit("the VettID target's Sources phase is empty")
 if set(products) != allowed or len(products) != len(allowed):
-    sys.exit("the VettID target links " + ", ".join(sorted(set(products) ^ allowed)) + " against the allowlist")
+    sys.exit("the VettID target links " + one_line(", ".join(sorted(set(products) ^ allowed))) + " against the allowlist")
 bad = [f for f in sources if f in devstack]
 if bad:
     sys.exit("the VettID target compiles TEST-only " + ", ".join(bad))
@@ -1328,6 +1348,42 @@ if [[ ${SELF_TEST} -eq 1 ]]; then
       exit 1
     fi
   done
+  # A malformed project file is refused with one line naming the problem and no traceback: a file that is not there (an OS
+  # error), bytes that are not UTF-8 (a decode error), an `objects` that is a list (an attribute error), a rootObject that is
+  # a list (a type error), a VettID target in a project without its rootObject (a key error), nesting too deep to read (a
+  # recursion error); and a refusal of the strict reader stays on one line when the key it names holds a line break.
+  expect_one_line() {
+    local what=$1 marker=$2 file=${3:-${planted_pbx}} errors
+    if errors=$(check_app_target "${file}" 2>&1 >/dev/null); then
+      echo "self-test FAILED: the target check accepted ${what}" >&2
+      exit 1
+    fi
+    grep -qF "${marker}" <<<"${errors}" && ! grep -qF "Traceback" <<<"${errors}" &&
+      [[ "$(grep -c . <<<"${errors}")" == 1 && "$(wc -l <<<"${errors}" | tr -d ' ')" == 1 ]] ||
+      { echo "self-test FAILED: ${what} was not refused with one line naming the problem: ${errors}" >&2; exit 1; }
+  }
+  expect_malformed() { expect_one_line "$1" "the project file is malformed (" "${2:-${planted_pbx}}"; }
+  rm -f "${planted_pbx}.missing"
+  expect_malformed "a project file that is not there (OS error)" "${planted_pbx}.missing"
+  printf '// \377\376\n{ archiveVersion = 1; objects = { }; }\n' >"${planted_pbx}"
+  expect_malformed "a project file that is not UTF-8 (decode error)"
+  printf '{ archiveVersion = 1; objects = ( ); rootObject = ROOT; }\n' >"${planted_pbx}"
+  expect_malformed "a project file whose objects is a list (attribute error)"
+  printf '{ archiveVersion = 1; objects = { T1 = { isa = PBXNativeTarget; name = VettID; }; }; rootObject = ( ); }\n' >"${planted_pbx}"
+  expect_malformed "a project file whose rootObject is a list (type error)"
+  printf '{ archiveVersion = 1; objects = { T1 = { isa = PBXNativeTarget; name = VettID; }; }; }\n' >"${planted_pbx}"
+  expect_malformed "a project file without its rootObject (key error)"
+  # plutil itself refuses nesting past 512 levels, so a file the strict reader cannot recurse through never gets that far with
+  # the real plutil: a plutil that accepts anything (it prints an empty dictionary) lets the reader meet the nesting.
+  mkdir -p "${OUT}/planted/plutil-any"
+  printf '#!/bin/sh\necho "{}"\n' >"${OUT}/planted/plutil-any/plutil"
+  chmod +x "${OUT}/planted/plutil-any/plutil"
+  python3 -I -c 'import sys; sys.stdout.write("{ archiveVersion = 1; objects = { }; deep = " + "(" * 5000 + ")" * 5000 + "; }\n")' >"${planted_pbx}"
+  PATH="$(pwd)/${OUT}/planted/plutil-any:${PATH}" expect_malformed "a project file nested too deep to read (recursion error)"
+  rm -rf "${OUT}/planted/plutil-any"
+  printf '{ archiveVersion = 1; objects = { }; "a\\nb" = 1; "a\\nb" = 2; }\n' >"${planted_pbx}"
+  expect_one_line "a project file with a repeated key that holds a line break" "the project file"
+  echo "self-test: the target check refuses a malformed project file (OS, decode, attribute, type, key and recursion errors) and a repeated key with a line break in one line, with no traceback"
   sed 's|name = "Release log gate";|name = "Another gate";|' VettID.xcodeproj/project.pbxproj >"${planted_pbx}"
   if cmp -s "${planted_pbx}" VettID.xcodeproj/project.pbxproj || check_app_target "${planted_pbx}" >/dev/null 2>&1; then
     echo "self-test FAILED: the target check accepted a VettID target whose script phase is not the release log gate" >&2
@@ -1980,6 +2036,17 @@ PY
     exit 1
   fi
   grep -qF "holds a ${PINS_DIR} entry" <<<"${errors}" || { echo "self-test FAILED: refused without naming the folder: ${errors}" >&2; exit 1; }
+  # The same folder named in another case is refused too, on a case-sensitive volume as on any other.
+  rmdir "${gate_copy}/${PINS_DIR}"
+  mkdir "${gate_copy}/ReleaseLog-Pins-Production"
+  if errors=$(check_no_production_pins "${gate_copy}" 2>&1 >/dev/null); then
+    echo "self-test FAILED: the production pins check accepted a Staging app with a pins folder in another case" >&2
+    exit 1
+  fi
+  grep -qF "ReleaseLog-Pins-Production" <<<"${errors}" ||
+    { echo "self-test FAILED: refused the mixed-case pins folder without naming it: ${errors}" >&2; exit 1; }
+  rmdir "${gate_copy}/ReleaseLog-Pins-Production"
+  mkdir "${gate_copy}/${PINS_DIR}"
   # A symbolic link of that name, to a folder of another name, is refused too.
   mv "${gate_copy}/${PINS_DIR}" "${gate_copy}/other-pins"
   ln -s other-pins "${gate_copy}/${PINS_DIR}"
@@ -2084,7 +2151,21 @@ SHIM
   chmod +x "${tf}/bin/date"
   tf_day="${tf}/out/2026-01-02"
   tf_target="${tf_day}/VettID-Staging-202601020304.xcarchive"
-  tf_archive() { PATH="$(pwd)/${tf}/bin:${PATH}" TESTFLIGHT_ARCHIVE_ROOT="$(pwd)/${tf}/out" scripts/testflight-archive.sh Staging; }
+  tf_archive_in() { PATH="$(pwd)/${tf}/bin:${PATH}" TESTFLIGHT_ARCHIVE_ROOT="$1" scripts/testflight-archive.sh Staging; }
+  tf_archive() { tf_archive_in "$(pwd)/${tf}/out"; }
+  # The mv shims log each move's source; every source must lie in a working folder (.testflight-archive.*) that is a direct
+  # child of the expected folder, the physical parent of the archives folder (given as a path with no link in it).
+  tf_parent_is() {
+    local expected=$1 log=$2 line
+    [[ -s "${log}" ]] || return 1
+    while IFS= read -r line; do
+      case "${line}" in
+        */.testflight-archive.*/*) [[ "${line%%/.testflight-archive.*}" == "${expected}" ]] || return 1 ;;
+        *) return 1 ;;
+      esac
+    done <"${log}"
+  }
+  tf_parent=$(cd -P "${tf}" && pwd -P)
   cp -R "${OUT}/Staging.xcarchive" "${tf}/archive.xcarchive"
   tf_archive >/dev/null 2>&1 || { echo "self-test FAILED: testflight-archive.sh refused the Staging archive as built" >&2; exit 1; }
   [[ -n "$(find "${tf}/out" -name '*.xcarchive' -maxdepth 2 -print -quit)" ]] ||
@@ -2116,22 +2197,27 @@ SHIM
     { echo "self-test FAILED: testflight-archive.sh wrote into an earlier archive of the same name" >&2; exit 1; }
   [[ -d "${tf_day}/VettID-Staging-202601020304-2.xcarchive/Products" ]] ||
     { echo "self-test FAILED: testflight-archive.sh did not keep the new archive under the next free name" >&2; exit 1; }
-  [[ "$(find "${tf}/out" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" == 1 ]] ||
-    { echo "self-test FAILED: testflight-archive.sh left its working folder behind" >&2; exit 1; }
+  [[ "$(find "${tf}/out" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" == 1 && -z "$(find "${tf}" -maxdepth 1 -name '.testflight-archive.*' -print -quit)" ]] ||
+    { echo "self-test FAILED: testflight-archive.sh left its working folder behind, or made it inside the archives folder" >&2; exit 1; }
   # Two runs at the same time, in the same minute: both pass their checks and reach the move together. A mv shim makes them
   # meet there: each run leaves a marker named for its own process, then waits (up to 20 seconds) until a marker of the other
   # run is there too, so that a name chosen before the move would be the same for both. Both archives end up whole under
   # distinct names, neither inside the other, and no claim or working folder is left.
-  rm -rf "${tf}/out" "${tf}/meet"
+  rm -rf "${tf}/out" "${tf}/meet" "${tf}/mvlog"
   mkdir -p "${tf}/out" "${tf}/slow" "${tf}/meet"
   cat >"${tf}/slow/mv" <<MEET
 #!/bin/sh
 touch "$(pwd)/${tf}/meet/\${PPID}"
+printf '%s\\n' "\$2" >>"$(pwd)/${tf}/mvlog"
 i=0
-while [ "\$(ls "$(pwd)/${tf}/meet" | wc -l)" -lt 2 ] && [ "\${i}" -lt 200 ]; do
+while [ "\$(ls "$(pwd)/${tf}/meet" | grep -vc expired)" -lt 2 ] && [ "\${i}" -lt "\${TF_MEET_LIMIT:-200}" ]; do
   sleep 0.1
   i=\$((i + 1))
 done
+if [ "\$(ls "$(pwd)/${tf}/meet" | grep -vc expired)" -lt 2 ]; then
+  touch "$(pwd)/${tf}/meet/expired"
+  exit 1
+fi
 exec /bin/mv "\$@"
 MEET
   chmod +x "${tf}/slow/mv"
@@ -2139,8 +2225,23 @@ MEET
   tf_first=$!
   (PATH="$(pwd)/${tf}/slow:${PATH}" tf_archive >/dev/null 2>&1) &
   tf_second=$!
-  wait "${tf_first}" && wait "${tf_second}" ||
+  # Both runs are always waited for (each ends by itself within the barrier's 20 seconds, by default); a barrier that expired before both
+  # runs had left their markers is a failure of its own, named as such, and no run is left behind.
+  tf_first_status=0 tf_second_status=0
+  wait "${tf_first}" || tf_first_status=$?
+  wait "${tf_second}" || tf_second_status=$?
+  if [[ -e "${tf}/meet/expired" || "$(find "${tf}/meet" -type f ! -name expired | wc -l | tr -d ' ')" != 2 ]]; then
+    echo "self-test FAILED: the two overlapping testflight-archive.sh runs did not both reach the move within the barrier's 20 seconds" >&2
+    exit 1
+  fi
+  [[ "${tf_first_status}" == 0 && "${tf_second_status}" == 0 ]] ||
     { echo "self-test FAILED: one of two overlapping testflight-archive.sh runs failed" >&2; exit 1; }
+  # The move's sources (the mv shim logged each one) show where the working archive was: beside the archives folder, never
+  # inside it.
+  tf_parent_is "${tf_parent}" "${tf}/mvlog" ||
+    { echo "self-test FAILED: testflight-archive.sh did not build its working archive directly in ${tf_parent}: $(head -n 1 "${tf}/mvlog" 2>/dev/null)" >&2; exit 1; }
+  [[ -z "$(find "${tf_parent}" -maxdepth 1 -name '.testflight-archive.*' -print -quit)" ]] ||
+    { echo "self-test FAILED: two overlapping testflight-archive.sh runs left a working folder behind" >&2; exit 1; }
   for kept in "${tf_target}" "${tf_day}/VettID-Staging-202601020304-2.xcarchive"; do
     [[ -f "${kept}/Info.plist" && -d "${kept}/Products/Applications/VettID.app" && -d "${kept}/dSYMs" ]] ||
       { echo "self-test FAILED: two overlapping testflight-archive.sh runs left ${kept##*/} incomplete or missing" >&2; exit 1; }
@@ -2149,6 +2250,89 @@ MEET
     "$(find "${tf_day}" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" == 2 &&
     -z "$(find "${tf_day}" -mindepth 2 -name '*.xcarchive' -print -quit)" ]] ||
     { echo "self-test FAILED: two overlapping testflight-archive.sh runs nested an archive or left files behind" >&2; exit 1; }
+  # The barrier itself holds: one run alone at the shim (the other is withheld) waits out a short barrier (20 steps of 0.1
+  # second, through TF_MEET_LIMIT) for a partner that never comes, then fails without moving anything. A shim that stops
+  # waiting, or that lets the run through, is caught here; the run is waited for, so none is left behind.
+  rm -rf "${tf}/meet" "${tf}/negout"
+  mkdir -p "${tf}/meet" "${tf}/negout"
+  tf_start=${SECONDS}
+  (TF_MEET_LIMIT=20 PATH="$(pwd)/${tf}/slow:${PATH}" tf_archive_in "$(pwd)/${tf}/negout" >/dev/null 2>&1) &
+  tf_single=$!
+  tf_single_status=0
+  wait "${tf_single}" || tf_single_status=$?
+  tf_waited=$((SECONDS - tf_start))
+  if [[ "${tf_single_status}" == 0 || ! -e "${tf}/meet/expired" ]] ||
+    [[ -n "$(find "${tf}/negout" -name '*.xcarchive' -print -quit)" ||
+      -n "$(find "${tf_parent}" -maxdepth 1 -name '.testflight-archive.*' -print -quit)" ]]; then
+    echo "self-test FAILED: a testflight-archive.sh run alone at the barrier did not fail without moving, or left a claim or working folder" >&2
+    exit 1
+  fi
+  [[ "${tf_waited}" -ge 2 ]] ||
+    { echo "self-test FAILED: a testflight-archive.sh run alone at the barrier did not wait for a partner" >&2; exit 1; }
+  rm -rf "${tf}/meet" "${tf}/negout"
+  # An Archives folder that is a symbolic link: the working folder is made directly in the physical parent of the folder it
+  # points to (not in the parent of the link, and not above it), and no working folder is left behind.
+  mkdir -p "${tf}/linkdir" "${tf}/elsewhere/real" "${tf}/logmv"
+  ln -s "$(pwd)/${tf}/elsewhere/real" "${tf}/linkdir/archives"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$2" >>"%s/mvlog-link"\nexec /bin/mv "$@"\n' "$(pwd)/${tf}" >"${tf}/logmv/mv"
+  chmod +x "${tf}/logmv/mv"
+  rm -f "${tf}/mvlog-link"
+  PATH="$(pwd)/${tf}/logmv:${PATH}" tf_archive_in "$(pwd)/${tf}/linkdir/archives" >/dev/null 2>&1 ||
+    { echo "self-test FAILED: testflight-archive.sh refused an archives folder that is a symbolic link" >&2; exit 1; }
+  tf_elsewhere=$(cd -P "${tf}/elsewhere" && pwd -P)
+  tf_parent_is "${tf_elsewhere}" "${tf}/mvlog-link" ||
+    { echo "self-test FAILED: with a linked archives folder the working archive was not built directly in ${tf_elsewhere}: $(head -n 1 "${tf}/mvlog-link" 2>/dev/null)" >&2; exit 1; }
+  [[ -f "${tf}/elsewhere/real/2026-01-02/VettID-Staging-202601020304.xcarchive/Info.plist" ]] &&
+    [[ -z "$(find "${tf_elsewhere}" "${tf}/linkdir" "${tf_parent}" -maxdepth 1 -name '.testflight-archive.*' -print -quit)" ]] ||
+    { echo "self-test FAILED: with a linked archives folder the archive is not in its place, or a working folder was left behind" >&2; exit 1; }
+  rm -rf "${tf}/linkdir" "${tf}/elsewhere" "${tf}/logmv" "${tf}/mvlog-link"
+  # A working folder that is on another volume than the day folder (an archives folder that is a mount point) is refused before
+  # anything is built, naming the problem. A stat shim reports another device for the working folder.
+  mkdir -p "${tf}/difvol" "${tf}/volout"
+  # The shim is named through TESTFLIGHT_ARCHIVE_STAT, the script's override for this self-test; it looks at the last argument.
+  printf '#!/bin/sh\nfor a; do p=$a; done\ncase "$p" in */.testflight-archive.*) echo 1; exit 0 ;; esac\nexec /usr/bin/stat "$@"\n' >"${tf}/difvol/stat"
+  chmod +x "${tf}/difvol/stat"
+  if errors=$(TESTFLIGHT_ARCHIVE_STAT="$(pwd)/${tf}/difvol/stat" tf_archive_in "$(pwd)/${tf}/volout" 2>&1 >/dev/null); then
+    echo "self-test FAILED: testflight-archive.sh went on although the working folder is on another volume than the archives" >&2
+    exit 1
+  fi
+  grep -qF "are on different volumes" <<<"${errors}" &&
+    [[ -z "$(find "${tf}/volout" -name '*.xcarchive' -print -quit)" &&
+      -z "$(find "${tf_parent}" -maxdepth 1 -name '.testflight-archive.*' -print -quit)" ]] ||
+    { echo "self-test FAILED: the refusal for another volume did not name it, or left a working folder or a claim: ${errors}" >&2; exit 1; }
+  [[ ! -e "${tf}/volout/2026-01-02" ]] ||
+    { echo "self-test FAILED: a refused run left the day folder it made" >&2; exit 1; }
+  rm -rf "${tf}/difvol" "${tf}/volout"
+  # A day folder that is a symbolic link to a folder on another volume is refused too (the check follows the link, and reads the
+  # physical folder), leaving no working folder, no archive and no claim. The shim reports another device for any path in "othervol".
+  mkdir -p "${tf}/lnkvol" "${tf}/lnkout" "${tf}/othervol/real"
+  printf '#!/bin/sh\nfor a; do p=$a; done\ncase "$p" in */othervol/*) echo 7; exit 0 ;; esac\nexec /usr/bin/stat "$@"\n' >"${tf}/lnkvol/stat"
+  chmod +x "${tf}/lnkvol/stat"
+  ln -s "$(pwd)/${tf}/othervol/real" "${tf}/lnkout/2026-01-02"
+  if errors=$(TESTFLIGHT_ARCHIVE_STAT="$(pwd)/${tf}/lnkvol/stat" tf_archive_in "$(pwd)/${tf}/lnkout" 2>&1 >/dev/null); then
+    echo "self-test FAILED: testflight-archive.sh went on although the day folder is a link to another volume" >&2
+    exit 1
+  fi
+  grep -qF "are on different volumes" <<<"${errors}" &&
+    [[ -z "$(find "${tf}/othervol" "${tf}/lnkout" -name '*.xcarchive' -print -quit)" &&
+      -z "$(find "${tf_parent}" -maxdepth 1 -name '.testflight-archive.*' -print -quit)" ]] ||
+    { echo "self-test FAILED: the refusal for a linked day folder on another volume did not name it, or left a working folder or a claim: ${errors}" >&2; exit 1; }
+  rm -rf "${tf}/lnkvol" "${tf}/lnkout" "${tf}/othervol"
+  # A stat that fails, or prints nothing, is never taken for the same volume: the run is refused, and leaves nothing (the day
+  # folder this run made included).
+  mkdir -p "${tf}/badstat" "${tf}/badout"
+  for tf_bad in 'exit 1' 'exit 0'; do
+    printf '#!/bin/sh\n%s\n' "${tf_bad}" >"${tf}/badstat/stat"
+    chmod +x "${tf}/badstat/stat"
+    if errors=$(TESTFLIGHT_ARCHIVE_STAT="$(pwd)/${tf}/badstat/stat" tf_archive_in "$(pwd)/${tf}/badout" 2>&1 >/dev/null); then
+      echo "self-test FAILED: testflight-archive.sh went on although stat gave no device (${tf_bad})" >&2
+      exit 1
+    fi
+    [[ -n "${errors}" && -z "$(find "${tf}/badout" -name '*.xcarchive' -print -quit)" && ! -e "${tf}/badout/2026-01-02" &&
+      -z "$(find "${tf_parent}" -maxdepth 1 -name '.testflight-archive.*' -print -quit)" ]] ||
+      { echo "self-test FAILED: a failing stat (${tf_bad}) was not refused with a message, or left a working folder, claim or day folder: ${errors}" >&2; exit 1; }
+  done
+  rm -rf "${tf}/badstat" "${tf}/badout"
   # A run that fails after it claimed its name (its mv fails) removes the claim and its working folder, and leaves the archives
   # already there whole.
   mkdir -p "${tf}/failmv"
@@ -2162,6 +2346,8 @@ MEET
     "$(find "${tf_day}" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" == 2 &&
     -f "${tf_target}/Info.plist" && -f "${tf_day}/VettID-Staging-202601020304-2.xcarchive/Info.plist" ]] ||
     { echo "self-test FAILED: a testflight-archive.sh run whose move failed left its claim or working folder behind, or touched an archive" >&2; exit 1; }
+  [[ -z "$(find "${tf_parent}" -maxdepth 1 -name '.testflight-archive.*' -print -quit)" ]] ||
+    { echo "self-test FAILED: a testflight-archive.sh run whose move failed left its working folder behind" >&2; exit 1; }
   rm -rf "${tf}"
   echo "self-test: testflight-archive.sh Staging keeps an archive without production pins, refuses and removes one that holds them, never touches an earlier archive of the same name, and keeps two overlapping runs apart"
   rm -rf "$(dirname "${gate_copy}")" "${staging_root}"
