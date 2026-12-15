@@ -2164,11 +2164,12 @@ SHIM
   # meet there: each run leaves a marker named for its own process, then waits (up to 20 seconds) until a marker of the other
   # run is there too, so that a name chosen before the move would be the same for both. Both archives end up whole under
   # distinct names, neither inside the other, and no claim or working folder is left.
-  rm -rf "${tf}/out" "${tf}/meet"
+  rm -rf "${tf}/out" "${tf}/meet" "${tf}/mvlog"
   mkdir -p "${tf}/out" "${tf}/slow" "${tf}/meet"
   cat >"${tf}/slow/mv" <<MEET
 #!/bin/sh
 touch "$(pwd)/${tf}/meet/\${PPID}"
+printf '%s\\n' "\$2" >>"$(pwd)/${tf}/mvlog"
 i=0
 while [ "\$(ls "$(pwd)/${tf}/meet" | grep -vc expired)" -lt 2 ] && [ "\${i}" -lt 200 ]; do
   sleep 0.1
@@ -2197,6 +2198,10 @@ MEET
   fi
   [[ "${tf_first_status}" == 0 && "${tf_second_status}" == 0 ]] ||
     { echo "self-test FAILED: one of two overlapping testflight-archive.sh runs failed" >&2; exit 1; }
+  # The move's sources (the mv shim logged each one) show where the working archive was: beside the archives folder, never
+  # inside it.
+  [[ -s "${tf}/mvlog" ]] && ! grep -qF -- "$(pwd)/${tf}/out/" "${tf}/mvlog" ||
+    { echo "self-test FAILED: testflight-archive.sh built its working archive inside the archives folder: $(head -n 1 "${tf}/mvlog" 2>/dev/null)" >&2; exit 1; }
   for kept in "${tf_target}" "${tf_day}/VettID-Staging-202601020304-2.xcarchive"; do
     [[ -f "${kept}/Info.plist" && -d "${kept}/Products/Applications/VettID.app" && -d "${kept}/dSYMs" ]] ||
       { echo "self-test FAILED: two overlapping testflight-archive.sh runs left ${kept##*/} incomplete or missing" >&2; exit 1; }
