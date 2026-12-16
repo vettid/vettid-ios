@@ -36,7 +36,7 @@ extension StagingTests {
         let env = ProcessInfo.processInfo.environment
         if let peer = Self.firstPeerName(env["VETTID_STAGING_PEER_NAME"]) {
             guard openConnections(app) else { return }
-            if !waitUntil(timeout: Self.network, { row(app, prefix: "connection_", named: peer, excluding: []) != nil }) {
+            if !waitUntil(timeout: Self.network, { connectionRow(app, named: peer) }) {
                 return fail(app, "Connections no longer shows VETTID_STAGING_PEER_NAME after the update.")
             }
             guard openFromDrawer(app, item: "drawer_messages", screen: "messages_screen", what: "Messages") else { return }
@@ -57,6 +57,22 @@ extension StagingTests {
         } else {
             XCTContext.runActivity(named: "VETTID_STAGING_ITEM_NAME not set: items not checked") { _ in }
         }
+    }
+
+    /// Whether Connections shows a connection named [name]. A connection's row holds its favorite star, so its parts stay
+    /// separate elements under the row's identifier (`connection_<id>`): the name is the label of one of them, not of the
+    /// row. Scrolls as `row(_:prefix:named:excluding:)` does.
+    @MainActor
+    func connectionRow(_ app: XCUIApplication, named name: String) -> Bool {
+        for attempt in 0..<5 {
+            if attempt > 0 { app.scrollViews.firstMatch.swipeUp(velocity: .slow) }
+            guard let root = try? app.snapshot() else { continue }
+            for e in ordered(under: root) where e.identifier.hasPrefix("connection_")
+                && ordered(under: e).contains(where: { Self.plain($0.label) == name }) {
+                return true
+            }
+        }
+        return false
     }
 
     /// The first connection's name of VETTID_STAGING_PEER_NAME: a plain name, or the first entry of a list
