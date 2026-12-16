@@ -98,23 +98,30 @@ jobs:
         run: scripts/release-check.sh --self-test
 
   packages-macos:
-    # Every package's tests on macOS (swift test), beside the `ios` job, which takes about 70 minutes of its 90 alone.
-    # A new package is covered without a change here. Two are left out: VettIDUI is UIKit-based and builds only for iOS
-    # (the packages that use it take it on iOS only, so their macOS builds leave their screens out), and VettIDCallsWebRTC
-    # has its own job. Both are tested on a simulator. VettIDData's tests take about 13 minutes (real waits).
+    # Every package on macOS, beside the `ios` job, which takes about 70 minutes of its 90 alone. A new package is covered
+    # without a change here. Two are left out: VettIDUI is UIKit-based and builds only for iOS (the packages that use it
+    # take it on iOS only, so their macOS builds leave their screens out), and VettIDCallsWebRTC has its own job. A package
+    # with a string catalog (.xcstrings) has its tests built but not run: this toolchain's `swift build` copies the
+    # catalog without compiling it, so its formatted and plural texts would not resolve. The simulator step of the `ios`
+    # job runs those tests, and VettIDUI's, with the catalogs compiled.
     runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: toolchain
         run: xcodebuild -version && swift --version
-      - name: swift test (macOS)
+      - name: swift test, or the tests built where a string catalog needs the simulator (macOS)
         run: |
           for dir in Packages/*/; do
             p=$(basename "$dir")
             case "$p" in VettIDUI|VettIDCallsWebRTC) continue ;; esac
-            echo "::group::$p"
-            swift test --package-path "Packages/$p"
+            if [ -n "$(find "${dir}Sources" -name '*.xcstrings' -print -quit)" ]; then
+              echo "::group::$p (tests built)"
+              swift build --build-tests --package-path "Packages/$p"
+            else
+              echo "::group::$p"
+              swift test --package-path "Packages/$p"
+            fi
             echo "::endgroup::"
           done
 
