@@ -17,8 +17,8 @@ concurrency:
 
 jobs:
   ios:
-    # Lint, the pure packages' tests on macOS, and the app and package tests on
-    # a simulator. The release check runs beside it, in the release-check job.
+    # Lint and the app and package tests on a simulator. The packages' tests on
+    # macOS and the release check run beside it, in their own jobs.
     # The run takes about 70 minutes on the hosted runner; the limit leaves
     # room above that.
     runs-on: macos-26
@@ -59,13 +59,6 @@ jobs:
             | cmp - ReleaseLogPins/releaselog-pins-production/trusted_root.json
       - name: SwiftLint
         run: swiftlint lint --strict
-      - name: pure packages (swift test on macOS)
-        run: |
-          for p in VettIDCrypto VettIDAttestation VettIDRelay VettIDAltChan VettIDVault VettIDKeys VettIDTesting; do
-            echo "::group::$p"
-            swift test --package-path "Packages/$p"
-            echo "::endgroup::"
-          done
       - name: app and package tests (simulator)
         run: |
           xcodebuild test -project VettID.xcodeproj -scheme VettID \
@@ -103,6 +96,35 @@ jobs:
           key: webrtc-binary-${{ hashFiles('Packages/VettIDCallsWebRTC/Package.swift', 'Packages/VettIDCallsWebRTC/Package.resolved') }}
       - name: release check (Release and Staging carry no TEST, dev-stack or other-environment strings)
         run: scripts/release-check.sh --self-test
+
+  packages-macos:
+    # Every package on macOS, beside the `ios` job, which takes about 70 minutes of its 90 alone. A new package is covered
+    # without a change here. Two are left out: VettIDUI is UIKit-based and builds only for iOS (the packages that use it
+    # take it on iOS only, so their macOS builds leave their screens out), and VettIDCallsWebRTC has its own job. A package
+    # with a string catalog (.xcstrings) has its tests built but not run: this toolchain's `swift build` copies the
+    # catalog without compiling it, so its formatted and plural texts would not resolve. The simulator step of the `ios`
+    # job runs those tests, and VettIDUI's, with the catalogs compiled. Each package builds its own dependencies, so the
+    # run takes about 40 minutes on the hosted runner, inside the `ios` job's; the limit leaves room above that.
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: toolchain
+        run: xcodebuild -version && swift --version
+      - name: swift test, or the tests built where a string catalog needs the simulator (macOS)
+        run: |
+          for dir in Packages/*/; do
+            p=$(basename "$dir")
+            case "$p" in VettIDUI|VettIDCallsWebRTC) continue ;; esac
+            if [ -n "$(find "${dir}Sources" -name '*.xcstrings' -print -quit)" ]; then
+              echo "::group::$p (tests built)"
+              swift build --build-tests --package-path "Packages/$p"
+            else
+              echo "::group::$p"
+              swift test --package-path "Packages/$p"
+            fi
+            echo "::endgroup::"
+          done
 
   calls-webrtc:
     # The calls' WebRTC media engine (Packages/VettIDCallsWebRTC), on its own: its tests run on macOS (swift test) and on a
