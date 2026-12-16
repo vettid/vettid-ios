@@ -97,16 +97,17 @@ extension VaultDeviceTests {
         let (d, v) = try await pairedDevice()
         let gate = FakeHTTPServer.Gate()
         relay.holdDeposits = gate
-        let began = ContinuousClock.now
         let waiting = Task { try await d.requestOnce("call.start", timeout: 4) }
         #expect(try v.open(try await relay.nextDeposit().payload).type == "call.start")
-        // Held for the whole wait: counted from the deposit's start the wait ends as it returns (about 4 s); counted from
-        // its end it would last 4 s more. The bound lies between, with room for a loaded runner either way.
+        // Held for the whole wait: counted from the deposit's start the wait ends as the deposit returns; counted from its
+        // end it would last 4 s more. Timed from the release, so a slow runner's late wake from the sleep counts on neither
+        // side: the bound leaves 3 s for the held deposit's reply and stays 1 s under the wrong wait.
         try await Task.sleep(for: .seconds(4))
+        let released = ContinuousClock.now
         relay.holdDeposits = nil
         gate.open()
         await #expect(throws: VaultStateError.self) { _ = try await waiting.value }
-        #expect(began.duration(to: .now) < .seconds(6), "4 s from the first deposit's start, not from its end")
+        #expect(released.duration(to: .now) < .seconds(3), "4 s from the first deposit's start, not from its end")
     }
 
     /// The answer came while the first deposit was still with the relay, which kept it past the whole wait: the answer is
