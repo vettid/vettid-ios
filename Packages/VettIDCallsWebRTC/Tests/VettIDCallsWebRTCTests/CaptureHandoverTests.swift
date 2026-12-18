@@ -25,13 +25,11 @@ import Testing
 
     @Test func switchStartsOnlyAfterTheStopCompleted() {
         let log = Log()
-        let held = Log()
         nonisolated(unsafe) var release: (@Sendable () -> Void)?
         CaptureHandover.run(
             running: true, stop: { done in log.add("stop"); release = done },
             start: { began in log.add("start"); began(nil) }, started: { _ in log.add("started") }
         )
-        held.add("waiting")
         #expect(log.all == ["stop"])
         release?()
         #expect(log.all == ["stop", "start", "started"])

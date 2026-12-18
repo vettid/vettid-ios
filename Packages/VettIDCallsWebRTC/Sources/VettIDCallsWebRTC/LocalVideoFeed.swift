@@ -32,16 +32,16 @@ struct CameraStarted: Sendable {
     let token: Int
 }
 
-/// The order of a camera start: on a capturer that is running (a switch of cameras) the capture is stopped first and the other
-/// device is started when the stop has completed; on a stopped one it is started at once. [started] is told the start's error
-/// (nil: it runs). A failed switch therefore leaves the capture stopped, which is what ``LocalVideoFeed`` reports and has black
-/// frames sent for.
 /// The device and format picked for a start, carried into the handover's closures (the stack's objects are used one step at a time).
 private struct ChosenCamera: @unchecked Sendable {
     let device: AVCaptureDevice
     let format: AVCaptureDevice.Format
 }
 
+/// The order of a camera start: on a capturer that is running (a switch of cameras) the capture is stopped first and the other
+/// device is started when the stop has completed; on a stopped one it is started at once. [started] is told the start's error
+/// (nil: it runs). A failed switch therefore leaves the capture stopped, which is what ``LocalVideoFeed`` reports and has black
+/// frames sent for.
 enum CaptureHandover {
     static func run(
         running: Bool,
@@ -287,8 +287,8 @@ final class LocalVideoFeed: @unchecked Sendable {
         failed()
     }
 
-    /// A start (or a switch) of the camera failed. A switch leaves the old camera running, so the camera is stopped: no real frame goes on
-    /// while the member's switch shows off. It is a camera failure like any other: black frames, the switch off, and it is told.
+    /// A start (or a switch) of the camera failed. A failed switch has stopped the old camera already; the stop here drops the capturer,
+    /// so no real frame goes on while the member's switch shows off. It is a camera failure like any other: black frames, the switch off, and it is told.
     private func startFailed() {
         camera.stop()
         capturing = false
