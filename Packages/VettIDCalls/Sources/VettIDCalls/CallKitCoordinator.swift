@@ -5,10 +5,12 @@ import Observation
 ///
 /// **The rule (C1, foreground only): a call that CallKit does not carry never has audio.** It is never placed and never answered:
 /// - a refused `CXStartCallAction` ends the call as ``CallEnd/failed``;
-/// - a refused `CXAnswerCallAction`, and an answer of a call CallKit did not take (an offer that came while the app was not in
-///   front, or one CallKit refused: Do Not Disturb, a block list) is refused: ``answer()`` does nothing, no decline is sent, and
-///   the call rings out as missed in VettID's history. A machine answered anyway is ended here at once as failed (`call.end{failed}`).
-///   The app plays no ringtone of its own for such a call.
+/// - an answer of a call CallKit did not take (an offer that came while the app was not in front, or one CallKit refused: Do Not
+///   Disturb, a block list) is not made: ``answer()`` does nothing, no decline is sent, and the call rings out as missed in VettID's
+///   history. A machine answered anyway is ended here at once as failed (`call.end{failed}`). The app plays no ringtone of its own
+///   for such a call.
+/// - CallKit's Accept while the microphone is not allowed is **fulfilled, not failed** (a failed answer ends the call on iOS 27 as
+///   "Call failed"), with nothing sent: see ``performAnswer(uuid:)``.
 ///
 /// - The member's actions in CallKit's screen (answer, end, mute) go to the machine.
 /// - Every state the machine publishes (``CallMachine/transitions()``, none merged) goes to CallKit: an incoming call is reported
@@ -60,7 +62,7 @@ package final class CallKitCoordinator: CallKitEvents {
         var refused = false
         /// CallKit's answer was held back by the microphone gate (fulfilled, nothing sent): the call keeps ringing in the app, unless iOS ends
         /// its screen meanwhile.
-        var answerRefused = false
+        var answerHeldBack = false
         /// The held-back answer has been sent by the app's own gate (once).
         var answerSent = false
         /// (C4) The call is a video call as CallKit has been told (`CXCallUpdate.hasVideo`).
@@ -146,7 +148,7 @@ package final class CallKitCoordinator: CallKitEvents {
         // One answer per call: a second tap (Voice only after Answer with video, a double tap) asks CallKit for nothing more.
         guard let c = current, !c.over, c.direction == .incoming else { return }
         // CallKit's answer was fulfilled while the microphone gate held it back: CallKit has its answer, so the machine answers now.
-        if c.answerRefused, !c.answerSent {
+        if c.answerHeldBack, !c.answerSent {
             current?.answerSent = true
             if video { machine.answerWithVideo() } else { machine.answer() }
             return
@@ -378,12 +380,21 @@ package final class CallKitCoordinator: CallKitEvents {
     package func performAnswer(uuid: UUID) -> Bool {
         guard let c = current, c.uuid == uuid, c.direction == .incoming, !c.over, c.kit else { return false }
         current?.answerTold = true
-        // The microphone gate: not allowed yet, so the answer is not sent. CallKit's action is **fulfilled all the same**: a failed answer
-        // makes iOS 27 end the call on the system's screen as "Call failed" (and the caller sees it unanswered), which is what the first
-        // answer from the banner did. The call keeps ringing in the app, whose screen asks (the controller's); "Allow" then answers it
-        // through the app's own gate, and a call the member does not go on with is declined or ends there like any other.
+        // The microphone gate: not allowed, so the answer is not sent, but CallKit's action is **fulfilled** (a failed answer makes iOS 27
+        // end the call on the system's screen as "Call failed", and the caller sees it unanswered). What follows:
+        // - app in front: the call keeps ringing in the app (CallKit shows it as answered, with no media), whose screen asks for the
+        //   microphone; the app's own Answer, behind the same gate, sends the answer (CallKit is not asked again); the app's Decline, the
+        //   ring timeout and the caller's hang-up end it like any other ringing call, and CallKit is told of that end;
+        // - app not in front (locked, or in the background, where nothing can ask): the call is ended in CallKit at once and stops
+        //   ringing here as missed, with nothing sent, so that no silent "active" call is left in CallKit while the caller rings on;
+        // - End on CallKit's own screen: ``endedByKit(_:)``.
         guard mayAnswer(c.seq) else {
-            current?.answerRefused = true
+            current?.answerHeldBack = true
+            if !isForeground() {
+                current?.endedInKit = true
+                provider.reportCall(uuid: c.uuid, endedAt: clock.now(), reason: .failed)
+                machine.ringStopped(seq: c.seq)
+            }
             return true
         }
         // CallKit's own screen answers voice only; the app's own **Answer with video** answers with video (``answer(video:)``).
@@ -401,11 +412,12 @@ package final class CallKitCoordinator: CallKitEvents {
     }
 
     /// CallKit ended the call [c] (its end action, or a reset). A ringing incoming call is declined, any other call hung up (the call
-    /// CallKit names, not a newer one). Fail safe: a call whose answer the microphone gate held back, and that is still ringing, was not
-    /// declined by the member: iOS may end its ring screen on a failed answer, and then the call stops ringing here as missed, with
-    /// nothing sent, instead of ringing on in the app with CallKit gone.
+    /// CallKit names, not a newer one), except a call that is still ringing after CallKit's Accept was held back by the microphone gate:
+    /// that one stops ringing here as missed with nothing sent (``CallMachine/ringStopped(seq:)``), not declined. (Whether End on the
+    /// system's screen should decline it is an open question: switching is this one branch, and ``performEnd(uuid:)`` for the
+    /// provider's reset.)
     private func endedByKit(_ c: Tracked) {
-        if c.answerRefused, case .live(let l) = machine.state, l.phase == .incoming {
+        if c.answerHeldBack, case .live(let l) = machine.state, l.phase == .incoming {
             machine.ringStopped(seq: c.seq)
         } else {
             machine.hangUp(seq: c.seq)

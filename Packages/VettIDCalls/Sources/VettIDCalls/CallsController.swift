@@ -242,8 +242,8 @@ package final class CallsController {
     }
 
     /// CallKit's Accept on the system's own screen (``CallKitCoordinator``'s `mayAnswer`): true when the microphone is allowed.
-    /// Otherwise the answer is refused, the call keeps ringing, and our screen asks (``microphonePrompt``): "Allow" then answers
-    /// this call (``allowMicrophone()``).
+    /// Otherwise the answer is held back (the coordinator still fulfills CallKit's action), the call keeps ringing, and our screen asks
+    /// (``microphonePrompt``): "Allow" then answers this call (``allowMicrophone()``).
     package func answerFromCallKit(seq: Int) -> Bool {
         guard machine.session?.seq == seq, case .live(let l) = machine.state, l.phase == .incoming else { return false }
         switch microphone.status {

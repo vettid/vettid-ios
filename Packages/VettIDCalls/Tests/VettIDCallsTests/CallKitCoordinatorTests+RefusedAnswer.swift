@@ -7,9 +7,11 @@ import Testing
 /// ends its call anyway, CallKit and the machine, still ringing, must not disagree: the call stops ringing here as missed, with nothing
 /// sent.
 extension CallKitCoordinatorTests {
-    private func refusing(_ m: CallMachine) -> CallKitCoordinator {
+    private final class Foreground { var value = true }
+
+    private func refusing(_ m: CallMachine, foreground: Foreground = Foreground()) -> CallKitCoordinator {
         let c = CallKitCoordinator(
-            machine: m, provider: kit, control: kit, audio: audio, tones: tones, clock: clock, isForeground: { true },
+            machine: m, provider: kit, control: kit, audio: audio, tones: tones, clock: clock, isForeground: { foreground.value },
             mayAnswer: { _ in false }
         )
         kit.delegate = c
@@ -92,6 +94,53 @@ extension CallKitCoordinatorTests {
         await settle()
         guard case .ended(let e) = m.state else { throw WrongState(state: m.state) }
         #expect(e.reason == .declinedHere)
+        c.stop()
+    }
+
+    /// Locked or in the background nothing can ask for the microphone: the action is fulfilled and CallKit's call ended at once,
+    /// the call missed with nothing sent, not left "active" in CallKit while the caller rings on.
+    @Test func aHeldBackAnswerWithTheAppNotInFrontEndsTheCallKitCallAtOnce() async throws {
+        let m = machine()
+        let front = Foreground()
+        let c = refusing(m, foreground: front)
+        let uuid = try await ringing(m, c)
+        front.value = false
+        #expect(c.performAnswer(uuid: uuid))
+        await clock.runCurrent()
+        await settle()
+        try missed(m)
+        #expect(kit.events.filter { $0 == .ended(uuid, .failed) }.count == 1, "told once")
+        #expect(kit.actions.isEmpty)
+        c.stop()
+    }
+
+    @Test func theRingTimeoutAfterAHeldBackAnswerEndsTheCallKitCallAsUnanswered() async throws {
+        let m = machine()
+        let c = refusing(m)
+        let uuid = try await ringing(m, c)
+        #expect(c.performAnswer(uuid: uuid))
+        await clock.advance(by: 48_001)
+        await settle()
+        guard case .ended(let e) = m.state else { throw WrongState(state: m.state) }
+        #expect(e.reason == .missed)
+        #expect(kit.events.filter { $0 == .ended(uuid, .unanswered) }.count == 1)
+        #expect(kit.events.filter { if case .ended = $0 { true } else { false } }.count == 1, "nothing else was ended")
+        #expect(kit.actions.isEmpty)
+        c.stop()
+    }
+
+    @Test func theCallersHangUpAfterAHeldBackAnswerEndsTheCallKitCallAsRemoteEnded() async throws {
+        let m = machine()
+        let c = refusing(m)
+        let uuid = try await ringing(m, c)
+        #expect(c.performAnswer(uuid: uuid))
+        signalling.deliver(.end(callId: callId, reason: "hangup"))
+        await clock.runCurrent()
+        await settle()
+        guard case .ended = m.state else { throw WrongState(state: m.state) }
+        #expect(kit.events.filter { if case .ended = $0 { true } else { false } }.count == 1)
+        #expect(kit.events.contains { if case .ended(uuid, _) = $0 { true } else { false } })
+        #expect(kit.actions.isEmpty)
         c.stop()
     }
 }
