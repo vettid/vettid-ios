@@ -7,11 +7,12 @@ import Testing
 /// screen then declines the call; a reset of the provider (which the member did not do) stops the ring as missed, with nothing sent.
 extension CallKitCoordinatorTests {
     private final class Foreground { var value = true }
+    private final class Gate { var open = false }
 
-    private func refusing(_ m: CallMachine, foreground: Foreground = Foreground()) -> CallKitCoordinator {
+    private func heldBack(_ m: CallMachine, foreground: Foreground = Foreground(), gate: Gate = Gate()) -> CallKitCoordinator {
         let c = CallKitCoordinator(
             machine: m, provider: kit, control: kit, audio: audio, tones: tones, clock: clock, isForeground: { foreground.value },
-            mayAnswer: { _ in false }
+            mayAnswer: { _ in gate.open }
         )
         kit.delegate = c
         return c
@@ -33,7 +34,7 @@ extension CallKitCoordinatorTests {
 
     @Test func aHeldBackAnswerIsFulfilledAndTheCallKeepsRinging() async throws {
         let m = machine()
-        let c = refusing(m)
+        let c = heldBack(m)
         let uuid = try await ringing(m, c)
         #expect(c.performAnswer(uuid: uuid))
         await clock.runCurrent()
@@ -47,7 +48,7 @@ extension CallKitCoordinatorTests {
     /// The member then allows the microphone and the app's own gate answers: CallKit is not asked to answer a second time.
     @Test func theAnswerAfterTheMicrophoneIsAllowedAsksCallKitForNothingMore() async throws {
         let m = machine()
-        let c = refusing(m)
+        let c = heldBack(m)
         let uuid = try await ringing(m, c)
         #expect(c.performAnswer(uuid: uuid))
         c.answer()
@@ -61,7 +62,7 @@ extension CallKitCoordinatorTests {
     /// Owner decision: End on CallKit's screen after a held-back Accept declines the call: a decline is sent, the caller stops ringing.
     @Test func endOnCallKitsScreenAfterAHeldBackAnswerDeclinesTheCall() async throws {
         let m = machine()
-        let c = refusing(m)
+        let c = heldBack(m)
         let uuid = try await ringing(m, c)
         #expect(c.performAnswer(uuid: uuid))
         #expect(c.performEnd(uuid: uuid))
@@ -77,7 +78,7 @@ extension CallKitCoordinatorTests {
 
     @Test func aResetAfterAHeldBackAnswerEndsTheCallAsMissed() async throws {
         let m = machine()
-        let c = refusing(m)
+        let c = heldBack(m)
         let uuid = try await ringing(m, c)
         #expect(c.performAnswer(uuid: uuid))
         c.providerDidReset()
@@ -87,10 +88,10 @@ extension CallKitCoordinatorTests {
         c.stop()
     }
 
-    /// Without a refused answer the member's end in CallKit is a decline, as before.
-    @Test func anEndWithoutARefusedAnswerStillDeclines() async throws {
+    /// Without a held-back answer the member's end in CallKit is a decline, as before.
+    @Test func anEndWithoutAHeldBackAnswerStillDeclines() async throws {
         let m = machine()
-        let c = refusing(m)
+        let c = heldBack(m)
         let uuid = try await ringing(m, c)
         #expect(c.performEnd(uuid: uuid))
         await clock.runCurrent()
@@ -105,7 +106,7 @@ extension CallKitCoordinatorTests {
     @Test func aHeldBackAnswerWithTheAppNotInFrontEndsTheCallKitCallAtOnce() async throws {
         let m = machine()
         let front = Foreground()
-        let c = refusing(m, foreground: front)
+        let c = heldBack(m, foreground: front)
         let uuid = try await ringing(m, c)
         front.value = false
         #expect(c.performAnswer(uuid: uuid))
@@ -119,7 +120,7 @@ extension CallKitCoordinatorTests {
 
     @Test func theRingTimeoutAfterAHeldBackAnswerEndsTheCallKitCallAsUnanswered() async throws {
         let m = machine()
-        let c = refusing(m)
+        let c = heldBack(m)
         let uuid = try await ringing(m, c)
         #expect(c.performAnswer(uuid: uuid))
         await clock.advance(by: 48_001)
@@ -132,18 +133,73 @@ extension CallKitCoordinatorTests {
         c.stop()
     }
 
-    @Test func theCallersHangUpAfterAHeldBackAnswerEndsTheCallKitCallAsRemoteEnded() async throws {
+    @Test func theCallersHangUpAfterAHeldBackAnswerEndsTheCallKitCallWithTheMachinesReason() async throws {
         let m = machine()
-        let c = refusing(m)
+        let c = heldBack(m)
         let uuid = try await ringing(m, c)
         #expect(c.performAnswer(uuid: uuid))
         signalling.deliver(.end(callId: callId, reason: "hangup"))
         await clock.runCurrent()
         await settle()
-        guard case .ended = m.state else { throw WrongState(state: m.state) }
+        guard case .ended(let e) = m.state else { throw WrongState(state: m.state) }
         #expect(kit.events.filter { if case .ended = $0 { true } else { false } }.count == 1)
-        #expect(kit.events.contains { if case .ended(uuid, _) = $0 { true } else { false } })
+        #expect(kit.events.contains(.ended(uuid, e.reason.callKitReason)), "CallKit is told what the machine ended it with: \(e.reason)")
         #expect(kit.actions.isEmpty)
+        c.stop()
+    }
+
+    /// The member allowed the microphone and answered; CallKit's End then hangs the answered call up (no decline).
+    @Test func endAfterAllowOnceTheAnswerWasSentHangsUp() async throws {
+        let m = machine()
+        let c = heldBack(m)
+        let uuid = try await ringing(m, c)
+        #expect(c.performAnswer(uuid: uuid))
+        c.answer()
+        await clock.runCurrent()
+        await settle()
+        #expect(c.performEnd(uuid: uuid))
+        await clock.runCurrent()
+        await settle()
+        #expect(signalling.sent.contains { $0.hasPrefix("end(") && $0.contains("hangup") }, "a hang-up is sent")
+        #expect(!signalling.sent.contains { $0.contains("decline") }, "no decline")
+        c.stop()
+    }
+
+    @Test func aResetAfterTheAnswerWasSentHangsUp() async throws {
+        let m = machine()
+        let c = heldBack(m)
+        let uuid = try await ringing(m, c)
+        #expect(c.performAnswer(uuid: uuid))
+        c.answer()
+        await clock.runCurrent()
+        await settle()
+        c.providerDidReset()
+        await clock.runCurrent()
+        await settle()
+        #expect(signalling.sent.contains { $0.hasPrefix("end(") && $0.contains("hangup") }, "a hang-up is sent")
+        #expect(!signalling.sent.contains { $0.contains("decline") }, "no decline")
+        c.stop()
+    }
+
+    /// The machine already answers (CallKit's answer was allowed): a later held-back-looking Accept with the app not in front only
+    /// fulfills; it does not end the CallKit call.
+    @Test func anAcceptWhileTheMachineAlreadyAnswersKeepsTheCallKitCall() async throws {
+        let m = machine()
+        let front = Foreground()
+        let gate = Gate()
+        let c = heldBack(m, foreground: front, gate: gate)
+        let uuid = try await ringing(m, c)
+        gate.open = true
+        #expect(c.performAnswer(uuid: uuid))
+        await clock.runCurrent()
+        await settle()
+        gate.open = false
+        front.value = false
+        #expect(c.performAnswer(uuid: uuid))
+        await clock.runCurrent()
+        await settle()
+        #expect(!kit.events.contains { if case .ended = $0 { true } else { false } }, "CallKit keeps the call")
+        if case .ended = m.state { Issue.record("the call must not end") }
         c.stop()
     }
 }

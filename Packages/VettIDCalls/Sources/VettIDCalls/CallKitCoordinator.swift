@@ -60,8 +60,8 @@ package final class CallKitCoordinator: CallKitEvents {
         var endReason: CallKitEndReason?
         var ringing = false
         var refused = false
-        /// CallKit's answer was held back by the microphone gate (fulfilled, nothing sent): the call keeps ringing in the app, unless iOS ends
-        /// its screen meanwhile.
+        /// CallKit's answer was held back by the microphone gate (fulfilled, nothing sent): the call keeps ringing in the app until the
+        /// member answers or declines, the ring runs out or the caller hangs up (not in front: ended in CallKit at once).
         var answerHeldBack = false
         /// The held-back answer has been sent by the app's own gate (once).
         var answerSent = false
@@ -389,11 +389,18 @@ package final class CallKitCoordinator: CallKitEvents {
         //   ringing here as missed, with nothing sent, so that no silent "active" call is left in CallKit while the caller rings on;
         // - End on CallKit's own screen: it declines the call (``endedByKit(_:reset:)``).
         guard mayAnswer(c.seq) else {
+            // Held back only when the gate is what holds a still-ringing call (the machine may already be answering): else just fulfilled.
+            guard case .live(let l) = machine.state, l.phase == .incoming else { return true }
             current?.answerHeldBack = true
             if !isForeground() {
                 current?.endedInKit = true
-                provider.reportCall(uuid: c.uuid, endedAt: clock.now(), reason: .failed)
-                machine.ringStopped(seq: c.seq)
+                // The end is reported after the action is fulfilled (the caller of this method fulfills it when it returns).
+                let uuid = c.uuid, seq = c.seq
+                launch { [weak self] in
+                    guard let self else { return }
+                    provider.reportCall(uuid: uuid, endedAt: clock.now(), reason: .failed)
+                    machine.ringStopped(seq: seq)
+                }
             }
             return true
         }
