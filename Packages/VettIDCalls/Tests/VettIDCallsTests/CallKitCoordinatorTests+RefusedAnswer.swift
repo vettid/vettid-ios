@@ -2,8 +2,10 @@ import Foundation
 import Testing
 @testable import VettIDCalls
 
-/// iOS may end its ring screen after a failed answer action (the microphone gate refused CallKit's Accept). Then CallKit and the
-/// machine, still ringing, would disagree: the call must stop ringing here as missed, with nothing sent, not ring on in the app.
+/// The microphone gate holds CallKit's Accept back (the permission is not given yet): the action is fulfilled, because a failed answer
+/// ends the call on iOS 27 as "Call failed"; nothing is sent, the call keeps ringing in the app and its screen asks. If CallKit then
+/// ends its call anyway, CallKit and the machine, still ringing, must not disagree: the call stops ringing here as missed, with nothing
+/// sent.
 extension CallKitCoordinatorTests {
     private func refusing(_ m: CallMachine) -> CallKitCoordinator {
         let c = CallKitCoordinator(
@@ -28,22 +30,38 @@ extension CallKitCoordinatorTests {
         #expect(!signalling.sent.contains { $0.hasPrefix("end(") || $0.hasPrefix("answer(") }, "nothing was sent: no decline, no answer")
     }
 
-    @Test func aRefusedAnswerKeepsTheCallRinging() async throws {
+    @Test func aHeldBackAnswerIsFulfilledAndTheCallKeepsRinging() async throws {
         let m = machine()
         let c = refusing(m)
         let uuid = try await ringing(m, c)
-        #expect(!c.performAnswer(uuid: uuid))
+        #expect(c.performAnswer(uuid: uuid))
         await clock.runCurrent()
         guard case .live(let l) = m.state else { throw WrongState(state: m.state) }
         #expect(l.phase == .incoming)
+        #expect(kit.actions.isEmpty)
+        #expect(!signalling.sent.contains { $0.hasPrefix("answer(") }, "nothing was sent")
         c.stop()
     }
 
-    @Test func iosEndingItsScreenAfterARefusedAnswerEndsTheCallAsMissed() async throws {
+    /// The member then allows the microphone and the app's own gate answers: CallKit is not asked to answer a second time.
+    @Test func theAnswerAfterTheMicrophoneIsAllowedAsksCallKitForNothingMore() async throws {
         let m = machine()
         let c = refusing(m)
         let uuid = try await ringing(m, c)
-        #expect(!c.performAnswer(uuid: uuid))
+        #expect(c.performAnswer(uuid: uuid))
+        c.answer()
+        await clock.runCurrent()
+        await settle()
+        #expect(kit.actions.isEmpty)
+        #expect(signalling.sent.contains { $0.hasPrefix("answer(") })
+        c.stop()
+    }
+
+    @Test func iosEndingItsScreenAfterAHeldBackAnswerEndsTheCallAsMissed() async throws {
+        let m = machine()
+        let c = refusing(m)
+        let uuid = try await ringing(m, c)
+        #expect(c.performAnswer(uuid: uuid))
         #expect(c.performEnd(uuid: uuid))
         await clock.runCurrent()
         await settle()
@@ -52,11 +70,11 @@ extension CallKitCoordinatorTests {
         c.stop()
     }
 
-    @Test func aResetAfterARefusedAnswerEndsTheCallAsMissed() async throws {
+    @Test func aResetAfterAHeldBackAnswerEndsTheCallAsMissed() async throws {
         let m = machine()
         let c = refusing(m)
         let uuid = try await ringing(m, c)
-        #expect(!c.performAnswer(uuid: uuid))
+        #expect(c.performAnswer(uuid: uuid))
         c.providerDidReset()
         await clock.runCurrent()
         await settle()

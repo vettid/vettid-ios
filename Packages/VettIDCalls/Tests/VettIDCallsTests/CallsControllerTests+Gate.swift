@@ -462,10 +462,10 @@ extension CallsControllerTests {
         #expect(answered())
     }
 
-    @Test func acceptingInCallKitBeforeTheMicrophoneIsAskedShowsOurScreenAndDoesNotAnswer() async throws {
+    @Test func acceptingInCallKitBeforeTheMicrophoneIsAskedFulfilsItAndShowsOurScreen() async throws {
         let r = try await ringing(FakeMicrophone(.undetermined))
         let (c, coordinator, kit) = (r.controller, r.coordinator, r.kit)
-        #expect(!coordinator.performAnswer(uuid: try #require(kit.uuid)), "the action is failed: the call keeps ringing")
+        #expect(coordinator.performAnswer(uuid: try #require(kit.uuid)), "fulfilled: a failed answer ends the call on iOS 27")
         await settle()
         let seq = try #require(c.machine.session?.seq)
         #expect(c.microphonePrompt == .explain(.answer(seq: seq)))
@@ -476,7 +476,7 @@ extension CallsControllerTests {
     @Test func acceptingInCallKitWithTheMicrophoneDeniedShowsTheBlockedScreen() async throws {
         let r = try await ringing(FakeMicrophone(.denied))
         let (c, coordinator, kit) = (r.controller, r.coordinator, r.kit)
-        #expect(!coordinator.performAnswer(uuid: try #require(kit.uuid)))
+        #expect(coordinator.performAnswer(uuid: try #require(kit.uuid)))
         let seq = try #require(c.machine.session?.seq)
         #expect(c.microphonePrompt == .blocked(.answer(seq: seq)))
         #expect(!answered())
