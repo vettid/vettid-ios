@@ -133,7 +133,7 @@ extension CallKitCoordinatorTests {
         c.stop()
     }
 
-    @Test func theCallersHangUpAfterAHeldBackAnswerEndsTheCallKitCallWithTheMachinesReason() async throws {
+    @Test func theCallersHangUpAfterAHeldBackAnswerEndsTheCallKitCallAsUnanswered() async throws {
         let m = machine()
         let c = heldBack(m)
         let uuid = try await ringing(m, c)
@@ -143,7 +143,9 @@ extension CallKitCoordinatorTests {
         await settle()
         guard case .ended(let e) = m.state else { throw WrongState(state: m.state) }
         #expect(kit.events.filter { if case .ended = $0 { true } else { false } }.count == 1)
-        #expect(kit.events.contains(.ended(uuid, e.reason.callKitReason)), "CallKit is told what the machine ended it with: \(e.reason)")
+        // A caller who hangs up while it still rings leaves a missed call, which CallKit is told as unanswered.
+        #expect(e.reason == .missed, "\(e.reason)")
+        #expect(kit.events.contains(.ended(uuid, .unanswered)))
         #expect(kit.actions.isEmpty)
         c.stop()
     }
