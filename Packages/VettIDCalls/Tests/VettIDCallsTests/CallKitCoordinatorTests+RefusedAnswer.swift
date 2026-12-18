@@ -3,9 +3,8 @@ import Testing
 @testable import VettIDCalls
 
 /// The microphone gate holds CallKit's Accept back (the permission is not given yet): the action is fulfilled, because a failed answer
-/// ends the call on iOS 27 as "Call failed"; nothing is sent, the call keeps ringing in the app and its screen asks. If CallKit then
-/// ends its call anyway, CallKit and the machine, still ringing, must not disagree: the call stops ringing here as missed, with nothing
-/// sent.
+/// ends the call on iOS 27 as "Call failed"; nothing is sent, the call keeps ringing in the app and its screen asks. End on CallKit's
+/// screen then declines the call; a reset of the provider (which the member did not do) stops the ring as missed, with nothing sent.
 extension CallKitCoordinatorTests {
     private final class Foreground { var value = true }
 
@@ -59,7 +58,8 @@ extension CallKitCoordinatorTests {
         c.stop()
     }
 
-    @Test func iosEndingItsScreenAfterAHeldBackAnswerEndsTheCallAsMissed() async throws {
+    /// Owner decision: End on CallKit's screen after a held-back Accept declines the call: a decline is sent, the caller stops ringing.
+    @Test func endOnCallKitsScreenAfterAHeldBackAnswerDeclinesTheCall() async throws {
         let m = machine()
         let c = refusing(m)
         let uuid = try await ringing(m, c)
@@ -67,7 +67,10 @@ extension CallKitCoordinatorTests {
         #expect(c.performEnd(uuid: uuid))
         await clock.runCurrent()
         await settle()
-        try missed(m)
+        guard case .ended(let e) = m.state else { throw WrongState(state: m.state) }
+        #expect(e.reason == .declinedHere)
+        #expect(signalling.sent.contains { $0.hasPrefix("end(") }, "a decline is sent")
+        #expect(!signalling.sent.contains { $0.hasPrefix("answer(") })
         #expect(kit.actions.isEmpty)
         c.stop()
     }

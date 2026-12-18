@@ -387,7 +387,7 @@ package final class CallKitCoordinator: CallKitEvents {
         //   ring timeout and the caller's hang-up end it like any other ringing call, and CallKit is told of that end;
         // - app not in front (locked, or in the background, where nothing can ask): the call is ended in CallKit at once and stops
         //   ringing here as missed, with nothing sent, so that no silent "active" call is left in CallKit while the caller rings on;
-        // - End on CallKit's own screen: ``endedByKit(_:)``.
+        // - End on CallKit's own screen: it declines the call (``endedByKit(_:reset:)``).
         guard mayAnswer(c.seq) else {
             current?.answerHeldBack = true
             if !isForeground() {
@@ -411,13 +411,13 @@ package final class CallKitCoordinator: CallKitEvents {
         return true
     }
 
-    /// CallKit ended the call [c] (its end action, or a reset). A ringing incoming call is declined, any other call hung up (the call
-    /// CallKit names, not a newer one), except a call that is still ringing after CallKit's Accept was held back by the microphone gate:
-    /// that one stops ringing here as missed with nothing sent (``CallMachine/ringStopped(seq:)``), not declined. (Whether End on the
-    /// system's screen should decline it is an open question: switching is this one branch, and ``performEnd(uuid:)`` for the
-    /// provider's reset.)
-    private func endedByKit(_ c: Tracked) {
-        if c.answerHeldBack, case .live(let l) = machine.state, l.phase == .incoming {
+    /// CallKit ended the call [c]: [reset] says the provider was reset (``providerDidReset()``), else it is the member's End on the system's
+    /// screen. A ringing incoming call is declined, any other call hung up (the call CallKit names, not a newer one). Owner decision: End
+    /// after CallKit's Accept was held back by the microphone gate **declines** (a decline is sent, the caller stops ringing). Only a
+    /// reset of the provider, which the member did not do, stops that ring as missed with nothing sent (``CallMachine/ringStopped(seq:)``;
+    /// so does the not-in-front case in ``performAnswer(uuid:)``).
+    private func endedByKit(_ c: Tracked, reset: Bool = false) {
+        if reset, c.answerHeldBack, case .live(let l) = machine.state, l.phase == .incoming {
             machine.ringStopped(seq: c.seq)
         } else {
             machine.hangUp(seq: c.seq)
@@ -458,7 +458,7 @@ package final class CallKitCoordinator: CallKitEvents {
     package func providerDidReset() {
         if let c = current, c.kit, !c.over {
             current?.endedInKit = true
-            endedByKit(c)
+            endedByKit(c, reset: true)
         }
         audioDidDeactivate()
     }
