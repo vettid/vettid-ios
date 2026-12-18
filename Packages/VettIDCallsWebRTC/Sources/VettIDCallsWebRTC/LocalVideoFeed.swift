@@ -32,6 +32,31 @@ struct CameraStarted: Sendable {
     let token: Int
 }
 
+/// The order of a camera start: on a capturer that is running (a switch of cameras) the capture is stopped first and the other
+/// device is started when the stop has completed; on a stopped one it is started at once. [started] is told the start's error
+/// (nil: it runs). A failed switch therefore leaves the capture stopped, which is what ``LocalVideoFeed`` reports and has black
+/// frames sent for.
+/// The device and format picked for a start, carried into the handover's closures (the stack's objects are used one step at a time).
+private struct ChosenCamera: @unchecked Sendable {
+    let device: AVCaptureDevice
+    let format: AVCaptureDevice.Format
+}
+
+enum CaptureHandover {
+    static func run(
+        running: Bool,
+        stop: (@escaping @Sendable () -> Void) -> Void,
+        start: @escaping @Sendable (@escaping @Sendable (Error?) -> Void) -> Void,
+        started: @escaping @Sendable (Error?) -> Void
+    ) {
+        if running {
+            stop { start(started) }
+        } else {
+            start(started)
+        }
+    }
+}
+
 /// ``CameraCapturing`` on the stack's `RTCCameraVideoCapturer`: 1280 × 720 at up to 30 frames a second if the camera has it, else the
 /// closest format (chosen; not in the spec). The app asks for the permission before this is ever used.
 final class DeviceCamera: CameraCapturing, @unchecked Sendable {
@@ -74,8 +99,12 @@ final class DeviceCamera: CameraCapturing, @unchecked Sendable {
             }
             let actual: CameraPosition = device.position == .back ? .rear : .front
             let fps = Int(min(Double(LocalVideoFeed.cameraFps), format.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 15))
+            var running = false
             let made = lock.withLock { () -> RTCCameraVideoCapturer in
-                if let capturer { return capturer }
+                if let capturer {
+                    running = true
+                    return capturer
+                }
                 let new = RTCCameraVideoCapturer(delegate: sink)
                 capturer = new
                 // A new capturer starts clean: nothing remembered of an earlier one counts.
@@ -83,7 +112,15 @@ final class DeviceCamera: CameraCapturing, @unchecked Sendable {
                 observe(new.captureSession)
                 return new
             }
-            made.startCapture(with: device, format: format, fps: max(fps, 1)) { [self] error in
+            // A switch stops the running capture first, and starts on the other device once that has completed (see ``CaptureHandover``):
+            // a second `startCapture` on a running capturer re-wires the session's connections, and on a phone that threw from
+            // `-[AVCaptureSession addConnection:]` and ended the app.
+            let chosen = ChosenCamera(device: device, format: format)
+            CaptureHandover.run(
+                running: running,
+                stop: { done in made.stopCapture { done() } },
+                start: { began in made.startCapture(with: chosen.device, format: chosen.format, fps: max(fps, 1)) { began($0) } }
+            ) { [self] error in
                 guard error == nil else {
                     watch.disarm()
                     completion(nil)
