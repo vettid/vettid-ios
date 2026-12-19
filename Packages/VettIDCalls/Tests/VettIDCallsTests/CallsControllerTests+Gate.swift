@@ -462,10 +462,10 @@ extension CallsControllerTests {
         #expect(answered())
     }
 
-    @Test func acceptingInCallKitBeforeTheMicrophoneIsAskedShowsOurScreenAndDoesNotAnswer() async throws {
+    @Test func acceptingInCallKitBeforeTheMicrophoneIsAskedFulfillsItAndShowsOurScreen() async throws {
         let r = try await ringing(FakeMicrophone(.undetermined))
         let (c, coordinator, kit) = (r.controller, r.coordinator, r.kit)
-        #expect(!coordinator.performAnswer(uuid: try #require(kit.uuid)), "the action is failed: the call keeps ringing")
+        #expect(coordinator.performAnswer(uuid: try #require(kit.uuid)), "fulfilled: a failed answer ends the call on iOS 27")
         await settle()
         let seq = try #require(c.machine.session?.seq)
         #expect(c.microphonePrompt == .explain(.answer(seq: seq)))
@@ -476,7 +476,7 @@ extension CallsControllerTests {
     @Test func acceptingInCallKitWithTheMicrophoneDeniedShowsTheBlockedScreen() async throws {
         let r = try await ringing(FakeMicrophone(.denied))
         let (c, coordinator, kit) = (r.controller, r.coordinator, r.kit)
-        #expect(!coordinator.performAnswer(uuid: try #require(kit.uuid)))
+        #expect(coordinator.performAnswer(uuid: try #require(kit.uuid)))
         let seq = try #require(c.machine.session?.seq)
         #expect(c.microphonePrompt == .blocked(.answer(seq: seq)))
         #expect(!answered())
@@ -488,7 +488,32 @@ extension CallsControllerTests {
         _ = coordinator.performAnswer(uuid: try #require(kit.uuid))
         c.allowMicrophone()
         await settle()
-        #expect(answered(), "answered through CallKit once the microphone is allowed")
+        #expect(answered(), "answered by the app's own gate once the microphone is allowed, without asking CallKit again")
         #expect(c.microphonePrompt == nil)
+    }
+
+    /// Close on the microphone screen after a held-back Accept, then the app's Answer (the screen shows again), then Decline: the
+    /// decline is sent and CallKit's call ended; CallKit's own end after that does nothing more.
+    @Test func closingThenAnsweringAgainThenDecliningDeclinesOnceAndEndsCallKit() async throws {
+        let r = try await ringing(FakeMicrophone(.undetermined))
+        let (c, coordinator, kit) = (r.controller, r.coordinator, r.kit)
+        let uuid = try #require(kit.uuid)
+        #expect(coordinator.performAnswer(uuid: uuid))
+        let seq = try #require(c.machine.session?.seq)
+        c.closeMicrophonePrompt()
+        #expect(c.microphonePrompt == nil)
+        c.answer()
+        await settle()
+        #expect(c.microphonePrompt == .explain(.answer(seq: seq)), "the screen shows again")
+        #expect(!answered())
+        c.decline()
+        await settle()
+        let sentBefore = vault.gatewayFake.asked
+        #expect(sentBefore.contains { $0.hasPrefix("end(") || $0.hasPrefix("decline(") }, "a decline is sent")
+        #expect(kit.actions == [.end(uuid)], "CallKit is asked to end its call: the member's own decline")
+        #expect(coordinator.performEnd(uuid: uuid))
+        await settle()
+        #expect(vault.gatewayFake.asked == sentBefore, "CallKit's end after it does nothing")
+        #expect(kit.actions == [.end(uuid)], "and no second action")
     }
 }
