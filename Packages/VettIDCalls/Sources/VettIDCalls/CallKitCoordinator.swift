@@ -394,11 +394,13 @@ package final class CallKitCoordinator: CallKitEvents {
             current?.answerHeldBack = true
             if !isForeground() {
                 current?.endedInKit = true
-                // The end is reported after the action is fulfilled (the caller of this method fulfills it when it returns).
+                // The end is reported after the action is fulfilled (the caller of this method fulfills it when it returns). The
+                // closure holds what it needs, not the coordinator: a coordinator let go meanwhile (the vault locked) must not leave the
+                // call in CallKit. It is told as unanswered, the missed call it is, not as a failed one.
                 let uuid = c.uuid, seq = c.seq
-                launch { [weak self] in
-                    guard let self else { return }
-                    provider.reportCall(uuid: uuid, endedAt: clock.now(), reason: .failed)
+                let (provider, clock, machine) = (provider, clock, machine)
+                launch {
+                    provider.reportCall(uuid: uuid, endedAt: clock.now(), reason: .unanswered)
                     machine.ringStopped(seq: seq)
                 }
             }

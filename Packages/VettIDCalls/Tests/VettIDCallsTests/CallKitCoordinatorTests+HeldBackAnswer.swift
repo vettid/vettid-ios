@@ -113,7 +113,8 @@ extension CallKitCoordinatorTests {
         await clock.runCurrent()
         await settle()
         try missed(m)
-        #expect(kit.events.filter { $0 == .ended(uuid, .failed) }.count == 1, "told once")
+        #expect(kit.events.filter { if case .ended = $0 { true } else { false } }.count == 1, "told once")
+        #expect(kit.events.contains(.ended(uuid, .unanswered)), "told as the missed call it is")
         #expect(kit.actions.isEmpty)
         c.stop()
     }

@@ -488,7 +488,7 @@ extension CallsControllerTests {
         _ = coordinator.performAnswer(uuid: try #require(kit.uuid))
         c.allowMicrophone()
         await settle()
-        #expect(answered(), "answered through CallKit once the microphone is allowed")
+        #expect(answered(), "answered by the app's own gate once the microphone is allowed, without asking CallKit again")
         #expect(c.microphonePrompt == nil)
     }
 
