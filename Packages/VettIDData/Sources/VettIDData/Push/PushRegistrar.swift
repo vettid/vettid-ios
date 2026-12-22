@@ -347,7 +347,12 @@ public final class PushRegistrar {
         }
         guard vault.isOpen() else { return }
         if state != .active || token != registeredToken { state = .registering }
-        switch await vault.register(token, appID, environment) {
+        registered(await vault.register(token, appID, environment), token: token)
+    }
+
+    /// What `push.register` answered for [token].
+    private func registered(_ outcome: PushRegisterOutcome, token: String) {
+        switch outcome {
         case .registered(let s):
             if s.pending {
                 // The previous registration, if any, stays in force at the vault until the confirmation.

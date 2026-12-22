@@ -8,7 +8,8 @@ import Testing
         let plist = """
         <?xml version="1.0" encoding="UTF-8"?>
         <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-        <plist version="1.0"><dict><key>Name</key><string>Synthetic</string><key>Entitlements</key><dict>\(entitlements)</dict></dict></plist>
+        <plist version="1.0"><dict><key>Name</key><string>Synthetic</string>
+        <key>Entitlements</key><dict>\(entitlements)</dict></dict></plist>
         """
         return Data(junk) + Data(plist.utf8) + Data([0x00, 0x06, 0x09, 0x2A, 0xFF, 0xFE])
     }

@@ -21,4 +21,9 @@ extension VaultManager {
             }
         )
     }
+
+    /// `push.token-needed` (§14.1): the vault holds no registration any more; a fresh token, or the same one, is registered.
+    func pushEvent(_ m: VaultMessage) {
+        if m.type == VaultApi.typePushTokenNeeded { push?.tokenNeeded(VaultApi.pushTokenNeededReason(m)) }
+    }
 }

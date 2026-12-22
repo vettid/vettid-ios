@@ -363,7 +363,7 @@ extension VaultManager {
         // the replay). What the device had already acked is kept in memory and handled at the foreground (``replayHeldEvents()``);
         // the rest the relay delivers again after its lease.
         if dropsInHeldBackground(m) { return }
-        ownerChecks.onEvent(m)
+        ownerChecks.onEvent(m); pushEvent(m)
         if supersededByReread(m) { return }
         // Nothing the vault sends is taken into the app's lists while a lock is pending (as vettid-android).
         if lockGuard.takesEvents() {
@@ -397,8 +397,6 @@ extension VaultManager {
             syncRelease(m)
         // `transferred` (§6.7.1 step 4) and `replaced` (§11.11.5 step 3) mean this phone was replaced; `vault_deleted`
         // (§12.5 step 1) closes the vault for good (IOS-PLAN §4.2); another reason is re-read like any change of the vault.
-        case VaultApi.typePushTokenNeeded:
-            push?.tokenNeeded(VaultApi.pushTokenNeededReason(m))
         case HolderPolicy.deviceUnlinked where VaultJSON.string(m.object, "reason") == Self.reasonVaultDeleted:
             onVaultDeletedEvent()
         case HolderPolicy.deviceUnlinked:

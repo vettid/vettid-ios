@@ -7,7 +7,13 @@ import VettIDVault
 /// A sleep that ends when the test says so (or when it is cancelled), and remembers how long each was asked for.
 final class ManualSleeper: @unchecked Sendable {
     private let lock = NSLock()
-    private var waiting: [(id: UUID, seconds: TimeInterval, cont: CheckedContinuation<Void, Error>)] = []
+    private struct Waiter {
+        let id: UUID
+        let seconds: TimeInterval
+        let cont: CheckedContinuation<Void, Error>
+    }
+
+    private var waiting: [Waiter] = []
     private var asked: [TimeInterval] = []
 
     /// How long each sleep that was started asked for, in order.
@@ -23,7 +29,7 @@ final class ManualSleeper: @unchecked Sendable {
                     if Task.isCancelled {
                         c.resume(throwing: CancellationError())
                     } else {
-                        waiting.append((id, seconds, c))
+                        waiting.append(Waiter(id: id, seconds: seconds, cont: c))
                         asked.append(seconds)
                     }
                 }
@@ -57,7 +63,10 @@ final class FakePushVault {
     private(set) var confirms: [String] = []
 
     static func state(_ s: PushRegistrationState, result: String? = nil) -> PushState {
-        PushState(platform: "apns", environment: "sandbox", appId: "com.vettid.app.staging", state: s, registeredAt: "2026-12-22T10:00:00Z", lastResult: result)
+        PushState(
+            platform: "apns", environment: "sandbox", appId: "com.vettid.app.staging", state: s, registeredAt: "2026-12-22T10:00:00Z",
+            lastResult: result
+        )
     }
 
     var ops: PushVaultOps {
@@ -307,7 +316,9 @@ final class PushTestClock: @unchecked Sendable {
 
     @Test func aGatewayErrorRetriesWithTheBackoffOrTheVaultsRetryAfter() async {
         let r = rig()
-        r.vault.registerAnswers = [.gatewayError(retryAfter: nil), .gatewayError(retryAfter: nil), .gatewayError(retryAfter: 30), .gatewayError(retryAfter: 3600)]
+        r.vault.registerAnswers = [
+            .gatewayError(retryAfter: nil), .gatewayError(retryAfter: nil), .gatewayError(retryAfter: 30), .gatewayError(retryAfter: 3600),
+        ]
         await registered(r)
         #expect(r.registrar.state == .retrying)
         #expect(await eventually { r.sleeper.pending == [60] })

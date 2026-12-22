@@ -17,7 +17,8 @@ extension VaultApi {
     /// `push.register{platform: "apns", token, app_id, environment}`: [token] is the device token in lowercase hex,
     /// [environment] `production` or `sandbox`.
     public func pushRegister(token: String, appID: String, environment: String) async -> PushRegisterOutcome {
-        let body = JsonBuilder().string("platform", "apns").string("token", token).string("app_id", appID).string("environment", environment)
+        let body = JsonBuilder()
+            .string("platform", "apns").string("token", token).string("app_id", appID).string("environment", environment)
         do {
             return .registered(try Self.pushState(try await device.op(Self.typePushRegister, body: body.bytes())))
         } catch {
@@ -30,7 +31,8 @@ extension VaultApi {
     public func pushConfirm(code: String) async -> PushConfirmOutcome {
         guard PushChallengeCode.valid(code) else { return .refused("bad_request") }
         do {
-            return .confirmed(try Self.pushState(try await device.op(Self.typePushConfirm, body: JsonBuilder().string("code", code).bytes())))
+            let body = JsonBuilder().string("code", code).bytes()
+            return .confirmed(try Self.pushState(try await device.op(Self.typePushConfirm, body: body)))
         } catch {
             return Self.confirmOutcome(error)
         }

@@ -136,3 +136,4 @@ import VettIDCrypto
         #expect(try await there.value?.lastResult == "rate_limited")
     }
 }
+// swiftlint:enable line_length
