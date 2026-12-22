@@ -103,8 +103,10 @@ targets:
         VettIDReleaseLogProduction: pinned
         # Calls (owner decisions, Ground Control #10740 a and #12192 a): audio, so that a live call keeps going when VettID
         # leaves the foreground, and voip, without which CallKit refuses the app's provider (no call starts or rings); nothing
-        # else (no fetch, no processing). scripts/release-check.sh requires exactly these two.
-        UIBackgroundModes: [audio, voip]
+        # else (no fetch, no processing). remote-notification (chosen; not in the spec) delivers the registration's challenge
+        # push (PUSH-GATEWAY §5.1, {"aps":{"content-available":1},"c":"<code>"}) to the app even when it is not in front.
+        # scripts/release-check.sh requires exactly these three.
+        UIBackgroundModes: [audio, voip, remote-notification]
         # A canary manifest (VAULT-RELEASES §10.1 step 9, VAULT-MESSAGING §11.10.1) is opened with VettID from Files, the
         # share sheet or AirDrop, in every configuration (the canary phone runs the release build). JSON is declared at
         # rank Alternate (VettID is never the default app for JSON) as a viewer; an opened file is copied in (not opened
@@ -134,6 +136,10 @@ targets:
         com.apple.developer.devicecheck.appattest-environment: production
         com.apple.developer.associated-domains:
           - applinks:relay.vettid.org
+        # Apple push (PUSH-GATEWAY §5, IOS-PLAN §6.7): the source says development; the distribution export (TestFlight, App Store)
+        # makes it production, and the app tells the vault which environment its token is for from its provisioning profile
+        # (Push/PushEnvironment.swift).
+        aps-environment: development
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(VETTID_APP_BUNDLE_ID)
@@ -258,7 +264,7 @@ targets:
         # The dev stack's member API and relay are plain HTTP on the Mac's 127.0.0.1.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
-        UIBackgroundModes: [audio, voip]
+        UIBackgroundModes: [audio, voip, remote-notification]
     settings:
       base:
         # Its own bundle id, beside the VettID app built in the DevStack configuration (com.vettid.app.devstack).

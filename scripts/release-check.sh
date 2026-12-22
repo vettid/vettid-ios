@@ -993,9 +993,10 @@ check_calls() {
   text=$(/usr/libexec/PlistBuddy -c 'Print :NSLocalNetworkUsageDescription' "${app}/Info.plist" 2>/dev/null || true)
   [[ "${text}" == "${LOCAL_NETWORK_TEXT}" ]] || problems+=("NSLocalNetworkUsageDescription '${text}', expected '${LOCAL_NETWORK_TEXT}'")
   # Calls (owner decisions): audio, so that a live call keeps going when the app leaves the foreground, and voip, without
-  # which CallKit refuses the app's provider; nothing else (no fetch, processing or location).
+  # which CallKit refuses the app's provider, and remote-notification, which delivers the push registration's challenge
+  # (chosen; not in the spec); nothing else (no fetch, processing or location).
   modes=$(plutil -extract UIBackgroundModes json -o - "${app}/Info.plist" 2>/dev/null | tr -d ' ' || true)
-  [[ "${modes}" == '["audio","voip"]' ]] || problems+=("UIBackgroundModes ${modes:-none}, expected [\"audio\",\"voip\"] alone")
+  [[ "${modes}" == '["audio","voip","remote-notification"]' ]] || problems+=("UIBackgroundModes ${modes:-none}, expected [\"audio\",\"voip\",\"remote-notification\"] alone")
   exe="${app}/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${app}/Info.plist" 2>/dev/null || true)"
   if [[ -f "${exe}" ]]; then
     # The calls' code is linked into the executable (the archives are stripped, but the names of the types the app uses stay in
@@ -1018,7 +1019,7 @@ check_calls() {
     printf '%s: %s\n' "${app}" "${problems[@]}" >&2
     return 1
   fi
-  echo "${app}: the calls are linked (WebRTC.framework embedded, the microphone and local network texts present, the audio and voip background modes alone)"
+  echo "${app}: the calls are linked (WebRTC.framework embedded, the microphone and local network texts present, the audio, voip and remote-notification background modes alone)"
 }
 
 # The VettIDDevStack app and its UI tests are built for the simulator only: never an iPhone, a Mac or a headset.
@@ -1049,7 +1050,7 @@ check_schemes() {
   echo "schemes ${SHIPPING_SCHEMES[*]}: no VettIDDevStack target"
 }
 
-EXPECTED_ENTITLEMENTS='{"com.apple.developer.associated-domains":["applinks:relay.vettid.org"],"com.apple.developer.devicecheck.appattest-environment":"production"}'
+EXPECTED_ENTITLEMENTS='{"aps-environment":"development","com.apple.developer.associated-domains":["applinks:relay.vettid.org"],"com.apple.developer.devicecheck.appattest-environment":"production"}'
 
 # The archives are unsigned, so their entitlements are checked at the source: Release and Staging sign with the
 # production App Attest environment (IOS-PLAN §6.2; the vault accepts only it).
@@ -1059,7 +1060,8 @@ check_entitlements_file() {
   env=$(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.devicecheck.appattest-environment' "${file}" 2>/dev/null || true)
   [[ "${env}" == "production" ]] || { echo "${what}: App Attest environment '${env}', expected production" >&2; return 1; }
   # Exactly the expected set, nothing added (a keychain group, a capability): App Attest's production environment and the
-  # Universal Link domain of invitations. The keychain access group is not an entitlement of this file: it is the signing
+  # Universal Link domain of invitations, and Apple push's aps-environment (the source says development; the distribution
+  # export makes it production, which the unsigned archives never show). The keychain access group is not an entitlement of this file: it is the signing
   # team's (the app's own, with no shared group), added when Xcode signs (IOS-PLAN §6.1: nothing is shared or synchronizable).
   local actual
   actual=$(plutil -convert json -o - "${file}" 2>/dev/null | jq -S -c . 2>/dev/null || true)
@@ -1751,7 +1753,7 @@ PY
     uncall "${config}" "without any background mode" "plutil -remove UIBackgroundModes Info.plist" "UIBackgroundModes none"
     uncall "${config}" "with only the audio background mode" "plutil -replace UIBackgroundModes -json '[\"audio\"]' Info.plist" "UIBackgroundModes [\"audio\"]"
     uncall "${config}" "with only the voip background mode" "plutil -replace UIBackgroundModes -json '[\"voip\"]' Info.plist" "UIBackgroundModes [\"voip\"]"
-    uncall "${config}" "with the fetch background mode too" "plutil -replace UIBackgroundModes -json '[\"audio\",\"voip\",\"fetch\"]' Info.plist" "UIBackgroundModes [\"audio\",\"voip\",\"fetch\"]"
+    uncall "${config}" "with the fetch background mode too" "plutil -replace UIBackgroundModes -json '[\"audio\",\"voip\",\"remote-notification\",\"fetch\"]' Info.plist" "UIBackgroundModes [\"audio\",\"voip\",\"remote-notification\",\"fetch\"]"
     uncall "${config}" "with another microphone text" "plutil -replace NSMicrophoneUsageDescription -string 'VettID listens.' Info.plist" "NSMicrophoneUsageDescription 'VettID listens.'"
     uncall "${config}" "without the local network text" "plutil -remove NSLocalNetworkUsageDescription Info.plist" "NSLocalNetworkUsageDescription ''"
     uncall "${config}" "with another local network text" "plutil -replace NSLocalNetworkUsageDescription -string 'VettID looks around.' Info.plist" "NSLocalNetworkUsageDescription 'VettID looks around.'"
@@ -1836,13 +1838,20 @@ PY
   nodomain="${OUT}/planted/nodomain.entitlements"
   cp Config/VettID-production.entitlements "${nodomain}"
   /usr/libexec/PlistBuddy -c 'Delete :com.apple.developer.associated-domains' "${nodomain}"
-  for f in "${extra}" "${nodomain}"; do
+  # Apple push's environment: absent, or another value than the source's development, is refused.
+  noaps="${OUT}/planted/noaps.entitlements"
+  cp Config/VettID-production.entitlements "${noaps}"
+  /usr/libexec/PlistBuddy -c 'Delete :aps-environment' "${noaps}"
+  prodaps="${OUT}/planted/prodaps.entitlements"
+  cp Config/VettID-production.entitlements "${prodaps}"
+  /usr/libexec/PlistBuddy -c 'Set :aps-environment production' "${prodaps}"
+  for f in "${extra}" "${nodomain}" "${noaps}" "${prodaps}"; do
     if check_entitlements_file planted "${f}" >/dev/null 2>&1; then
       echo "self-test FAILED: the entitlement check accepted ${f}" >&2
       exit 1
     fi
   done
-  echo "self-test: the entitlement check refuses an added capability and a missing associated domain"
+  echo "self-test: the entitlement check refuses an added capability, a missing associated domain and a missing or other push environment"
   # The licenses list must name every dependency: a resource without one is refused.
   cp Packages/VettIDSettings/Sources/VettIDSettingsUI/Resources/Licences.json "${OUT}/planted/Licences.json"
   jq 'map(select(.id != "swift-sodium"))' "${OUT}/planted/Licences.json" >"${OUT}/planted/Licences-without.json"

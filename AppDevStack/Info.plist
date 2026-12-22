@@ -27,6 +27,7 @@
 	<array>
 		<string>audio</string>
 		<string>voip</string>
+		<string>remote-notification</string>
 	</array>
 	<key>VettIDAccountHost</key>
 	<string>$(VETTID_ACCOUNT_HOST)</string>
