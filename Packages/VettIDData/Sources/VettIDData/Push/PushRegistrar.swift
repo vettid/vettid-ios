@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import VettIDVault
 
 /// Where this phone's Apple push registration stands (VAULT-MESSAGING §14.1; mirrors vettid-android `PushRegState`, without
@@ -76,6 +77,7 @@ public struct PushVaultOps: Sendable {
 /// UserDefaults, so nothing is kept for a restart; a new process registers again at its first open, which the vault answers
 /// without the gateway while the token is unchanged). The token and the code are never logged.
 @MainActor
+@Observable
 public final class PushRegistrar {
     /// A pending registration expects its code for 10 minutes (VAULT-MESSAGING §14.1).
     public static let challengeWindow: TimeInterval = 600
@@ -96,12 +98,20 @@ public final class PushRegistrar {
         try await Task.sleep(for: .seconds(max(seconds, 0)), clock: .continuous)
     }
 
-    public private(set) var state: PushRegState = .idle
+    public private(set) var state: PushRegState = .idle {
+        didSet { refreshStatus() }
+    }
+
+    /// What a screen can read of the registration, in memory only and never with the token or a code (nothing is logged).
+    public private(set) var status: PushRegistrationStatus = .notAllowed
+    @ObservationIgnored private var retryAt: Date?
+    @ObservationIgnored private var refusedCode: String?
 
     private let vault: PushVaultOps
     private let appID: String
     private let environment: String
     private let requestToken: @MainActor () -> Void
+    private let dropToken: @MainActor () -> Void
     private let now: () -> Date
     private let monotonic: () -> TimeInterval
     private let sleep: @Sendable (TimeInterval) async throws -> Void
@@ -128,8 +138,12 @@ public final class PushRegistrar {
     /// Everything runs one job at a time, in the order it was asked for (Android's mutex).
     private var tail: Task<Void, Never>?
 
+    /// A result a job hands back to ``challenge(_:)``.
+    @MainActor private final class Taken { var value = false }
+
     public init(
         vault: PushVaultOps, appID: String, environment: String, requestToken: @escaping @MainActor () -> Void,
+        dropToken: @escaping @MainActor () -> Void = {},
         now: @escaping () -> Date = Date.init, monotonic: @escaping () -> TimeInterval = PushRegistrar.continuousSeconds,
         sleep: @escaping @Sendable (TimeInterval) async throws -> Void = PushRegistrar.continuousSleep
     ) {
@@ -137,9 +151,29 @@ public final class PushRegistrar {
         self.appID = appID
         self.environment = environment
         self.requestToken = requestToken
+        self.dropToken = dropToken
         self.now = now
         self.monotonic = monotonic
         self.sleep = sleep
+    }
+
+    /// Sets ``status`` from what is known now (called at every transition).
+    private func refreshStatus() {
+        let next: PushRegistrationStatus = !allowed ? .notAllowed : token == nil ? .noToken : statusOfState()
+        if status != next { status = next }
+    }
+
+    private func statusOfState() -> PushRegistrationStatus {
+        switch state {
+        case .idle: .waiting
+        case .registering: .registering
+        case .verifying: .pending
+        case .active: .active
+        case .retrying: .retrying(at: retryAt ?? now())
+        case .unavailable: .unavailable
+        case .limited: .limited(until: limitedUntil ?? now())
+        case .refused: .refused(code: refusedCode ?? "")
+        }
     }
 
     // MARK: - What the app tells it
@@ -149,6 +183,7 @@ public final class PushRegistrar {
     public func setAllowed(_ allowed: Bool) {
         let was = self.allowed
         self.allowed = allowed
+        refreshStatus()
         guard allowed else { return }
         if token == nil {
             requestToken()
@@ -160,6 +195,7 @@ public final class PushRegistrar {
     /// The OS gave a token (lowercase hex): registered when it is not the one already registered or pending.
     public func tokenReceived(_ hex: String) {
         token = hex
+        refreshStatus()
         enqueue {
             // A token that rotated while a registration was pending: its code would confirm a token that no longer wakes this
             // phone. The vault replaces a pending registration of another token with a new challenge.
@@ -198,6 +234,7 @@ public final class PushRegistrar {
             } else {
                 // A dead token is replaced: the OS is asked for another, and its arrival registers it.
                 self.token = nil
+                self.refreshStatus()
                 if self.allowed { self.requestToken() }
             }
         }
@@ -205,14 +242,18 @@ public final class PushRegistrar {
 
     /// A registration's challenge arrived (``PushPayload``): not a wake, so nothing is collected or shown. The newest code
     /// wins; it is confirmed once the answer `pending` is known and the vault is open. Returns when the confirmation was tried
-    /// (or the code dropped), for the OS's background time.
-    public func challenge(_ code: String) async {
-        guard PushChallengeCode.valid(code) else { return }
+    /// (or the code dropped), for the OS's background time. False when the code was dropped (not a code, none expected, or an
+    /// older one superseded by a newer).
+    @discardableResult
+    public func challenge(_ code: String) async -> Bool {
+        guard PushChallengeCode.valid(code) else { return false }
         newestCode = code
-        await enqueue { await self.takeChallenge() }.value
+        let taken = Taken()
+        await enqueue { taken.value = await self.takeChallenge() }.value
+        return taken.value
     }
 
-    /// A wipe: nothing is kept (the token and the permission are the OS's, and stay).
+    /// A wipe: nothing is kept, the token included (the permission is the OS's, and stays). ``dropToken`` tells the OS.
     public func reset() {
         generation += 1
         retry?.cancel()
@@ -221,7 +262,15 @@ public final class PushRegistrar {
         registeredToken = nil
         limitedUntil = nil
         backoff.reset()
+        confirmBackoff.reset()
+        // The token is dropped here and given back to the OS (``dropToken``), so that the next open asks for one again. No
+        // `push.unregister` is sent (PUSH-GATEWAY §11.1 item 4: the vault is gone, and so is its registration).
+        token = nil
+        retryAt = nil
+        refusedCode = nil
+        dropToken()
         state = .idle
+        refreshStatus()
     }
 
     /// Waits for every job asked for so far (tests).
@@ -234,27 +283,31 @@ public final class PushRegistrar {
 
     // MARK: - Jobs
 
+    /// [job] runs after the ones asked for before it, unless a wipe came between (a job's generation is the one it was asked in).
     @discardableResult
     private func enqueue(_ job: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
         let previous = tail
+        let asked = generation
         let task = Task { @MainActor in
             await previous?.value
+            guard asked == self.generation else { return }
             await job()
         }
         tail = task
         return task
     }
 
-    private func takeChallenge() async {
+    private func takeChallenge() async -> Bool {
         // An older code that waited for its turn: the newest was taken, or will be, by its own job.
-        guard let c = newestCode else { return }
+        guard let c = newestCode else { return false }
         newestCode = nil
-        guard verifying() else { return } // none expected: dropped
+        guard verifying() else { return false } // none expected: dropped
         code = c
         // Kept in memory until the vault opens (inside the window): ``vaultOpened()`` confirms it.
-        guard vault.isOpen() else { return }
+        guard vault.isOpen() else { return true }
         confirmBackoff.reset()
         await confirm()
+        return true
     }
 
     /// `push.confirm` with the code received.
@@ -262,6 +315,9 @@ public final class PushRegistrar {
         confirmRetry?.cancel()
         confirmRetry = nil
         guard let c = code, allowed, verifying() else { return }
+        // A locked vault is sent nothing (its refusal would end a good pending registration): the code is kept, inside its
+        // window, for the next open (``vaultOpened()``).
+        guard vault.isOpen() else { return }
         let forToken = pendingToken
         let was = generation
         let outcome = await vault.confirm(c)
@@ -288,8 +344,9 @@ public final class PushRegistrar {
             endVerify()
             registeredToken = nil
             state = .unavailable
-        case .refused:
+        case .refused(let code):
             endVerify()
+            refusedCode = code
             state = .refused
         }
     }
@@ -299,9 +356,10 @@ public final class PushRegistrar {
         // Too late for this code: the window's end registers again.
         guard monotonic() + wait < verifyUntil else { return }
         let sleep = sleep
+        let armed = generation
         confirmRetry = Task { @MainActor [weak self, sleep] in
             try? await sleep(wait)
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled, let self, armed == self.generation else { return }
             // This job: confirm() must not cancel it.
             self.confirmRetry = nil
             self.enqueue { await self.confirm() }
@@ -367,7 +425,7 @@ public final class PushRegistrar {
         if let until = limitedUntil, now() < until {
             // `limit`: nothing is sent before the 24 hours are over.
             state = .limited
-            retryIn(until.timeIntervalSince(now()))
+            retryIn(until.timeIntervalSince(now()), force: force)
             return
         }
         guard vault.isOpen() else { return }
@@ -375,11 +433,11 @@ public final class PushRegistrar {
         let was = generation
         let outcome = await vault.register(token, appID, environment)
         guard was == generation else { return }
-        registered(outcome, token: token)
+        registered(outcome, token: token, force: force)
     }
 
     /// What `push.register` answered for [token].
-    private func registered(_ outcome: PushRegisterOutcome, token: String) {
+    private func registered(_ outcome: PushRegisterOutcome, token: String, force: Bool) {
         switch outcome {
         case .registered(let s):
             if s.pending {
@@ -390,6 +448,7 @@ public final class PushRegistrar {
                 backoff.reset()
                 limitedUntil = nil
                 registeredToken = s.active ? token : nil
+                refusedCode = s.active ? nil : "unreadable_state"
                 state = s.active ? .active : .refused
             }
         case .unavailable:
@@ -404,24 +463,51 @@ public final class PushRegistrar {
             limitedUntil = now().addingTimeInterval(Self.limitPause)
             state = .limited
             retryIn(Self.limitPause)
-        case .refused:
+        case .refused(let code):
             registeredToken = nil
+            refusedCode = code
             state = .refused
         case .noAnswer:
             // A failed request changes nothing at the vault (§14.1): what was registered still is.
             if registeredToken == nil { state = .retrying }
-            retryIn(backoff.next())
+            // A forced call (an open's) that got no answer is forced again, though its token is the registered one.
+            retryIn(backoff.next(), force: force)
         }
     }
 
-    private func retryIn(_ seconds: TimeInterval) {
+    private func retryIn(_ seconds: TimeInterval, force: Bool = false) {
         retry?.cancel()
         let sleep = sleep
+        let armed = generation
+        retryAt = now().addingTimeInterval(seconds)
+        refreshStatus()
         retry = Task { @MainActor [weak self, sleep] in
             try? await sleep(seconds)
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled, let self, armed == self.generation else { return }
             self.retry = nil
-            self.enqueue { await self.register(force: false) }
+            self.retryAt = nil
+            self.enqueue { await self.register(force: force) }
         }
     }
+}
+
+/// What a screen shows of this phone's push registration (in memory only; never the token or a code).
+public enum PushRegistrationStatus: Equatable, Sendable {
+    /// The iPhone does not allow notifications for the app.
+    case notAllowed
+    /// Allowed, and the OS has given no token.
+    case noToken
+    /// Allowed and a token known; nothing sent yet (the vault has not opened).
+    case waiting
+    case registering
+    /// Registered; the challenge's confirmation is awaited.
+    case pending
+    case active
+    /// A try failed (a gateway error or no answer); the next one is at [at].
+    case retrying(at: Date)
+    /// The vault refused with [code] (`bad_request`, `forbidden`, `credential_required`, …); the next open tries again.
+    case refused(code: String)
+    case unavailable
+    /// The 24 hour pause after the limit, until [until].
+    case limited(until: Date)
 }

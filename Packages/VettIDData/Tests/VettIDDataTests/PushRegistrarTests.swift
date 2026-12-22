@@ -64,6 +64,15 @@ final class FakePushVault {
     private var held: CheckedContinuation<PushRegisterOutcome, Never>?
     private(set) var registers: [[String]] = []
     private(set) var confirms: [String] = []
+    /// While true, the next `push.confirm` waits for ``releaseConfirm(_:)`` after it was recorded.
+    var holdConfirm = false
+    private var heldConfirm: CheckedContinuation<PushConfirmOutcome, Never>?
+    var isHoldingConfirm: Bool { heldConfirm != nil }
+
+    func releaseConfirm(_ outcome: PushConfirmOutcome) {
+        heldConfirm?.resume(returning: outcome)
+        heldConfirm = nil
+    }
 
     static func state(_ s: PushRegistrationState, result: String? = nil) -> PushState {
         PushState(
@@ -93,6 +102,10 @@ final class FakePushVault {
             },
             confirm: { code in
                 self.confirms.append(code)
+                if self.holdConfirm {
+                    self.holdConfirm = false
+                    return await withCheckedContinuation { self.heldConfirm = $0 }
+                }
                 return self.confirmAnswers.isEmpty ? .confirmed(Self.state(.active)) : self.confirmAnswers.removeFirst()
             }
         )
@@ -122,7 +135,7 @@ final class PushTestClock: @unchecked Sendable {
         let asks: Asks
     }
 
-    @MainActor final class Asks { var count = 0 }
+    @MainActor final class Asks { var count = 0; var drops = 0 }
 
     func rig(open: Bool = true) -> Rig {
         let vault = FakePushVault()
@@ -132,6 +145,7 @@ final class PushTestClock: @unchecked Sendable {
         let asks = Asks()
         let registrar = PushRegistrar(
             vault: vault.ops, appID: "com.vettid.app.staging", environment: "sandbox", requestToken: { asks.count += 1 },
+            dropToken: { asks.drops += 1 },
             now: { clock.now }, monotonic: { clock.uptime }, sleep: { try await sleeper.sleep($0) }
         )
         return Rig(registrar: registrar, vault: vault, sleeper: sleeper, clock: clock, asks: asks)

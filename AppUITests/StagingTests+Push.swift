@@ -32,7 +32,6 @@ extension StagingTests {
         let app = launch()
         guard openAtStart(app, pin: pin, password: password) else { return }
         continueAfterFailure = true
-        snap(app, "unlocked")
         // The permission is asked once, when the open app is first shown (it may already be answered).
         allowSystemAlert()
         let until = Date().addingTimeInterval(settle)
@@ -52,7 +51,7 @@ extension StagingTests {
         let clear = waitUntil(timeout: 10) { !springboard.descendants(matching: .any).matching(Self.wakeMatch).firstMatch.exists }
         guard clear else {
             print("PUSH_WAKE: inconclusive")
-            fail(app, "A notification \"\(Self.wakeText)\" was already showing before the sign-in.")
+            fail(app, "A notification \"\(Self.wakeText)\" was already showing before the sign-in.", onlyInFront: true)
             app.activate()
             return
         }
@@ -62,11 +61,10 @@ extension StagingTests {
         print("ARRIVAL_READY: yes")
         let found = watchForWake(since: ready, before: before)
         print("PUSH_WAKE: \(found ? "shown" : "none")")
-        if !found { fail(app, "No notification \"\(Self.wakeText)\" within \(Int(Self.wakeWatch)) s of the sign-in.") }
+        if !found { fail(app, "No notification \"\(Self.wakeText)\" within \(Int(Self.wakeWatch)) s of the sign-in.", onlyInFront: true) }
 
         // The request is visible in the open app, and the vault stays open.
         app.activate()
-        snap(app, "after_wake")
     }
 
     /// [value] s, 10 to 300; 45 without a readable one.
@@ -83,7 +81,7 @@ extension StagingTests {
         top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)))
         Thread.sleep(forTimeInterval: 2)
         let count = springboard.descendants(matching: .any).matching(Self.wakeMatch).count
-        if let limit, count > limit { attachScreenshot() }
+        if let limit, count > limit { attachScreenshot(of: springboard.descendants(matching: .any).matching(Self.wakeMatch).firstMatch) }
         XCUIDevice.shared.press(.home)
         return count
     }
@@ -101,26 +99,29 @@ extension StagingTests {
         while Date() < end {
             // A banner is on screen (hittable); a lock-screen list entry is not one.
             let banner = springboard.descendants(matching: .any).matching(Self.wakeMatch).firstMatch
-            if banner.exists, banner.isHittable { return found(start) }
+            if banner.exists, banner.isHittable { return found(start, banner) }
             if !listed, Date() > start.addingTimeInterval(Self.wakeWatch * 2 / 3) {
                 listed = true
-                if wakesInNotificationCenter(screenshotIfMoreThan: before) > before { return found(start, shot: false) }
+                if wakesInNotificationCenter(screenshotIfMoreThan: before) > before { return found(start) }
             }
             Thread.sleep(forTimeInterval: 0.5)
         }
         return false
     }
 
+    /// [shown]: the element that shows the wake (a banner), its picture kept; the Notification Center's is kept as it is read.
     @MainActor
-    private func found(_ start: Date, shot: Bool = true) -> Bool {
+    private func found(_ start: Date, _ shown: XCUIElement? = nil) -> Bool {
         print("PUSH_WAKE_AFTER: \(Int(Date().timeIntervalSince(start).rounded()))")
-        if shot { attachScreenshot() }
+        if let shown { attachScreenshot(of: shown) }
         return true
     }
 
+    /// The picture of the wake's own element only (never the whole screen, which may show the phone's other notifications or
+    /// the app), kept for the run's result bundle.
     @MainActor
-    private func attachScreenshot() {
-        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    private func attachScreenshot(of element: XCUIElement) {
+        let shot = XCTAttachment(screenshot: element.screenshot())
         shot.name = "push_wake"
         shot.lifetime = .keepAlways
         add(shot)

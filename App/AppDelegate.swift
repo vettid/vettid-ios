@@ -42,19 +42,20 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         guard case .challenge(let code) = PushPayload.classify(userInfo) else { return .noData }
         let push = AppComposition.shared.push
         let first = FirstOf()
-        let timeout = Task {
-            try? await Task.sleep(for: .seconds(20))
-            first.finish()
-        }
+        let taken = Taken()
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             first.arm(continuation)
-            Task { @MainActor in
-                await push.challenge(code)
+            let timeout = Task {
+                try? await Task.sleep(for: .seconds(20))
                 first.finish()
             }
+            Task { @MainActor in
+                taken.value = await push.challenge(code)
+                first.finish()
+                timeout.cancel()
+            }
         }
-        timeout.cancel()
-        return .newData
+        return taken.value ? .newData : .noData
     }
 
     /// An APNs device token as the vault takes it: lowercase hex (VAULT-MESSAGING §14.1).
@@ -75,6 +76,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         }
     }
 }
+
+/// What the challenge handler's task hands back.
+@MainActor private final class Taken { var value = false }
 
 /// Resumes its continuation once, by whichever of two tasks finishes first.
 private final class FirstOf: @unchecked Sendable {
