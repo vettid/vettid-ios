@@ -372,3 +372,30 @@ final class BlockingCoordination: SnapshotCoordination, @unchecked Sendable {
         #expect(keeper.owesErase)
     }
 }
+
+/// An erase reads the generation with a key provider that never makes a key.
+@Suite struct ErasingKeyTests {
+    struct Counting: SnapshotKeyProvider {
+        let made: KeeperRaceTests.Count
+        func key() throws -> SymmetricKey {
+            made.bump()
+            return SymmetricKey(data: Array(repeating: 7, count: 32))
+        }
+    }
+
+    @Test func anEraseAsksTheErasingProviderNotTheCreatingOne() async throws {
+        let f = try Fixture()
+        let creating = KeeperRaceTests.Count()
+        let erasing = KeeperRaceTests.Count()
+        let store = PushSnapshotStore(
+            directory: f.directory, keys: Counting(made: creating), erasingKeys: Counting(made: erasing), wrapper: f.wrapper,
+            coordination: NoCoordination()
+        )
+        _ = try store.storeKeysReporting(sampleKeys)
+        let before = creating.value
+        try store.eraseOpen()
+        #expect(creating.value >= before)
+        #expect(erasing.value == 1)
+        // The generation is raised with the creating provider's key (the same key); the read is the erasing one's.
+    }
+}

@@ -35,14 +35,18 @@ public final class PushSnapshotStore: @unchecked Sendable {
 
     public let directory: URL
     private let keys: any SnapshotKeyProvider
+    /// The key as an erase reads it (a key provider that never makes one); [keys] when none is given.
+    private let erasingKeys: any SnapshotKeyProvider
     private let wrapper: any SeedCopyWrapper
     private let coordination: any SnapshotCoordination
 
     public init(
-        directory: URL, keys: any SnapshotKeyProvider, wrapper: any SeedCopyWrapper, coordination: any SnapshotCoordination
+        directory: URL, keys: any SnapshotKeyProvider, erasingKeys: (any SnapshotKeyProvider)? = nil, wrapper: any SeedCopyWrapper,
+        coordination: any SnapshotCoordination
     ) {
         self.directory = directory
         self.keys = keys
+        self.erasingKeys = erasingKeys ?? keys
         self.wrapper = wrapper
         self.coordination = coordination
     }
@@ -178,13 +182,15 @@ public final class PushSnapshotStore: @unchecked Sendable {
         case unreadable
     }
 
-    private func load<T: Decodable>(_ type: T.Type, purpose: String, name: String) throws -> Loaded<T> {
+    private func load<T: Decodable>(
+        _ type: T.Type, purpose: String, name: String, using provider: (any SnapshotKeyProvider)? = nil
+    ) throws -> Loaded<T> {
         switch SnapshotFiles.read(url(name)) {
         case .missing: return .missing
         case .failed: throw PushSnapshotError.unavailable
         case .found(let blob):
             // A key that cannot be read is "unavailable", never "unreadable" (a file is not judged damaged for it).
-            let key = try keys.key()
+            let key = try (provider ?? keys).key()
             guard let plain = try? SnapshotBlob.open(key, purpose: purpose, blob),
                   let part = try? JSONDecoder().decode(T.self, from: Data(plain)) else { return .unreadable }
             return .part(part)
@@ -212,8 +218,8 @@ public final class PushSnapshotStore: @unchecked Sendable {
         }
     }
 
-    private func loadGeneration() throws -> Loaded<PushGenerationFile> {
-        try load(PushGenerationFile.self, purpose: Self.generationPurpose, name: Self.generationName)
+    private func loadGeneration(using provider: (any SnapshotKeyProvider)? = nil) throws -> Loaded<PushGenerationFile> {
+        try load(PushGenerationFile.self, purpose: Self.generationPurpose, name: Self.generationName, using: provider)
     }
 
     private func currentCapture() throws -> SnapshotCapture? {
@@ -227,7 +233,7 @@ public final class PushSnapshotStore: @unchecked Sendable {
         // that the caller raises it as soon as it can.
         var failure: (any Error)?
         do {
-            if case .part(var generation) = try loadGeneration() {
+            if case .part(var generation) = try loadGeneration(using: erasingKeys) {
                 generation.generation &+= 1
                 try save(generation, purpose: Self.generationPurpose, name: Self.generationName, full: true)
             }

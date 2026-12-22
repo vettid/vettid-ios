@@ -61,7 +61,8 @@ final class AppPushSnapshot {
         let coordination = FileCoordination(directory: directory, timeout: Self.coordinationTimeout)
         keeper = PushSnapshotKeeper(
             store: PushSnapshotStore(
-                directory: directory, keys: SnapshotFileKey(holder: fileKey, creating: true), wrapper: wrapper, coordination: coordination
+                directory: directory, keys: SnapshotFileKey(holder: fileKey, creating: true),
+                erasingKeys: SnapshotFileKey(holder: fileKey, creating: false), wrapper: wrapper, coordination: coordination
             ),
             section: BackgroundSection()
         )
