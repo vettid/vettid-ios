@@ -59,10 +59,13 @@ struct Fixture {
     func bytes(_ name: String) throws -> Data { try Data(contentsOf: url(name)) }
 }
 
-let sampleKeys = PushKeysInput(
-    sessions: "c2Vzc2lvbnM=", relayURL: "https://relay.example", vaultRelayKey: "cmVsYXlwaw==", relaySeed: Array(repeating: 9, count: 32),
-    previews: .names, unlockID: "unlock-1"
-)
+/// A new input at each use: the keeper zeroes the seed of an input once it is wrapped.
+var sampleKeys: PushKeysInput {
+    PushKeysInput(
+        sessions: "c2Vzc2lvbnM=", relayURL: "https://relay.example", vaultRelayKey: "cmVsYXlwaw==",
+        relaySeed: Array(repeating: 9, count: 32), previews: .names, unlockID: "unlock-1"
+    )
+}
 
 func sampleOpen(
     unlock: String = "unlock-1", previews: PushPreviews = .names, expires: Date = Date().addingTimeInterval(3600)

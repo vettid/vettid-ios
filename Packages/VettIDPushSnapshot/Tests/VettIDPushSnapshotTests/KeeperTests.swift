@@ -29,8 +29,8 @@ final class Recorder: @unchecked Sendable {
         return nil
     }
 
-    @Test func aLearnedOpeningWritesBothPartsAndAChangeReplacesOnlyThat() throws {
-        keeper.beginLearning()
+    @Test func aLearnedOpeningWritesBothPartsAndAChangeReplacesOnlyThat() async throws {
+        await keeper.beginLearning()
         keeper.apply(state(), learned: true)
         keeper.flush()
         #expect(try readOpen()?.unlockID == "unlock-1")
@@ -45,8 +45,8 @@ final class Recorder: @unchecked Sendable {
         #expect(try readOpen()?.unlockID == "unlock-1")
     }
 
-    @Test func nothingIsWrittenWhileApplePushIsOffOrBeforeAnyCapture() throws {
-        keeper.beginLearning()
+    @Test func nothingIsWrittenWhileApplePushIsOffOrBeforeAnyCapture() async throws {
+        await keeper.beginLearning()
         keeper.apply(state(on: false), learned: true)
         keeper.flush()
         #expect(try f.store.readKeys() == .missing)
@@ -62,8 +62,8 @@ final class Recorder: @unchecked Sendable {
         #expect(try readOpen() == nil)
     }
 
-    @Test func aCloseErasesFirstAndThenRemovesTheNamedNotifications() throws {
-        keeper.beginLearning()
+    @Test func aCloseErasesFirstAndThenRemovesTheNamedNotifications() async throws {
+        await keeper.beginLearning()
         keeper.apply(state(), learned: true)
         keeper.flush()
         let f = f
@@ -78,8 +78,8 @@ final class Recorder: @unchecked Sendable {
         #expect(try f.store.capture()?.generation == 2)
     }
 
-    @Test func everyEraseKindRemovesAfterErasingAndAWriteCapturedBeforeItIsDropped() throws {
-        keeper.beginLearning()
+    @Test func everyEraseKindRemovesAfterErasingAndAWriteCapturedBeforeItIsDropped() async throws {
+        await keeper.beginLearning()
         keeper.apply(state(), learned: true)
         keeper.flush()
         let dropped = Recorder()
@@ -90,7 +90,7 @@ final class Recorder: @unchecked Sendable {
         keeper.flush()
         #expect(try readOpen() == nil)
         // Learning again takes a new capture and writes.
-        keeper.beginLearning()
+        await keeper.beginLearning()
         keeper.apply(state(), learned: true)
         keeper.flush()
         #expect(try readOpen() != nil)
@@ -102,8 +102,8 @@ final class Recorder: @unchecked Sendable {
         #expect(dropped.events == ["dropped"])
     }
 
-    @Test func eraseAllRemovesEverythingThenTheNotifications() throws {
-        keeper.beginLearning()
+    @Test func eraseAllRemovesEverythingThenTheNotifications() async throws {
+        await keeper.beginLearning()
         keeper.apply(state(), learned: true)
         keeper.flush()
         let f = f
@@ -114,14 +114,14 @@ final class Recorder: @unchecked Sendable {
         #expect(recorder.events == ["keys-gone"])
         #expect(try f.store.readKeys() == .missing && !f.wrapper.hasKey)
         // The keys part is made anew by the next write: a new identity.
-        keeper.beginLearning()
+        await keeper.beginLearning()
         keeper.apply(state(), learned: true)
         keeper.flush()
         #expect(try readOpen()?.generation == 1)
     }
 
-    @Test func aLaunchErasesTheOpenPartAndKeepsTheKeysPart() throws {
-        keeper.beginLearning()
+    @Test func aLaunchErasesTheOpenPartAndKeepsTheKeysPart() async throws {
+        await keeper.beginLearning()
         keeper.apply(state(), learned: true)
         keeper.flush()
         let recorder = recorder
@@ -133,8 +133,8 @@ final class Recorder: @unchecked Sendable {
         #expect(recorder.events == ["removed"])
     }
 
-    @Test func aNarrowerSettingIsWrittenBeforeItTakesEffect() throws {
-        keeper.beginLearning()
+    @Test func aNarrowerSettingIsWrittenBeforeItTakesEffect() async throws {
+        await keeper.beginLearning()
         keeper.apply(state(open: sampleOpen(previews: .namesAndText), keys: keysWith(.namesAndText)), learned: true)
         keeper.flush()
         let f = f
@@ -156,8 +156,8 @@ final class Recorder: @unchecked Sendable {
         #expect(recorder.events.last == "nothing names=true")
     }
 
-    @Test func aFailedRaiseDeletesThePartAndIsMadeAgainBeforeAnythingIsWritten() throws {
-        keeper.beginLearning()
+    @Test func aFailedRaiseDeletesThePartAndIsMadeAgainBeforeAnythingIsWritten() async throws {
+        await keeper.beginLearning()
         keeper.apply(state(), learned: true)
         keeper.flush()
         let before = try #require(try f.store.capture())
@@ -176,7 +176,7 @@ final class Recorder: @unchecked Sendable {
         switchable.fail = false
         #expect(try f.store.capture() == before)
         // The next write first makes the erase again: the generation is raised.
-        failing.beginLearning()
+        await failing.beginLearning()
         failing.apply(state(), learned: true)
         failing.flush()
         #expect(try f.store.capture()?.generation == before.generation + 1)
@@ -217,13 +217,13 @@ final class SwitchableKey: SnapshotKeyProvider, @unchecked Sendable {
 }
 
 @Suite struct KeeperWaitTests {
-    @Test func theWaitingErasesReturnOnlyWhenTheErasureIsDone() throws {
+    @Test func theWaitingErasesReturnOnlyWhenTheErasureIsDone() async throws {
         let f = try Fixture()
         let keeper = PushSnapshotKeeper(store: f.store)
         let removed = Recorder()
         keeper.removeNamed = { removed.note("removed") }
         #expect(!keeper.hasCapture)
-        keeper.beginLearning()
+        await keeper.beginLearning()
         #expect(keeper.hasCapture)
         keeper.apply(PushSnapshotState(on: true, keys: sampleKeys, open: sampleOpen()), learned: true)
         keeper.closeOpenAndWait()

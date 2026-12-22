@@ -3,8 +3,13 @@ import Foundation
 /// The one coordination the app and the extension read, write and erase the snapshot under (IOS-PLAN §6.9: "under one file
 /// coordination on the app group"). Sections are short and never span a suspension.
 public protocol SnapshotCoordination: Sendable {
-    /// Runs [body] while no other process (or caller) is in a coordinated section on the snapshot.
-    func run<T>(_ body: () throws -> T) throws -> T
+    /// Runs [body] while no other process (or caller) is in a coordinated section on the snapshot. [creating]: whether the
+    /// snapshot's directory is created for it when missing (an erase passes false: it never makes a directory to remove it).
+    func run<T>(creating: Bool, _ body: () throws -> T) throws -> T
+}
+
+extension SnapshotCoordination {
+    public func run<T>(_ body: () throws -> T) throws -> T { try run(creating: true, body) }
 }
 
 /// `NSFileCoordinator` over the snapshot's directory (the app group container's). With a [timeout] a section that cannot
@@ -19,9 +24,9 @@ public struct FileCoordination: SnapshotCoordination {
         self.timeout = timeout
     }
 
-    public func run<T>(_ body: () throws -> T) throws -> T {
+    public func run<T>(creating: Bool, _ body: () throws -> T) throws -> T {
         // The coordinated item must exist.
-        try SnapshotFiles.prepare(directory)
+        if creating { try SnapshotFiles.prepare(directory) }
         guard let timeout else { return try coordinate(body) }
         return try withoutActuallyEscaping(body) { escapable in
             let section = Section<T>(directory: directory, body: escapable)
@@ -95,5 +100,5 @@ public struct NoCoordination: SnapshotCoordination {
 
     public init() {}
 
-    public func run<T>(_ body: () throws -> T) throws -> T { try lock.withLock(body) }
+    public func run<T>(creating: Bool, _ body: () throws -> T) throws -> T { try lock.withLock(body) }
 }

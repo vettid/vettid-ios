@@ -1,0 +1,174 @@
+import CryptoKit
+import Foundation
+import Testing
+@testable import VettIDPushSnapshot
+
+/// The capture and the erase's retries (IOS-PLAN §6.9, 0.1.98): the generation is taken before the request, a capture that failed
+/// creates nothing, a narrower setting that could not be written erases, and an erase that failed is owed until it is done.
+@Suite struct KeeperRaceTests {
+    let f: Fixture
+    /// Another process on the same files (the extension's side raising the generation).
+    let other: PushSnapshotStore
+    let switchable = SwitchableKey()
+    let keeper: PushSnapshotKeeper
+    let dropped = Count()
+
+    final class Count: @unchecked Sendable {
+        private let lock = NSLock()
+        private var n = 0
+        var value: Int { lock.withLock { n } }
+        func bump() { lock.withLock { n += 1 } }
+    }
+
+    final class Box<T: Sendable>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: T?
+        var value: T? {
+            get { lock.withLock { stored } }
+            set { lock.withLock { stored = newValue } }
+        }
+    }
+
+    init() throws {
+        f = try Fixture()
+        other = PushSnapshotStore(directory: f.directory, keys: TestKey(), wrapper: f.wrapper, coordination: NoCoordination())
+        let store = PushSnapshotStore(directory: f.directory, keys: switchable, wrapper: f.wrapper, coordination: NoCoordination())
+        keeper = PushSnapshotKeeper(store: store)
+        let dropped = dropped
+        keeper.onDropped = { dropped.bump() }
+    }
+
+    func state(_ open: PushOpenInput? = sampleOpen(), keys: PushKeysInput = sampleKeys) -> PushSnapshotState {
+        PushSnapshotState(on: true, keys: keys, open: open)
+    }
+
+    func outcome(_ s: PushSnapshotState, learned: Bool) -> ApplyOutcome? {
+        let box = Box<ApplyOutcome>()
+        keeper.apply(s, learned: learned, outcome: { box.value = $0 })
+        keeper.flush()
+        return box.value
+    }
+
+    func openExists() -> Bool { f.exists(PushSnapshotStore.openName) }
+
+    /// The generation moves (the extension heard a lock) after the capture is taken and before the write: nothing is created.
+    @Test func aGenerationRaisedAfterTheCaptureDropsTheWrite() async throws {
+        #expect(outcome(state(), learned: false) == .noOpen)
+        await keeper.beginLearning()
+        try other.eraseOpen()
+        #expect(outcome(state(), learned: true) == .dropped)
+        #expect(!openExists())
+        #expect(dropped.value == 1)
+        // A capture taken after, then the write: made.
+        await keeper.beginLearning()
+        #expect(outcome(state(), learned: true) == .wroteOpen)
+        #expect(openExists())
+    }
+
+    /// The capture is made when `beginLearning` returns, not later: a raise that comes after it already drops the write.
+    @Test func theCaptureIsTakenBeforeTheCallReturns() async throws {
+        #expect(outcome(state(), learned: false) == .noOpen)
+        let before = try #require(try other.capture())
+        await keeper.beginLearning()
+        try other.eraseOpen()
+        #expect(try other.capture()?.generation == before.generation + 1)
+        #expect(outcome(state(), learned: true) == .dropped)
+    }
+
+    /// A capture that failed is not a capture of nothing: the keys part may be written, the open part is never created.
+    @Test func aFailedCaptureCreatesNothing() async throws {
+        #expect(outcome(state(), learned: false) == .noOpen)
+        switchable.fail = true
+        await keeper.beginLearning()
+        switchable.fail = false
+        #expect(outcome(state(), learned: true) == .dropped)
+        #expect(!openExists())
+        #expect(dropped.value == 1)
+    }
+
+    /// Nothing was there at the capture and a keys part appeared since (another process): it is not adopted, nothing is created.
+    @Test func aSnapshotThatAppearedSinceTheCaptureIsNotAdopted() async throws {
+        await keeper.beginLearning()
+        try other.storeKeys(sampleKeys)
+        #expect(outcome(state(), learned: true) == .dropped)
+        #expect(!openExists())
+        // Nothing there at the capture and still nothing: the keys part made anew is adopted.
+        let g = try Fixture()
+        let fresh = PushSnapshotKeeper(store: g.store)
+        await fresh.beginLearning()
+        let box = Box<ApplyOutcome>()
+        fresh.apply(PushSnapshotState(on: true, keys: sampleKeys, open: sampleOpen()), learned: true, outcome: { box.value = $0 })
+        fresh.flush()
+        #expect(box.value == .wroteOpen)
+    }
+
+    /// A learned write without an open state (no deadline) wrote no open part, and says so.
+    @Test func aLearnedWriteWithoutAnOpenStateSaysItWroteNoOpenPart() async throws {
+        await keeper.beginLearning()
+        #expect(outcome(state(nil), learned: true) == .noOpen)
+        #expect(!openExists())
+        #expect(outcome(state(), learned: true) == .wroteOpen)
+    }
+
+    /// A narrower setting that could not be written erases the open part first (the wider one must not go on showing).
+    @Test func aNarrowerSettingThatCouldNotBeWrittenErasesTheOpenPart() async throws {
+        await keeper.beginLearning()
+        #expect(outcome(state(), learned: true) == .wroteOpen)
+        // The key cannot be read: the write fails, the open part is deleted before the removal runs.
+        switchable.fail = true
+        let seen = Box<Bool>()
+        let f = f
+        keeper.narrow(state(sampleOpen(previews: .nothing), keys: keysWith(.nothing))) { seen.value = f.exists(PushSnapshotStore.openName) }
+        keeper.flush()
+        #expect(seen.value == false)
+        #expect(!openExists())
+        #expect(keeper.owesErase)
+        // The erase owed is made again (the generation raised) and the notifications are asked to go.
+        let before = try #require(try other.capture())
+        let removed = Count()
+        keeper.removeNamed = { removed.bump() }
+        keeper.retryOwed()
+        keeper.flush()
+        #expect(keeper.owesErase)
+        switchable.fail = false
+        keeper.retryOwed()
+        keeper.flush()
+        #expect(!keeper.owesErase && removed.value == 1)
+        #expect(try other.capture()?.generation == before.generation + 1)
+    }
+
+    /// The plaintext seed is zeroed once written, and a state that did not change does not rewrite the keys part.
+    @Test func theSeedIsZeroedAndAnUnchangedKeysPartIsNotRewritten() async throws {
+        let input = sampleKeys
+        #expect(outcome(state(keys: input), learned: false) == .noOpen)
+        #expect(input.relaySeed.isEmpty)
+        let first = try f.bytes(PushSnapshotStore.keysName)
+        #expect(outcome(state(), learned: false) == .noOpen)
+        #expect(try f.bytes(PushSnapshotStore.keysName) == first, "the same inputs: not rewritten")
+        var changed = sampleKeys
+        changed.sessions = "b3RoZXI="
+        #expect(outcome(state(keys: changed), learned: false) == .noOpen)
+        #expect(try f.bytes(PushSnapshotStore.keysName) != first)
+    }
+
+    func keysWith(_ p: PushPreviews) -> PushKeysInput {
+        var k = sampleKeys
+        k.previews = p
+        return k
+    }
+}
+
+@Suite struct EraseDirectoryTests {
+    /// An erase never makes the directory it would remove, and the whole directory goes inside one coordination.
+    @Test func erasingWhereNothingIsDoesNotCreateTheDirectory() throws {
+        let f = try Fixture()
+        try f.store.eraseOpen()
+        try f.store.eraseAll()
+        try f.store.eraseDirectory()
+        #expect(!FileManager.default.fileExists(atPath: f.directory.path))
+        try f.store.storeKeys(sampleKeys)
+        #expect(FileManager.default.fileExists(atPath: f.directory.path))
+        try f.store.eraseDirectory()
+        #expect(!FileManager.default.fileExists(atPath: f.directory.path))
+    }
+}

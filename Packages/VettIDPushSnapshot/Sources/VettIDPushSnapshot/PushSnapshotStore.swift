@@ -87,6 +87,11 @@ public final class PushSnapshotStore: @unchecked Sendable {
     /// open part.
     @discardableResult
     public func storeKeys(_ input: PushKeysInput) throws -> SnapshotCapture {
+        try storeKeysReporting(input).capture
+    }
+
+    /// ``storeKeys(_:)``, also saying whether the keys part was created anew (a new identity, the generation file started again).
+    public func storeKeysReporting(_ input: PushKeysInput) throws -> (capture: SnapshotCapture, created: Bool) {
         try coordination.run {
             let wrapped = Data(try wrapper.wrap(input.relaySeed)).base64EncodedString()
             if let current = try currentCapture(), case .part(let existing) = try loadKeys() {
@@ -98,20 +103,23 @@ public final class PushSnapshotStore: @unchecked Sendable {
                 part.previews = input.previews
                 part.unlockID = input.unlockID
                 try save(part, purpose: Self.keysPurpose, name: Self.keysName)
-                return current
+                return (current, false)
             }
             let identity = Self.newIdentity()
             // The old identity's leftovers go first; the new generation file then makes anything that remains unusable.
             try SnapshotFiles.remove(url(Self.openName))
             try SnapshotFiles.remove(url(Self.handledName))
-            try save(PushGenerationFile(identity: identity, generation: 1), purpose: Self.generationPurpose, name: Self.generationName)
+            try save(
+                PushGenerationFile(identity: identity, generation: 1), purpose: Self.generationPurpose, name: Self.generationName,
+                full: true
+            )
             let part = PushKeysPart(
                 identity: identity, sessions: input.sessions, relayURL: input.relayURL, vaultRelayKey: input.vaultRelayKey,
                 wrappedRelaySeed: wrapped, hmacKey: Data(Self.randomBytes(32)).base64EncodedString(), previews: input.previews,
                 unlockID: input.unlockID
             )
             try save(part, purpose: Self.keysPurpose, name: Self.keysName)
-            return SnapshotCapture(identity: identity, generation: 1)
+            return (SnapshotCapture(identity: identity, generation: 1), true)
         }
     }
 
@@ -139,25 +147,27 @@ public final class PushSnapshotStore: @unchecked Sendable {
     /// Erases the open part: the generation is raised first, durably, and only then is the part deleted. With no readable
     /// generation file there is nothing to raise (only the app creates it), and the part is deleted.
     public func eraseOpen() throws {
-        try coordination.run { try eraseOpenLocked() }
+        try coordination.run(creating: false) { try eraseOpenLocked() }
     }
 
     /// Erases everything of the snapshot (a wipe, Off, an unlink, a transfer away, an account change): the open part (the
     /// generation raised first), the keys part, its Secure Enclave key, the handled file and, last, the generation file. Goes
     /// on past a failure and throws the first at the end, so that a later call finishes it.
     public func eraseAll() throws {
-        try coordination.run {
-            var failure: (any Error)?
-            func attempt(_ step: () throws -> Void) {
-                do { try step() } catch { failure = failure ?? error }
-            }
-            attempt { try eraseOpenLocked() }
-            attempt { try SnapshotFiles.remove(url(Self.keysName)) }
-            attempt { try wrapper.deleteKey() }
-            attempt { try SnapshotFiles.remove(url(Self.handledName)) }
-            attempt { try SnapshotFiles.remove(url(Self.generationName)) }
-            if let failure { throw failure }
+        try coordination.run(creating: false) { try eraseAllLocked() }
+    }
+
+    private func eraseAllLocked() throws {
+        var failure: (any Error)?
+        func attempt(_ step: () throws -> Void) {
+            do { try step() } catch { failure = failure ?? error }
         }
+        attempt { try eraseOpenLocked() }
+        attempt { try SnapshotFiles.remove(url(Self.keysName)) }
+        attempt { try wrapper.deleteKey() }
+        attempt { try SnapshotFiles.remove(url(Self.handledName)) }
+        attempt { try SnapshotFiles.remove(url(Self.generationName)) }
+        if let failure { throw failure }
     }
 
     // MARK: Inside a section
@@ -181,9 +191,10 @@ public final class PushSnapshotStore: @unchecked Sendable {
         }
     }
 
-    private func save(_ value: some Encodable, purpose: String, name: String) throws {
+    /// [full]: the generation file's writes go to the drive (`F_FULLFSYNC`): it is the one durable invalidation point.
+    private func save(_ value: some Encodable, purpose: String, name: String, full: Bool = false) throws {
         let plain = Array(try JSONEncoder().encode(value))
-        try SnapshotFiles.atomicWrite(try SnapshotBlob.seal(try keys.key(), purpose: purpose, plain), to: url(name))
+        try SnapshotFiles.atomicWrite(try SnapshotBlob.seal(try keys.key(), purpose: purpose, plain), to: url(name), full: full)
     }
 
     private func loadKeys() throws -> KeysRead {
@@ -218,7 +229,7 @@ public final class PushSnapshotStore: @unchecked Sendable {
         do {
             if case .part(var generation) = try loadGeneration() {
                 generation.generation &+= 1
-                try save(generation, purpose: Self.generationPurpose, name: Self.generationName)
+                try save(generation, purpose: Self.generationPurpose, name: Self.generationName, full: true)
             }
         } catch {
             failure = error
@@ -239,14 +250,18 @@ extension PushSnapshotStore {
     /// when the key is still readable, then the whole directory, whatever it holds (a stale file, a temporary file of an
     /// interrupted write). Throws only when the directory cannot be removed. Idempotent.
     public func eraseDirectory() throws {
-        // The key may be gone or unreadable (a stale installation): the files go all the same.
-        try? eraseAll()
-        do {
-            try FileManager.default.removeItem(at: directory)
-        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
-            return
-        } catch {
-            throw PushSnapshotError.unavailable
+        // Nothing there: nothing to coordinate on, and no directory is made to be removed.
+        guard FileManager.default.fileExists(atPath: directory.path) else { return }
+        try coordination.run(creating: false) {
+            // The key may be gone or unreadable (a stale installation): the files go all the same.
+            try? eraseAllLocked()
+            do {
+                try FileManager.default.removeItem(at: directory)
+            } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+                return
+            } catch {
+                throw PushSnapshotError.unavailable
+            }
         }
     }
 }

@@ -21,7 +21,9 @@ public struct PushKeysInput: Sendable, Equatable {
     public var relayURL: String
     /// The vault's relay key (the sender check), as the device state holds it.
     public var vaultRelayKey: String
-    public var relaySeed: [UInt8]
+    public var relaySeed: [UInt8] { secret.bytes }
+    /// The seed's holder: ``wipeSeed()`` zeroes it once it is wrapped.
+    let secret: PushSecret
     public var previews: PushPreviews
     /// The `unlock_id` of the vault's latest unlock this phone learned.
     public var unlockID: String?
@@ -32,10 +34,34 @@ public struct PushKeysInput: Sendable, Equatable {
         self.sessions = sessions
         self.relayURL = relayURL
         self.vaultRelayKey = vaultRelayKey
-        self.relaySeed = relaySeed
+        self.secret = PushSecret(relaySeed)
         self.previews = previews
         self.unlockID = unlockID
     }
+}
+
+extension PushKeysInput {
+    /// Zeroes the plaintext seed this input holds (called once the seed is wrapped). The input is unusable for a write after.
+    public func wipeSeed() { secret.wipe() }
+}
+
+/// Secret bytes held by reference so that they can be zeroed in place; equal by content.
+final class PushSecret: @unchecked Sendable, Equatable {
+    private let lock = NSLock()
+    private var stored: [UInt8]
+
+    init(_ bytes: [UInt8]) { stored = bytes }
+
+    var bytes: [UInt8] { lock.withLock { stored } }
+
+    func wipe() {
+        lock.withLock {
+            for i in stored.indices { stored[i] = 0 }
+            stored.removeAll()
+        }
+    }
+
+    static func == (a: PushSecret, b: PushSecret) -> Bool { a.bytes == b.bytes }
 }
 
 /// The keys part's content, as the file holds it (before it is encrypted). Fields exactly as IOS-PLAN §6.9 lists them.

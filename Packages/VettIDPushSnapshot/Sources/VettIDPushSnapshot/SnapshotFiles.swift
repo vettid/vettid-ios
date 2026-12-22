@@ -45,7 +45,7 @@ enum SnapshotFiles {
 
     /// Writes [bytes] to a temporary file beside [url], syncs it, renames it over [url] and syncs the directory: durable when it
     /// returns, and a crash leaves the old content or the new.
-    static func atomicWrite(_ bytes: [UInt8], to url: URL) throws {
+    static func atomicWrite(_ bytes: [UInt8], to url: URL, full: Bool = false) throws {
         let dir = url.deletingLastPathComponent()
         try prepare(dir)
         let tmp = dir.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
@@ -65,27 +65,37 @@ enum SnapshotFiles {
             unlink(tmp.path)
             throw PushSnapshotError.unavailable
         }
-        var ok = writeAll(fd, bytes) && fsync(fd) == 0
+        var ok = writeAll(fd, bytes) && flush(fd, full: full)
         ok = Darwin.close(fd) == 0 && ok
         guard ok, rename(tmp.path, url.path) == 0 else {
             unlink(tmp.path)
             throw PushSnapshotError.unavailable
         }
-        syncDirectory(dir)
+        syncDirectory(dir, full: full)
     }
 
-    /// Removes [url]; a file already gone is not an error. The directory is synced, so a removal is durable too.
+    /// Removes [url]; a file already gone is not an error. The directory is synced, so a removal is durable too (a directory that is
+    /// not there is not created or synced).
     static func remove(_ url: URL) throws {
-        if unlink(url.path) != 0, errno != ENOENT { throw PushSnapshotError.unavailable }
+        if unlink(url.path) != 0 {
+            if errno == ENOENT { return }
+            throw PushSnapshotError.unavailable
+        }
         syncDirectory(url.deletingLastPathComponent())
     }
 
-    private static func syncDirectory(_ dir: URL) {
+    private static func syncDirectory(_ dir: URL, full: Bool = false) {
         let dfd = Darwin.open(dir.path, O_RDONLY | O_CLOEXEC)
         if dfd >= 0 {
-            fsync(dfd)
+            _ = flush(dfd, full: full)
             Darwin.close(dfd)
         }
+    }
+
+    /// `fsync`, or with [full] `F_FULLFSYNC` (the drive's own cache flushed too; `fsync` where the file system has no such call).
+    private static func flush(_ fd: Int32, full: Bool) -> Bool {
+        if full, fcntl(fd, F_FULLFSYNC) == 0 { return true }
+        return fsync(fd) == 0
     }
 
     private static func writeAll(_ fd: Int32, _ bytes: [UInt8]) -> Bool {

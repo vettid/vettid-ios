@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// What the app knows that the snapshot copies (IOS-PLAN §6.9, 0.1.98), computed by the app at the moment it asks for a write.
@@ -47,22 +48,40 @@ public enum PushCoverRule {
     }
 }
 
+/// What one ``PushSnapshotKeeper/apply(_:learned:then:outcome:)`` did to the open part.
+public enum ApplyOutcome: Sendable, Equatable {
+    /// The open part was written.
+    case wroteOpen
+    /// Nothing to write to the open part (no open state, no capture since the last erase, or a replace with no part there).
+    case noOpen
+    /// The write was dropped: what it was captured against moved (or no usable capture), and the app is told (``onDropped``).
+    case dropped
+    /// A write or the erase owed failed; written again at the next change or learning.
+    case failed
+    /// Apple push is off or there are no keys: nothing is kept.
+    case skipped
+}
+
 /// The app's side of the push snapshot: decides what to write when, in the order the spec fixes, one job at a time on its own
 /// queue (file work never runs on the main thread), each job inside a background task.
 ///
-/// - **Capture** (``beginLearning()``): taken before the request or event that tells the app the vault's state (an unlock, a
-///   status read, a passed owner check). Every write until the next capture, a change write included, uses it, and is made
-///   only if the generation, the identity and the keeper's own erase count have not moved. A write that is dropped calls
-///   ``onDropped``: the app captures again, reads the vault's status and writes again from its answer.
-/// - **Creation**: only a learned opening (``apply(_:learned:then:)`` with `learned: true`) creates the open part; a change
-///   replaces it only if present with the same `unlock_id`.
+/// - **Capture** (``beginLearning()``): taken, and awaited, before the request or event that tells the app the vault's state (an
+///   unlock, a status read, a passed owner check). Every write until the next capture, a change write included, uses it, and is
+///   made only if the generation, the identity and the keeper's own erase count have not moved. A capture that failed is a failed
+///   capture: nothing is created against it. A write that is dropped calls ``onDropped``: the app captures again, reads the
+///   vault's status and writes again from its answer.
+/// - **Creation**: only a learned opening (``apply(_:learned:then:outcome:)`` with `learned: true`) creates the open part; a
+///   change replaces it only if present with the same `unlock_id`.
 /// - **Erase order**: ``closeOpen()`` and ``eraseAll()`` erase first (the generation raised, then the part deleted) and only
-///   then call ``removeNamed``, which removes the notifications that carry names or text.
+///   then call ``removeNamed``, which removes the notifications that carry names or text. An erase that failed is owed: it is made
+///   again before anything is written and by ``retryOwed()``.
 public final class PushSnapshotKeeper: @unchecked Sendable {
     private let store: PushSnapshotStore
     private let section: any PushSnapshotSection
     private let queue = DispatchQueue(label: "org.vettid.push-snapshot")
     private let lock = NSLock()
+    /// Keys the digest of the last keys part written (the plaintext of what was written is not kept).
+    private let digestKey = SymmetricKey(size: .bits256)
 
     /// Removes the delivered and pending notifications that carry names or message text (called after each erase).
     public var removeNamed: @Sendable () -> Void {
@@ -80,10 +99,20 @@ public final class PushSnapshotKeeper: @unchecked Sendable {
     private var onDroppedStored: @Sendable () -> Void = {}
     /// Bumped, synchronously, by every erase this keeper is asked for: a capture from before one is stale.
     private var erases = 0
-    private var learning: (erases: Int, capture: SnapshotCapture?)?
+
+    private enum Captured {
+        /// A generation and an identity were read.
+        case value(SnapshotCapture)
+        /// There was no snapshot at the capture (nothing, or a keys part and generation that do not agree).
+        case nothing
+        /// The capture could not be read: nothing is created against it.
+        case failed
+    }
+
+    private var learning: (erases: Int, captured: Captured)?
     /// ``beginLearning()`` was asked for since the last erase.
     private var learningAsked = false
-    private var lastKeys: PushKeysInput?
+    private var lastDigest: Data?
     /// An erase that failed: it is made again before anything is written.
     private var eraseOwed: EraseKind?
 
@@ -99,16 +128,25 @@ public final class PushSnapshotKeeper: @unchecked Sendable {
 
     // MARK: Capture
 
-    /// The app is about to ask for the vault's state: the generation and the identity are taken now.
-    public func beginLearning() {
+    /// The app is about to ask for the vault's state: the generation and the identity are taken now, and this returns only when
+    /// they have been (so the request that follows goes out after the capture, never before it).
+    public func beginLearning() async {
         let mark = lock.withLock { () -> Int in
             learningAsked = true
             return erases
         }
-        job { [self] in
-            let capture = (try? store.capture()) ?? nil
-            // An erase asked for since: this capture is from before it.
-            lock.withLock { if erases == mark { learning = (mark, capture) } }
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            job { [self] in
+                defer { done.resume() }
+                let captured: Captured
+                do {
+                    captured = try store.capture().map { .value($0) } ?? .nothing
+                } catch {
+                    captured = .failed
+                }
+                // An erase asked for since: this capture is from before it.
+                lock.withLock { if erases == mark { learning = (mark, captured) } }
+            }
         }
     }
 
@@ -119,37 +157,102 @@ public final class PushSnapshotKeeper: @unchecked Sendable {
 
     /// Writes what [state] says, against the last capture. [learned]: the app has just learned the vault is open and not
     /// held (an unlock's result, a passed check that ends a hold or a due check, a status read, Apple push turned on): it
-    /// creates the open part. Otherwise the open part is only replaced. [then] runs after the writes, whatever they did.
-    public func apply(_ state: PushSnapshotState, learned: Bool, then: (@Sendable () -> Void)? = nil) {
+    /// creates the open part. Otherwise the open part is only replaced. [then] runs after the writes, whatever they did;
+    /// [outcome] says what they did.
+    public func apply(
+        _ state: PushSnapshotState, learned: Bool, then: (@Sendable () -> Void)? = nil,
+        outcome: (@Sendable (ApplyOutcome) -> Void)? = nil
+    ) {
         job { [self] in
-            defer { then?() }
-            guard state.on, let keys = state.keys else { return }
-            retryOwedErase()
-            guard lock.withLock({ eraseOwed }) == nil else { return }
-            let mark = lock.withLock { learning }
-            var capture = mark?.capture
-            do {
-                if lock.withLock({ lastKeys }) != keys || (mark != nil && capture == nil) {
-                    let current = try store.storeKeys(keys)
-                    lock.withLock { lastKeys = keys }
-                    // A keys part made anew (nothing was there at the capture) starts a generation no older write can race.
-                    if mark != nil, capture == nil { capture = current }
-                }
-                // No capture since the last erase (or since the app started): nothing is written to the open part.
-                guard let open = state.open, let usable = capture, mark != nil else { return }
-                let result = try store.writeOpen(open, capture: usable, mode: learned ? .create : .replace)
-                if result == .moved { onDropped() }
-            } catch {
-                // Written again at the next change or learning.
-                lock.withLock { lastKeys = nil }
-            }
+            let result = perform(state, learned: learned)
+            outcome?(result)
+            then?()
         }
     }
 
-    /// A narrower setting: written, in both parts, before it takes effect; [then] (the removal of the notifications that
+    /// A narrower setting: written, in both parts, before it takes effect; when the write fails the open part is erased (the
+    /// generation raised first) so that the wider setting cannot go on showing; [then] (the removal of the notifications that
     /// show more than it allows) runs after.
     public func narrow(_ state: PushSnapshotState, then: @escaping @Sendable () -> Void) {
-        apply(state, learned: false, then: then)
+        job { [self] in
+            defer { then() }
+            guard perform(state, learned: false) == .failed else { return }
+            lock.withLock {
+                erases += 1
+                learning = nil
+                learningAsked = false
+            }
+            performErase(.open)
+        }
+    }
+
+    private func perform(_ state: PushSnapshotState, learned: Bool) -> ApplyOutcome {
+        defer { state.keys?.wipeSeed() }
+        guard state.on, let keys = state.keys else { return .skipped }
+        retryOwedErase()
+        guard lock.withLock({ eraseOwed }) == nil else { return .failed }
+        let mark = lock.withLock { learning }
+        var capture: SnapshotCapture?
+        var failedCapture = false
+        switch mark?.captured {
+        case .value(let value)?: capture = value
+        case .failed?: failedCapture = true
+        case .nothing?, nil: break
+        }
+        let digest = digest(of: keys)
+        do {
+            var dropped = false
+            if lock.withLock({ lastDigest }) != digest || (mark != nil && capture == nil) {
+                let stored = try store.storeKeysReporting(keys)
+                lock.withLock { lastDigest = digest }
+                if mark != nil, capture == nil, !failedCapture {
+                    // Nothing was there at the capture. A keys part made anew starts a generation no older write can race;
+                    // one that was there already appeared since (another process), and nothing is created against it.
+                    if stored.created, let mark {
+                        capture = stored.capture
+                        // The capture of the following writes, unless an erase came since.
+                        lock.withLock { if erases == mark.erases { learning = (mark.erases, .value(stored.capture)) } }
+                    } else {
+                        dropped = true
+                    }
+                }
+            }
+            // No capture since the last erase (or since the app started): nothing is written to the open part.
+            guard mark != nil else { return .noOpen }
+            if failedCapture || dropped {
+                onDropped()
+                return .dropped
+            }
+            guard let open = state.open, let usable = capture else { return .noOpen }
+            switch try store.writeOpen(open, capture: usable, mode: learned ? .create : .replace) {
+            case .written: return .wroteOpen
+            case .notPresent: return .noOpen
+            case .moved:
+                onDropped()
+                return .dropped
+            }
+        } catch {
+            // Written again at the next change or learning.
+            lock.withLock { lastDigest = nil }
+            return .failed
+        }
+    }
+
+    private func digest(of keys: PushKeysInput) -> Data {
+        var data = Data()
+        func add(_ bytes: some Sequence<UInt8>) {
+            let array = Array(bytes)
+            withUnsafeBytes(of: UInt64(array.count).bigEndian) { data.append(contentsOf: $0) }
+            data.append(contentsOf: array)
+        }
+        add(keys.sessions.utf8)
+        add(keys.relayURL.utf8)
+        add(keys.vaultRelayKey.utf8)
+        add(keys.relaySeed)
+        add(keys.previews.rawValue.utf8)
+        add((keys.unlockID ?? "").utf8)
+        add([keys.unlockID == nil ? 0 : 1])
+        return Data(HMAC<SHA256>.authenticationCode(for: data, using: digestKey))
     }
 
     // MARK: Erasing
@@ -184,38 +287,49 @@ public final class PushSnapshotKeeper: @unchecked Sendable {
         erase(.open)
     }
 
+    /// Makes an owed erase again (and removes the notifications after it): called at lifecycle events and on a short timer while the
+    /// app runs, so that an erase that failed twice is not left to the next write.
+    public func retryOwed() {
+        guard lock.withLock({ eraseOwed }) != nil else { return }
+        job { [self] in
+            guard lock.withLock({ eraseOwed }) != nil else { return }
+            retryOwedErase()
+            if lock.withLock({ eraseOwed }) == nil { removeNamed() }
+        }
+    }
+
+    /// Whether an erase is owed (tests).
+    public var owesErase: Bool { lock.withLock { eraseOwed != nil } }
+
     private func erase(_ kind: EraseKind) {
         lock.withLock {
             erases += 1
             learning = nil
             learningAsked = false
-            if kind == .all { lastKeys = nil }
+            if kind == .all { lastDigest = nil }
         }
         job { [self] in
-            do {
-                switch kind {
-                case .open: try store.eraseOpen()
-                case .all: try store.eraseAll()
-                }
-                lock.withLock { eraseOwed = nil }
-            } catch {
-                lock.withLock { eraseOwed = (eraseOwed == .all || kind == .all) ? .all : .open }
-            }
+            performErase(kind)
             removeNamed()
         }
     }
 
-    private func retryOwedErase() {
-        guard let owed = lock.withLock({ eraseOwed }) else { return }
+    /// Inside a job: erases, and owes the erase when it fails.
+    private func performErase(_ kind: EraseKind) {
         do {
-            switch owed {
+            switch kind {
             case .open: try store.eraseOpen()
             case .all: try store.eraseAll()
             }
             lock.withLock { eraseOwed = nil }
         } catch {
-            return
+            lock.withLock { eraseOwed = (eraseOwed == .all || kind == .all) ? .all : .open }
         }
+    }
+
+    private func retryOwedErase() {
+        guard let owed = lock.withLock({ eraseOwed }) else { return }
+        performErase(owed)
     }
 
     private func job(_ work: @escaping @Sendable () -> Void) {
