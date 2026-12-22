@@ -168,10 +168,10 @@ import VettIDVault
     @Test func everyNotificationIsMarkedAsTheExtensionsSoThatTheAppHidesItInFront() {
         for names in [true, false] {
             let n = WakeNotification(identifier: "i", category: .messages, title: "t", names: names, itemID: "m1")
-            #expect(PushPayload.suppressedInFront(n.userInfo))
+            #expect(PushPayload.isExtensions(n.userInfo))
         }
-        #expect(PushPayload.suppressedInFront(WakeContent.lockNotice(idle: false, setting: .names).userInfo))
-        #expect(PushPayload.suppressedInFront(WakeContent.checkDue(nil, setting: .names).userInfo))
+        #expect(PushPayload.isExtensions(WakeContent.lockNotice(idle: false, setting: .names).userInfo))
+        #expect(PushPayload.isExtensions(WakeContent.checkDue(nil, setting: .names).userInfo))
     }
 
     @Test func aRequestsNotificationCarriesTheRequestMarksOfTheAppsOwn() {

@@ -1,4 +1,3 @@
-// swiftlint:disable line_length
 import Foundation
 import Testing
 import UserNotifications
@@ -101,6 +100,17 @@ import VettIDRelay
         #expect(again.content?.identifier == "vettid.vault.locked")
     }
 
+    @Test func theRelaySessionIsFinishedWhenTheWakeIsOverWhateverHappened() async throws {
+        let f = try WakeFixture()
+        try f.openVault()
+        f.relay.failure = PushSnapshotError.unavailable
+        await f.wake()
+        #expect(f.relay.finishes == 1)
+        f.relay.failure = nil
+        await f.wake()
+        #expect(f.relay.finishes == 2)
+    }
+
     /// The app erases the open part after the extension read it and before it hands over: nothing names anyone.
     final class ErasingRelay: WakeRelaySource, @unchecked Sendable {
         let inner: FakeRelay
@@ -177,4 +187,3 @@ final class Box<T>: @unchecked Sendable {
     var value: T { lock.withLock { stored } }
     func update(_ f: (inout T) -> Void) { lock.withLock { f(&stored) } }
 }
-// swiftlint:enable line_length

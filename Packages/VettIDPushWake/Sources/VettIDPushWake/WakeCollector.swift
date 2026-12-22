@@ -99,24 +99,37 @@ public enum WakeCollector {
 /// their lease and the app collects, persists and acks them when it is open (PUSH-GATEWAY §11.2 step 2).
 public protocol WakeRelaySource: Sendable {
     func collect(relayURL: String, relaySeed: [UInt8]) async throws -> [RelayMessage]
+    /// Called when the wake's work is over (its session is invalidated); nothing to do for most.
+    func finish()
+}
+
+extension WakeRelaySource {
+    public func finish() {}
 }
 
 /// The relay over `URLSession`: one long poll with no wait, at most ``RelayClient/defaultMax`` messages, one attempt. The app's
-/// own client, not a copy.
-public struct RelayWakeSource: WakeRelaySource {
+/// own client, not a copy. The session is made once and invalidated by ``finish()``.
+public final class RelayWakeSource: WakeRelaySource, @unchecked Sendable {
     private let transport: HTTPTransport
+    private let session: URLSession?
 
-    public init(transport: HTTPTransport = RelayWakeSource.defaultTransport) { self.transport = transport }
+    /// A source over [transport] (a test's); it owns no session.
+    public init(transport: HTTPTransport) {
+        self.transport = transport
+        session = nil
+    }
 
     /// An ephemeral session (no cache, no cookies), at most one retry of a request that never left the phone, and a short wait
-    /// for the network: the extension has about 30 s.
-    public static var defaultTransport: HTTPTransport {
+    /// for the network: the extension has about 30 s. Explicit timeouts well under the extension's budget (the system's default is 60 s
+    /// per request).
+    public init() {
         let configuration = URLSessionConfiguration.ephemeral
-        // Explicit and well under the extension's budget (the system's default is 60 s per request).
         configuration.timeoutIntervalForRequest = 8
         configuration.timeoutIntervalForResource = 15
         configuration.waitsForConnectivity = false
-        return HTTPTransport(session: URLSession(configuration: configuration), maxRetries: 1, networkWait: 3, backoff: [0.25])
+        let made = URLSession(configuration: configuration)
+        session = made
+        transport = HTTPTransport(session: made, maxRetries: 1, networkWait: 3, backoff: [0.25])
     }
 
     public func collect(relayURL: String, relaySeed: [UInt8]) async throws -> [RelayMessage] {
@@ -125,4 +138,6 @@ public struct RelayWakeSource: WakeRelaySource {
         let client = RelayClient(baseURL: relayURL, key: key, transport: transport, maxAttempts: 1)
         return try await client.collect(wait: 0, max: RelayClient.defaultMax, attempts: 1)
     }
+
+    public func finish() { session?.finishTasksAndInvalidate() }
 }

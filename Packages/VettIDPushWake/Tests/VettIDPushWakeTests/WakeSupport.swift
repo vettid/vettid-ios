@@ -83,6 +83,8 @@ final class FakeRelay: WakeRelaySource, @unchecked Sendable {
     var failure: (any Error)?
     private(set) var collects = 0
     private(set) var seeds: [[UInt8]] = []
+    private(set) var finishes = 0
+    func finish() { lock.withLock { finishes += 1 } }
 
     func collect(relayURL: String, relaySeed: [UInt8]) async throws -> [RelayMessage] {
         try lock.withLock {

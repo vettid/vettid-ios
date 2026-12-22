@@ -40,6 +40,8 @@ public final class WakeProcessor: Sendable {
     }
 
     public func run(_ out: any WakeHandOver) async {
+        // The wake's session ends with the wake, whatever happens.
+        defer { relay.finish() }
         do {
             try await process(out)
         } catch {
@@ -88,19 +90,8 @@ public final class WakeProcessor: Sendable {
         let events = try await collect(keys)
 
         // 3. Invalidate for every held and locking not handled before.
-        let pending = events.state.compactMap { e -> (WakeStateEvent, String)? in
-            guard let mac = HandledLedger.mac(.handled, e.msgID, key: keys.hmacKey), !first.handled.contains(mac) else { return nil }
-            return (e, mac)
-        }
-        var handledNow: [WakeStateEvent] = []
-        if !pending.isEmpty {
-            // The notices are built only for events recorded as handled in this run.
-            if try invalidate(keys, pending.map(\.1), out) { handledNow = pending.map(\.0) }
-            if !swept {
-                await sweep()
-                swept = true
-            }
-        }
+        let (handledNow, afterSweep) = try await invalidating(events, keys: keys, first: first, out: out, swept: swept)
+        swept = afterSweep
 
         // 4. The extras are added, one by one and each waited for, before the hand-over of the main content.
         let planned = try plan(events: events, handled: handledNow, swept: swept)
@@ -113,6 +104,21 @@ public final class WakeProcessor: Sendable {
         // 5. Hand over, in one section that reads the keys and the open part again; what was shown is recorded after it.
         let sweepAfter = try handOver(out, events: events, handled: handledNow, shown: shown, swept: swept)
         if sweepAfter { await sweep() }
+    }
+
+    /// The events handled in this run (recorded as handled, so that their notices may show), and whether the named notifications were swept.
+    private func invalidating(
+        _ events: WakeEvents, keys: PushKeysPart, first: First, out: any WakeHandOver, swept: Bool
+    ) async throws -> (handled: [WakeStateEvent], swept: Bool) {
+        let pending = events.state.compactMap { e -> (WakeStateEvent, String)? in
+            guard let mac = HandledLedger.mac(.handled, e.msgID, key: keys.hmacKey), !first.handled.contains(mac) else { return nil }
+            return (e, mac)
+        }
+        guard !pending.isEmpty else { return ([], swept) }
+        // The notices are built only for events recorded as handled in this run.
+        let recorded = try invalidate(keys, pending.map(\.1), out)
+        if !swept { await sweep() }
+        return (recorded ? pending.map(\.0) : [], true)
     }
 
     private func readFirst() throws -> First {
