@@ -111,7 +111,12 @@ public struct RelayWakeSource: WakeRelaySource {
     /// An ephemeral session (no cache, no cookies), at most one retry of a request that never left the phone, and a short wait
     /// for the network: the extension has about 30 s.
     public static var defaultTransport: HTTPTransport {
-        HTTPTransport(session: URLSession(configuration: .ephemeral), maxRetries: 1, networkWait: 3, backoff: [0.25])
+        let configuration = URLSessionConfiguration.ephemeral
+        // Explicit and well under the extension's budget (the system's default is 60 s per request).
+        configuration.timeoutIntervalForRequest = 8
+        configuration.timeoutIntervalForResource = 15
+        configuration.waitsForConnectivity = false
+        return HTTPTransport(session: URLSession(configuration: configuration), maxRetries: 1, networkWait: 3, backoff: [0.25])
     }
 
     public func collect(relayURL: String, relaySeed: [UInt8]) async throws -> [RelayMessage] {

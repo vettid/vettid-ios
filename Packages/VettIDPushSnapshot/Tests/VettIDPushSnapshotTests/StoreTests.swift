@@ -205,6 +205,35 @@ import Testing
         let timed = FileCoordination(directory: dir, timeout: 5)
         #expect(throws: PushSnapshotError.self) { try timed.run { throw PushSnapshotError.unavailable } }
     }
+
+    /// Another section holds the directory: the timed one gives up when its time is up, returns at once and never runs its body, and
+    /// the directory is usable again after the other ends.
+    @Test func aSectionThatCannotBeEnteredGivesUpInTimeAndNeverRunsItsBody() throws {
+        let dir = try scratchDirectory().appendingPathComponent("held", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let entered = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let holder = Thread {
+            var error: NSError?
+            NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: dir, options: [], error: &error) { _ in
+                entered.signal()
+                release.wait()
+            }
+        }
+        holder.start()
+        entered.wait()
+        let ran = LockedFlag()
+        let started = Date()
+        #expect(throws: PushSnapshotError.coordinationTimeout) {
+            try FileCoordination(directory: dir, timeout: 0.4).run(creating: false) { ran.set() }
+        }
+        #expect(Date().timeIntervalSince(started) < 3)
+        release.signal()
+        // The abandoned request must not run its body later, when the directory is free.
+        #expect(try FileCoordination(directory: dir, timeout: 5).run(creating: false) { 7 } == 7)
+        Thread.sleep(forTimeInterval: 0.3)
+        #expect(!ran.value)
+    }
 }
 
 @Suite struct DirectoryEraseTests {
@@ -230,4 +259,11 @@ import Testing
         try blind.eraseDirectory()
         #expect(!FileManager.default.fileExists(atPath: f.directory.path))
     }
+}
+
+private final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+    var value: Bool { lock.withLock { flag } }
+    func set() { lock.withLock { flag = true } }
 }

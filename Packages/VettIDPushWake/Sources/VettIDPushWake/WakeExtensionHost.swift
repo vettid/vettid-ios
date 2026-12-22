@@ -94,14 +94,13 @@ final class SystemHandOver: WakeHandOver, @unchecked Sendable {
 /// done, and the wake's own content when it is not done in time, cannot be done, or fails. The extension class only forwards.
 public final class WakeExtensionHost: @unchecked Sendable {
     /// Of the extension's about 30 seconds, how long the work gets before the wake's own content is handed over.
-    public static let budget: Duration = .seconds(24)
+    public static let budget: TimeInterval = 24
     /// A coordinated section that is not entered in this time is given up (the wake's own content shows).
     static let coordinationTimeout: TimeInterval = 5
 
     private let lock = NSLock()
     private var out: SystemHandOver?
-    private var work: Task<Void, Never>?
-    private var timer: Task<Void, Never>?
+    private var run: WakeRun?
 
     public init() {}
 
@@ -125,25 +124,16 @@ public final class WakeExtensionHost: @unchecked Sendable {
             coordination: FileCoordination(directory: directory, timeout: Self.coordinationTimeout)
         )
         let processor = WakeProcessor(store: store, wrapper: wrapper, relay: RelayWakeSource(), center: SystemWakeCenter())
-        let timer = Task { [out] in
-            try? await Task.sleep(for: Self.budget)
-            _ = out.handOver(nil)
-        }
-        let work = Task { [out] in
-            await processor.run(out)
-            timer.cancel()
-        }
-        lock.withLock {
-            self.timer = timer
-            self.work = work
-        }
+        let run = WakeRun(out: out, budget: Self.budget)
+        lock.withLock { self.run = run }
+        run.start { await processor.run(out) }
     }
 
     /// The system is about to end the extension: the wake's own content is handed over now.
     public func timeWillExpire() {
-        let (out, work) = lock.withLock { (self.out, self.work) }
-        _ = out?.handOver(nil)
-        work?.cancel()
+        let (out, run) = lock.withLock { (self.out, self.run) }
+        // At once, without a lock of the snapshot, the keychain or the network.
+        if let run { run.expire() } else { _ = out?.handOver(nil) }
     }
 }
 #endif
