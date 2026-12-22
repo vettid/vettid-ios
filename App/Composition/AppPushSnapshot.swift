@@ -21,6 +21,9 @@ import VettIDVault
 /// Nothing here is logged. Without groups (a build with no such entitlements) nothing is written.
 @MainActor
 final class AppPushSnapshot {
+    /// A coordinated section that cannot be entered in this time fails (and is owed or retried), so that no wait outlasts the
+    /// background task that holds it.
+    private static let coordinationTimeout: TimeInterval = 8
     let keeper: PushSnapshotKeeper?
     /// Erases the snapshot's files and key: first among the erasers of the first-run cleanup and a wipe.
     let eraser: any KeyEraser
@@ -33,6 +36,11 @@ final class AppPushSnapshot {
     private var wasAllowed = false
     private var launched = false
     private var wasSignedOut = false
+    /// The first-run cleanup has run and the launch erase was made: before it nothing here reads a key.
+    private var ready = false
+    /// Asked (counted) when a dropped write needs the vault's status read again: the app's root asks the phase reader, the one
+    /// reader of the phase (``PushRereadRequests``).
+    let rereads = PushRereadRequests()
     private var lastUnlockID: String?
     private var lastPreviews: NotificationPreviews = .names
     /// The vault was just learned open (or its opening's name changed), and the open part is not written yet.
@@ -51,7 +59,7 @@ final class AppPushSnapshot {
         }
         let directory = PushSnapshotStore.directory(in: container)
         let wrapper = SecureEnclaveSeedCopyWrapper(group: groups.keychain.push)
-        let coordination = FileCoordination(directory: directory)
+        let coordination = FileCoordination(directory: directory, timeout: Self.coordinationTimeout)
         keeper = PushSnapshotKeeper(
             store: PushSnapshotStore(
                 directory: directory, keys: SnapshotFileKey(holder: fileKey, creating: true), wrapper: wrapper, coordination: coordination
@@ -73,8 +81,9 @@ final class AppPushSnapshot {
         guard let keeper else { return }
         keeper.removeNamed = { [weak notifications] in Task { @MainActor in notifications?.removeNamed() } }
         keeper.onDropped = { [weak self] in Task { @MainActor in self?.relearn() } }
-        vault.pushHooks.beforeLearning = { [weak keeper] in keeper?.beginLearning() }
+        vault.pushHooks.beforeLearning = { [weak self] in await self?.capture() }
         vault.pushHooks.changed = { [weak self] in self?.evaluate() }
+        vault.pushHooks.learnt = { [weak self] in self?.evaluate() }
         vault.pushHooks.invalidated = { [weak keeper] in keeper?.closeOpenAndWait() }
         notifications.eraseThenRemove = { [weak self] reason in self?.cleared(reason) }
         notifications.settingChanging = { [weak self] chosen, apply in self?.settingChanging(chosen, apply) ?? apply() }
@@ -99,18 +108,29 @@ final class AppPushSnapshot {
         guard let keeper, !launched else { return }
         launched = true
         keeper.launch()
+        ready = true
+    }
+
+    /// The generation and the identity, taken (and waited for) before a request that tells the app the vault's state is sent.
+    private func capture() async {
+        guard ready, let keeper else { return }
+        await keeper.beginLearning()
     }
 
     /// Apple push is allowed (read at launch, on each return to the foreground and after the ask): turned on is a state learned.
     func allowedChanged(_ allowed: Bool) {
         let turnedOn = allowed && !wasAllowed
         wasAllowed = allowed
-        guard let keeper, turnedOn else { return }
+        guard let keeper, turnedOn, ready else { return }
         // Turned on while the vault is open: a state learned, so the generation is taken first.
-        if !keeper.hasCapture, isOpen { keeper.beginLearning() }
+        let needsCapture = !keeper.hasCapture && isOpen
         needsLearn = isOpen
         relearnTried = false
-        evaluate()
+        guard needsCapture else { return evaluate() }
+        Task { @MainActor [weak self] in
+            await self?.capture()
+            self?.evaluate()
+        }
     }
 
     /// Off (Settings → Notifications, a later row): everything of the snapshot, then the notifications that carry names.
@@ -133,22 +153,32 @@ final class AppPushSnapshot {
 
     private func enteredBackground() {
         backgroundedAt = PushClock.now()
+        keeper?.retryOwed()
         evaluate()
     }
 
     private func returnedToForeground() {
         backgroundedAt = nil
+        keeper?.retryOwed()
+        // The app lock has not judged the return yet: until it has, the cover counts as passed (``cover()``), and it is looked at
+        // again once the lock has (its state is followed; this is for a return it leaves unlocked).
         evaluate()
+        Task { @MainActor [weak self] in
+            for delay in [Duration.milliseconds(500), .seconds(2)] {
+                try? await Task.sleep(for: delay)
+                self?.evaluate()
+            }
+        }
     }
 
-    /// A write dropped (the generation or the identity moved) or the state came by a path that took no capture first: the open part
-    /// waits for the next request that tells the app the vault's state (the status read of a return to the foreground, an unlock, an
-    /// owner check), which takes the capture before it asks. This never reads the status itself: the phase is read only through the
-    /// phase reader (chosen; not in the spec).
+    /// A write dropped (the generation or the identity moved) or the state came by a path that took no capture first: the capture
+    /// is taken again with the vault's status read, and the state is written from its answer (IOS-PLAN §6.9). The read goes through
+    /// the app's one phase reader: the root watches ``rereads`` and asks it, so this never reads the status itself.
     private func relearn() {
-        guard isOpen else { return }
+        guard isOpen, !relearnTried else { return }
         needsLearn = true
         relearnTried = true
+        rereads.count += 1
     }
 
     // MARK: The state
@@ -180,14 +210,17 @@ final class AppPushSnapshot {
         clock = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(PushCoverRule.rewriteEvery))
-                guard let self, UIApplication.shared.applicationState == .active else { continue }
+                guard let self else { continue }
+                // An erase that failed is made again here, whether the app is in front or not.
+                keeper?.retryOwed()
+                guard UIApplication.shared.applicationState == .active else { continue }
                 evaluate()
             }
         }
     }
 
     private func evaluate() {
-        guard let keeper, let vault else { return }
+        guard ready, let keeper, let vault else { return }
         let source = vault.pushSnapshotSource()
         let open = isOpen
         let unlockID = source?.unlockID
@@ -213,9 +246,11 @@ final class AppPushSnapshot {
         let state = makeState(source: source, open: open, previews: previews?.previews ?? .names)
         if needsLearn {
             if keeper.hasCapture {
-                keeper.apply(state, learned: true)
-                needsLearn = false
-            } else if !relearnTried {
+                // Learned only once an open part was written: a state with none (no deadline yet) is written when it has one.
+                keeper.apply(state, learned: true, outcome: { [weak self] result in
+                    Task { @MainActor in self?.learned(result) }
+                })
+            } else {
                 // The state came by a path that took no capture first: read the vault's status (which takes one).
                 relearn()
             }
@@ -223,6 +258,16 @@ final class AppPushSnapshot {
             keeper.apply(state, learned: false)
         }
     }
+
+    /// What a learned write did: the open part is learned only when it was written; a drop asks for the status read again.
+    private func learned(_ result: ApplyOutcome) {
+        needsLearn = Self.stillLearning(after: result)
+        if result == .dropped { relearn() }
+    }
+
+    /// Whether the open state still has to be learned after a learned write: only a write that put an open part there ends it (a
+    /// state with no deadline yet wrote none, and is written when it has one).
+    nonisolated static func stillLearning(after result: ApplyOutcome) -> Bool { result != .wroteOpen }
 
     private func makeState(source: PushSnapshotSource?, open: Bool, previews chosen: NotificationPreviews) -> PushSnapshotState {
         let setting = PushPreviews(rawValue: chosen.rawValue) ?? .nothing
@@ -251,9 +296,18 @@ final class AppPushSnapshot {
         )
     }
 
+    /// The cover's start (``PushCoverRule``): where the app lock stands decides it.
     private func cover() -> PushCover? {
-        guard let appLock, appLock.state != .disabled else { return nil }
-        return PushCoverRule.cover(timeout: Double(appLock.timeout.rawValue), backgroundedAt: backgroundedAt)
+        guard let appLock else { return nil }
+        let position: PushLockPosition
+        switch appLock.state {
+        case .disabled: position = .off
+        case .locked, .pending: position = .covering
+        case .unlocked:
+            // In front again and the app lock has not applied the return yet: it may lock the moment it does.
+            position = backgroundedAt == nil && appLock.foregroundCheckPending ? .returnNotJudged : .clear
+        }
+        return PushCoverRule.cover(position, timeout: Double(appLock.timeout.rawValue), backgroundedAt: backgroundedAt)
     }
 
     // MARK: The setting
@@ -283,20 +337,49 @@ final class AppPushSnapshot {
 }
 
 /// A background task around each coordinated section (IOS-PLAN §6.9: "the app holds a background task around each one"). Begun
-/// from whichever thread asks for the work (the main thread is waited for, briefly), ended from the work's own thread.
-struct BackgroundSection: PushSnapshotSection {
+/// from whichever thread asks for the work (the main thread is waited for, briefly), ended from the work's own thread. When the system
+/// is about to suspend the app first, the expiration handler ends the task (once), so that the app is not killed for holding it.
+final class BackgroundSection: PushSnapshotSection, @unchecked Sendable {
+    private let lock = NSLock()
+    private var live: Set<Int> = []
+
     func begin() -> Int? {
-        let begin: @MainActor () -> Int? = {
-            let id = UIApplication.shared.beginBackgroundTask(withName: "push-snapshot", expirationHandler: nil)
-            return id == .invalid ? nil : id.rawValue
+        if Thread.isMainThread { return MainActor.assumeIsolated { beginOnMain() } }
+        return DispatchQueue.main.sync { MainActor.assumeIsolated { beginOnMain() } }
+    }
+
+    @MainActor private func beginOnMain() -> Int? {
+        let box = TaskBox()
+        let id = UIApplication.shared.beginBackgroundTask(withName: "push-snapshot") { [weak self] in
+            // Called on the main thread.
+            guard let self else { return }
+            MainActor.assumeIsolated { self.finish(box.raw) }
         }
-        if Thread.isMainThread { return MainActor.assumeIsolated(begin) }
-        return DispatchQueue.main.sync { MainActor.assumeIsolated(begin) }
+        guard id != .invalid else { return nil }
+        box.raw = id.rawValue
+        lock.withLock { _ = live.insert(id.rawValue) }
+        return id.rawValue
     }
 
     func end(_ token: Int) {
-        DispatchQueue.main.async {
-            MainActor.assumeIsolated { UIApplication.shared.endBackgroundTask(UIBackgroundTaskIdentifier(rawValue: token)) }
-        }
+        DispatchQueue.main.async { [self] in MainActor.assumeIsolated { finish(token) } }
     }
+
+    /// Ends the task once, whichever of the work's end and the expiration comes first.
+    @MainActor private func finish(_ token: Int) {
+        guard lock.withLock({ live.remove(token) != nil }) else { return }
+        UIApplication.shared.endBackgroundTask(UIBackgroundTaskIdentifier(rawValue: token))
+    }
+
+    /// The task's id, known only once it has begun, for its expiration handler.
+    private final class TaskBox: @unchecked Sendable {
+        var raw = 0
+    }
+}
+
+/// How many times the push snapshot asked for the vault's status to be read again (a dropped write). The root watches it and asks
+/// the phase reader, so the phase has the one reader it has.
+@MainActor @Observable
+final class PushRereadRequests {
+    var count = 0
 }

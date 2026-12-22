@@ -189,6 +189,8 @@ final class AppComposition {
         protectedData.start()
         CanaryManifestFiles.sweepInbox()
         _ = try? firstRun.ensure()
+        // The snapshot's hooks first, so that the launch erase below removes the notifications that carry names after it erases.
+        pushSnapshot.start(vault: vault, appLock: appLock, previews: notifications.previews, notifications: notifications)
         // A wipe a crash interrupted is finished before anything reads a local file (the app lock's included).
         if firstRun.isOpen {
             vault.resumePendingWipe()
@@ -200,7 +202,6 @@ final class AppComposition {
         notifications.appCovered = { lock.state == .locked || lock.state == .pending || lock.foregroundCheckPending }
         notifications.lockUp = { lock.state == .locked || lock.state == .pending }
         notifications.start(vault: vault)
-        pushSnapshot.start(vault: vault, appLock: appLock, previews: notifications.previews, notifications: notifications)
         // A change refused later with a wait keeps that wait whichever screen is open, so none sends during it.
         WaitRegistry.shared.follow(vault)
         // The calls follow the vault: built at an open, stopped at a lock or a sign-out; a lock waits for a live call's hang-up.

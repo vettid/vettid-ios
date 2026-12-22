@@ -136,6 +136,14 @@ import VettIDPushSnapshot
         try PushSnapshotEraser(store: nil).deleteAll()
     }
 
+    /// A learned write that wrote no open part (no deadline yet) does not end the learning; only one that wrote it does.
+    @Test func onlyAWrittenOpenPartEndsTheLearning() {
+        #expect(!AppPushSnapshot.stillLearning(after: .wroteOpen))
+        for result in [ApplyOutcome.noOpen, .dropped, .failed, .skipped] {
+            #expect(AppPushSnapshot.stillLearning(after: result), "\(result)")
+        }
+    }
+
     // MARK: Pinned lines
 
     private func code(_ path: String) throws -> [String] {
@@ -154,10 +162,19 @@ import VettIDPushSnapshot
         let snapshot = try code("App/Composition/AppPushSnapshot.swift")
         #expect(snapshot.contains("keeper.narrow(state) { Task { @MainActor in apply() } }"))
         #expect(snapshot.contains("vault.pushHooks.invalidated = { [weak keeper] in keeper?.closeOpenAndWait() }"))
-        #expect(snapshot.contains("vault.pushHooks.beforeLearning = { [weak keeper] in keeper?.beginLearning() }"))
+        #expect(snapshot.contains("vault.pushHooks.beforeLearning = { [weak self] in await self?.capture() }"))
+        #expect(snapshot.contains("await keeper.beginLearning()"))
+        #expect(snapshot.contains("rereads.count += 1"))
+        // A dropped write is read again through the one phase reader, never by a read of the snapshot's own.
+        let root = try code("App/VettIDApp.swift")
+        #expect(root.contains(".onChange(of: pushRereads) { Task { await reader.tryAgain() } }"))
         let composition = try code("App/Composition/AppComposition.swift")
         #expect(composition.contains { $0.contains("erasers: [snapshot.eraser, KeychainEraser()] + hardware.erasers") })
         #expect(composition.contains("snapshot.wiped()"))
+        // The hooks (the removal of notifications after an erase) are set before the launch erase can run.
+        let start = try #require(composition.firstIndex { $0.hasPrefix("pushSnapshot.start(") })
+        let erase = try #require(composition.firstIndex { $0.hasPrefix("pushSnapshot.launchErase()") })
+        #expect(start < erase)
     }
 
     private static var onSimulator: Bool {
