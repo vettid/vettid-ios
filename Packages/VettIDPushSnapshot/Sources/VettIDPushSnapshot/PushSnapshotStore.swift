@@ -34,9 +34,9 @@ public final class PushSnapshotStore: @unchecked Sendable {
     }
 
     public let directory: URL
-    private let keys: any SnapshotKeyProvider
+    let keys: any SnapshotKeyProvider
     private let wrapper: any SeedCopyWrapper
-    private let coordination: any SnapshotCoordination
+    let coordination: any SnapshotCoordination
 
     public init(
         directory: URL, keys: any SnapshotKeyProvider, wrapper: any SeedCopyWrapper, coordination: any SnapshotCoordination
@@ -47,7 +47,7 @@ public final class PushSnapshotStore: @unchecked Sendable {
         self.coordination = coordination
     }
 
-    private func url(_ name: String) -> URL { directory.appendingPathComponent(name) }
+    func url(_ name: String) -> URL { directory.appendingPathComponent(name) }
 
     // MARK: Reading
 
@@ -172,13 +172,13 @@ public final class PushSnapshotStore: @unchecked Sendable {
 
     // MARK: Inside a section
 
-    private enum Loaded<T> {
+    enum Loaded<T> {
         case part(T)
         case missing
         case unreadable
     }
 
-    private func load<T: Decodable>(_ type: T.Type, purpose: String, name: String) throws -> Loaded<T> {
+    func load<T: Decodable>(_ type: T.Type, purpose: String, name: String) throws -> Loaded<T> {
         switch SnapshotFiles.read(url(name)) {
         case .missing: return .missing
         case .failed: throw PushSnapshotError.unavailable
@@ -192,12 +192,12 @@ public final class PushSnapshotStore: @unchecked Sendable {
     }
 
     /// [full]: the generation file's writes go to the drive (`F_FULLFSYNC`): it is the one durable invalidation point.
-    private func save(_ value: some Encodable, purpose: String, name: String, full: Bool = false) throws {
+    func save(_ value: some Encodable, purpose: String, name: String, full: Bool = false) throws {
         let plain = Array(try JSONEncoder().encode(value))
         try SnapshotFiles.atomicWrite(try SnapshotBlob.seal(try keys.key(), purpose: purpose, plain), to: url(name), full: full)
     }
 
-    private func loadKeys() throws -> KeysRead {
+    func loadKeys() throws -> KeysRead {
         switch try load(PushKeysPart.self, purpose: Self.keysPurpose, name: Self.keysName) {
         case .missing: .missing
         case .unreadable: .unreadable
@@ -205,24 +205,24 @@ public final class PushSnapshotStore: @unchecked Sendable {
         }
     }
 
-    private func loadOpen() throws -> Loaded<PushOpenPart> {
+    func loadOpen() throws -> Loaded<PushOpenPart> {
         switch try load(PushOpenPart.self, purpose: Self.openPurpose, name: Self.openName) {
         case .part(let part) where part.version != PushOpenPart.version: .unreadable
         case let other: other
         }
     }
 
-    private func loadGeneration() throws -> Loaded<PushGenerationFile> {
+    func loadGeneration() throws -> Loaded<PushGenerationFile> {
         try load(PushGenerationFile.self, purpose: Self.generationPurpose, name: Self.generationName)
     }
 
-    private func currentCapture() throws -> SnapshotCapture? {
+    func currentCapture() throws -> SnapshotCapture? {
         guard case .part(let generation) = try loadGeneration(), case .part(let keys) = try loadKeys(),
               generation.identity == keys.identity else { return nil }
         return SnapshotCapture(identity: generation.identity, generation: generation.generation)
     }
 
-    private func eraseOpenLocked() throws {
+    func eraseOpenLocked() throws {
         // The generation first. When it cannot be raised the part is deleted all the same, and the failure is thrown after, so
         // that the caller raises it as soon as it can.
         var failure: (any Error)?
