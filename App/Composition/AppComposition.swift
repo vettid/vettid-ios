@@ -140,7 +140,9 @@ final class AppComposition {
         let push = PushRegistrar(
             vault: vault.pushVaultOps(), appID: Bundle.main.bundleIdentifier ?? "", environment: PushEnvironment.current(),
             // The OS answers in the app delegate (``AppDelegate``): with the token, or not at all.
-            requestToken: { UIApplication.shared.registerForRemoteNotifications() }
+            requestToken: { UIApplication.shared.registerForRemoteNotifications() },
+            // A wipe gives the token back to the OS (PUSH-GATEWAY §11.1 item 4); the vault is sent no `push.unregister`.
+            dropToken: { UIApplication.shared.unregisterForRemoteNotifications() }
         )
         vault.push = push
         notifications.allowedChanged = { push.setAllowed($0) }

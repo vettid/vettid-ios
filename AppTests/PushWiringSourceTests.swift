@@ -29,7 +29,8 @@ struct PushWiringSourceTests {
             "vault.push = push",
             "notifications.allowedChanged = { push.setAllowed($0) }",
             "push.reset()",
-            "requestToken: { UIApplication.shared.registerForRemoteNotifications() }",
+            "requestToken: { UIApplication.shared.registerForRemoteNotifications() },",
+            "dropToken: { UIApplication.shared.unregisterForRemoteNotifications() }",
         ])
     }
 
