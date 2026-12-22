@@ -11,7 +11,7 @@ import VettIDRelay
 private func park(_ gate: DispatchSemaphore) { gate.wait() }
 
 /// Whatever blocks, the wake's own content is handed over once, within the budget; an expiry hands it over at once.
-@Suite struct WakeRunTests {
+@Suite(.serialized) struct WakeRunTests {
     /// Waits up to [seconds] for [handed] to be done.
     private func waitDone(_ handed: Handed, _ seconds: TimeInterval) -> TimeInterval? {
         let start = Date()

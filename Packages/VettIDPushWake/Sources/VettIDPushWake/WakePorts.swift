@@ -7,7 +7,8 @@ public protocol WakeNotificationCenter: Sendable {
     func deliveredWithNames() async -> [String]
     func removeDelivered(_ identifiers: [String])
     /// Adds [notification] next to the wake's own, by its identifier (one of the same identifier is replaced).
-    func add(_ notification: WakeNotification) async
+    /// Returns whether the center took it.
+    func add(_ notification: WakeNotification) async -> Bool
 }
 
 /// The clocks the cover is judged by (IOS-PLAN §6.6, §6.9): the wall clock for an expiry, and the system's continuous clock with
@@ -32,4 +33,6 @@ public protocol WakeHandOver: Sendable {
     /// Hands [notification] over; nil hands over the wake's own content (the payload's fallback, "New activity in VettID").
     /// Returns whether this call was the one that handed over.
     func handOver(_ notification: WakeNotification?) -> Bool
+    /// Whether something was handed over already (the deadline's fallback included).
+    var isDone: Bool { get }
 }

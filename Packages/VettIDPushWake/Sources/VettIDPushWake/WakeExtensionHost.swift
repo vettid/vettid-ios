@@ -61,9 +61,14 @@ struct SystemWakeCenter: WakeNotificationCenter {
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: identifiers)
     }
 
-    func add(_ notification: WakeNotification) async {
+    func add(_ notification: WakeNotification) async -> Bool {
         let request = UNNotificationRequest(identifier: notification.identifier, content: notification.content(), trigger: nil)
-        try? await UNUserNotificationCenter.current().add(request)
+        do {
+            try await UNUserNotificationCenter.current().add(request)
+            return true
+        } catch {
+            return false
+        }
     }
 }
 
@@ -78,6 +83,8 @@ final class SystemHandOver: WakeHandOver, @unchecked Sendable {
         self.original = original
         self.handler = handler
     }
+
+    var isDone: Bool { lock.withLock { done } }
 
     func handOver(_ notification: WakeNotification?) -> Bool {
         let first: Bool = lock.withLock {

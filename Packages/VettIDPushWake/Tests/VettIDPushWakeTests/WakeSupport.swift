@@ -62,7 +62,19 @@ final class FakeCenter: WakeNotificationCenter, @unchecked Sendable {
         f?()
     }
 
-    func add(_ notification: WakeNotification) async { lock.withLock { added.append(notification) } }
+    /// Adds that fail (the center refuses them): nothing is shown, and nothing may be recorded for them.
+    var failAdds = false
+    /// Told at each add, before it answers (a test's hook: the hand-over has not happened yet, or the app acts).
+    private var onAdd: (@Sendable () -> Void)?
+    func setOnAdd(_ f: @escaping @Sendable () -> Void) { lock.withLock { onAdd = f } }
+
+    func add(_ notification: WakeNotification) async -> Bool {
+        let (hook, fail) = lock.withLock { (onAdd, failAdds) }
+        hook?()
+        if fail { return false }
+        lock.withLock { added.append(notification) }
+        return true
+    }
 }
 
 final class FakeRelay: WakeRelaySource, @unchecked Sendable {
@@ -90,6 +102,7 @@ final class Handed: WakeHandOver, @unchecked Sendable {
 
     /// Whether anything was handed over (the wake's own content included).
     var done: Bool { lock.withLock { claimed } }
+    var isDone: Bool { done }
 
     func handOver(_ notification: WakeNotification?) -> Bool {
         lock.withLock {
