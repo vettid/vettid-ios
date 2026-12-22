@@ -183,16 +183,33 @@ final class Recorder: @unchecked Sendable {
     }
 
     @Test func theCoverStartsAtTheBackgroundPlusTheTimeoutOrInFrontAtLeastTwoMinutes() {
-        let backgrounded = PushCoverRule.cover(timeout: 300, backgroundedAt: 1000, now: 5000, boot: "b")
+        let backgrounded = PushCoverRule.cover(.clear, timeout: 300, backgroundedAt: 1000, now: 5000, boot: "b")
         #expect(backgrounded == PushCover(boot: "b", at: 1300))
-        #expect(PushCoverRule.cover(timeout: 0, backgroundedAt: 1000, now: 5000, boot: "b") == PushCover(boot: "b", at: 1000))
-        #expect(PushCoverRule.cover(timeout: 60, backgroundedAt: nil, now: 5000, boot: "b") == PushCover(boot: "b", at: 5120))
-        #expect(PushCoverRule.cover(timeout: 900, backgroundedAt: nil, now: 5000, boot: "b") == PushCover(boot: "b", at: 5900))
-        // No app lock: no cover. A boot that cannot be read: none either.
-        #expect(PushCoverRule.cover(timeout: nil, backgroundedAt: nil, now: 5000, boot: "b") == nil)
-        #expect(PushCoverRule.cover(timeout: 300, backgroundedAt: nil, now: 5000, boot: "") == nil)
+        #expect(PushCoverRule.cover(.clear, timeout: 0, backgroundedAt: 1000, now: 5000, boot: "b") == PushCover(boot: "b", at: 1000))
+        #expect(PushCoverRule.cover(.clear, timeout: 60, backgroundedAt: nil, now: 5000, boot: "b") == PushCover(boot: "b", at: 5120))
+        #expect(PushCoverRule.cover(.clear, timeout: 900, backgroundedAt: nil, now: 5000, boot: "b") == PushCover(boot: "b", at: 5900))
+        // No app lock: no cover.
+        #expect(PushCoverRule.cover(.off, timeout: 300, backgroundedAt: nil, now: 5000, boot: "b") == nil)
         #expect(!PushClock.boot().isEmpty)
         #expect(PushClock.now() > 0)
+    }
+
+    /// While the app lock covers the app, or has not judged the return from the background, the cover is not in the future.
+    @Test func theCoverHasPassedWhileTheAppLockCoversOrHasNotJudgedTheReturn() {
+        for position in [PushLockPosition.covering, .returnNotJudged] {
+            // A return from the background must not leave the in-front cover (now + timeout) in the future.
+            let now = PushCover(boot: "b", at: 5000)
+            #expect(PushCoverRule.cover(position, timeout: 300, backgroundedAt: nil, now: 5000, boot: "b") == now)
+            #expect(PushCoverRule.cover(position, timeout: 300, backgroundedAt: 100, now: 5000, boot: "b") == now)
+        }
+    }
+
+    /// With the app lock on and a boot session that cannot be read, the cover is a passed one, never none (none fails open).
+    @Test func anUnreadableBootGivesAPassedCoverNotNone() {
+        for position in [PushLockPosition.covering, .returnNotJudged, .clear] {
+            #expect(PushCoverRule.cover(position, timeout: 300, backgroundedAt: nil, now: 5000, boot: "") == PushCoverRule.passed)
+        }
+        #expect(PushCoverRule.cover(.off, timeout: 300, backgroundedAt: nil, now: 5000, boot: "") == nil)
     }
 
     func keysWith(_ p: PushPreviews) -> PushKeysInput {

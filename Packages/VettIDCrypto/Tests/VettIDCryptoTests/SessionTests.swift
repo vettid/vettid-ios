@@ -305,7 +305,7 @@ struct SessionTests {
         k.activate(a1, now: now)
         k.activate(a2, now: now.addingTimeInterval(60))
         let state = try k.exportReceiveOnly()
-        let text = String(decoding: state, as: UTF8.self)
+        let text = String(bytes: state, encoding: .utf8) ?? ""
         #expect(!text.contains("send_key") && !text.contains("\"rk\""))
         let restored = try Keyring.import(state)
         let m = ping()
@@ -317,7 +317,7 @@ struct SessionTests {
         _ = try k.open(try Envelope.parse(try v2.seal(m)), now: now.addingTimeInterval(120))
         #expect(try k.exportReceiveOnly() == state)
         // The full export is unchanged: it keeps the send key.
-        #expect(String(decoding: try k.export(), as: UTF8.self).contains("send_key"))
+        #expect((String(bytes: try k.export(), encoding: .utf8) ?? "").contains("send_key"))
     }
 
     @Test func epochPolicyExportAndImport() throws {

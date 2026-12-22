@@ -30,21 +30,45 @@ public struct NoSection: PushSnapshotSection {
     public func end(_ token: Int) {}
 }
 
+/// Where the app lock stands when the cover is written.
+public enum PushLockPosition: Sendable, Equatable {
+    /// The app lock is off: no cover.
+    case off
+    /// The app lock covers the app (locked, or its preferences not read yet).
+    case covering
+    /// The app is in front again after the background and the app lock has not applied the return yet: it may lock the moment it does.
+    case returnNotJudged
+    /// On, and the app is in front (judged) or in the background.
+    case clear
+}
+
 /// The cover's start (IOS-PLAN §6.9): the app's move to the background plus the app lock's timeout; while the app is in
 /// front, now plus the timeout or 2 minutes, whichever is longer (the app rewrites it each minute, so an app that dies in front
-/// leaves a cover); none while the app lock is off.
+/// leaves a cover); none while the app lock is off. A cover that is none fails open, so where the app lock covers the app, has not
+/// judged a return, or the boot session cannot be read, the cover has already passed.
 public enum PushCoverRule {
     public static let inFrontMinimum: TimeInterval = 120
     public static let rewriteEvery: TimeInterval = 60
 
-    /// [timeout]: the app lock's timeout in seconds, nil when the app lock is off. [backgroundedAt]: the app's move to the
-    /// background on the continuous clock, nil while it is in front.
+    /// A cover that has passed on any clock: its boot is not one the clock can have (chosen; not in the spec: the reader takes a
+    /// cover of another boot session as passed).
+    public static let passed = PushCover(boot: "", at: 0)
+
+    /// [timeout]: the app lock's timeout in seconds. [backgroundedAt]: the app's move to the background on the continuous clock, nil
+    /// while it is in front.
     public static func cover(
-        timeout: TimeInterval?, backgroundedAt: Double?, now: Double = PushClock.now(), boot: String = PushClock.boot()
+        _ position: PushLockPosition, timeout: TimeInterval, backgroundedAt: Double?,
+        now: Double = PushClock.now(), boot: String = PushClock.boot()
     ) -> PushCover? {
-        guard let timeout, !boot.isEmpty else { return nil }
-        if let backgroundedAt { return PushCover(boot: boot, at: backgroundedAt + timeout) }
-        return PushCover(boot: boot, at: now + max(timeout, inFrontMinimum))
+        guard position != .off else { return nil }
+        guard !boot.isEmpty else { return passed }
+        switch position {
+        case .off: return nil
+        case .covering, .returnNotJudged: return PushCover(boot: boot, at: now)
+        case .clear:
+            if let backgroundedAt { return PushCover(boot: boot, at: backgroundedAt + timeout) }
+            return PushCover(boot: boot, at: now + max(timeout, inFrontMinimum))
+        }
     }
 }
 
@@ -192,50 +216,60 @@ public final class PushSnapshotKeeper: @unchecked Sendable {
         retryOwedErase()
         guard lock.withLock({ eraseOwed }) == nil else { return .failed }
         let mark = lock.withLock { learning }
-        var capture: SnapshotCapture?
-        var failedCapture = false
-        switch mark?.captured {
-        case .value(let value)?: capture = value
-        case .failed?: failedCapture = true
-        case .nothing?, nil: break
-        }
         let digest = digest(of: keys)
         do {
-            var dropped = false
-            if lock.withLock({ lastDigest }) != digest || (mark != nil && capture == nil) {
+            var resolved = resolve(mark?.captured)
+            if lock.withLock({ lastDigest }) != digest || (mark != nil && resolved.capture == nil) {
                 let stored = try store.storeKeysReporting(keys)
                 lock.withLock { lastDigest = digest }
-                if mark != nil, capture == nil, !failedCapture {
-                    // Nothing was there at the capture. A keys part made anew starts a generation no older write can race;
-                    // one that was there already appeared since (another process), and nothing is created against it.
-                    if stored.created, let mark {
-                        capture = stored.capture
-                        // The capture of the following writes, unless an erase came since.
-                        lock.withLock { if erases == mark.erases { learning = (mark.erases, .value(stored.capture)) } }
-                    } else {
-                        dropped = true
-                    }
-                }
+                if let mark, resolved.capture == nil, !resolved.failed { resolved = adopt(stored, mark: mark) }
             }
             // No capture since the last erase (or since the app started): nothing is written to the open part.
             guard mark != nil else { return .noOpen }
-            if failedCapture || dropped {
+            if resolved.failed || resolved.dropped {
                 onDropped()
                 return .dropped
             }
-            guard let open = state.open, let usable = capture else { return .noOpen }
-            switch try store.writeOpen(open, capture: usable, mode: learned ? .create : .replace) {
-            case .written: return .wroteOpen
-            case .notPresent: return .noOpen
-            case .moved:
-                onDropped()
-                return .dropped
-            }
+            guard let open = state.open, let usable = resolved.capture else { return .noOpen }
+            return try writeOpen(open, usable, learned: learned)
         } catch {
             // Written again at the next change or learning.
             lock.withLock { lastDigest = nil }
             return .failed
         }
+    }
+
+    private func writeOpen(_ open: PushOpenInput, _ capture: SnapshotCapture, learned: Bool) throws -> ApplyOutcome {
+        switch try store.writeOpen(open, capture: capture, mode: learned ? .create : .replace) {
+        case .written: return .wroteOpen
+        case .notPresent: return .noOpen
+        case .moved:
+            onDropped()
+            return .dropped
+        }
+    }
+
+    private struct Resolved {
+        var capture: SnapshotCapture?
+        var failed = false
+        var dropped = false
+    }
+
+    private func resolve(_ captured: Captured?) -> Resolved {
+        switch captured {
+        case .value(let value)?: Resolved(capture: value)
+        case .failed?: Resolved(failed: true)
+        case .nothing?, nil: Resolved()
+        }
+    }
+
+    /// Nothing was there at the capture. A keys part made anew starts a generation no older write can race; one that was there
+    /// already appeared since (another process), and nothing is created against it.
+    private func adopt(_ stored: (capture: SnapshotCapture, created: Bool), mark: (erases: Int, captured: Captured)) -> Resolved {
+        guard stored.created else { return Resolved(dropped: true) }
+        // The capture of the following writes, unless an erase came since.
+        lock.withLock { if erases == mark.erases { learning = (mark.erases, .value(stored.capture)) } }
+        return Resolved(capture: stored.capture)
     }
 
     private func digest(of keys: PushKeysInput) -> Data {
