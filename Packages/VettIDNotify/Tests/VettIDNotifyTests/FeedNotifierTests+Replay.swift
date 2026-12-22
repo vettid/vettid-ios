@@ -5,6 +5,14 @@ import VettIDVault
 @testable import VettIDNotify
 
 /// A passed check's replay and the posting an owed ask waits for (IOS-PLAN 0.1.96 §4.12).
+extension FeedNotifierTests.World {
+    /// The extension's ledger's answer (after a while when slow).
+    func ledgerAnswer(_ id: String) async -> Bool {
+        if delaysLedger { try? await Task.sleep(for: .milliseconds(200)) }
+        return notified.contains(id)
+    }
+}
+
 extension FeedNotifierTests {
     /// IOS-PLAN 0.1.96 §4.12: a replay returns the posting it made, and nil when it is skipped, the earlier posting staying
     /// the current one.
@@ -97,6 +105,13 @@ extension FeedNotifierTests {
         }
         #expect(w.notifier.hides(marks("m9", "c1")), "the conversation in front")
         #expect(!w.notifier.hides(marks("m8", "c2")), "another conversation")
+        // The kind and the connection are enough: a mark with no ref still finds the conversation.
+        var noRef = marks("m9", "c1")
+        noRef[PushPayload.refKey] = nil
+        w.visible = .target(FeedKinds.target(FeedItem(
+            itemID: "m9", seq: 3, kind: "message.received", at: "", status: "active", connectionID: "c1"
+        )))
+        #expect(w.notifier.hides(noRef), "no ref")
         w.visible = nil
         #expect(!w.notifier.hides(info("g1", kind: "grant.request", ref: "r1")))
     }
@@ -113,6 +128,7 @@ extension FeedNotifierTests {
     @Test func aBannersAskWaitsForTheLedgerAnswerOfItsItem() async {
         let w = World()
         w.lookup = true
+        w.delaysLedger = true
         w.arrive(item("a1", kind: "approval.pending", ref: "r1"))
         async let posted = w.notifier.takeAlerted("a1")
         #expect(await posted, "the item posted after the answer: alerting")

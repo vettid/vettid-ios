@@ -64,9 +64,9 @@ import VettIDVault
             refreshVotes: { [unowned self] in await refreshVotes() },
             voteListWait: .milliseconds(150),
             canAlert: { [unowned self] in bannersOn },
-            alreadyNotified: lookup ? { [unowned self] id in notified.contains(id) } as @MainActor (String) async -> Bool : nil
+            alreadyNotified: lookup ? { [unowned self] id in await ledgerAnswer(id) } as @MainActor (String) async -> Bool : nil
         )
-        var (notified, lookup) = (Set<String>(), false) // the extension's ledger, and whether the notifier asks it
+        var (notified, lookup, delaysLedger) = (Set<String>(), false, false) // the extension's ledger, whether it is asked, and slow
 
         func refreshVotes() async -> Bool {
             votesRead += 1
