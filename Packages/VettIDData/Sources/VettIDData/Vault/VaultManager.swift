@@ -60,6 +60,8 @@ public final class VaultManager: AccountRepository, VaultRepository, CredentialR
     /// The Apple push registration (VAULT-MESSAGING §14.1), set by the app at launch: told when the vault opens and when the
     /// vault asks for a token. Memory only.
     @ObservationIgnored public var push: PushRegistrar?
+    /// The push snapshot's hooks (``PushSnapshotHooks``), set by the app at launch.
+    @ObservationIgnored public let pushHooks = PushSnapshotHooks()
     public let apiOrigin: String
     /// DevStack hints come with the dev stack's helpers (I1.3).
     public var devHint: String? { nil }
@@ -462,6 +464,7 @@ public final class VaultManager: AccountRepository, VaultRepository, CredentialR
         session = s
         devicesMade.add(s.device)
         memberVault.set(device: s.device)
+        attachPushSnapshot(s.device)
         // A phone registered for a recovery holds the key the vault bound at the register (IOS-PLAN §6.2).
         config.attestStartOver?.set(recovering: s.device.recovering)
         // Every flush of the outbox, whoever starts it (the device's start, a quota backoff's end, a fresh token for held
@@ -701,6 +704,7 @@ public final class VaultManager: AccountRepository, VaultRepository, CredentialR
 // The phase read.
 extension VaultManager {
     public func refresh() async throws {
+        pushHooks.beforeLearning?()
         let gen = record.generation
         let changes = phaseChanges
         let locks = lockGeneration

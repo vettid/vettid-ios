@@ -41,6 +41,8 @@ public final class OwnerCheckManager: OwnerCheckRepository {
     /// The margin under the 30 days a hold may stay off, for the clocks of the phone and the enclave.
     nonisolated static let holdOffMargin: TimeInterval = 600
 
+    /// Called just before the check is sent: a passed check tells the app the vault is open and not held (IOS-PLAN §6.9, 0.1.98).
+    @ObservationIgnored public var beforeLearning: (@MainActor () -> Void)?
     public private(set) var ownerCheck: OwnerCheckView? {
         didSet {
             // Read first: a value set from within ``onHeldChange`` (nested) clears it.
@@ -349,6 +351,7 @@ public final class OwnerCheckManager: OwnerCheckRepository {
     func checkOutcome(pin: String, password: String, holdOff: HoldOff?, forUnlock: Bool = false) async -> OwnerCheckOutcome {
         let until = holdOff?.until.map(clampHoldOff)
         let cleared = clears
+        beforeLearning?()
         do {
             let r = try await vault {
                 try await self.ops().check(

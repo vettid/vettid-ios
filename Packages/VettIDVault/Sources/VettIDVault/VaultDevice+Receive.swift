@@ -226,6 +226,9 @@ extension VaultDevice {
         }
         // Not a request, so never answered; a device starts no rekey, so one confirms nothing here (§6.3.1).
         if inner.type == HsTypes.confirm { return }
+        // A `vault.held` or `vault.locking` ends the opening whatever its name: the push snapshot's open part is erased before
+        // anything else is done with the message, so before it is acked (IOS-PLAN §6.9, 0.1.98).
+        if inner.re == nil { vaultInvalidates(inner.type) }
         do {
             try inner.checkTime(now: t, durable: inner.exp == nil)
         } catch let e as CryptoError where e.kind == .time {

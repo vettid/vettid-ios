@@ -98,6 +98,13 @@ public final class VaultDevice: @unchecked Sendable {
     /// only. Read and written under ``mem``.
     private var utkResyncAfter: Date?
     let mem = NSLock()
+    /// The push snapshot's observer, what it was last told (``setPushSnapshotObserver(_:)``) and the invalidation observer: read and
+    /// written under ``pushLock``, a lock of its own, since the opening's name changes while ``mem`` is held.
+    let pushLock = NSLock()
+    var pushObserver: (@Sendable () -> Void)?
+    var pushFingerprint: [String]?
+    /// Told, before the relay message is acked, of every `vault.held` and `vault.locking` collected (``setInvalidationObserver(_:)``).
+    var invalidationObserver: (@Sendable () -> Void)?
     let own: RelayClient
     var relays: [String: RelayClient] = [:]
     var keyring: Keyring
@@ -397,6 +404,7 @@ public final class VaultDevice: @unchecked Sendable {
             try cfg.store.save(Array(data))
             // Every responder of the snapshot is in the file now.
             mem.withLock { unsavedResps.subtract(held) }
+            pushStateSaved()
         }
     }
 
