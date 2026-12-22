@@ -107,7 +107,7 @@ public final class PushSnapshotStore: @unchecked Sendable {
             }
             let identity = Self.newIdentity()
             // The old identity's leftovers go first; the new generation file then makes anything that remains unusable.
-            try SnapshotFiles.remove(url(Self.openName))
+            try SnapshotFiles.remove(url(Self.openName), durable: true)
             try SnapshotFiles.remove(url(Self.handledName))
             try save(
                 PushGenerationFile(identity: identity, generation: 1), purpose: Self.generationPurpose, name: Self.generationName,
@@ -234,7 +234,7 @@ public final class PushSnapshotStore: @unchecked Sendable {
         } catch {
             failure = error
         }
-        try SnapshotFiles.remove(url(Self.openName))
+        try SnapshotFiles.remove(url(Self.openName), durable: true)
         if let failure { throw failure }
     }
 

@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import VettIDCrypto
+import VettIDRelay
 
 // What the push snapshot's keys part copies of this device (IOS-PLAN §6.9, 0.1.98): the session keys, the relay URL, the vault's relay
 // key, and a copy of the mailbox's relay key seed, with the opening's name. The app writes the snapshot; this only reads the state.
@@ -84,14 +85,15 @@ extension VaultDevice {
     static let invalidatingTypes: Set<String> = ["vault.held", "vault.locking"]
 
     /// Called synchronously, on the collecting thread, for every `vault.held` and `vault.locking` the device collects, before the
-    /// relay message is acked: the observer erases the open part and returns when it is erased. One observer.
-    public func setInvalidationObserver(_ observer: (@Sendable () -> Void)?) {
+    /// relay message is acked: the observer erases the open part and returns whether it is erased (false leaves the message unacked). One observer.
+    public func setInvalidationObserver(_ observer: (@Sendable () -> Bool)?) {
         pushLock.withLock { invalidationObserver = observer }
     }
 
-    func vaultInvalidates(_ type: String) {
+    func vaultInvalidates(_ type: String) throws {
         guard Self.invalidatingTypes.contains(type) else { return }
         let observer = pushLock.withLock { invalidationObserver }
-        observer?()
+        // An erase that failed: the message is left for its redelivery, and the open part is erased again then.
+        if let observer, !observer() { throw LeaveUnacked("the push snapshot's open part could not be erased") }
     }
 }

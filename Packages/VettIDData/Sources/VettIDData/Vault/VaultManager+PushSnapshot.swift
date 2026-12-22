@@ -12,7 +12,7 @@ extension VaultManager {
     func attachPushSnapshot(_ device: VaultDevice) {
         let hooks = pushHooks
         device.setPushSnapshotObserver { Task { @MainActor in hooks.changed?() } }
-        device.setInvalidationObserver { hooks.invalidated?() }
+        device.setInvalidationObserver { hooks.invalidated?() ?? true }
         ownerChecks.beforeLearning = { await hooks.beforeLearning?() }
     }
 }

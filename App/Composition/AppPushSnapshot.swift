@@ -83,7 +83,7 @@ final class AppPushSnapshot {
         vault.pushHooks.beforeLearning = { [weak self] in await self?.capture() }
         vault.pushHooks.changed = { [weak self] in self?.evaluate() }
         vault.pushHooks.learnt = { [weak self] in self?.evaluate() }
-        vault.pushHooks.invalidated = { [weak keeper] in keeper?.closeOpenAndWait() }
+        vault.pushHooks.invalidated = { [weak keeper] in keeper?.closeOpenAndWait() ?? true }
         notifications.eraseThenRemove = { [weak self] reason in self?.cleared(reason) }
         notifications.settingChanging = { [weak self] chosen, apply in self?.settingChanging(chosen, apply) ?? apply() }
         let center = NotificationCenter.default
