@@ -33,6 +33,9 @@ packages:
     path: Packages/VettIDVault
   VettIDKeys:
     path: Packages/VettIDKeys
+  # The push snapshot's files (IOS-PLAN §6.9, 0.1.98), written by the app and read by the notification service extension.
+  VettIDPushSnapshot:
+    path: Packages/VettIDPushSnapshot
   VettIDData:
     path: Packages/VettIDData
   VettIDMedia:
@@ -97,6 +100,11 @@ targets:
         VettIDManifestHost: $(VETTID_MANIFEST_HOST)
         VettIDManifestKeys: $(VETTID_MANIFEST_KEYS)
         VettIDVotesHost: $(VETTID_VOTES_HOST)
+        # The signing team's prefix of the keychain access groups (`<prefix>com.vettid.app` is the app's own, `….push` the push-only
+        # group it shares with the notification service extension, PUSH-GATEWAY §10.4): the app names the groups from it, so the
+        # team ID is never in the source. Absent where a build has no such groups (the dev stack app), which turns the push
+        # snapshot off.
+        VettIDKeychainPrefix: $(AppIdentifierPrefix)
         # Whether production pins the release log check's values (IOS-PLAN §4.22, VAULT-RELEASES §7.1 step 2): "pinned"
         # since the Release build bundles the pins ("unpinned" would mean it does not); AppTests holds it "pinned". scripts/release-check.sh refuses to ship a Release archive unless this says "pinned" and the compiled
         # app holds the production pins (--ship, and scripts/testflight-archive.sh Release).
@@ -140,6 +148,14 @@ targets:
         # makes it production, and the app tells the vault which environment its token is for from its provisioning profile
         # (Push/PushEnvironment.swift).
         aps-environment: development
+        # The push snapshot (IOS-PLAN §6.9, 0.1.98; PUSH-GATEWAY §10.4): the App Group the app and its notification service
+        # extension share, and the keychain access groups: the app's own first (its default, so no existing item moves), then the
+        # push-only group it shares with the extension, which holds the state files' key and the snapshot's Secure Enclave key.
+        com.apple.security.application-groups:
+          - group.$(VETTID_APP_BUNDLE_ID)
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)$(VETTID_APP_BUNDLE_ID)
+          - $(AppIdentifierPrefix)$(VETTID_APP_BUNDLE_ID).push
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(VETTID_APP_BUNDLE_ID)
@@ -211,12 +227,15 @@ targets:
             fi
           fi
     dependencies:
+      # The notification service extension, embedded in the app (PUSH-GATEWAY §11.2).
+      - target: NotificationService
       - package: VettIDCrypto
       - package: VettIDAttestation
       - package: VettIDRelay
       - package: VettIDAltChan
       - package: VettIDVault
       - package: VettIDKeys
+      - package: VettIDPushSnapshot
       - package: VettIDData
       - package: VettIDMedia
       - package: VettIDNotify
@@ -236,6 +255,52 @@ targets:
       - package: VettIDCalls
         product: VettIDCallsUI
       - package: VettIDCallsWebRTC
+
+  # The notification service extension (PUSH-GATEWAY §11.2, IOS-PLAN §6.7, §6.9). So far it hands the wake's own content back
+  # unchanged, so a wake shows the payload's fallback ("New activity in VettID"); the collection and the Content rules come
+  # with the next row. It links nothing but UserNotifications, is built extension-API-only, and its entitlements list only the
+  # App Group and the push-only keychain access group (not the app's own group). Built in every configuration of the VettID
+  # app (the dev stack app has none).
+  NotificationService:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: NotificationService
+        excludes: [Info.plist]
+      # The sounds a notification sets by its category (IOS-PLAN §6.7): target membership of the app and of the extension.
+      - path: App/Sounds
+        includes: [vettid_general.caf, vettid_message.caf, vettid_urgent.caf]
+    info:
+      path: NotificationService/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDisplayName: $(VETTID_DISPLAY_NAME)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+        VettIDKeychainPrefix: $(AppIdentifierPrefix)
+    entitlements:
+      path: Config/NotificationService.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.$(VETTID_APP_BUNDLE_ID)
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)$(VETTID_APP_BUNDLE_ID).push
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(VETTID_APP_BUNDLE_ID).NotificationService
+        PRODUCT_NAME: NotificationService
+        GENERATE_INFOPLIST_FILE: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        MARKETING_VERSION: 2.0.0
+        CURRENT_PROJECT_VERSION: 1
+        CODE_SIGN_ENTITLEMENTS: Config/NotificationService.entitlements
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
 
   # TEST ONLY: the app's sources and screens against the local dev stack on the simulator (IOS-PLAN §8 exit I1 (a)),
   # with VettIDAltChanTesting's TEST App Attest attester and VettIDKeysTesting's software keys composed by
@@ -392,6 +457,7 @@ schemes:
         - package: VettIDAltChan/VettIDAltChanTests
         - package: VettIDVault/VettIDVaultTests
         - package: VettIDKeys/VettIDKeysTests
+        - package: VettIDPushSnapshot/VettIDPushSnapshotTests
         - package: VettIDData/VettIDDataTests
         - package: VettIDMedia/VettIDMediaTests
         - package: VettIDNotify/VettIDNotifyTests

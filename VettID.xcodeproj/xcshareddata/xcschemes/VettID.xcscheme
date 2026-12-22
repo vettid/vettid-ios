@@ -135,6 +135,17 @@
             parallelizable = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
+               BlueprintIdentifier = "VettIDPushSnapshotTests"
+               BuildableName = "VettIDPushSnapshotTests"
+               BlueprintName = "VettIDPushSnapshotTests"
+               ReferencedContainer = "container:Packages/VettIDPushSnapshot">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
                BlueprintIdentifier = "VettIDDataTests"
                BuildableName = "VettIDDataTests"
                BlueprintName = "VettIDDataTests"

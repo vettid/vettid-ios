@@ -1,0 +1,18 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "WAKE_FALLBACK" : {
+      "comment" : "The text of Apple push's wake notification (PUSH-GATEWAY §6), as the gateway names it by key: shown when nothing else says what is new. The same text as the app's own strings.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New activity in VettID"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
