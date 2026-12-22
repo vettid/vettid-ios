@@ -58,6 +58,7 @@
 		3BDC50D1B60B3C9D8BFF60CF /* OnboardingCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = F75EB86F0AEDA6ABA253BBC1 /* OnboardingCatalog.swift */; };
 		3DA939459B79AF971E911C98 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18D27D877D6472CB1E622763 /* AppDelegate.swift */; };
 		3E536FB22BDF591219171CB0 /* StagingTests+ReleaseGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24559846CBCA58120178ADCA /* StagingTests+ReleaseGate.swift */; };
+		42A8EE04526CF78E25B66D9A /* VettIDPushWake in Frameworks */ = {isa = PBXBuildFile; productRef = 9DC29C6FF41BDB6A24AE48F0 /* VettIDPushWake */; };
 		42D6ACAE7015D8CD143484FF /* VettIDCallsWebRTC in Frameworks */ = {isa = PBXBuildFile; productRef = CB0C29A6CB42CFEE5DD5A930 /* VettIDCallsWebRTC */; };
 		4426658996F6F343562CC6B5 /* vettid_message.caf in Resources */ = {isa = PBXBuildFile; fileRef = E6B395AB586511F6FD05BFC0 /* vettid_message.caf */; };
 		4458E614973C93BE7AB0089C /* AppLockGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CBB4C9A8E482B333CED7362 /* AppLockGate.swift */; };
@@ -248,6 +249,7 @@
 		0B1285B5880035FCD47D77B2 /* NotificationTapSettlingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationTapSettlingTests.swift; sourceTree = "<group>"; };
 		0FA837F1B3F48BDD0B340707 /* GalleryScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryScreen.swift; sourceTree = "<group>"; };
 		0FE633DD8FFE64A6E2D63CF4 /* CallsWiringTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallsWiringTests.swift; sourceTree = "<group>"; };
+		11F7C25C287766E75063F1AE /* VettIDPushWake */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VettIDPushWake; path = Packages/VettIDPushWake; sourceTree = SOURCE_ROOT; };
 		140B442A381ED8E622787D94 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
 		1845D6E5C1F3EBC1B359437D /* NotificationSoundsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationSoundsTests.swift; sourceTree = "<group>"; };
 		18D27D877D6472CB1E622763 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
@@ -410,6 +412,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				8F0C6136B60FB2202ED10C8F /* VettIDTesting in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		82C7D9E0942AF4F4DE514153 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				42A8EE04526CF78E25B66D9A /* VettIDPushWake in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -669,6 +679,7 @@
 				5A09BECE73601964F78B7870 /* VettIDNotify */,
 				8EA490A99EEA3D46D0CCDA5B /* VettIDOnboarding */,
 				0123A60666285B8D10D8D449 /* VettIDPushSnapshot */,
+				11F7C25C287766E75063F1AE /* VettIDPushWake */,
 				71AE8F8E7897AD5D65BC1557 /* VettIDRelay */,
 				73DDC346A3EF2FEF621FF3BD /* VettIDSettings */,
 				6811EFFD31D5D0CCE485BD70 /* VettIDShell */,
@@ -689,6 +700,7 @@
 			buildPhases = (
 				1B82BFDB16CC9C2F7C6F3249 /* Sources */,
 				A45A8EF90C6303B669BBD7B5 /* Resources */,
+				82C7D9E0942AF4F4DE514153 /* Frameworks */,
 			);
 			buildRules = (
 			);
@@ -696,6 +708,7 @@
 			);
 			name = NotificationService;
 			packageProductDependencies = (
+				9DC29C6FF41BDB6A24AE48F0 /* VettIDPushWake */,
 			);
 			productName = NotificationService;
 			productReference = 09C72367ED8C0E22B98CB0A2 /* NotificationService.appex */;
@@ -895,6 +908,7 @@
 				307BB38577DB8D4DDE0E5503 /* XCLocalSwiftPackageReference "Packages/VettIDNotify" */,
 				33AA33A18A28A79C86902AE7 /* XCLocalSwiftPackageReference "Packages/VettIDOnboarding" */,
 				F9D96D42BB61AF52CFBA3AC9 /* XCLocalSwiftPackageReference "Packages/VettIDPushSnapshot" */,
+				6C0D5D435CD1241D49243CF3 /* XCLocalSwiftPackageReference "Packages/VettIDPushWake" */,
 				080FC82B55E542805854E653 /* XCLocalSwiftPackageReference "Packages/VettIDRelay" */,
 				117233F0D4622996C8B4CA62 /* XCLocalSwiftPackageReference "Packages/VettIDSettings" */,
 				A082183E114EC12A55915C01 /* XCLocalSwiftPackageReference "Packages/VettIDShell" */,
@@ -2080,6 +2094,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/VettIDConnections;
 		};
+		6C0D5D435CD1241D49243CF3 /* XCLocalSwiftPackageReference "Packages/VettIDPushWake" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/VettIDPushWake;
+		};
 		745D5713C4098D1C4B797C0D /* XCLocalSwiftPackageReference "Packages/VettIDHistory" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/VettIDHistory;
@@ -2286,6 +2304,10 @@
 		9D0089E94937A1491AF5D863 /* VettIDVault */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = VettIDVault;
+		};
+		9DC29C6FF41BDB6A24AE48F0 /* VettIDPushWake */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = VettIDPushWake;
 		};
 		9E0CC885517FA8AE304A3627 /* VettIDApprovals */ = {
 			isa = XCSwiftPackageProductDependency;
