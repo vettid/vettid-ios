@@ -100,10 +100,31 @@ final class FakeSlot: KeychainSlot, @unchecked Sendable {
     @Test func aCrashBeforeTheWriteChangesNothing() throws {
         let new = FakeSlot(), legacy = FakeSlot(old)
         new.addFails = true
-        #expect(throws: KeysError.self) { try holder(new, legacy).key() }
-        #expect(legacy.current == old && new.current == nil)
+        // The add fails (not "already there"): the app keeps working on the old key, which stays where it is.
+        #expect(try bytes(holder(new, legacy).key()) == old)
+        #expect(legacy.current == old && legacy.deletes == 0 && new.current == nil)
         new.addFails = false
         #expect(try bytes(holder(new, legacy).key()) == old)
+        #expect(new.current == old && legacy.current == nil)
+    }
+
+    /// A fresh key is never made while an old one exists anywhere the app can reach (a look with no access group named).
+    @Test func noFreshKeyIsMadeWhileOneExistsAnywhere() throws {
+        let new = FakeSlot(), legacy = FakeSlot(), anywhere = FakeSlot(old)
+        let h = KeychainFileKeyHolder(item: new, legacy: legacy, anywhere: anywhere, protectedData: on)
+        #expect(try bytes(h.key()) == old)
+        #expect(new.current == old, "copied to the push group, the other left alone")
+        #expect(anywhere.current == old && anywhere.deletes == 0)
+        // Not readable: no key is made either.
+        let new2 = FakeSlot(), blind = FakeSlot(old)
+        blind.answer = .unavailable
+        let h2 = KeychainFileKeyHolder(item: new2, legacy: FakeSlot(), anywhere: blind, protectedData: on)
+        #expect(throws: KeysError.self) { try h2.key() }
+        #expect(new2.current == nil)
+        // Nowhere: a fresh key, in the push group.
+        let new3 = FakeSlot()
+        let h3 = KeychainFileKeyHolder(item: new3, legacy: FakeSlot(), anywhere: FakeSlot(), protectedData: on)
+        #expect(try bytes(h3.key()).count == 32 && new3.current?.count == 32)
     }
 
     @Test func theOldItemIsNeverDeletedUnlessTheNewOneReadsBackEqual() throws {

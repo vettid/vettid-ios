@@ -185,6 +185,9 @@ public final class KeychainFileKeyHolder: FileKeyHolder, @unchecked Sendable {
     private let item: any KeychainSlot
     /// The item in the app's own group, read to migrate; nil without groups.
     private let legacy: (any KeychainSlot)?
+    /// The same account with no access group named: it reaches every group the app lists. Looked at before a fresh key is made, so
+    /// that none is made while an old one exists anywhere; nil without groups.
+    private let anywhere: (any KeychainSlot)?
     private let protectedData: any ProtectedData
     private let lock = NSLock()
     /// The old item is known to be gone (this process): no more lookups of it.
@@ -195,14 +198,16 @@ public final class KeychainFileKeyHolder: FileKeyHolder, @unchecked Sendable {
     ) {
         item = KeychainItem(account: account, accessible: .afterFirstUnlockThisDeviceOnly, accessGroup: groups?.push)
         legacy = groups.map { KeychainItem(account: account, accessible: .afterFirstUnlockThisDeviceOnly, accessGroup: $0.app) }
+        anywhere = groups.map { _ in KeychainItem(account: account, accessible: .afterFirstUnlockThisDeviceOnly) }
         self.protectedData = protectedData
         legacyGone = groups == nil
     }
 
     /// The two slots, for the tests.
-    init(item: any KeychainSlot, legacy: (any KeychainSlot)?, protectedData: any ProtectedData) {
+    init(item: any KeychainSlot, legacy: (any KeychainSlot)?, anywhere: (any KeychainSlot)? = nil, protectedData: any ProtectedData) {
         self.item = item
         self.legacy = legacy
+        self.anywhere = anywhere
         self.protectedData = protectedData
         legacyGone = legacy == nil
     }
@@ -255,14 +260,30 @@ public final class KeychainFileKeyHolder: FileKeyHolder, @unchecked Sendable {
             case .found(var old):
                 defer { Bytes.wipe(&old) }
                 guard old.count == 32 else { throw KeysError.corrupt("file key") }
-                // Add-only, then read back: the old item is deleted only once the new one is read and equal.
-                _ = try item.add(old)
+                // Add-only, then read back: the old item is deleted only once the new one is read and equal. An add that fails for
+                // any reason but "already there" leaves the old item alone and the app on it: it tries again at the next call.
+                do { _ = try item.add(old) } catch { return SymmetricKey(data: old) }
                 guard case .found(var copied) = item.lookup(protectedData), copied == old else {
                     throw KeysError.unavailable("file key")
                 }
                 defer { Bytes.wipe(&copied) }
                 finishMigration(proven: copied)
                 return SymmetricKey(data: copied)
+            case .unavailable:
+                throw KeysError.unavailable("file key")
+            case .missing:
+                break
+            }
+        }
+        // Never a fresh key while an old one exists anywhere the app can reach: it is used (and copied to the new group), and
+        // where it cannot be looked at, no key is made.
+        if let anywhere {
+            switch anywhere.lookup(protectedData) {
+            case .found(var old):
+                defer { Bytes.wipe(&old) }
+                guard old.count == 32 else { throw KeysError.corrupt("file key") }
+                _ = try? item.add(old)
+                return SymmetricKey(data: old)
             case .unavailable:
                 throw KeysError.unavailable("file key")
             case .missing:
