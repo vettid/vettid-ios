@@ -1527,12 +1527,12 @@ if case == "replace":
     assert text.count(old) == 1, old
     sys.stdout.write(text.replace(old, new))
 elif case == "swap-comments":
-    # The gate's entry in the target's list says "Frameworks", and the Frameworks entry says "Release log gate": by their
+    # The gate's entry in the target's list says "Embed Foundation Extensions", and that entry says "Release log gate": by their
     # comments the gate is still last, by their ids it is not.
     gate = re.search(r"\n\t\t\t\t(\w+) /\* Release log gate \*/,", text)
-    fw = [a for a in re.finditer(r"\n\t\t\t\t(\w+) /\* Frameworks \*/,\n\t\t\t\t\w+ /\* Release log gate \*/,", text)][-1]
+    fw = [a for a in re.finditer(r"\n\t\t\t\t(\w+) /\* Embed Foundation Extensions \*/,\n\t\t\t\t\w+ /\* Release log gate \*/,", text)][-1]
     assert fw.end() == gate.end()
-    sys.stdout.write(text[:fw.start()] + "\n\t\t\t\t" + gate.group(1) + " /* Frameworks */,\n\t\t\t\t" + fw.group(1) + " /* Release log gate */," + text[gate.end():])
+    sys.stdout.write(text[:fw.start()] + "\n\t\t\t\t" + gate.group(1) + " /* Embed Foundation Extensions */,\n\t\t\t\t" + fw.group(1) + " /* Release log gate */," + text[gate.end():])
 elif case == "duplicate-id":
     # A second object with the gate's id, ahead of the real one and with another script: plutil keeps one of the two.
     m = re.search(r"\n\t\t(\w+) /\* Release log gate \*/ = \{\n.*?\n\t\t\};", text, re.S)
