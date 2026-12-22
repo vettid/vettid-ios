@@ -1121,9 +1121,14 @@ check_extension() {
     [[ "${v}" == "IOS " ]] || problems+=("the extension's platforms '${v}', expected IOS alone")
     # What the extension links: system libraries and frameworks only (a package or third-party framework in it is a change that is
     # made on purpose, here, with its reason). `otool -L`: the first line is the file, the rest are its dependencies.
-    v=$(xcrun otool -L "${appex}/NotificationService" 2>/dev/null | sed '1d' | sed -E 's/^[[:space:]]+//; s/ \(compatibility.*$//' |
-      grep -vE '^(/usr/lib/|/System/Library/)' | tr '\n' ' ' || true)
-    [[ -z "${v}" ]] || problems+=("the extension links '${v}', expected system libraries and frameworks only")
+    # (`otool` failing, or an answer that lacks libSystem, which every binary links, is a failure of the check itself.)
+    v=$(xcrun otool -L "${appex}/NotificationService" 2>/dev/null) || v=""
+    if ! grep -qF '/usr/lib/libSystem.B.dylib' <<<"${v}"; then
+      problems+=("otool -L of the extension's binary failed or did not list libSystem")
+    else
+      v=$(sed '1d' <<<"${v}" | sed -E 's/^[[:space:]]+//; s/ \(compatibility.*$//' | grep -vE '^(/usr/lib/|/System/Library/)' | tr '\n' ' ' || true)
+      [[ -z "${v}" ]] || problems+=("the extension links '${v}', expected system libraries and frameworks only")
+    fi
     # The wake's fallback text resolves in the extension's own strings, as in the app's.
     [[ -n "$(find "${appex}" -path '*.lproj/Localizable.strings*' -print -quit 2>/dev/null)" ||
       -f "${appex}/Localizable.xcstrings" ]] || problems+=("no Localizable strings")
@@ -1361,6 +1366,7 @@ if [[ ${SELF_TEST} -eq 1 ]]; then
     unextend "${config}" "of another extension point" "plutil -replace NSExtension.NSExtensionPointIdentifier -string com.apple.widgetkit-extension Info.plist"
     unextend "${config}" "of another version" "plutil -replace CFBundleVersion -string 999 Info.plist"
     unextend "${config}" "that links a library of its own" "install_name_tool -change /usr/lib/libSystem.B.dylib @rpath/X NotificationService"
+    unextend "${config}" "whose binary otool cannot read" "printf 'not a binary' > NotificationService"
     unextend "${config}" "next to a second one" "mkdir ../Second.appex"
     unextend "${config}" "that is not there" "rm Info.plist"
   done
