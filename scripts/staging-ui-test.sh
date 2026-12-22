@@ -431,7 +431,7 @@ xcodebuild test-without-building \
     if (/(ARRIVAL_(?:INDICATOR|INDICATOR_WITH_BANNER|INDICATOR_BACK|ROW_EXPIRES)): ((?:pill|pill_urgent|bell|none)(?::(?:[0-9]{1,2}:[0-9]{2}|nomatch))?|[0-9]{1,2}:[0-9]{2}|nomatch)\s*$/) {
       $_ = "$1: $2\n"; next
     }
-    if (/(PUSH_WAKE): (shown|none)\s*$/) { $_ = "$1: $2\n"; next }
+    if (/(PUSH_WAKE): (shown|none|inconclusive)\s*$/) { $_ = "$1: $2\n"; next }
     if (/(PUSH_WAKE_BEFORE|PUSH_WAKE_AFTER|PUSH_SETTLED|PUSH_SUSPENDED): ([0-9]{1,3})\s*$/) { $_ = "$1: $2\n"; next }
     if (/ARRIVAL_ROWS: ([0-9]{1,2})\s*$/) { $_ = "ARRIVAL_ROWS: $1\n"; next }
     if (/ARRIVAL_BANNER_SECONDS: ([0-9]{1,3}|stayed)\s*$/) { $_ = "ARRIVAL_BANNER_SECONDS: $1\n"; next }

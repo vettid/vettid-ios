@@ -40,6 +40,7 @@
 #                        The app's "Show in notifications" must be on Names and the phone's Show Previews not Never. The
 #                        app is then opened again with the vault left open (never locked). Needs a Staging build with Push
 #                        on its App ID; the in-app banner does not apply
+#                        The phone's Auto-Lock must be Never and the phone unlocked (a banner counts only when it is on screen).
 #   --settle <s>         the seconds testStagingPushWake stays in front before the home screen (VETTID_STAGING_PUSH_SETTLE)
 #   --agent-dir <dir>    a vettid-agent connector for the second connection's ask (test-only, staging-only): DIR holds
 #                        the binary (vettid-agent), its passphrase file (pass, owner-only; the connector refuses one
@@ -71,7 +72,7 @@ HOST=${VETTID_MEMBER_HOST:-member.staging.vettid.org}
 
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
-DEVICE="" INPUTS="" EMAIL_FROM="" VIEW=0 EXPECT_SYSTEM=0 BUILD=0 SKIP=0 KEEP=0 TEST=testStagingApprovalsArrival SETTLE="" ITEM="" STARTS=1 GAP=0.2 AGENT_DIR="" AGENT_ASK=0 AGENT_GAP=0.2
+DEVICE="" INPUTS="" EMAIL_FROM="" VIEW=0 EXPECT_SYSTEM=0 BUILD=0 SKIP=0 KEEP=0 TEST=testStagingApprovalsArrival SETTLE="" GAP_GIVEN=0 ITEM="" STARTS=1 GAP=0.2 AGENT_DIR="" AGENT_ASK=0 AGENT_GAP=0.2
 need() { [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || { echo "$1 needs a value (see --help)" >&2; exit 2; }; }
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -88,10 +89,10 @@ while [[ $# -gt 0 ]]; do
     --settle) need "$1" "${2:-}"; SETTLE=${2:-}; shift 2 ;;
     --item) need "$1" "${2:-}"; ITEM=${2:-}; shift 2 ;;
     --starts) need "$1" "${2:-}"; STARTS=${2:-}; shift 2 ;;
-    --gap) need "$1" "${2:-}"; GAP=${2:-}; shift 2 ;;
+    --gap) need "$1" "${2:-}"; GAP=${2:-}; GAP_GIVEN=1; shift 2 ;;
     --agent-dir) need "$1" "${2:-}"; AGENT_DIR=${2:-}; shift 2 ;;
     --agent-ask) AGENT_ASK=1; shift ;;
-    --agent-gap) need "$1" "${2:-}"; AGENT_GAP=${2:-}; shift 2 ;;
+    --agent-gap) need "$1" "${2:-}"; AGENT_GAP=${2:-}; GAP_GIVEN=1; shift 2 ;;
     -h|--help) usage ;;
     *) echo "unknown argument: $1" >&2; usage ;;
   esac
@@ -106,17 +107,17 @@ if [[ -n "${SETTLE}" ]]; then
   fi
   SETTLE=$((10#${SETTLE}))
 fi
-if [[ "${TEST}" == testStagingPushWake ]]; then
-  if [[ "${VIEW}" != 0 || ${EXPECT_SYSTEM} -eq 1 || -n "${ITEM}" || -n "${AGENT_DIR}" || ${AGENT_ASK} -eq 1 || ${STARTS} -ne 1 ]]; then
-    echo "--test testStagingPushWake takes none of --view, --view-late, --expect-system-banner, --item, --agent-dir, --agent-ask and no --starts but 1" >&2; exit 2
-  fi
-fi
 [[ "${STARTS}" =~ ^[0-4]$ ]] || { echo "--starts must be 0 to 4" >&2; exit 2; }
 if [[ ${STARTS} -eq 0 && ${AGENT_ASK} -eq 0 ]]; then echo "--starts 0 needs --agent-ask (the agent's ask alone)" >&2; exit 2; fi
 [[ "${GAP}" =~ ^[0-9]{1,2}(\.[0-9]{1,2})?$ ]] || { echo "--gap must be seconds (0 to 99.99)" >&2; exit 2; }
 [[ "${AGENT_GAP}" =~ ^[0-9]{1,2}(\.[0-9]{1,2})?$ ]] || { echo "--agent-gap must be seconds (0 to 99.99)" >&2; exit 2; }
 if [[ ( ${AGENT_ASK} -eq 1 || "${ITEM}" == pair ) && ! -x "${AGENT_DIR}/vettid-agent" ]]; then
   echo "--agent-ask and --item pair need --agent-dir with the vettid-agent binary" >&2; exit 2
+fi
+if [[ "${TEST}" == testStagingPushWake ]]; then
+  if [[ "${VIEW}" != 0 || ${EXPECT_SYSTEM} -eq 1 || -n "${ITEM}" || -n "${AGENT_DIR}" || ${AGENT_ASK} -eq 1 || ${STARTS} -ne 1 || ${GAP_GIVEN} -eq 1 ]]; then
+    echo "--test testStagingPushWake takes none of --view, --view-late, --expect-system-banner, --item, --agent-dir, --agent-ask, --gap, --agent-gap and no --starts but 1" >&2; exit 2
+  fi
 fi
 [[ "${ITEM}" =~ ^[a-z_]*$ ]] || { echo "--item: lower-case letters and _ only" >&2; exit 2; }
 # Under a due check the vault holds and pauses agents (VAULT-MESSAGING §3.6): an agent's ask cannot wait under it.

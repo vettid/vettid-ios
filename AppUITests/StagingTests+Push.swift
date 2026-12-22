@@ -4,7 +4,10 @@ import XCTest
 /// fallback text). `scripts/staging-arrival-test.sh --test testStagingPushWake` starts a member-site sign-in after `ARRIVAL_READY`:
 /// the vault then wakes the phone through the gateway, and the wake's `WAKE_FALLBACK` text ("New activity in VettID") shows.
 /// Nothing printed or attached holds a token, a code or a payload. The app's "Show in notifications" must be on Names and the
-/// phone's Show Previews not Never: with Nothing or Never the app's own notification would read the same as the wake's.
+/// phone's Show Previews not Never: with Nothing or Never the app's own notification would read the same as the wake's. The
+/// phone's Auto-Lock must be Never and the phone unlocked: a banner counts only when it is on screen (hittable), not as a
+/// lock-screen list entry. The Notification Center look late in the watch is best-effort (grouping or history can hide a real
+/// wake): it can give a false fail, never a false pass.
 extension StagingTests {
     /// The text of the wake (`WAKE_FALLBACK` in the app's Localizable).
     private static let wakeText = "New activity in VettID"
@@ -14,9 +17,10 @@ extension StagingTests {
     private static let suspendSeconds: TimeInterval = 35
 
     /// Unlock; allow notifications if asked; stay in front with the vault open for `VETTID_STAGING_PUSH_SETTLE` s (default 45) so
-    /// that the registration and its challenge push complete; send the app to the background; count the wakes already in the
-    /// Notification Center (`PUSH_WAKE_BEFORE`); wait 35 s so that the app is suspended (its background collection ends at 25 s) and
-    /// only an Apple push can show anything (`PUSH_SUSPENDED: 35`); `ARRIVAL_READY: yes`; watch SpringBoard for a NEW wake (a
+    /// that the registration and its challenge push complete; send the app to the background; wait 35 s so that the app is suspended
+    /// (its background collection ends at 25 s) and only an Apple push can show anything (`PUSH_SUSPENDED: 35`); require that no
+    /// wake is showing (else `PUSH_WAKE: inconclusive`, and no sign-in starts); count the wakes in the Notification Center
+    /// (`PUSH_WAKE_BEFORE`); `ARRIVAL_READY: yes`; watch SpringBoard for a NEW wake (a
     /// banner, or more in the Notification Center than before) for up to 90 s and print `PUSH_WAKE: shown|none` and
     /// `PUSH_WAKE_AFTER: <s>`. Fails when none shows. Then the app is opened again with the vault left open (not locked).
     @MainActor
@@ -40,10 +44,20 @@ extension StagingTests {
         print("PUSH_SETTLED: \(Int(settle))")
 
         XCUIDevice.shared.press(.home)
-        let before = wakesInNotificationCenter()
-        print("PUSH_WAKE_BEFORE: \(before)")
         Thread.sleep(forTimeInterval: Self.suspendSeconds)
         print("PUSH_SUSPENDED: \(Int(Self.suspendSeconds))")
+        // A wake banner still showing from before would pass for the new one: the run is then inconclusive, and no sign-in starts
+        // (the script starts it only at ARRIVAL_READY).
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let clear = waitUntil(timeout: 10) { !springboard.descendants(matching: .any).matching(Self.wakeMatch).firstMatch.exists }
+        guard clear else {
+            print("PUSH_WAKE: inconclusive")
+            fail(app, "A notification \"\(Self.wakeText)\" was already showing before the sign-in.")
+            app.activate()
+            return
+        }
+        let before = wakesInNotificationCenter()
+        print("PUSH_WAKE_BEFORE: \(before)")
         let ready = Date()
         print("ARRIVAL_READY: yes")
         let found = watchForWake(since: ready, before: before)
@@ -63,12 +77,13 @@ extension StagingTests {
 
     /// The elements of the Notification Center that carry the wake's text now (the center is opened and closed).
     @MainActor
-    private func wakesInNotificationCenter() -> Int {
+    private func wakesInNotificationCenter(screenshotIfMoreThan limit: Int? = nil) -> Int {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
         top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)))
         Thread.sleep(forTimeInterval: 2)
         let count = springboard.descendants(matching: .any).matching(Self.wakeMatch).count
+        if let limit, count > limit { attachScreenshot() }
         XCUIDevice.shared.press(.home)
         return count
     }
@@ -84,10 +99,12 @@ extension StagingTests {
         let end = start.addingTimeInterval(Self.wakeWatch)
         var listed = false
         while Date() < end {
-            if springboard.descendants(matching: .any).matching(Self.wakeMatch).firstMatch.exists { return found(start) }
+            // A banner is on screen (hittable); a lock-screen list entry is not one.
+            let banner = springboard.descendants(matching: .any).matching(Self.wakeMatch).firstMatch
+            if banner.exists, banner.isHittable { return found(start) }
             if !listed, Date() > start.addingTimeInterval(Self.wakeWatch * 2 / 3) {
                 listed = true
-                if wakesInNotificationCenter() > before { return found(start) }
+                if wakesInNotificationCenter(screenshotIfMoreThan: before) > before { return found(start, shot: false) }
             }
             Thread.sleep(forTimeInterval: 0.5)
         }
@@ -95,12 +112,17 @@ extension StagingTests {
     }
 
     @MainActor
-    private func found(_ start: Date) -> Bool {
+    private func found(_ start: Date, shot: Bool = true) -> Bool {
         print("PUSH_WAKE_AFTER: \(Int(Date().timeIntervalSince(start).rounded()))")
+        if shot { attachScreenshot() }
+        return true
+    }
+
+    @MainActor
+    private func attachScreenshot() {
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = "push_wake"
         shot.lifetime = .keepAlways
         add(shot)
-        return true
     }
 }
