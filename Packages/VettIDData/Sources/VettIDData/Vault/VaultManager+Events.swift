@@ -397,6 +397,8 @@ extension VaultManager {
             syncRelease(m)
         // `transferred` (§6.7.1 step 4) and `replaced` (§11.11.5 step 3) mean this phone was replaced; `vault_deleted`
         // (§12.5 step 1) closes the vault for good (IOS-PLAN §4.2); another reason is re-read like any change of the vault.
+        case VaultApi.typePushTokenNeeded:
+            push?.tokenNeeded(VaultApi.pushTokenNeededReason(m))
         case HolderPolicy.deviceUnlinked where VaultJSON.string(m.object, "reason") == Self.reasonVaultDeleted:
             onVaultDeletedEvent()
         case HolderPolicy.deviceUnlinked:
