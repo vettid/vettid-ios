@@ -25,7 +25,7 @@ extension FeedNotifierTests {
     }
 
     /// Lets the notifier's tasks run.
-    private func settle(_ until: () -> Bool = { false }) async {
+    private func settle(_ until: @MainActor () -> Bool = { false }) async {
         for _ in 0 ..< 200 where !until() { await Task.yield() }
     }
 
@@ -85,8 +85,60 @@ extension FeedNotifierTests {
         w.visible = .target(FeedKinds.target(ask))
         #expect(w.notifier.hides(info("g1", kind: "grant.request", ref: "r1")), "its own screen is in front")
         #expect(!w.notifier.hides(info("g2", kind: "grant.request", ref: "r2")), "another request's screen is not")
-        #expect(!w.notifier.hides(info("g1")), "no kind to judge the screen by")
+        // A message: the conversation in front hides the extension's notification for it, another conversation does not.
+        let inFront = FeedItem(
+            itemID: "m9", seq: 3, kind: "message.received", at: "2026-10-09T12:00:00Z", status: "active", connectionID: "c1", ref: "x1"
+        )
+        w.visible = .target(FeedKinds.target(inFront))
+        func marks(_ id: String, _ connection: String) -> [AnyHashable: Any] {
+            var i = info(id, kind: "message.received", ref: "x1")
+            i[PushPayload.connectionKey] = connection
+            return i
+        }
+        #expect(w.notifier.hides(marks("m9", "c1")), "the conversation in front")
+        #expect(!w.notifier.hides(marks("m8", "c2")), "another conversation")
         w.visible = nil
         #expect(!w.notifier.hides(info("g1", kind: "grant.request", ref: "r1")))
+    }
+
+    private func item(_ id: String, kind: String = "message.received", ref: String? = nil, count: Int? = nil) -> FeedItem {
+        var i = FeedItem(
+            itemID: id, seq: 1, kind: kind, at: "2026-10-09T12:00:00Z", status: "active", connectionID: "c1", ref: ref
+        )
+        i.count = count
+        return i
+    }
+
+    /// While the ledger's answer is awaited the banner's ask is not answered "none shows": it waits, and gets what was decided.
+    @Test func aBannersAskWaitsForTheLedgerAnswerOfItsItem() async {
+        let w = World()
+        w.lookup = true
+        w.arrive(item("a1", kind: "approval.pending", ref: "r1"))
+        async let posted = w.notifier.takeAlerted("a1")
+        #expect(await posted, "the item posted after the answer: alerting")
+        w.notified = ["a2"]
+        w.arrive(item("a2", kind: "approval.pending", ref: "r2"))
+        async let skipped = w.notifier.takeAlerted("a2")
+        #expect(await skipped == false, "the extension notified it: the app shows none")
+    }
+
+    /// The newest arrival of an item is the one posted, in arrival order; a replay replaces the waiting arrival.
+    @Test func anItemArrivingAgainWhileTheLedgerIsAwaitedKeepsItsNewestAndTheArrivalOrder() async {
+        let w = World()
+        w.lookup = true
+        w.arrive(item("m1"))
+        w.arrive(item("a1", kind: "grant.request", ref: "r1", count: nil))
+        w.arrive(item("a1", kind: "grant.request", ref: "r1", count: 3))
+        w.arrive(item("m1"))
+        await settle { w.poster.shown.count == 2 }
+        #expect(w.poster.log == ["post:a1", "post:m1"], "one post each, in the order of their latest arrival")
+        #expect(w.poster.shown["a1"]?.request?.laterAsk == 3, "the newer count")
+        let w2 = World()
+        w2.lookup = true
+        let ask = item("a1", kind: "approval.pending", ref: "r1")
+        w2.arrive(ask)
+        let made = w2.notifier.replayed(ask)
+        await settle()
+        #expect(made != nil && w2.poster.log == ["post:a1"], "the replay is the one posting")
     }
 }

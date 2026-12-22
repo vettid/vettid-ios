@@ -50,8 +50,18 @@ public final class FeedNotifier {
     /// step 5): such an item is not posted again by an arrival (a replay of a waiting ask is posted all the same). Asked off the
     /// main actor and bounded in time by the caller; none: every item posts.
     private let alreadyNotified: (@MainActor (_ itemID: String) async -> Bool)?
-    /// The arrivals waiting for that answer: one that is read, archived or deleted meanwhile, or whose feed is forgotten, is dropped.
-    private var asking = Set<String>()
+    /// The arrivals waiting for that answer, in arrival order, the newest per item: an item that arrives again while its answer is
+    /// awaited takes the later place with its newer content; one read, archived or deleted meanwhile, or whose feed is forgotten, is
+    /// dropped. An arrival is decided, in order, once every arrival before it is.
+    private var asking: [Asked] = []
+
+    private struct Asked {
+        let token: Int
+        let item: FeedItem
+        var notified: Bool?
+    }
+
+    private var askedCount = 0
     /// The item notifications this process posted that may still show.
     private(set) var posted = Set<String>()
     /// Each posted notification's posting, numbered in order: a notification replaced in place gets a new one.
@@ -124,6 +134,7 @@ public final class FeedNotifier {
     public func replayed(_ item: FeedItem) -> Int? {
         // Skipped (the Notifications list or its screen in front): the one posted stays as it is.
         guard NotificationMapping.category(item) != nil, notifiable(item) else { return nil }
+        dropAsking(item.itemID)
         if posted.remove(item.itemID) != nil { poster.remove([item.itemID]) }
         return arrive(item, replay: true)
     }
@@ -145,15 +156,41 @@ public final class FeedNotifier {
         // actor, so nothing is returned now.
         if !replay, let alreadyNotified {
             let id = item.itemID
-            asking.insert(id)
+            askedCount += 1
+            let token = askedCount
+            asking.removeAll { $0.item.itemID == id }
+            asking.append(Asked(token: token, item: item, notified: nil))
             Task { [weak self] in
                 let notified = await alreadyNotified(id)
-                guard let self, self.asking.remove(id) != nil, !notified else { return }
-                self.go(item, replay: false)
+                self?.answered(token, notified: notified)
             }
             return nil
         }
         return go(item, replay: replay)
+    }
+
+    /// The ledger's answer for the arrival [token]; the arrivals answered at the front are decided, in order.
+    private func answered(_ token: Int, notified: Bool) {
+        guard let at = asking.firstIndex(where: { $0.token == token }) else { return }
+        asking[at].notified = notified
+        while let first = asking.first, let skip = first.notified {
+            asking.removeFirst()
+            let id = first.item.itemID
+            if !skip { _ = go(first.item, replay: false) }
+            // Decided: a banner's ask waiting for this item is answered by what was posted, or none.
+            if adding[id] == nil, first.item.kind != "vote.result" || skip { resolveWaiters(id, false) }
+        }
+    }
+
+    private func resolveWaiters(_ id: String, _ answer: Bool) {
+        for w in waiters.removeValue(forKey: id) ?? [] { w.resume(returning: answer) }
+    }
+
+    /// An arrival still waiting for the ledger is replaced by a replay, which is posted at once.
+    private func dropAsking(_ id: String) {
+        guard asking.contains(where: { $0.item.itemID == id }) else { return }
+        asking.removeAll { $0.item.itemID == id }
+        resolveWaiters(id, false)
     }
 
     private func go(_ item: FeedItem, replay: Bool) -> Int? {
@@ -186,7 +223,7 @@ public final class FeedNotifier {
         case nil: return false
         case .notifications: return true
         case .target(let t):
-            guard let kind, let ref else { return false }
+            guard let kind else { return false }
             let item = FeedItem(
                 itemID: id, seq: 0, kind: kind, at: "", status: FeedManager.statusActive, connectionID: connectionID, ref: ref
             )
@@ -232,7 +269,8 @@ public final class FeedNotifier {
         let posted: Bool
         if alerted.remove(itemID) != nil {
             posted = true
-        } else if adding[itemID] != nil {
+        } else if adding[itemID] != nil || asking.contains(where: { $0.item.itemID == itemID }) {
+            // An add under way, or an arrival whose ledger answer is not in yet: not "none shows" while it is undecided.
             posted = await withCheckedContinuation { waiters[itemID, default: []].append($0) }
         } else {
             posted = false
@@ -337,7 +375,9 @@ public final class FeedNotifier {
     public func itemsChanged(_ items: [FeedItem]) {
         let active = Set(items.filter { $0.status == FeedManager.statusActive }.map(\.itemID))
         forget(alerted.union(adding.keys).union(waiters.keys).filter { !active.contains($0) })
-        asking.formIntersection(active)
+        let droppedAsks = asking.filter { !active.contains($0.item.itemID) }.map(\.item.itemID)
+        asking.removeAll { !active.contains($0.item.itemID) }
+        for id in droppedAsks { resolveWaiters(id, false) }
         let gone = posted.subtracting(active)
         guard !gone.isEmpty else { return }
         posted.subtract(gone)
@@ -347,6 +387,7 @@ public final class FeedNotifier {
     /// The feed was forgotten (``FeedManager/onCleared``: the vault locked, was held or wiped): no notification names
     /// anything any more.
     public func cleared() {
+        for a in asking { resolveWaiters(a.item.itemID, false) }
         asking = []
         let all = posted.sorted()
         posted = []
