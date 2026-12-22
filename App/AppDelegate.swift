@@ -42,17 +42,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         guard case .challenge(let code) = PushPayload.classify(userInfo) else { return .noData }
         let push = AppComposition.shared.push
         let first = FirstOf()
+        let timeout = Task {
+            try? await Task.sleep(for: .seconds(20))
+            first.finish()
+        }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             first.arm(continuation)
             Task { @MainActor in
                 await push.challenge(code)
                 first.finish()
             }
-            Task {
-                try? await Task.sleep(for: .seconds(20))
-                first.finish()
-            }
         }
+        timeout.cancel()
         return .newData
     }
 

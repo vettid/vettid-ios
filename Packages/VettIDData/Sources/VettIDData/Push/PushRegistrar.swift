@@ -82,6 +82,20 @@ public final class PushRegistrar {
     /// After `limit`: no `push.register` for 24 hours (§14.1).
     public static let limitPause: TimeInterval = 24 * 3600
 
+    nonisolated private static let epoch = ContinuousClock.now
+
+    /// Seconds on a clock that keeps counting while the phone sleeps (not `systemUptime`, which stops): the challenge window's end
+    /// is 10 minutes of real time.
+    nonisolated public static let continuousSeconds: @Sendable () -> TimeInterval = {
+        let d = ContinuousClock.now - epoch
+        return TimeInterval(d.components.seconds) + TimeInterval(d.components.attoseconds) / 1e18
+    }
+
+    /// A sleep on the same clock (a cancelled one throws).
+    nonisolated public static let continuousSleep: @Sendable (TimeInterval) async throws -> Void = { seconds in
+        try await Task.sleep(for: .seconds(max(seconds, 0)), clock: .continuous)
+    }
+
     public private(set) var state: PushRegState = .idle
 
     private let vault: PushVaultOps
@@ -89,7 +103,7 @@ public final class PushRegistrar {
     private let environment: String
     private let requestToken: @MainActor () -> Void
     private let now: () -> Date
-    private let uptime: () -> TimeInterval
+    private let monotonic: () -> TimeInterval
     private let sleep: @Sendable (TimeInterval) async throws -> Void
 
     private var allowed = false
@@ -98,6 +112,8 @@ public final class PushRegistrar {
     private var registeredToken: String?
     private var limitedUntil: Date?
     private var backoff = PushRetryBackoff()
+    /// Counts wipes: an answer that comes back after one changes nothing.
+    private var generation = 0
 
     // The pending registration: the token it is for, until when (monotonic) a code is expected, the code being confirmed.
     private var pendingToken: String?
@@ -114,15 +130,15 @@ public final class PushRegistrar {
 
     public init(
         vault: PushVaultOps, appID: String, environment: String, requestToken: @escaping @MainActor () -> Void,
-        now: @escaping () -> Date = Date.init, uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-        sleep: @escaping @Sendable (TimeInterval) async throws -> Void = VaultApi.sleep
+        now: @escaping () -> Date = Date.init, monotonic: @escaping () -> TimeInterval = PushRegistrar.continuousSeconds,
+        sleep: @escaping @Sendable (TimeInterval) async throws -> Void = PushRegistrar.continuousSleep
     ) {
         self.vault = vault
         self.appID = appID
         self.environment = environment
         self.requestToken = requestToken
         self.now = now
-        self.uptime = uptime
+        self.monotonic = monotonic
         self.sleep = sleep
     }
 
@@ -198,6 +214,7 @@ public final class PushRegistrar {
 
     /// A wipe: nothing is kept (the token and the permission are the OS's, and stay).
     public func reset() {
+        generation += 1
         retry?.cancel()
         retry = nil
         endVerify()
@@ -246,7 +263,10 @@ public final class PushRegistrar {
         confirmRetry = nil
         guard let c = code, allowed, verifying() else { return }
         let forToken = pendingToken
-        switch await vault.confirm(c) {
+        let was = generation
+        let outcome = await vault.confirm(c)
+        guard was == generation else { return }
+        switch outcome {
         case .confirmed(let s):
             endVerify()
             if s.active {
@@ -277,7 +297,7 @@ public final class PushRegistrar {
     private func confirmAgain(retryAfter: Int64?) {
         let wait = confirmBackoff.next(retryAfter: retryAfter)
         // Too late for this code: the window's end registers again.
-        guard uptime() + wait < verifyUntil else { return }
+        guard monotonic() + wait < verifyUntil else { return }
         let sleep = sleep
         confirmRetry = Task { @MainActor [weak self, sleep] in
             try? await sleep(wait)
@@ -301,7 +321,10 @@ public final class PushRegistrar {
         // answers): kept.
         endVerify(keepNewest: true)
         pendingToken = token
-        verifyUntil = uptime() + Self.challengeWindow
+        // The earlier registration stays in force at the vault until the confirmation, but a retry after a failed one must send,
+        // so it is not taken for registered meanwhile.
+        registeredToken = nil
+        verifyUntil = monotonic() + Self.challengeWindow
         state = .verifying
         let sleep = sleep
         verifyEnd = Task { @MainActor [weak self, sleep] in
@@ -312,7 +335,7 @@ public final class PushRegistrar {
         }
     }
 
-    private func verifying() -> Bool { state == .verifying && uptime() < verifyUntil }
+    private func verifying() -> Bool { state == .verifying && monotonic() < verifyUntil }
 
     /// Forgets the pending registration (the code too; a code received and not taken yet too, unless [keepNewest]).
     private func endVerify(keepNewest: Bool = false) {
@@ -347,7 +370,10 @@ public final class PushRegistrar {
         }
         guard vault.isOpen() else { return }
         if state != .active || token != registeredToken { state = .registering }
-        registered(await vault.register(token, appID, environment), token: token)
+        let was = generation
+        let outcome = await vault.register(token, appID, environment)
+        guard was == generation else { return }
+        registered(outcome, token: token)
     }
 
     /// What `push.register` answered for [token].

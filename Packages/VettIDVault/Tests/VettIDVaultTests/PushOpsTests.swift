@@ -135,5 +135,17 @@ import VettIDCrypto
         _ = try await ops.answer(v, d, "device.list", #"{"devices":[{"id":"dev-1","kind":"app","state":"active","push":{"platform":"apns","environment":"sandbox","app_id":"com.vettid.app.staging","state":"active","registered_at":"2026-12-22T10:00:00Z","last_result":"rate_limited"}}]}"#)
         #expect(try await there.value?.lastResult == "rate_limited")
     }
+
+    /// A `push` this app cannot read (a future state, a missing member, not an object) is nil; the list and the other entries stay.
+    @Test func aPushThatCannotBeReadDoesNotFailTheList() async throws {
+        let (d, v) = try await ops.base.pairedDevice()
+        let api = VaultApi(device: d)
+        for bad in [#"{"platform":"apns","app_id":"a.b","state":"suspended","registered_at":"x"}"#, #"{"platform":"apns"}"#, #""x""#, "7"] {
+            let list = Task { try await api.deviceList() }
+            _ = try await ops.answer(v, d, "device.list", #"{"devices":[{"id":"dev-1","kind":"app","state":"active","push":\#(bad)},{"id":"d2","kind":"desktop","state":"active"}]}"#)
+            let devices = try await list.value
+            #expect(devices.count == 2 && devices[0].push == nil && devices[0].id == "dev-1", "\(bad)")
+        }
+    }
 }
 // swiftlint:enable line_length

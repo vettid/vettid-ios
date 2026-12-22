@@ -59,6 +59,9 @@ final class FakePushVault {
     var open = true
     var registerAnswers: [PushRegisterOutcome] = []
     var confirmAnswers: [PushConfirmOutcome] = []
+    /// While true, the next `push.register` waits for ``release(_:)`` after it was recorded.
+    var holdRegister = false
+    private var held: CheckedContinuation<PushRegisterOutcome, Never>?
     private(set) var registers: [[String]] = []
     private(set) var confirms: [String] = []
 
@@ -69,11 +72,23 @@ final class FakePushVault {
         )
     }
 
+    var isHolding: Bool { held != nil }
+
+    /// Answers the `push.register` that waits.
+    func release(_ outcome: PushRegisterOutcome) {
+        held?.resume(returning: outcome)
+        held = nil
+    }
+
     var ops: PushVaultOps {
         PushVaultOps(
             isOpen: { self.open },
             register: { token, app, env in
                 self.registers.append([token, app, env])
+                if self.holdRegister {
+                    self.holdRegister = false
+                    return await withCheckedContinuation { self.held = $0 }
+                }
                 return self.registerAnswers.isEmpty ? .registered(Self.state(.active)) : self.registerAnswers.removeFirst()
             },
             confirm: { code in
@@ -117,7 +132,7 @@ final class PushTestClock: @unchecked Sendable {
         let asks = Asks()
         let registrar = PushRegistrar(
             vault: vault.ops, appID: "com.vettid.app.staging", environment: "sandbox", requestToken: { asks.count += 1 },
-            now: { clock.now }, uptime: { clock.uptime }, sleep: { try await sleeper.sleep($0) }
+            now: { clock.now }, monotonic: { clock.uptime }, sleep: { try await sleeper.sleep($0) }
         )
         return Rig(registrar: registrar, vault: vault, sleeper: sleeper, clock: clock, asks: asks)
     }
@@ -400,5 +415,81 @@ final class PushTestClock: @unchecked Sendable {
         await r.registrar.challenge("code")
         #expect(r.vault.confirms.isEmpty)
         #expect(await eventually { r.sleeper.pending.isEmpty })
+    }
+
+    @Test func aRenewalThatNeverGetsItsChallengeRegistersAgain() async {
+        // The token is active; the next open's registration answers pending (a 30-day renewal) and no challenge comes.
+        let r = rig()
+        await registered(r)
+        r.vault.registerAnswers = [.registered(FakePushVault.state(.pending))]
+        r.registrar.vaultOpened()
+        await r.registrar.drain()
+        #expect(r.registrar.state == .verifying)
+        #expect(await eventually { r.sleeper.pending == [600] })
+        r.sleeper.fire(600)
+        #expect(await eventually { r.sleeper.pending == [60] })
+        #expect(r.registrar.state == .retrying)
+        r.sleeper.fire(60)
+        #expect(await eventually { r.vault.registers.count == 3 })
+        #expect(await eventually { r.registrar.state == .active })
+    }
+
+    @Test func aChallengeSentBeforeTheRegisterAnswersIsConfirmed() async {
+        let r = rig()
+        r.vault.holdRegister = true
+        r.registrar.setAllowed(true)
+        r.registrar.tokenReceived(Self.tokenA)
+        #expect(await eventually { r.vault.isHolding })
+        // The gateway pushes the code before the vault answers (PUSH-GATEWAY §5.1).
+        let arrived = Task { await r.registrar.challenge("c") }
+        r.vault.release(.registered(FakePushVault.state(.pending)))
+        await arrived.value
+        await r.registrar.drain()
+        #expect(r.vault.confirms == ["c"])
+        #expect(r.registrar.state == .active)
+    }
+
+    @Test func aCodeDuringARegisterThatGetsNoAnswerIsDroppedForGood() async {
+        let r = rig()
+        r.vault.holdRegister = true
+        r.registrar.setAllowed(true)
+        r.registrar.tokenReceived(Self.tokenA)
+        #expect(await eventually { r.vault.isHolding })
+        let arrived = Task { await r.registrar.challenge("c") }
+        r.vault.release(.noAnswer)
+        await arrived.value
+        await r.registrar.drain()
+        #expect(r.vault.confirms.isEmpty)
+        // The retry's pending answer does not revive it.
+        #expect(await eventually { r.sleeper.pending == [60] })
+        r.vault.registerAnswers = [.registered(FakePushVault.state(.pending))]
+        r.sleeper.fire(60)
+        #expect(await eventually { r.registrar.state == .verifying })
+        await r.registrar.drain()
+        #expect(r.vault.confirms.isEmpty)
+    }
+
+    @Test func anAnswerAfterAWipeChangesNothing() async {
+        let r = rig()
+        r.vault.holdRegister = true
+        r.registrar.setAllowed(true)
+        r.registrar.tokenReceived(Self.tokenA)
+        #expect(await eventually { r.vault.isHolding })
+        r.registrar.reset()
+        r.vault.release(.gatewayError(retryAfter: nil))
+        await r.registrar.drain()
+        #expect(r.registrar.state == .idle)
+        #expect(r.sleeper.requested.isEmpty, "no retry is scheduled")
+        // A pending answer that comes late starts no window either.
+        let p = rig()
+        p.vault.holdRegister = true
+        p.registrar.setAllowed(true)
+        p.registrar.tokenReceived(Self.tokenA)
+        #expect(await eventually { p.vault.isHolding })
+        p.registrar.reset()
+        p.vault.release(.registered(FakePushVault.state(.pending)))
+        await p.registrar.drain()
+        #expect(p.registrar.state == .idle)
+        #expect(p.sleeper.requested.isEmpty)
     }
 }
