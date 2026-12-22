@@ -141,17 +141,14 @@ final class AppPushSnapshot {
         evaluate()
     }
 
-    /// A write dropped (the generation or the identity moved): the capture is taken again and the status read, and the state is
-    /// written from its answer.
+    /// A write dropped (the generation or the identity moved) or the state came by a path that took no capture first: the open part
+    /// waits for the next request that tells the app the vault's state (the status read of a return to the foreground, an unlock, an
+    /// owner check), which takes the capture before it asks. This never reads the status itself: the phase is read only through the
+    /// phase reader (chosen; not in the spec).
     private func relearn() {
-        guard let vault, isOpen else { return }
+        guard isOpen else { return }
         needsLearn = true
         relearnTried = true
-        Task { @MainActor [weak self] in
-            // The read takes the capture itself (``PushSnapshotHooks/beforeLearning``).
-            try? await vault.refresh()
-            self?.evaluate()
-        }
     }
 
     // MARK: The state
