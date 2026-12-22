@@ -162,7 +162,13 @@ public final class Epoch: @unchecked Sendable, CustomStringConvertible {
     }
 
     /// The persistent form (device storage, encrypted under a device key). Contains secrets.
-    public func export() throws -> [UInt8] {
+    public func export() throws -> [UInt8] { try exported(receiveOnly: false) }
+
+    /// The receive side only: no send key, no rk, no counters. ``import(_:)`` restores an epoch that opens what the peer sends and
+    /// cannot send or open a rekey (least privilege for a reader that only opens messages).
+    public func exportReceiveOnly() throws -> [UInt8] { try exported(receiveOnly: true) }
+
+    private func exported(receiveOnly: Bool) throws -> [UInt8] {
         try lock.withLock {
             let b = JsonBuilder()
                 .base64("id", id)
@@ -171,14 +177,16 @@ public final class Epoch: @unchecked Sendable, CustomStringConvertible {
                 .uint("max_age_s", UInt64(policy.maxAge))
                 .uint("max_messages", policy.maxMessages)
                 .uint("created_ms", epochMillis(created))
-            if let sendKey { b.base64("send_key", sendKey) }
+            if let sendKey, !receiveOnly { b.base64("send_key", sendKey) }
             guard let recvKey else { throw CryptoError.protocolViolation("epoch destroyed") }
             b.base64("send_sender_kid", sendSenderKid.bytes)
                 .base64("send_recipient_kid", sendRecipientKid.bytes)
                 .base64("recv_key", recvKey)
                 .base64("recv_kid", recvKid.bytes)
                 .base64("recv_sender_kid", recvSenderKid.bytes)
-            if let rk { b.base64("rk", rk) }
+            if let rk, !receiveOnly { b.base64("rk", rk) }
+            // The counters move with every message; a reader that only opens needs none of them (its copy changes only when keys do).
+            if receiveOnly { return b.uint("last_seq", 0).uint("sent", 0).uint("received", 0).bytes() }
             return b.uint("last_seq", lastSeq).uint("sent", sent).uint("received", received).bytes()
         }
     }
@@ -344,11 +352,18 @@ public final class Keyring: @unchecked Sendable {
 
     /// The persistent form: the current epoch and the retained receive keys of previous epochs with their expiry
     /// (device storage, encrypted under a device key). Contains secrets.
-    public func export() throws -> [UInt8] {
+    public func export() throws -> [UInt8] { try exported(receiveOnly: false) }
+
+    /// The receive side only (``Epoch/exportReceiveOnly()``): ``import(_:)`` restores a keyring that opens what the peer sends
+    /// and cannot send.
+    public func exportReceiveOnly() throws -> [UInt8] { try exported(receiveOnly: true) }
+
+    private func exported(receiveOnly: Bool) throws -> [UInt8] {
         try lock.withLock {
             let b = JsonBuilder()
-            if let c = currentEpoch { b.raw("current", try c.export()) }
-            let r = try retired.map { JsonBuilder().uint("until_ms", epochMillis($0.until)).raw("epoch", try $0.epoch.export()).build() }
+            func one(_ e: Epoch) throws -> [UInt8] { receiveOnly ? try e.exportReceiveOnly() : try e.export() }
+            if let c = currentEpoch { b.raw("current", try one(c)) }
+            let r = try retired.map { JsonBuilder().uint("until_ms", epochMillis($0.until)).raw("epoch", try one($0.epoch)).build() }
             b.raw("retired", JsonBuilder.array(r))
             return b.bytes()
         }
