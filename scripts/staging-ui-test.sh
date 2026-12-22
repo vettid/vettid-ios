@@ -432,7 +432,7 @@ xcodebuild test-without-building \
       $_ = "$1: $2\n"; next
     }
     if (/(PUSH_WAKE): (shown|none)\s*$/) { $_ = "$1: $2\n"; next }
-    if (/(PUSH_WAKE_AFTER|PUSH_SETTLED): ([0-9]{1,3})\s*$/) { $_ = "$1: $2\n"; next }
+    if (/(PUSH_WAKE_BEFORE|PUSH_WAKE_AFTER|PUSH_SETTLED|PUSH_SUSPENDED): ([0-9]{1,3})\s*$/) { $_ = "$1: $2\n"; next }
     if (/ARRIVAL_ROWS: ([0-9]{1,2})\s*$/) { $_ = "ARRIVAL_ROWS: $1\n"; next }
     if (/ARRIVAL_BANNER_SECONDS: ([0-9]{1,3}|stayed)\s*$/) { $_ = "ARRIVAL_BANNER_SECONDS: $1\n"; next }
     if (/ARRIVAL_VIEW_TAPPED_AT: ([0-9]{1,3}\.[0-9]|none)\s*$/) { $_ = "ARRIVAL_VIEW_TAPPED_AT: $1\n"; next }

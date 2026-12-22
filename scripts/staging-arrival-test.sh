@@ -32,9 +32,12 @@
 #                        (IOS-PLAN 0.1.96 §4.12), whose scenario --item names (VETTID_STAGING_OWED_ITEM; see the test)
 #                        testStagingPushWake: Apple push's wake (PUSH-GATEWAY §6; P-1a, no extension): the test unlocks, allows
 #                        notifications if asked, stays in front with the vault open for --settle seconds (10 to 300, default
-#                        45) so that the registration and its challenge complete, goes to the home screen and prints
-#                        "ARRIVAL_READY: yes"; the sign-in then wakes the phone, and the test watches SpringBoard for 90 s for
-#                        "New activity in VettID": "PUSH_WAKE: shown|none" and "PUSH_WAKE_AFTER: <s>" (fails when none). The
+#                        45) so that the registration and its challenge complete, goes to the home screen, counts the wakes
+#                        already in the Notification Center ("PUSH_WAKE_BEFORE: <n>"), waits 35 s so that the app is suspended
+#                        ("PUSH_SUSPENDED: 35") and prints "ARRIVAL_READY: yes"; the sign-in then wakes the phone, and the
+#                        test watches SpringBoard for 90 s for a new "New activity in VettID" (a banner, or more in the
+#                        Notification Center than before): "PUSH_WAKE: shown|none" and "PUSH_WAKE_AFTER: <s>" (fails when none).
+#                        The app's "Show in notifications" must be on Names and the phone's Show Previews not Never. The
 #                        app is then opened again with the vault left open (never locked). Needs a Staging build with Push
 #                        on its App ID; the in-app banner does not apply
 #   --settle <s>         the seconds testStagingPushWake stays in front before the home screen (VETTID_STAGING_PUSH_SETTLE)
@@ -96,7 +99,18 @@ done
 [[ "${HOST}" =~ ^[a-z0-9.-]+\.staging\.vettid\.org$ ]] || { echo "refusing: VETTID_MEMBER_HOST must be a host name ending in .staging.vettid.org" >&2; exit 1; }
 if [[ ${BUILD} -eq 0 && ${SKIP} -eq 0 ]]; then echo "give --build (build first) or --skip-build (reuse the last build)" >&2; exit 2; fi
 case "${TEST}" in testStagingApprovalsArrival|testStagingOwedBanner|testStagingOwedCheck|testStagingPushWake) ;; *) echo "--test: testStagingApprovalsArrival, testStagingOwedBanner, testStagingOwedCheck or testStagingPushWake" >&2; exit 2 ;; esac
-[[ -z "${SETTLE}" || "${SETTLE}" =~ ^[0-9]{2,3}$ ]] || { echo "--settle must be 10 to 300 seconds" >&2; exit 2; }
+if [[ -n "${SETTLE}" ]]; then
+  [[ "${TEST}" == testStagingPushWake ]] || { echo "--settle only goes with --test testStagingPushWake" >&2; exit 2; }
+  if ! [[ "${SETTLE}" =~ ^[0-9]{2,3}$ ]] || (( 10#${SETTLE} < 10 || 10#${SETTLE} > 300 )); then
+    echo "--settle must be 10 to 300 seconds" >&2; exit 2
+  fi
+  SETTLE=$((10#${SETTLE}))
+fi
+if [[ "${TEST}" == testStagingPushWake ]]; then
+  if [[ "${VIEW}" != 0 || ${EXPECT_SYSTEM} -eq 1 || -n "${ITEM}" || -n "${AGENT_DIR}" || ${AGENT_ASK} -eq 1 || ${STARTS} -ne 1 ]]; then
+    echo "--test testStagingPushWake takes none of --view, --view-late, --expect-system-banner, --item, --agent-dir, --agent-ask and no --starts but 1" >&2; exit 2
+  fi
+fi
 [[ "${STARTS}" =~ ^[0-4]$ ]] || { echo "--starts must be 0 to 4" >&2; exit 2; }
 if [[ ${STARTS} -eq 0 && ${AGENT_ASK} -eq 0 ]]; then echo "--starts 0 needs --agent-ask (the agent's ask alone)" >&2; exit 2; fi
 [[ "${GAP}" =~ ^[0-9]{1,2}(\.[0-9]{1,2})?$ ]] || { echo "--gap must be seconds (0 to 99.99)" >&2; exit 2; }
@@ -166,9 +180,9 @@ if [[ ${KEEP} -eq 1 ]]; then args+=(--keep-result); fi
 
 # The test's lines go through a pipe, so that the sign-in starts the moment the phone is ready.
 mkfifo "${WORK}/lines"
-# From here an interrupt does not stop this script, so that the run ends when the test does (about six minutes), with its
-# final lock of the vault. xcodebuild may still cancel the test on the interrupt itself: then the vault stays unlocked;
-# lock it by hand.
+# From here an interrupt does not stop this script, so that the run ends when the test does (about six minutes; the
+# push wake test about three), with its final lock of the vault (not the push wake test, which leaves the vault open).
+# xcodebuild may still cancel the test on the interrupt itself: then the vault stays unlocked; lock it by hand.
 trap '' INT HUP
 PAIR_LOG="${WORK}/pair.log"
 # Set for every run: it only lets an AGENT_PAIR_LINK line through to this script, which never prints it.
