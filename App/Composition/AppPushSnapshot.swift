@@ -72,7 +72,8 @@ final class AppPushSnapshot {
         ledger = NotifiedLookup(timeout: .seconds(Self.ledgerTimeout)) { ledgerStore.notifiedSet() }
         keeper = PushSnapshotKeeper(
             store: PushSnapshotStore(
-                directory: directory, keys: SnapshotFileKey(holder: fileKey, creating: true), wrapper: wrapper, coordination: coordination
+                directory: directory, keys: SnapshotFileKey(holder: fileKey, creating: true),
+                erasingKeys: SnapshotFileKey(holder: fileKey, creating: false), wrapper: wrapper, coordination: coordination
             ),
             section: BackgroundSection()
         )
@@ -94,7 +95,7 @@ final class AppPushSnapshot {
         vault.pushHooks.beforeLearning = { [weak self] in await self?.capture() }
         vault.pushHooks.changed = { [weak self] in self?.evaluate() }
         vault.pushHooks.learnt = { [weak self] in self?.evaluate() }
-        vault.pushHooks.invalidated = { [weak keeper] in keeper?.closeOpenAndWait() }
+        vault.pushHooks.invalidated = { [weak keeper] in keeper?.closeOpenAndWait() ?? true }
         notifications.eraseThenRemove = { [weak self] reason in self?.cleared(reason) }
         notifications.alreadyNotified = { [weak self] itemID in await self?.alreadyNotified(itemID) ?? false }
         notifications.settingChanging = { [weak self] chosen, apply in self?.settingChanging(chosen, apply) ?? apply() }

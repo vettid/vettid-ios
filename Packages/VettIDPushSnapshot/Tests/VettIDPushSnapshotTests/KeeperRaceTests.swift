@@ -278,3 +278,124 @@ final class BlockingCoordination: SnapshotCoordination, @unchecked Sendable {
         return try inner.run(creating: creating, body)
     }
 }
+
+/// What a failed erase tells its caller, a narrower setting while notifications are off, overlapping captures and the directory's sync.
+@Suite(.serialized) struct KeeperErasePathTests {
+    let f: Fixture
+    let key = SwitchableKey()
+    let keeper: PushSnapshotKeeper
+    let other: PushSnapshotStore
+
+    init() throws {
+        f = try Fixture()
+        keeper = PushSnapshotKeeper(store: PushSnapshotStore(
+            directory: f.directory, keys: key, wrapper: f.wrapper, coordination: NoCoordination()
+        ))
+        other = PushSnapshotStore(directory: f.directory, keys: TestKey(), wrapper: f.wrapper, coordination: NoCoordination())
+    }
+
+    func state(_ open: PushOpenInput? = sampleOpen(), on: Bool = true) -> PushSnapshotState {
+        PushSnapshotState(on: on, keys: sampleKeys, open: open)
+    }
+
+    func openExists() -> Bool { f.exists(PushSnapshotStore.openName) }
+
+    func writeOpen() async {
+        await keeper.beginLearning()
+        keeper.apply(state(), learned: true)
+        keeper.flush()
+    }
+
+    /// Notifications off: a narrower setting makes no write, and the wider open part must not stay.
+    @Test func aNarrowerSettingWhileOffErasesTheOpenPart() async throws {
+        await writeOpen()
+        #expect(openExists())
+        let done = KeeperRaceTests.Count()
+        keeper.narrow(PushSnapshotState(on: false, keys: nil, open: nil)) { done.bump() }
+        keeper.flush()
+        #expect(done.value == 1)
+        #expect(!openExists())
+    }
+
+    /// A narrow that was written leaves the open part (narrowed) in place.
+    @Test func aNarrowerSettingThatWasWrittenKeepsTheOpenPart() async throws {
+        await writeOpen()
+        keeper.narrow(state(sampleOpen(previews: .nothing))) {}
+        keeper.flush()
+        #expect(openExists())
+    }
+
+    @Test func anEraseSaysWhetherItWasMade() async throws {
+        await writeOpen()
+        key.fail = true
+        #expect(!keeper.closeOpenAndWait())
+        #expect(keeper.owesErase)
+        key.fail = false
+        // The redelivered message: the erase owed is made, and it says so.
+        #expect(keeper.closeOpenAndWait())
+        #expect(!keeper.owesErase)
+        #expect(!openExists())
+    }
+
+    @Test func anEraseOfEverythingSaysWhetherItWasMade() async throws {
+        await writeOpen()
+        f.wrapper.failDelete = true
+        #expect(!keeper.eraseAllAndWait())
+        f.wrapper.failDelete = false
+        #expect(keeper.eraseAllAndWait())
+    }
+
+    /// Two captures overlap: the older one stands, so the answer of the first request is not written against the newer capture.
+    @Test func theOldestOutstandingCaptureStands() async throws {
+        keeper.apply(state(), learned: false)
+        keeper.flush()
+        await keeper.beginLearning()
+        try other.eraseOpen()
+        await keeper.beginLearning()
+        let box = KeeperRaceTests.Box<ApplyOutcome>()
+        keeper.apply(state(), learned: true, outcome: { box.value = $0 })
+        keeper.flush()
+        #expect(box.value == .dropped)
+        #expect(!openExists())
+    }
+
+    /// The generation file's directory cannot be synced: the raise fails before the delete is trusted.
+    @Test func aDirectoryThatCannotBeSyncedFailsTheErase() async throws {
+        await writeOpen()
+        let before = SnapshotFiles.directorySync
+        let mine = f.directory.path
+        // Only this test's directory fails: suites run in parallel.
+        SnapshotFiles.directorySync = { path, full in path == mine ? false : before(path, full) }
+        defer { SnapshotFiles.directorySync = before }
+        #expect(throws: (any Error).self) { try f.store.eraseOpen() }
+        #expect(!keeper.closeOpenAndWait())
+        #expect(keeper.owesErase)
+    }
+}
+
+/// An erase reads the generation with a key provider that never makes a key.
+@Suite struct ErasingKeyTests {
+    struct Counting: SnapshotKeyProvider {
+        let made: KeeperRaceTests.Count
+        func key() throws -> SymmetricKey {
+            made.bump()
+            return SymmetricKey(data: Array(repeating: 7, count: 32))
+        }
+    }
+
+    @Test func anEraseAsksTheErasingProviderNotTheCreatingOne() async throws {
+        let f = try Fixture()
+        let creating = KeeperRaceTests.Count()
+        let erasing = KeeperRaceTests.Count()
+        let store = PushSnapshotStore(
+            directory: f.directory, keys: Counting(made: creating), erasingKeys: Counting(made: erasing), wrapper: f.wrapper,
+            coordination: NoCoordination()
+        )
+        _ = try store.storeKeysReporting(sampleKeys)
+        let before = creating.value
+        try store.eraseOpen()
+        #expect(creating.value >= before)
+        #expect(erasing.value == 1)
+        // The generation is raised with the creating provider's key (the same key); the read is the erasing one's.
+    }
+}

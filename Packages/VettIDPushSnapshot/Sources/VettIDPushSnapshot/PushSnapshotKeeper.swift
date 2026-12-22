@@ -136,6 +136,9 @@ public final class PushSnapshotKeeper: @unchecked Sendable {
     private var learning: (erases: Int, captured: Captured)?
     /// ``beginLearning()`` was asked for since the last erase.
     private var learningAsked = false
+    /// The captures asked for and not yet answered by a learned write: while one is outstanding the oldest capture stands, so that
+    /// a stale answer of the vault cannot be written against a newer capture (a generation taken after it was learned).
+    private var outstanding = 0
     private var lastDigest: Data?
     /// An erase that failed: it is made again before anything is written.
     private var eraseOwed: EraseKind?
@@ -159,10 +162,12 @@ public final class PushSnapshotKeeper: @unchecked Sendable {
     /// they have been (so the request that follows goes out after the capture, never before it). A capture that is not done within
     /// [timeout] is a failed one (nothing is created against it); the late result is dropped.
     public func beginLearning(timeout: TimeInterval = PushSnapshotKeeper.captureTimeout) async {
-        let mark = lock.withLock { () -> Int in
+        let (mark, overlapping) = lock.withLock { () -> (Int, Bool) in
             learningAsked = true
-            return erases
+            outstanding += 1
+            return (erases, outstanding > 1)
         }
+        // (chosen; not in the spec) An overlapping request keeps the capture already held for this erase count, whatever it says.
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             let once = Once()
             job { [self] in
@@ -174,12 +179,12 @@ public final class PushSnapshotKeeper: @unchecked Sendable {
                 }
                 guard once.claim() else { return }
                 // An erase asked for since: this capture is from before it.
-                lock.withLock { if erases == mark { learning = (mark, captured) } }
+                lock.withLock { if erases == mark, !(overlapping && learning?.erases == mark) { learning = (mark, captured) } }
                 done.resume()
             }
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [self] in
                 guard once.claim() else { return }
-                lock.withLock { if erases == mark { learning = (mark, .failed) } }
+                lock.withLock { if erases == mark, !(overlapping && learning?.erases == mark) { learning = (mark, .failed) } }
                 done.resume()
             }
         }
@@ -211,6 +216,7 @@ public final class PushSnapshotKeeper: @unchecked Sendable {
         _ state: PushSnapshotState, learned: Bool, then: (@Sendable () -> Void)? = nil,
         outcome: (@Sendable (ApplyOutcome) -> Void)? = nil
     ) {
+        if learned { lock.withLock { outstanding = max(0, outstanding - 1) } }
         job { [self] in
             let result = perform(state, learned: learned)
             outcome?(result)
@@ -218,17 +224,23 @@ public final class PushSnapshotKeeper: @unchecked Sendable {
         }
     }
 
-    /// A narrower setting: written, in both parts, before it takes effect; when the write fails the open part is erased (the
+    /// A narrower setting: written, in both parts, before it takes effect; when the write fails or none is made the open part is erased (the
     /// generation raised first) so that the wider setting cannot go on showing; [then] (the removal of the notifications that
     /// show more than it allows) runs after.
     public func narrow(_ state: PushSnapshotState, then: @escaping @Sendable () -> Void) {
         job { [self] in
             defer { then() }
-            guard perform(state, learned: false) == .failed else { return }
+            // Erased unless the write reached the open part: also when notifications are off (`.skipped`), where no write is made and
+            // the wider snapshot would stay.
+            switch perform(state, learned: false) {
+            case .wroteOpen, .noOpen, .dropped: return
+            case .failed, .skipped: break
+            }
             lock.withLock {
                 erases += 1
                 learning = nil
                 learningAsked = false
+                outstanding = 0
             }
             performErase(.open)
         }
@@ -330,15 +342,31 @@ public final class PushSnapshotKeeper: @unchecked Sendable {
 
     /// ``closeOpen()``, returning when the erase is done (and the removal asked for): for a caller that must not go on before it, such
     /// as a collector about to ack the message that ended the opening. Never call it from the keeper's own queue.
-    public func closeOpenAndWait() {
-        erase(.open)
-        flush()
-    }
+    ///
+    /// Returns whether the erase was made (an erase owed from before is made with it): false when the open part may still be there,
+    /// and the caller must not ack.
+    @discardableResult
+    public func closeOpenAndWait() -> Bool { eraseAndWait(.open) }
 
     /// ``eraseAll()``, returning when it is done: a wipe erases the keychain right after.
-    public func eraseAllAndWait() {
-        erase(.all)
+    @discardableResult
+    public func eraseAllAndWait() -> Bool { eraseAndWait(.all) }
+
+    private func eraseAndWait(_ kind: EraseKind) -> Bool {
+        let result = Box<Bool>(false)
+        erase(kind) { result.value = $0 }
         flush()
+        return result.value
+    }
+
+    private final class Box<T>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: T
+        init(_ value: T) { stored = value }
+        var value: T {
+            get { lock.withLock { stored } }
+            set { lock.withLock { stored = newValue } }
+        }
     }
 
     /// The erase every launch makes (IOS-PLAN §6.9: "at every launch").
@@ -360,22 +388,25 @@ public final class PushSnapshotKeeper: @unchecked Sendable {
     /// Whether an erase is owed (tests).
     public var owesErase: Bool { lock.withLock { eraseOwed != nil } }
 
-    private func erase(_ kind: EraseKind) {
+    private func erase(_ kind: EraseKind, done: (@Sendable (Bool) -> Void)? = nil) {
         lock.withLock {
             erases += 1
             learning = nil
             learningAsked = false
+            outstanding = 0
             if kind == .all { lastDigest = nil }
         }
         job { [self] in
-            performErase(kind)
+            let made = performErase(kind)
+            done?(made)
             removeNamed()
         }
     }
 
     /// Inside a job: erases, and owes the erase when it fails. An owed `.all` is made with it: a successful `.open` erase never clears
     /// an owed `.all`, it carries it out.
-    private func performErase(_ kind: EraseKind) {
+    @discardableResult
+    private func performErase(_ kind: EraseKind) -> Bool {
         let effective: EraseKind = kind == .all || lock.withLock({ eraseOwed }) == .all ? .all : .open
         do {
             switch effective {
@@ -386,8 +417,10 @@ public final class PushSnapshotKeeper: @unchecked Sendable {
                 eraseOwed = nil
                 if effective == .all { lastDigest = nil }
             }
+            return true
         } catch {
             lock.withLock { eraseOwed = (effective == .all) ? .all : (eraseOwed ?? .open) }
+            return false
         }
     }
 

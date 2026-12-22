@@ -71,26 +71,33 @@ enum SnapshotFiles {
             unlink(tmp.path)
             throw PushSnapshotError.unavailable
         }
-        syncDirectory(dir, full: full)
+        // A write that is `full` (the generation file) must be durable in its directory too: the raise comes before the delete.
+        let synced = syncDirectory(dir, full: full)
+        if full, !synced { throw PushSnapshotError.unavailable }
     }
 
     /// Removes [url]; a file already gone is not an error. The directory is synced, so a removal is durable too (a directory that is
     /// not there is not created or synced).
-    static func remove(_ url: URL) throws {
+    /// With [durable] the removal fails when the directory cannot be opened or synced (the open part's: it must be gone for good).
+    static func remove(_ url: URL, durable: Bool = false) throws {
         if unlink(url.path) != 0 {
             if errno == ENOENT { return }
             throw PushSnapshotError.unavailable
         }
-        syncDirectory(url.deletingLastPathComponent())
+        let synced = syncDirectory(url.deletingLastPathComponent(), full: durable)
+        if durable, !synced { throw PushSnapshotError.unavailable }
     }
 
-    private static func syncDirectory(_ dir: URL, full: Bool = false) {
-        let dfd = Darwin.open(dir.path, O_RDONLY | O_CLOEXEC)
-        if dfd >= 0 {
-            _ = flush(dfd, full: full)
-            Darwin.close(dfd)
-        }
+    /// How a directory is synced: replaced by a test.
+    nonisolated(unsafe) static var directorySync: (_ path: String, _ full: Bool) -> Bool = { path, full in
+        let dfd = Darwin.open(path, O_RDONLY | O_CLOEXEC)
+        guard dfd >= 0 else { return false }
+        defer { Darwin.close(dfd) }
+        return flush(dfd, full: full)
     }
+
+    @discardableResult
+    private static func syncDirectory(_ dir: URL, full: Bool = false) -> Bool { directorySync(dir.path, full) }
 
     /// `fsync`, or with [full] `F_FULLFSYNC` (the drive's own cache flushed too; `fsync` where the file system has no such call).
     private static func flush(_ fd: Int32, full: Bool) -> Bool {

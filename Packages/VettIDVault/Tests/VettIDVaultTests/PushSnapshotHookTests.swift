@@ -51,13 +51,13 @@ import VettIDRelay
     @Test func onlyTheMessagesThatEndAnOpeningInvalidate() async throws {
         let d = try await device()
         let told = Count()
-        d.setInvalidationObserver { told.bump() }
-        for type in ["vault.held", "vault.locking"] { d.vaultInvalidates(type) }
+        d.setInvalidationObserver { told.bump(); return true }
+        for type in ["vault.held", "vault.locking"] { try d.vaultInvalidates(type) }
         #expect(told.value == 2)
-        for type in ["vault.status", "message.new", "vault.unlocked", ""] { d.vaultInvalidates(type) }
+        for type in ["vault.status", "message.new", "vault.unlocked", ""] { try d.vaultInvalidates(type) }
         #expect(told.value == 2)
         d.setInvalidationObserver(nil)
-        d.vaultInvalidates("vault.held")
+        try d.vaultInvalidates("vault.held")
         #expect(told.value == 2)
     }
 }

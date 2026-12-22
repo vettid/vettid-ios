@@ -183,12 +183,19 @@ import VettIDPushSnapshot
         #expect(notifications.contains("if let changing = self?.settingChanging { changing(chosen, apply) } else { apply() }"))
         let snapshot = try code("App/Composition/AppPushSnapshot.swift")
         #expect(snapshot.contains("keeper.narrow(state) { Task { @MainActor in apply() } }"))
-        #expect(snapshot.contains("vault.pushHooks.invalidated = { [weak keeper] in keeper?.closeOpenAndWait() }"))
+        #expect(snapshot.contains("vault.pushHooks.invalidated = { [weak keeper] in keeper?.closeOpenAndWait() ?? true }"))
         #expect(snapshot.contains("vault.pushHooks.beforeLearning = { [weak self] in await self?.capture() }"))
         #expect(snapshot.contains("await keeper.beginLearning()"))
         #expect(snapshot.contains("rereads.count += 1"))
         // What is written is the choice already made (a narrow in progress included), never the setting as it still stands.
         #expect(snapshot.contains("let state = makeState(source: source, open: open, previews: lastPreviews)"))
+        // Signed out: everything of the snapshot goes (once); a vault that stopped being open without a clear closes the open part.
+        #expect(snapshot.contains("if !wasSignedOut { keeper.eraseAll() }"))
+        #expect(snapshot.contains("if wasOpen { keeper.closeOpen() }"))
+        // A locked or pending phase is covered; a wipe erases everything, a lock or a hold the open part.
+        #expect(snapshot.contains("case .locked, .pending: position = .covering"))
+        #expect(snapshot.contains("case .lock, .hold: keeper.closeOpen()"))
+        #expect(snapshot.contains("case .wipe: keeper.eraseAll()"))
         // A dropped write is read again through the one phase reader, never by a read of the snapshot's own.
         let root = try code("App/VettIDApp.swift")
         #expect(root.contains(".onChange(of: pushRereads) { Task { await reader.tryAgain() } }"))

@@ -4,7 +4,7 @@ import Foundation
 /// by the app at launch, readable from any thread.
 public final class PushSnapshotHooks: @unchecked Sendable {
     private let lock = NSLock()
-    private var invalidatedStored: (@Sendable () -> Void)?
+    private var invalidatedStored: (@Sendable () -> Bool)?
     private var beforeLearningStored: (@MainActor @Sendable () async -> Void)?
     private var learntStored: (@MainActor @Sendable () -> Void)?
     private var changedStored: (@MainActor @Sendable () -> Void)?
@@ -12,8 +12,8 @@ public final class PushSnapshotHooks: @unchecked Sendable {
     public init() {}
 
     /// A `vault.held` or `vault.locking` was collected: the open part must be erased before the message is acked. Runs on the
-    /// collecting thread and returns when the erase is done.
-    public var invalidated: (@Sendable () -> Void)? {
+    /// collecting thread and returns whether the erase was made (false: the message stays unacked, for its redelivery).
+    public var invalidated: (@Sendable () -> Bool)? {
         get { lock.withLock { invalidatedStored } }
         set { lock.withLock { invalidatedStored = newValue } }
     }

@@ -104,7 +104,7 @@ public final class VaultDevice: @unchecked Sendable {
     var pushObserver: (@Sendable () -> Void)?
     var pushFingerprint: [UInt8]?
     /// Told, before the relay message is acked, of every `vault.held` and `vault.locking` collected (``setInvalidationObserver(_:)``).
-    var invalidationObserver: (@Sendable () -> Void)?
+    var invalidationObserver: (@Sendable () -> Bool)?
     let own: RelayClient
     var relays: [String: RelayClient] = [:]
     var keyring: Keyring
