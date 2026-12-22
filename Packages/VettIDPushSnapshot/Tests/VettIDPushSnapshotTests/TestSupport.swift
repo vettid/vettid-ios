@@ -12,6 +12,8 @@ final class SoftwareWrapper: SeedCopyWrapper, @unchecked Sendable {
     private let lock = NSLock()
     private var key: SymmetricKey?
     private(set) var deletes = 0
+    /// The next deletes of the key fail (tests).
+    var failDelete = false
 
     var hasKey: Bool { lock.withLock { key != nil } }
 
@@ -31,6 +33,7 @@ final class SoftwareWrapper: SeedCopyWrapper, @unchecked Sendable {
     }
 
     func deleteKey() throws {
+        if failDelete { throw PushSnapshotError.unavailable }
         lock.withLock {
             key = nil
             deletes += 1

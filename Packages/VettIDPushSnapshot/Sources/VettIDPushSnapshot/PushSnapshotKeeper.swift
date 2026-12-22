@@ -152,25 +152,49 @@ public final class PushSnapshotKeeper: @unchecked Sendable {
 
     // MARK: Capture
 
+    /// How long the capture may take before it counts as failed.
+    public static let captureTimeout: TimeInterval = 2
+
     /// The app is about to ask for the vault's state: the generation and the identity are taken now, and this returns only when
-    /// they have been (so the request that follows goes out after the capture, never before it).
-    public func beginLearning() async {
+    /// they have been (so the request that follows goes out after the capture, never before it). A capture that is not done within
+    /// [timeout] is a failed one (nothing is created against it); the late result is dropped.
+    public func beginLearning(timeout: TimeInterval = PushSnapshotKeeper.captureTimeout) async {
         let mark = lock.withLock { () -> Int in
             learningAsked = true
             return erases
         }
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            let once = Once()
             job { [self] in
-                defer { done.resume() }
                 let captured: Captured
                 do {
                     captured = try store.capture().map { .value($0) } ?? .nothing
                 } catch {
                     captured = .failed
                 }
+                guard once.claim() else { return }
                 // An erase asked for since: this capture is from before it.
                 lock.withLock { if erases == mark { learning = (mark, captured) } }
+                done.resume()
             }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [self] in
+                guard once.claim() else { return }
+                lock.withLock { if erases == mark { learning = (mark, .failed) } }
+                done.resume()
+            }
+        }
+    }
+
+    /// Decides, once, which of two racing ends resumes a continuation.
+    private final class Once: @unchecked Sendable {
+        private let lock = NSLock()
+        private var claimed = false
+        func claim() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if claimed { return false }
+            claimed = true
+            return true
         }
     }
 
@@ -272,21 +296,22 @@ public final class PushSnapshotKeeper: @unchecked Sendable {
         return Resolved(capture: stored.capture)
     }
 
+    /// A keyed digest of what the keys part copies, fed piece by piece (no buffer holding the seed is built).
     private func digest(of keys: PushKeysInput) -> Data {
-        var data = Data()
+        var mac = HMAC<SHA256>(key: digestKey)
         func add(_ bytes: some Sequence<UInt8>) {
             let array = Array(bytes)
-            withUnsafeBytes(of: UInt64(array.count).bigEndian) { data.append(contentsOf: $0) }
-            data.append(contentsOf: array)
+            mac.update(data: withUnsafeBytes(of: UInt64(array.count).bigEndian) { Array($0) })
+            mac.update(data: array)
         }
         add(keys.sessions.utf8)
         add(keys.relayURL.utf8)
         add(keys.vaultRelayKey.utf8)
-        add(keys.relaySeed)
+        keys.secret.withBytes { add($0) }
         add(keys.previews.rawValue.utf8)
         add((keys.unlockID ?? "").utf8)
         add([keys.unlockID == nil ? 0 : 1])
-        return Data(HMAC<SHA256>.authenticationCode(for: data, using: digestKey))
+        return Data(mac.finalize())
     }
 
     // MARK: Erasing
@@ -348,16 +373,21 @@ public final class PushSnapshotKeeper: @unchecked Sendable {
         }
     }
 
-    /// Inside a job: erases, and owes the erase when it fails.
+    /// Inside a job: erases, and owes the erase when it fails. An owed `.all` is made with it: a successful `.open` erase never clears
+    /// an owed `.all`, it carries it out.
     private func performErase(_ kind: EraseKind) {
+        let effective: EraseKind = kind == .all || lock.withLock({ eraseOwed }) == .all ? .all : .open
         do {
-            switch kind {
+            switch effective {
             case .open: try store.eraseOpen()
             case .all: try store.eraseAll()
             }
-            lock.withLock { eraseOwed = nil }
+            lock.withLock {
+                eraseOwed = nil
+                if effective == .all { lastDigest = nil }
+            }
         } catch {
-            lock.withLock { eraseOwed = (eraseOwed == .all || kind == .all) ? .all : .open }
+            lock.withLock { eraseOwed = (effective == .all) ? .all : (eraseOwed ?? .open) }
         }
     }
 

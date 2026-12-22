@@ -15,6 +15,7 @@ public enum PushPreviews: String, Codable, CaseIterable, Sendable {
 
 /// What the app hands the snapshot's keys part (IOS-PLAN §6.9, 0.1.98): the transport state the extension needs to collect and
 /// open a wake's items. The `relaySeed` is the mailbox's relay key seed, wrapped by the store; never stored as given.
+/// Copies of a value share one ``PushSecret`` (a class): zeroing the seed of one zeroes it in every copy.
 public struct PushKeysInput: Sendable, Equatable {
     /// The session keys: the keyring's export, base64.
     public var sessions: String
@@ -53,6 +54,9 @@ final class PushSecret: @unchecked Sendable, Equatable {
     init(_ bytes: [UInt8]) { stored = bytes }
 
     var bytes: [UInt8] { lock.withLock { stored } }
+
+    /// Reads the bytes in place, under the lock (no copy is made for the caller).
+    func withBytes<T>(_ body: ([UInt8]) -> T) -> T { lock.withLock { body(stored) } }
 
     func wipe() {
         lock.withLock {

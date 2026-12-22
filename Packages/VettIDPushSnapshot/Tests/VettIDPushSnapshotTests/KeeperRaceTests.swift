@@ -172,3 +172,109 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: f.directory.path))
     }
 }
+
+/// An owed erase of everything outlives a successful erase of the open part, and the capture is bounded.
+@Suite struct KeeperOwedTests {
+    let f: Fixture
+    let key = SwitchableKey()
+    let keeper: PushSnapshotKeeper
+
+    init() throws {
+        f = try Fixture()
+        keeper = PushSnapshotKeeper(store: PushSnapshotStore(
+            directory: f.directory, keys: key, wrapper: f.wrapper, coordination: NoCoordination()
+        ))
+    }
+
+    func state() -> PushSnapshotState { PushSnapshotState(on: true, keys: sampleKeys, open: sampleOpen()) }
+
+    /// Off fails (the wrapper's key cannot be deleted), the vault then locks and its `.open` erase succeeds: the keys part still goes.
+    private func offFailsThenOpen() async throws {
+        await keeper.beginLearning()
+        keeper.apply(state(), learned: true)
+        keeper.flush()
+        f.wrapper.failDelete = true
+        keeper.eraseAll()
+        keeper.flush()
+        #expect(keeper.owesErase)
+        f.wrapper.failDelete = false
+    }
+
+    @Test func anOwedEraseOfEverythingSurvivesASuccessfulOpenErase() async throws {
+        try await offFailsThenOpen()
+        // The vault locks: the open part erase succeeds, and carries out the erase owed: nothing is left.
+        keeper.closeOpen()
+        keeper.flush()
+        #expect(!keeper.owesErase)
+        #expect(!f.exists(PushSnapshotStore.keysName) && !f.exists(PushSnapshotStore.generationName))
+        #expect(f.wrapper.deletes >= 1 && !f.wrapper.hasKey)
+    }
+
+    @Test func theSameThroughTheNarrowPath() async throws {
+        try await offFailsThenOpen()
+        // A narrow whose write cannot be made (the owed erase is still failing): the erase owed stays owed.
+        f.wrapper.failDelete = true
+        keeper.narrow(PushSnapshotState(on: true, keys: sampleKeys, open: sampleOpen(previews: .nothing))) {}
+        keeper.flush()
+        #expect(keeper.owesErase)
+        f.wrapper.failDelete = false
+        keeper.narrow(PushSnapshotState(on: true, keys: sampleKeys, open: sampleOpen(previews: .nothing))) {}
+        keeper.flush()
+        #expect(!keeper.owesErase)
+        // The erase of everything was carried out (the snapshot's key went); the write after it made the keys part anew.
+        #expect(f.wrapper.deletes >= 1)
+    }
+
+    @Test func anOwedOpenEraseIsNotMadeIntoAnEraseOfEverything() async throws {
+        await keeper.beginLearning()
+        keeper.apply(state(), learned: true)
+        keeper.flush()
+        key.fail = true
+        keeper.closeOpen()
+        keeper.flush()
+        #expect(keeper.owesErase)
+        key.fail = false
+        keeper.retryOwed()
+        keeper.flush()
+        #expect(!keeper.owesErase)
+        #expect(f.exists(PushSnapshotStore.keysName))
+    }
+
+    /// A capture that does not finish in time is a failed capture: nothing is created against it, and the late result is dropped.
+    @Test func aCaptureThatBlocksIsAFailedCapture() async throws {
+        let gate = BlockingCoordination()
+        let store = PushSnapshotStore(directory: f.directory, keys: TestKey(), wrapper: f.wrapper, coordination: gate)
+        let blocked = PushSnapshotKeeper(store: store)
+        gate.blocking = true
+        let started = Date()
+        await blocked.beginLearning(timeout: 0.2)
+        #expect(Date().timeIntervalSince(started) < 3)
+        let outcome = KeeperRaceTests.Box<ApplyOutcome>()
+        gate.blocking = false
+        gate.release()
+        blocked.apply(state(), learned: true, outcome: { outcome.value = $0 })
+        blocked.flush()
+        #expect(outcome.value == .dropped)
+        #expect(!f.exists(PushSnapshotStore.openName))
+    }
+}
+
+/// A coordination whose sections wait until released (a store that blocks).
+final class BlockingCoordination: SnapshotCoordination, @unchecked Sendable {
+    private let lock = NSLock()
+    private var on = false
+    private let gate = DispatchSemaphore(value: 0)
+    private let inner = NoCoordination()
+
+    var blocking: Bool {
+        get { lock.withLock { on } }
+        set { lock.withLock { on = newValue } }
+    }
+
+    func release() { gate.signal() }
+
+    func run<T>(creating: Bool, _ body: () throws -> T) throws -> T {
+        if blocking { _ = gate.wait(timeout: .now() + 5) }
+        return try inner.run(creating: creating, body)
+    }
+}
