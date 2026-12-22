@@ -668,7 +668,7 @@ check_archive_products() {
 }
 
 # The package products the VettID app links: exactly these (one per shipping package of project.yml).
-APP_PRODUCTS="VettIDCrypto VettIDAttestation VettIDRelay VettIDAltChan VettIDVault VettIDKeys VettIDData VettIDMedia
+APP_PRODUCTS="VettIDCrypto VettIDAttestation VettIDRelay VettIDAltChan VettIDVault VettIDKeys VettIDPushSnapshot VettIDData VettIDMedia
 VettIDNotify VettIDUI VettIDOnboarding VettIDSettings VettIDShell VettIDConnections VettIDMessages VettIDApprovals
 VettIDNotifications VettIDHistory VettIDItems VettIDVotes VettIDDevices VettIDCalls VettIDCallsUI VettIDCallsWebRTC"
 
@@ -1050,7 +1050,15 @@ check_schemes() {
   echo "schemes ${SHIPPING_SCHEMES[*]}: no VettIDDevStack target"
 }
 
-EXPECTED_ENTITLEMENTS='{"aps-environment":"development","com.apple.developer.associated-domains":["applinks:relay.vettid.org"],"com.apple.developer.devicecheck.appattest-environment":"production"}'
+# The app's entitlements, whole (the source file holds the build settings, which the signing expands): App Attest's production
+# environment, the Universal Link domain of invitations, Apple push's aps-environment (the source says development; the
+# distribution export makes it production, which the unsigned archives never show), the App Group the notification service
+# extension shares (IOS-PLAN §6.9, 0.1.98) and the keychain access groups: the app's own first (its default, so no existing item
+# moves), then the push-only group shared with the extension (PUSH-GATEWAY §10.4).
+EXPECTED_ENTITLEMENTS='{"aps-environment":"development","com.apple.developer.associated-domains":["applinks:relay.vettid.org"],"com.apple.developer.devicecheck.appattest-environment":"production","com.apple.security.application-groups":["group.$(VETTID_APP_BUNDLE_ID)"],"keychain-access-groups":["$(AppIdentifierPrefix)$(VETTID_APP_BUNDLE_ID)","$(AppIdentifierPrefix)$(VETTID_APP_BUNDLE_ID).push"]}'
+# The notification service extension's: the same App Group and the push-only keychain access group alone (not the app's own: the
+# extension reads no other keychain item of the app), and nothing else (no push, no App Attest, no associated domain).
+EXPECTED_EXTENSION_ENTITLEMENTS='{"com.apple.security.application-groups":["group.$(VETTID_APP_BUNDLE_ID)"],"keychain-access-groups":["$(AppIdentifierPrefix)$(VETTID_APP_BUNDLE_ID).push"]}'
 
 # The archives are unsigned, so their entitlements are checked at the source: Release and Staging sign with the
 # production App Attest environment (IOS-PLAN §6.2; the vault accepts only it).
@@ -1059,10 +1067,7 @@ check_entitlements_file() {
   [[ -n "${file}" && -f "${file}" ]] || { echo "${what}: no entitlements file" >&2; return 1; }
   env=$(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.devicecheck.appattest-environment' "${file}" 2>/dev/null || true)
   [[ "${env}" == "production" ]] || { echo "${what}: App Attest environment '${env}', expected production" >&2; return 1; }
-  # Exactly the expected set, nothing added (a keychain group, a capability): App Attest's production environment and the
-  # Universal Link domain of invitations, and Apple push's aps-environment (the source says development; the distribution
-  # export makes it production, which the unsigned archives never show). The keychain access group is not an entitlement of this file: it is the signing
-  # team's (the app's own, with no shared group), added when Xcode signs (IOS-PLAN §6.1: nothing is shared or synchronizable).
+  # Exactly the expected set, nothing added (a capability, a third keychain group, a shared group in the app's own place).
   local actual
   actual=$(plutil -convert json -o - "${file}" 2>/dev/null | jq -S -c . 2>/dev/null || true)
   [[ "${actual}" == "${EXPECTED_ENTITLEMENTS}" ]] ||
@@ -1070,11 +1075,63 @@ check_entitlements_file() {
   echo "${what}: App Attest environment production, the entitlements are exactly the expected set (${file})"
 }
 
+# The extension's entitlements file: exactly EXPECTED_EXTENSION_ENTITLEMENTS.
+check_extension_entitlements_file() {
+  local what=$1 file=$2 actual
+  [[ -n "${file}" && -f "${file}" ]] || { echo "${what}: no extension entitlements file" >&2; return 1; }
+  actual=$(plutil -convert json -o - "${file}" 2>/dev/null | jq -S -c . 2>/dev/null || true)
+  [[ "${actual}" == "${EXPECTED_EXTENSION_ENTITLEMENTS}" ]] ||
+    { echo "${what}: extension entitlements ${actual}, expected exactly ${EXPECTED_EXTENSION_ENTITLEMENTS}" >&2; return 1; }
+  echo "${what}: the extension's entitlements are exactly the expected set (${file})"
+}
+
 check_entitlements() {
   local config=$1 file
   file=$(xcodebuild -showBuildSettings -project VettID.xcodeproj -target VettID -configuration "${config}" 2>/dev/null |
     sed -n 's/^ *CODE_SIGN_ENTITLEMENTS = //p')
   check_entitlements_file "${config}" "${file}"
+  file=$(xcodebuild -showBuildSettings -project VettID.xcodeproj -target NotificationService -configuration "${config}" 2>/dev/null |
+    sed -n 's/^ *CODE_SIGN_ENTITLEMENTS = //p')
+  check_extension_entitlements_file "${config}" "${file}"
+}
+
+# The notification service extension in the built app (PUSH-GATEWAY §11.2, IOS-PLAN §6.9): the app's PlugIns holds exactly
+# NotificationService.appex, of the notification service extension point, with the app's bundle id and ".NotificationService", the
+# app's versions, and built for iPhone alone; it is built extension-API-only (its build setting). Its bundle is scanned for the TEST
+# and other-environment strings with the app's (bundle_text reads every file of the app).
+check_extension() {
+  local app=$1 config=$2 plugins appex info v id settings
+  local problems=()
+  plugins=$(find "${app}/PlugIns" -mindepth 1 -maxdepth 1 -exec basename {} \; 2>/dev/null | sort | tr '\n' ' ')
+  [[ "${plugins}" == "NotificationService.appex " ]] || problems+=("PlugIns '${plugins}', expected NotificationService.appex alone")
+  appex="${app}/PlugIns/NotificationService.appex"
+  info="${appex}/Info.plist"
+  if [[ -f "${info}" ]]; then
+    id=$(plutil -extract CFBundleIdentifier raw "${info}" 2>/dev/null || true)
+    v=$(plutil -extract CFBundleIdentifier raw "${app}/Info.plist" 2>/dev/null || true)
+    [[ -n "${v}" && "${id}" == "${v}.NotificationService" ]] || problems+=("bundle id '${id}', expected '${v}.NotificationService'")
+    v=$(plutil -extract NSExtension.NSExtensionPointIdentifier raw "${info}" 2>/dev/null || true)
+    [[ "${v}" == com.apple.usernotifications.service ]] || problems+=("extension point '${v}', expected com.apple.usernotifications.service")
+    for key in CFBundleShortVersionString CFBundleVersion; do
+      v=$(plutil -extract "${key}" raw "${info}" 2>/dev/null || true)
+      [[ -n "${v}" && "${v}" == "$(plutil -extract "${key}" raw "${app}/Info.plist" 2>/dev/null || true)" ]] ||
+        problems+=("${key} '${v}' is not the app's")
+    done
+    v=$(xcrun vtool -show-build "${appex}/NotificationService" 2>/dev/null | sed -n 's/^ *platform //p' | sort -u | tr '\n' ' ')
+    [[ "${v}" == "IOS " ]] || problems+=("the extension's platforms '${v}', expected IOS alone")
+    # The wake's fallback text resolves in the extension's own strings, as in the app's.
+    [[ -n "$(find "${appex}" -path '*.lproj/Localizable.strings*' -print -quit 2>/dev/null)" ||
+      -f "${appex}/Localizable.xcstrings" ]] || problems+=("no Localizable strings")
+  else
+    problems+=("no PlugIns/NotificationService.appex/Info.plist")
+  fi
+  settings=$(xcodebuild -showBuildSettings -project VettID.xcodeproj -target NotificationService -configuration "${config}" 2>/dev/null || true)
+  grep -qE '^ *APPLICATION_EXTENSION_API_ONLY = YES$' <<<"${settings}" || problems+=("APPLICATION_EXTENSION_API_ONLY is not YES in ${config}")
+  if [[ ${#problems[@]} -gt 0 ]]; then
+    printf '%s: extension: %s\n' "${app}" "${problems[@]}" >&2
+    return 1
+  fi
+  echo "${app}: the notification service extension is embedded, extension-API-only, with the app's versions and its own bundle id"
 }
 
 # The test-only hooks of the pure packages are compiled into debug builds only (#if DEBUG). The app may not link a
@@ -1132,6 +1189,8 @@ check_store_files "$(app_of Release)" AppIcon
 check_store_files "$(app_of Staging)" AppIcon-NonProduction
 check_shipping_plist "$(app_of Release)" Release
 check_shipping_plist "$(app_of Staging)" Staging
+check_extension "$(app_of Release)" Release
+check_extension "$(app_of Staging)" Staging
 check_no_stack_logging "$(app_of Release)"
 check_no_stack_logging "$(app_of Staging)"
 check_calls "$(app_of Release)"
@@ -1259,6 +1318,45 @@ if [[ ${SELF_TEST} -eq 1 ]]; then
       n=$((n + 1))
       for form in der raw xy base64 rawbase64 hex derhex; do plant_synthetic "${config}" "${form}:${key}" "key ${n}"; done
     done <<<"${synthetic_keys}"
+  done
+  # The same strings in the extension's bundle (PlugIns/NotificationService.appex) are refused: it is scanned with the app.
+  plant_in_extension() {
+    local config=$1 checker=$2 planted=$3
+    local copy="${OUT}/planted/${config}-extension/VettID.app"
+    rm -rf "${OUT}/planted/${config}-extension"
+    mkdir -p "$(dirname "${copy}")"
+    cp -R "$(app_of "${config}")" "${copy}"
+    printf '%s\n' "${planted}" >"${copy}/PlugIns/NotificationService.appex/planted.txt"
+    if "${checker}" "${copy}" 2>/dev/null; then
+      echo "self-test FAILED: ${config} accepted a planted '${planted}' in the extension" >&2
+      exit 1
+    fi
+    echo "self-test: ${config} refuses a planted '${planted}' in the extension"
+  }
+  plant_in_extension Release check_release "VETTID TEST ONLY: software keys instead of the Secure Enclave"
+  plant_in_extension Release check_release "account.staging.vettid.org"
+  plant_in_extension Staging check_staging "VETTID TEST ONLY: the dev stack app's wiring"
+  plant_in_extension Staging check_staging "127.0.0.1"
+  # The extension's bundle: a second extension, another bundle id, another extension point, other versions or a missing one.
+  unextend() {
+    local config=$1 what=$2 command=$3
+    local copy="${OUT}/planted/${config}-appex/VettID.app"
+    rm -rf "${OUT}/planted/${config}-appex"
+    mkdir -p "$(dirname "${copy}")"
+    cp -R "$(app_of "${config}")" "${copy}"
+    (cd "${copy}/PlugIns/NotificationService.appex" && eval "${command}")
+    if check_extension "${copy}" "${config}" >/dev/null 2>&1; then
+      echo "self-test FAILED: ${config} accepted an app with an extension ${what}" >&2
+      exit 1
+    fi
+    echo "self-test: ${config} refuses an app with an extension ${what}"
+  }
+  for config in Release Staging; do
+    unextend "${config}" "of another bundle id" "plutil -replace CFBundleIdentifier -string com.vettid.other Info.plist"
+    unextend "${config}" "of another extension point" "plutil -replace NSExtension.NSExtensionPointIdentifier -string com.apple.widgetkit-extension Info.plist"
+    unextend "${config}" "of another version" "plutil -replace CFBundleVersion -string 999 Info.plist"
+    unextend "${config}" "next to a second one" "mkdir ../Second.appex"
+    unextend "${config}" "that is not there" "rm Info.plist"
   done
   plant Release check_release "VettIDTesting"
   plant Release check_release "VettIDDataTesting"
@@ -1834,7 +1932,7 @@ PY
   # An entitlements file with another capability, or without the associated domain, must be refused.
   extra="${OUT}/planted/extra.entitlements"
   cp Config/VettID-production.entitlements "${extra}"
-  /usr/libexec/PlistBuddy -c 'Add :com.apple.security.application-groups array' -c 'Add :com.apple.security.application-groups:0 string group.org.vettid.shared' "${extra}"
+  /usr/libexec/PlistBuddy -c 'Add :com.apple.security.application-groups:1 string group.org.vettid.shared' "${extra}"
   nodomain="${OUT}/planted/nodomain.entitlements"
   cp Config/VettID-production.entitlements "${nodomain}"
   /usr/libexec/PlistBuddy -c 'Delete :com.apple.developer.associated-domains' "${nodomain}"
@@ -1845,13 +1943,45 @@ PY
   prodaps="${OUT}/planted/prodaps.entitlements"
   cp Config/VettID-production.entitlements "${prodaps}"
   /usr/libexec/PlistBuddy -c 'Set :aps-environment production' "${prodaps}"
-  for f in "${extra}" "${nodomain}" "${noaps}" "${prodaps}"; do
+  # The App Group and the keychain groups (IOS-PLAN §6.9): without the push-only group, with the groups in the other order (the app's own
+  # must be first, its default), with a third group, or without the App Group, the check refuses.
+  nopush="${OUT}/planted/nopush.entitlements"
+  cp Config/VettID-production.entitlements "${nopush}"
+  /usr/libexec/PlistBuddy -c 'Delete :keychain-access-groups:1' "${nopush}"
+  swapped="${OUT}/planted/swapped.entitlements"
+  cp Config/VettID-production.entitlements "${swapped}"
+  /usr/libexec/PlistBuddy -c 'Delete :keychain-access-groups' -c 'Add :keychain-access-groups array' \
+    -c 'Add :keychain-access-groups:0 string $(AppIdentifierPrefix)$(VETTID_APP_BUNDLE_ID).push' \
+    -c 'Add :keychain-access-groups:1 string $(AppIdentifierPrefix)$(VETTID_APP_BUNDLE_ID)' "${swapped}"
+  third="${OUT}/planted/third.entitlements"
+  cp Config/VettID-production.entitlements "${third}"
+  /usr/libexec/PlistBuddy -c 'Add :keychain-access-groups:2 string $(AppIdentifierPrefix)org.vettid.shared' "${third}"
+  nogroup="${OUT}/planted/nogroup.entitlements"
+  cp Config/VettID-production.entitlements "${nogroup}"
+  /usr/libexec/PlistBuddy -c 'Delete :com.apple.security.application-groups' "${nogroup}"
+  for f in "${extra}" "${nodomain}" "${noaps}" "${prodaps}" "${nopush}" "${swapped}" "${third}" "${nogroup}"; do
     if check_entitlements_file planted "${f}" >/dev/null 2>&1; then
       echo "self-test FAILED: the entitlement check accepted ${f}" >&2
       exit 1
     fi
   done
-  echo "self-test: the entitlement check refuses an added capability, a missing associated domain and a missing or other push environment"
+  echo "self-test: the entitlement check refuses an added capability, a missing associated domain, a missing or other push environment and wrong groups"
+  # The extension's entitlements: the app's own keychain group, a push environment, the associated domain, a missing App Group or
+  # push-only group, and a third group are refused; the file as written passes.
+  check_extension_entitlements_file extension Config/NotificationService.entitlements >/dev/null ||
+    { echo "self-test FAILED: the extension's entitlements do not pass" >&2; exit 1; }
+  for variant in "own:Add :keychain-access-groups:1 string \$(AppIdentifierPrefix)\$(VETTID_APP_BUNDLE_ID)" \
+    "aps:Add :aps-environment string development" "nopush:Delete :keychain-access-groups:0" "nogroup:Delete :com.apple.security.application-groups" \
+    "domains:Add :com.apple.developer.associated-domains array"; do
+    f="${OUT}/planted/ext-${variant%%:*}.entitlements"
+    cp Config/NotificationService.entitlements "${f}"
+    /usr/libexec/PlistBuddy -c "${variant#*:}" "${f}"
+    if check_extension_entitlements_file planted "${f}" >/dev/null 2>&1; then
+      echo "self-test FAILED: the extension entitlement check accepted ${variant%%:*}" >&2
+      exit 1
+    fi
+  done
+  echo "self-test: the extension entitlement check refuses the app's own group, a push environment, a missing group and an added capability"
   # The licenses list must name every dependency: a resource without one is refused.
   cp Packages/VettIDSettings/Sources/VettIDSettingsUI/Resources/Licences.json "${OUT}/planted/Licences.json"
   jq 'map(select(.id != "swift-sodium"))' "${OUT}/planted/Licences.json" >"${OUT}/planted/Licences-without.json"
