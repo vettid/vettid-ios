@@ -190,6 +190,12 @@ public final class PushSnapshotKeeper: @unchecked Sendable {
         }
     }
 
+    /// The request that ``beginLearning(timeout:)`` was taken for is over (its answer is in, or it failed): the next capture is a
+    /// new one and replaces this one. Called once for each begin, on every path.
+    public func endLearning() {
+        lock.withLock { outstanding = max(0, outstanding - 1) }
+    }
+
     /// Decides, once, which of two racing ends resumes a continuation.
     private final class Once: @unchecked Sendable {
         private let lock = NSLock()
@@ -216,7 +222,6 @@ public final class PushSnapshotKeeper: @unchecked Sendable {
         _ state: PushSnapshotState, learned: Bool, then: (@Sendable () -> Void)? = nil,
         outcome: (@Sendable (ApplyOutcome) -> Void)? = nil
     ) {
-        if learned { lock.withLock { outstanding = max(0, outstanding - 1) } }
         job { [self] in
             let result = perform(state, learned: learned)
             outcome?(result)
@@ -230,12 +235,9 @@ public final class PushSnapshotKeeper: @unchecked Sendable {
     public func narrow(_ state: PushSnapshotState, then: @escaping @Sendable () -> Void) {
         job { [self] in
             defer { then() }
-            // Erased unless the write reached the open part: also when notifications are off (`.skipped`), where no write is made and
-            // the wider snapshot would stay.
-            switch perform(state, learned: false) {
-            case .wroteOpen, .noOpen, .dropped: return
-            case .failed, .skipped: break
-            }
+            // Erased unless the write reached the open part, whatever else happened (off, no capture, a moved generation, no part of
+            // this opening, a failed write): a valid wider part must not stay.
+            guard perform(state, learned: false) != .wroteOpen else { return }
             lock.withLock {
                 erases += 1
                 learning = nil

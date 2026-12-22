@@ -59,6 +59,7 @@ import Testing
         #expect(outcome(state(), learned: true) == .dropped)
         #expect(!openExists())
         #expect(dropped.value == 1)
+        keeper.endLearning()
         // A capture taken after, then the write: made.
         await keeper.beginLearning()
         #expect(outcome(state(), learned: true) == .wroteOpen)
@@ -300,10 +301,17 @@ final class BlockingCoordination: SnapshotCoordination, @unchecked Sendable {
 
     func openExists() -> Bool { f.exists(PushSnapshotStore.openName) }
 
+    func narrowKeys(_ p: PushPreviews) -> PushKeysInput {
+        var k = sampleKeys
+        k.previews = p
+        return k
+    }
+
     func writeOpen() async {
         await keeper.beginLearning()
         keeper.apply(state(), learned: true)
         keeper.flush()
+        keeper.endLearning()
     }
 
     /// Notifications off: a narrower setting makes no write, and the wider open part must not stay.
@@ -317,12 +325,47 @@ final class BlockingCoordination: SnapshotCoordination, @unchecked Sendable {
         #expect(!openExists())
     }
 
-    /// A narrow that was written leaves the open part (narrowed) in place.
-    @Test func aNarrowerSettingThatWasWrittenKeepsTheOpenPart() async throws {
+    func readOpen() throws -> PushOpenPart? {
+        if case .part(let p) = try f.store.readOpen(now: Date(), erasing: false) { return p }
+        return nil
+    }
+
+    /// A narrow that was written leaves the open part there, narrowed: its flags say so.
+    @Test func aNarrowerSettingThatWasWrittenKeepsTheOpenPartNarrowed() async throws {
         await writeOpen()
-        keeper.narrow(state(sampleOpen(previews: .nothing))) {}
+        #expect(try readOpen()?.previewNames == true)
+        keeper.narrow(PushSnapshotState(on: true, keys: narrowKeys(.nothing), open: sampleOpen(previews: .nothing))) {}
         keeper.flush()
-        #expect(openExists())
+        let part = try #require(try readOpen())
+        #expect(!part.previewNames && !part.previewText && part.names == nil)
+    }
+
+    /// A narrow whose write is dropped (the capture failed) erases the wider part.
+    @Test func aNarrowerSettingWithAFailedCaptureErasesTheOpenPart() async throws {
+        await writeOpen()
+        key.fail = true
+        await keeper.beginLearning()
+        key.fail = false
+        keeper.narrow(PushSnapshotState(on: true, keys: narrowKeys(.nothing), open: sampleOpen(previews: .nothing))) {}
+        keeper.flush()
+        #expect(try readOpen() == nil)
+    }
+
+    /// A narrow with no open state (nothing open to write) erases the part.
+    @Test func aNarrowerSettingWithNoOpenStateErasesTheOpenPart() async throws {
+        await writeOpen()
+        keeper.narrow(PushSnapshotState(on: true, keys: narrowKeys(.nothing), open: nil)) {}
+        keeper.flush()
+        #expect(try readOpen() == nil)
+    }
+
+    /// A narrow for another opening (another unlock id) finds no part of its own to replace, and the part there goes.
+    @Test func aNarrowerSettingOfAnotherOpeningErasesTheOpenPart() async throws {
+        await writeOpen()
+        await keeper.beginLearning()
+        keeper.narrow(PushSnapshotState(on: true, keys: narrowKeys(.nothing), open: sampleOpen(unlock: "unlock-2", previews: .nothing))) {}
+        keeper.flush()
+        #expect(try readOpen() == nil)
     }
 
     @Test func anEraseSaysWhetherItWasMade() async throws {
@@ -359,17 +402,93 @@ final class BlockingCoordination: SnapshotCoordination, @unchecked Sendable {
         #expect(!openExists())
     }
 
-    /// The generation file's directory cannot be synced: the raise fails before the delete is trusted.
-    @Test func aDirectoryThatCannotBeSyncedFailsTheErase() async throws {
+    /// Reads that each end before the next begins never overlap: after a write, a later read, a drop and its re-read end in a
+    /// written part.
+    @Test func readsThatEndEachTimeEndInAWrittenPart() async throws {
+        keeper.apply(state(), learned: false)
+        keeper.flush()
+        for _ in 0 ..< 2 {
+            await keeper.beginLearning()
+            keeper.apply(state(), learned: true)
+            keeper.flush()
+            keeper.endLearning()
+        }
+        #expect(openExists())
+        // A drop (the generation moved after the capture), then the re-read.
+        await keeper.beginLearning()
+        try other.eraseOpen()
+        let dropped = KeeperRaceTests.Box<ApplyOutcome>()
+        keeper.apply(state(), learned: true, outcome: { dropped.value = $0 })
+        keeper.flush()
+        keeper.endLearning()
+        #expect(dropped.value == .dropped)
+        await keeper.beginLearning()
+        let wrote = KeeperRaceTests.Box<ApplyOutcome>()
+        keeper.apply(state(), learned: true, outcome: { wrote.value = $0 })
+        keeper.flush()
+        keeper.endLearning()
+        #expect(wrote.value == .wroteOpen)
+        #expect(openExists())
+    }
+
+    /// A begin that is never ended (a path that forgot) keeps every later capture overlapping: the test pins what the pairing is for.
+    @Test func aBeginWithoutItsEndKeepsTheOldCapture() async throws {
+        keeper.apply(state(), learned: false)
+        keeper.flush()
+        await keeper.beginLearning()
+        keeper.apply(state(), learned: true)
+        keeper.flush()
+        try other.eraseOpen()
+        await keeper.beginLearning()
+        let box = KeeperRaceTests.Box<ApplyOutcome>()
+        keeper.apply(state(), learned: true, outcome: { box.value = $0 })
+        keeper.flush()
+        #expect(box.value == .dropped)
+    }
+
+    /// The generation file is there and the key is gone: nothing can read the part, so the erase deletes it and counts as made.
+    @Test func aMissingKeyInAnEraseIsNothingToRaise() async throws {
         await writeOpen()
-        let before = SnapshotFiles.directorySync
+        key.missing = true
+        #expect(keeper.closeOpenAndWait())
+        #expect(!keeper.owesErase)
+        #expect(!openExists())
+        // A key that is only unavailable (keychain locked or busy) is a failure.
+        await writeOpenAfterRestore()
+        key.fail = true
+        #expect(!keeper.closeOpenAndWait())
+        #expect(keeper.owesErase)
+    }
+
+    private func writeOpenAfterRestore() async {
+        key.missing = false
+        key.fail = false
+        await writeOpen()
+    }
+
+    /// The directory cannot be synced when the generation is raised: the erase fails, and is made when it can.
+    @Test func aDirectoryThatCannotBeSyncedFailsTheRaise() async throws {
+        await writeOpen()
         let mine = f.directory.path
-        // Only this test's directory fails: suites run in parallel.
-        SnapshotFiles.directorySync = { path, full in path == mine ? false : before(path, full) }
-        defer { SnapshotFiles.directorySync = before }
+        SnapshotFiles.syncOverride.set(false, for: mine)
+        defer { SnapshotFiles.syncOverride.set(nil, for: mine) }
         #expect(throws: (any Error).self) { try f.store.eraseOpen() }
         #expect(!keeper.closeOpenAndWait())
         #expect(keeper.owesErase)
+        SnapshotFiles.syncOverride.set(nil, for: mine)
+        #expect(keeper.closeOpenAndWait())
+        #expect(!keeper.owesErase)
+    }
+
+    /// The open part is already gone, but its removal may not be on the drive: the directory is synced all the same.
+    @Test func aRemovalOfWhatIsGoneStillSyncsTheDirectory() async throws {
+        try SnapshotFiles.prepare(f.directory)
+        let mine = f.directory.path
+        SnapshotFiles.syncOverride.set(false, for: mine)
+        defer { SnapshotFiles.syncOverride.set(nil, for: mine) }
+        #expect(throws: (any Error).self) { try SnapshotFiles.remove(f.url(PushSnapshotStore.openName), durable: true) }
+        // Not durable: best effort, as before.
+        try SnapshotFiles.remove(f.url(PushSnapshotStore.openName))
     }
 }
 
@@ -394,8 +513,8 @@ final class BlockingCoordination: SnapshotCoordination, @unchecked Sendable {
         _ = try store.storeKeysReporting(sampleKeys)
         let before = creating.value
         try store.eraseOpen()
-        #expect(creating.value >= before)
-        #expect(erasing.value == 1)
-        // The generation is raised with the creating provider's key (the same key); the read is the erasing one's.
+        // The generation is read and sealed again with the erasing provider's key; the creating one is not asked.
+        #expect(creating.value == before)
+        #expect(erasing.value == 2)
     }
 }

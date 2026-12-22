@@ -227,7 +227,15 @@ final class SwitchableKey: SnapshotKeyProvider, @unchecked Sendable {
         set { lock.withLock { failing = newValue } }
     }
 
+    private var gone = false
+    /// The key does not exist (an erase that never makes one finds none).
+    var missing: Bool {
+        get { lock.withLock { gone } }
+        set { lock.withLock { gone = newValue } }
+    }
+
     func key() throws -> SymmetricKey {
+        if missing { throw PushSnapshotError.keyMissing }
         if fail { throw PushSnapshotError.unavailable }
         return SymmetricKey(data: Array(repeating: 7, count: 32))
     }

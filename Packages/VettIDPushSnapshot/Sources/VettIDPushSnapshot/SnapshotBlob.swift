@@ -38,6 +38,8 @@ public enum PushSnapshotError: Error, Equatable, Sendable {
     case unreadable
     /// The key, the keychain, the Secure Enclave or the file system refused for now.
     case unavailable
+    /// The key does not exist (an erase that never makes one found none): nothing can read what it sealed.
+    case keyMissing
     /// The coordination was not granted in time.
     case coordinationTimeout
     /// This phone has no Secure Enclave to wrap the mailbox key's copy.

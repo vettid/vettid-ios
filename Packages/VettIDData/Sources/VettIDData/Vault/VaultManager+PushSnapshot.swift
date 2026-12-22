@@ -14,5 +14,6 @@ extension VaultManager {
         device.setPushSnapshotObserver { Task { @MainActor in hooks.changed?() } }
         device.setInvalidationObserver { hooks.invalidated?() ?? true }
         ownerChecks.beforeLearning = { await hooks.beforeLearning?() }
+        ownerChecks.learningEnded = { hooks.learningEnded?() }
     }
 }
