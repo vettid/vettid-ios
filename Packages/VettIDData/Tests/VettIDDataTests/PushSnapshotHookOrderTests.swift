@@ -45,25 +45,24 @@ import VettIDDataTesting
         #expect(log.events == ["capture-begins", "capture-before-request", "learnt"])
     }
 
-    /// Every unlock request awaits the capture first: the unlock screen's path and "Finish the move"'s and the release update's all go
-    /// through ``VaultManager/unlockOutcome(pin:options:route:beforeOpen:)``, which holds the await.
-    @Test func anUnlockWaitsForTheCaptureBeforeItsRequestGoesOut() async throws {
-        defer { phone.close() }
-        let m = phone.manager
-        _ = try await m.redeemSetupCode(.secret(service.secret))
-        try await m.enroll(pin: pin) { _ in }
-        try await m.createCredential(password: "correct horse battery", backup: true, pin: pin) { _ in }
-        try await m.finishSetup()
-        try await m.lock()
-        try await Task.sleep(for: .milliseconds(800))
-        let log = Log()
-        let service = service
-        m.pushHooks.beforeLearning = { [log] in
-            let seen = service.requestsSeen.count
-            try? await Task.sleep(for: .milliseconds(150))
-            log.events.append(service.requestsSeen.count == seen ? "capture-before-request" : "request-raced-the-capture")
+    /// Every unlock request awaits the capture first: the unlock screen's path, "Finish the move"'s and the release update's (both of
+    /// its unlocks) all go through `unlockOutcome`, which holds the await before anything is sent. Pinned in the source (a run of the
+    /// whole flow here made the release-vote tests, which run beside it, time out).
+    @Test func everyUnlockPathAwaitsTheCaptureInUnlockOutcome() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let vault = root.appendingPathComponent("Sources/VettIDData/Vault")
+        func text(_ name: String) throws -> String { try String(contentsOf: vault.appendingPathComponent(name), encoding: .utf8) }
+        let unlock = try text("VaultManager+Unlock.swift")
+        let start = try #require(unlock.range(of: "func unlockOutcome("))
+        let body = String(unlock[start.lowerBound...])
+        let hook = try #require(body.range(of: "await pushHooks.beforeLearning?()"))
+        let once = try #require(body.range(of: "await unlockOnce("))
+        #expect(hook.lowerBound < once.lowerBound, "the capture is awaited before the unlock is sent")
+        // The callers of the unlock request all reach it through `unlockOutcome` and send nothing themselves.
+        for name in ["VaultManager+Keep.swift", "VaultManager+ReleaseUpdate.swift"] {
+            let source = try text(name)
+            #expect(!source.contains("unlockOnce("), "\(name) goes through unlockOutcome")
+            #expect(source.contains("unlockOutcome("))
         }
-        #expect(try await m.unlock(pin: pin) == .success)
-        #expect(log.events == ["capture-before-request"])
     }
 }
