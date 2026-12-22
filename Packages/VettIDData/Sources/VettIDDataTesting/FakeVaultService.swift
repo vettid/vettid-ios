@@ -186,7 +186,7 @@ public final class FakeVaultService: @unchecked Sendable {
     var passwordFailures = 0
     var passwordNotBefore: Date?
     var presentRecordedValue = true
-    var ownerChecksValue: [OwnerCheckSeen] = []
+    var ownerChecksValue: [OwnerCheckSeen] = []; var pushRequestsValue: [String] = []; var pushPendingValue = false
 
     // Settings (FakeVaultService+Settings.swift), under ``cond``.
     var snapshotJSON: String?

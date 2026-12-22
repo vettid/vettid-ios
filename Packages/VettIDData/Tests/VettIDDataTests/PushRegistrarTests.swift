@@ -64,6 +64,15 @@ final class FakePushVault {
     private var held: CheckedContinuation<PushRegisterOutcome, Never>?
     private(set) var registers: [[String]] = []
     private(set) var confirms: [String] = []
+    /// While true, the next `push.confirm` waits for ``releaseConfirm(_:)`` after it was recorded.
+    var holdConfirm = false
+    private var heldConfirm: CheckedContinuation<PushConfirmOutcome, Never>?
+    var isHoldingConfirm: Bool { heldConfirm != nil }
+
+    func releaseConfirm(_ outcome: PushConfirmOutcome) {
+        heldConfirm?.resume(returning: outcome)
+        heldConfirm = nil
+    }
 
     static func state(_ s: PushRegistrationState, result: String? = nil) -> PushState {
         PushState(
@@ -93,6 +102,10 @@ final class FakePushVault {
             },
             confirm: { code in
                 self.confirms.append(code)
+                if self.holdConfirm {
+                    self.holdConfirm = false
+                    return await withCheckedContinuation { self.heldConfirm = $0 }
+                }
                 return self.confirmAnswers.isEmpty ? .confirmed(Self.state(.active)) : self.confirmAnswers.removeFirst()
             }
         )

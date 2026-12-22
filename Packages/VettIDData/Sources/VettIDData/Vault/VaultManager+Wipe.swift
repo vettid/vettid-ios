@@ -53,6 +53,8 @@ extension VaultManager {
 
     /// The session, its observers and its collection stop; the device is kept for its forget.
     private func detachForWipe() async {
+        // No push registration, retry or window outlives the wipe, and none is answered after it.
+        push?.reset()
         // A settlement window ends here, before anything is erased: a long poll that wakes after it writes nothing.
         // The kept end and the held session are cleared here too, and not only by ``forgetEveryDevice()`` in the erase: the
         // wipe runs this first, before the marker and its retries, and a marker that cannot be written never reaches the

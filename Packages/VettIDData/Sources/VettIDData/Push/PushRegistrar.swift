@@ -128,6 +128,9 @@ public final class PushRegistrar {
     /// Everything runs one job at a time, in the order it was asked for (Android's mutex).
     private var tail: Task<Void, Never>?
 
+    /// A result a job hands back to ``challenge(_:)``.
+    @MainActor private final class Taken { var value = false }
+
     public init(
         vault: PushVaultOps, appID: String, environment: String, requestToken: @escaping @MainActor () -> Void,
         now: @escaping () -> Date = Date.init, monotonic: @escaping () -> TimeInterval = PushRegistrar.continuousSeconds,
@@ -205,11 +208,15 @@ public final class PushRegistrar {
 
     /// A registration's challenge arrived (``PushPayload``): not a wake, so nothing is collected or shown. The newest code
     /// wins; it is confirmed once the answer `pending` is known and the vault is open. Returns when the confirmation was tried
-    /// (or the code dropped), for the OS's background time.
-    public func challenge(_ code: String) async {
-        guard PushChallengeCode.valid(code) else { return }
+    /// (or the code dropped), for the OS's background time. False when the code was dropped (not a code, none expected, or an
+    /// older one superseded by a newer).
+    @discardableResult
+    public func challenge(_ code: String) async -> Bool {
+        guard PushChallengeCode.valid(code) else { return false }
         newestCode = code
-        await enqueue { await self.takeChallenge() }.value
+        let taken = Taken()
+        await enqueue { taken.value = await self.takeChallenge() }.value
+        return taken.value
     }
 
     /// A wipe: nothing is kept (the token and the permission are the OS's, and stay).
@@ -221,6 +228,7 @@ public final class PushRegistrar {
         registeredToken = nil
         limitedUntil = nil
         backoff.reset()
+        confirmBackoff.reset()
         state = .idle
     }
 
@@ -234,27 +242,31 @@ public final class PushRegistrar {
 
     // MARK: - Jobs
 
+    /// [job] runs after the ones asked for before it, unless a wipe came between (a job's generation is the one it was asked in).
     @discardableResult
     private func enqueue(_ job: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
         let previous = tail
+        let asked = generation
         let task = Task { @MainActor in
             await previous?.value
+            guard asked == self.generation else { return }
             await job()
         }
         tail = task
         return task
     }
 
-    private func takeChallenge() async {
+    private func takeChallenge() async -> Bool {
         // An older code that waited for its turn: the newest was taken, or will be, by its own job.
-        guard let c = newestCode else { return }
+        guard let c = newestCode else { return false }
         newestCode = nil
-        guard verifying() else { return } // none expected: dropped
+        guard verifying() else { return false } // none expected: dropped
         code = c
         // Kept in memory until the vault opens (inside the window): ``vaultOpened()`` confirms it.
-        guard vault.isOpen() else { return }
+        guard vault.isOpen() else { return true }
         confirmBackoff.reset()
         await confirm()
+        return true
     }
 
     /// `push.confirm` with the code received.
@@ -262,6 +274,9 @@ public final class PushRegistrar {
         confirmRetry?.cancel()
         confirmRetry = nil
         guard let c = code, allowed, verifying() else { return }
+        // A locked vault is sent nothing (its refusal would end a good pending registration): the code is kept, inside its
+        // window, for the next open (``vaultOpened()``).
+        guard vault.isOpen() else { return }
         let forToken = pendingToken
         let was = generation
         let outcome = await vault.confirm(c)
@@ -299,9 +314,10 @@ public final class PushRegistrar {
         // Too late for this code: the window's end registers again.
         guard monotonic() + wait < verifyUntil else { return }
         let sleep = sleep
+        let armed = generation
         confirmRetry = Task { @MainActor [weak self, sleep] in
             try? await sleep(wait)
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled, let self, armed == self.generation else { return }
             // This job: confirm() must not cancel it.
             self.confirmRetry = nil
             self.enqueue { await self.confirm() }
@@ -367,7 +383,7 @@ public final class PushRegistrar {
         if let until = limitedUntil, now() < until {
             // `limit`: nothing is sent before the 24 hours are over.
             state = .limited
-            retryIn(until.timeIntervalSince(now()))
+            retryIn(until.timeIntervalSince(now()), force: force)
             return
         }
         guard vault.isOpen() else { return }
@@ -375,11 +391,11 @@ public final class PushRegistrar {
         let was = generation
         let outcome = await vault.register(token, appID, environment)
         guard was == generation else { return }
-        registered(outcome, token: token)
+        registered(outcome, token: token, force: force)
     }
 
     /// What `push.register` answered for [token].
-    private func registered(_ outcome: PushRegisterOutcome, token: String) {
+    private func registered(_ outcome: PushRegisterOutcome, token: String, force: Bool) {
         switch outcome {
         case .registered(let s):
             if s.pending {
@@ -410,18 +426,20 @@ public final class PushRegistrar {
         case .noAnswer:
             // A failed request changes nothing at the vault (§14.1): what was registered still is.
             if registeredToken == nil { state = .retrying }
-            retryIn(backoff.next())
+            // A forced call (an open's) that got no answer is forced again, though its token is the registered one.
+            retryIn(backoff.next(), force: force)
         }
     }
 
-    private func retryIn(_ seconds: TimeInterval) {
+    private func retryIn(_ seconds: TimeInterval, force: Bool = false) {
         retry?.cancel()
         let sleep = sleep
+        let armed = generation
         retry = Task { @MainActor [weak self, sleep] in
             try? await sleep(seconds)
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled, let self, armed == self.generation else { return }
             self.retry = nil
-            self.enqueue { await self.register(force: false) }
+            self.enqueue { await self.register(force: force) }
         }
     }
 }
