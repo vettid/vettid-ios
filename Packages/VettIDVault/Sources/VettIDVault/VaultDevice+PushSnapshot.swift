@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import VettIDCrypto
 
@@ -28,7 +29,7 @@ extension VaultDevice {
     public func pushSnapshotSource() throws -> PushSnapshotSource? {
         let state: Copied? = try mem.withLock {
             guard let vault = st.vault else { return nil }
-            return Copied(sessions: Base64s.encodeStd(try keyring.export()), url: cfg.relayURL, relayPk: vault.relayPk)
+            return Copied(sessions: Base64s.encodeStd(try keyring.exportReceiveOnly()), url: cfg.relayURL, relayPk: vault.relayPk)
         }
         guard let state else { return nil }
         return PushSnapshotSource(
@@ -49,7 +50,18 @@ extension VaultDevice {
 
     /// Called after a save: compares what the snapshot copies with what the observer was last told.
     func pushStateSaved() {
-        let now: [String]? = mem.withLock { st.vault.map { [$0.sessions, cfg.relayURL, $0.relayPk] } }
+        // What the extension needs: the receive side of the sessions (no counters), the relay URL and the vault's relay key; the
+        // device's own state moves with every message and is not what the snapshot copies.
+        // Held as a digest: the session keys are not kept a second time in memory.
+        let now: [UInt8]? = mem.withLock {
+            guard let vault = st.vault, let sessions = try? keyring.exportReceiveOnly() else { return nil }
+            var h = SHA256()
+            for part in [sessions, Array(cfg.relayURL.utf8), Array(vault.relayPk.utf8)] {
+                h.update(data: withUnsafeBytes(of: UInt64(part.count).bigEndian) { Array($0) })
+                h.update(data: part)
+            }
+            return Array(h.finalize())
+        }
         guard let now else { return }
         let tell: (@Sendable () -> Void)? = pushLock.withLock {
             guard let observer = pushObserver, now != pushFingerprint else { return nil }

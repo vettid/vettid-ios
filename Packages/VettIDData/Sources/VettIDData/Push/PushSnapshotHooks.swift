@@ -5,7 +5,8 @@ import Foundation
 public final class PushSnapshotHooks: @unchecked Sendable {
     private let lock = NSLock()
     private var invalidatedStored: (@Sendable () -> Void)?
-    private var beforeLearningStored: (@MainActor @Sendable () -> Void)?
+    private var beforeLearningStored: (@MainActor @Sendable () async -> Void)?
+    private var learntStored: (@MainActor @Sendable () -> Void)?
     private var changedStored: (@MainActor @Sendable () -> Void)?
 
     public init() {}
@@ -17,11 +18,17 @@ public final class PushSnapshotHooks: @unchecked Sendable {
         set { lock.withLock { invalidatedStored = newValue } }
     }
 
-    /// Called just before a request that tells the app the vault's state (an unlock, a status read, an owner check): the push
-    /// snapshot's generation and identity are taken then.
-    public var beforeLearning: (@MainActor @Sendable () -> Void)? {
+    /// Awaited just before a request that tells the app the vault's state (an unlock, a status read, an owner check) is sent: the
+    /// push snapshot's generation and identity are taken, and have been when this returns.
+    public var beforeLearning: (@MainActor @Sendable () async -> Void)? {
         get { lock.withLock { beforeLearningStored } }
         set { lock.withLock { beforeLearningStored = newValue } }
+    }
+
+    /// Called when a status read has finished and the phase it read is set (the push snapshot writes from what it learned).
+    public var learnt: (@MainActor @Sendable () -> Void)? {
+        get { lock.withLock { learntStored } }
+        set { lock.withLock { learntStored = newValue } }
     }
 
     /// Called when what the keys part copies of the open session changed (the session keys, the relay URL or key, the opening's name).

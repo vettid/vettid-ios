@@ -151,7 +151,7 @@ extension VaultManager {
     func unlockStep(
         pin: String, options: UnlockOptions, path: UnlockSecretPath = .current, beforeOpen: @MainActor () async -> Void = {}
     ) async -> UnlockAttempt {
-        pushHooks.beforeLearning?()
+        await pushHooks.beforeLearning?()
         return await unlockOutcome(pin: pin, options: options, route: UnlockRoute(path: path), beforeOpen: beforeOpen).attempt
     }
 

@@ -102,7 +102,7 @@ public final class VaultDevice: @unchecked Sendable {
     /// written under ``pushLock``, a lock of its own, since the opening's name changes while ``mem`` is held.
     let pushLock = NSLock()
     var pushObserver: (@Sendable () -> Void)?
-    var pushFingerprint: [String]?
+    var pushFingerprint: [UInt8]?
     /// Told, before the relay message is acked, of every `vault.held` and `vault.locking` collected (``setInvalidationObserver(_:)``).
     var invalidationObserver: (@Sendable () -> Void)?
     let own: RelayClient

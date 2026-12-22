@@ -13,6 +13,6 @@ extension VaultManager {
         let hooks = pushHooks
         device.setPushSnapshotObserver { Task { @MainActor in hooks.changed?() } }
         device.setInvalidationObserver { hooks.invalidated?() }
-        ownerChecks.beforeLearning = { hooks.beforeLearning?() }
+        ownerChecks.beforeLearning = { await hooks.beforeLearning?() }
     }
 }
