@@ -275,21 +275,7 @@ public final class KeychainFileKeyHolder: FileKeyHolder, @unchecked Sendable {
                 break
             }
         }
-        // Never a fresh key while an old one exists anywhere the app can reach: it is used (and copied to the new group), and
-        // where it cannot be looked at, no key is made.
-        if let anywhere {
-            switch anywhere.lookup(protectedData) {
-            case .found(var old):
-                defer { Bytes.wipe(&old) }
-                guard old.count == 32 else { throw KeysError.corrupt("file key") }
-                _ = try? item.add(old)
-                return SymmetricKey(data: old)
-            case .unavailable:
-                throw KeysError.unavailable("file key")
-            case .missing:
-                break
-            }
-        }
+        if let old = try existingElsewhere() { return old }
         // Add-only: a key another caller added meanwhile is read back and used, never overwritten.
         var fresh = Randomness.bytes(32)
         defer { Bytes.wipe(&fresh) }
@@ -299,6 +285,23 @@ public final class KeychainFileKeyHolder: FileKeyHolder, @unchecked Sendable {
         }
         defer { Bytes.wipe(&bytes) }
         return SymmetricKey(data: bytes)
+    }
+
+    /// Never a fresh key while an old one exists anywhere the app can reach: that one is used (and copied to the new group); where it
+    /// cannot be looked at, no key is made. Nil when there is none.
+    private func existingElsewhere() throws -> SymmetricKey? {
+        guard let anywhere else { return nil }
+        switch anywhere.lookup(protectedData) {
+        case .found(var old):
+            defer { Bytes.wipe(&old) }
+            guard old.count == 32 else { throw KeysError.corrupt("file key") }
+            _ = try? item.add(old)
+            return SymmetricKey(data: old)
+        case .unavailable:
+            throw KeysError.unavailable("file key")
+        case .missing:
+            return nil
+        }
     }
 
     /// The new item holds [proven] (just read): the old item goes if it holds the same bytes. A different old item stays
