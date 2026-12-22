@@ -105,4 +105,30 @@ import Testing
         #expect(!f.exists(PushSnapshotStore.openName))
         #expect(try f.store.capture()?.generation == capture.generation + 1)
     }
+
+    @Test func theAppFindsWhatTheExtensionNotifiedAndNothingWhereThereIsNoLedger() throws {
+        let f = try Fixture()
+        // No keys part yet: nothing notified.
+        #expect(!f.store.wasNotified("m1"))
+        let capture = try f.store.storeKeys(sampleKeys)
+        #expect(!f.store.wasNotified("m1"))
+        let now = Date()
+        let key = try #require(try f.store.section { s -> String? in
+            guard case .part(let k) = try s.keys() else { return nil }
+            return k.hmacKey
+        })
+        try f.store.section { s in
+            var l = try s.ledger(identity: capture.identity, now: now)
+            l.record(.notified, try #require(HandledLedger.mac(.notified, "m1", key: key)), now: now)
+            try s.save(l)
+        }
+        #expect(f.store.wasNotified("m1", now: now) && !f.store.wasNotified("m2", now: now))
+        // Past its 7 days, or with a ledger that does not open, it is not found.
+        #expect(!f.store.wasNotified("m1", now: now.addingTimeInterval(8 * 86_400)))
+        try Data("garbage".utf8).write(to: f.url(PushSnapshotStore.handledName))
+        #expect(!f.store.wasNotified("m1", now: now))
+        // Where the directory is not there, nothing is made.
+        try FileManager.default.removeItem(at: f.directory)
+        #expect(!f.store.wasNotified("m1") && !f.exists(PushSnapshotStore.keysName))
+    }
 }

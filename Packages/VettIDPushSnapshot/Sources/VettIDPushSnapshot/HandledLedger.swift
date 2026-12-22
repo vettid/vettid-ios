@@ -135,6 +135,19 @@ extension PushSnapshotStore {
         try coordination.run(creating: creating) { try body(SnapshotSection(store: self)) }
     }
 
+    /// Whether the extension already notified [itemID] (its ledger, with the device key of the keys part): the app checks it before it
+    /// posts an item's notification, so that one the extension showed is not shown twice. False where there is no snapshot, keys
+    /// part or ledger, or when any of them cannot be read: the app then posts as it would without an extension.
+    public func wasNotified(_ itemID: String, now: Date = Date()) -> Bool {
+        guard exists else { return false }
+        let found: Bool? = try? section { s in
+            guard case .part(let keys) = try s.keys(),
+                  let mac = HandledLedger.mac(.notified, itemID, key: keys.hmacKey) else { return false }
+            return try s.ledger(identity: keys.identity, now: now).contains(.notified, mac, now: now)
+        }
+        return found ?? false
+    }
+
     /// Whether the snapshot's directory is there at all (the extension coordinates nothing before the app made it).
     public var exists: Bool { FileManager.default.fileExists(atPath: directory.path) }
 }

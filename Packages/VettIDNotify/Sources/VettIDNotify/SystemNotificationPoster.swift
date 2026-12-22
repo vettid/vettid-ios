@@ -179,6 +179,8 @@ public final class SystemNotificationPoster: NotificationPoster {
         center.removeDelivered(ids)
     }
 
+    /// Only delivered notifications are looked for: the app schedules no pending notification (every one is posted at once, with no
+    /// trigger), and the extension's are delivered ones, so there is nothing pending to remove for a lock, a hold or the cover.
     public func removeLeftovers() {
         sweeps += 1
         let since = posts

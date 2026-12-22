@@ -62,6 +62,9 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// the notifications that carry names are removed after (IOS-PLAN §6.9, 0.1.98; ``removeNamed()``). Unset where there is no
     /// snapshot: the notifications go at once.
     var eraseThenRemove: (@MainActor (FeedClearReason) -> Void)?
+    /// Whether the notification service extension already notified an item (its ledger, IOS-PLAN §6.9): such an item is not posted
+    /// again. Unset where there is no snapshot: nothing is notified by an extension, and every item posts.
+    var alreadyNotified: @MainActor (String) -> Bool = { _ in false }
     /// A choice of what notifications show, before it takes effect: the push snapshot is written with it first when it is narrower
     /// (IOS-PLAN §6.9), then [apply] runs. Unset where there is no snapshot.
     var settingChanging: (@MainActor (NotificationPreviews, @escaping @MainActor () -> Void) -> Void)?
@@ -122,7 +125,8 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
             canAlert: {
                 let s = await center.notificationSettings()
                 return Self.alerts(s.alertSetting, style: s.alertStyle)
-            }
+            },
+            alreadyNotified: { [weak self] in self?.alreadyNotified($0) ?? false }
         )
         self.notifier = notifier
         posting = { [weak notifier] in notifier?.posting($0) }
@@ -181,6 +185,7 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// The notifications that carry names or message text are removed (the push snapshot's open part is already erased).
+    /// Only delivered notifications go: the app schedules no pending ones (IOS-PLAN §6.9), and the extension's are delivered ones.
     func removeNamed() { notifier?.cleared() }
 
     /// The feed was cleared: what is owed its in-app banner stays through a hold, and goes with a vault lock or a wipe.

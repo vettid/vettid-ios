@@ -50,4 +50,16 @@ struct PushWiringSourceTests {
             "if PushPayload.suppressedInFront(content.userInfo) { return [] }",
         ])
     }
+
+    /// The notifier asks the extension's ledger before it posts an item (PUSH-GATEWAY §11.2 step 5), and the snapshot answers it.
+    @Test(.enabled(if: PushWiringSourceTests.onSimulator, "the sources are not on a phone"))
+    func theNotifierAsksTheExtensionsLedgerBeforePosting() throws {
+        try pinned("App/Composition/AppNotifications.swift", [
+            "alreadyNotified: { [weak self] in self?.alreadyNotified($0) ?? false }",
+        ])
+        try pinned("App/Composition/AppPushSnapshot.swift", [
+            "notifications.alreadyNotified = { [weak self] itemID in self?.alreadyNotified(itemID) ?? false }",
+            "return ledger.wasNotified(itemID)",
+        ])
+    }
 }
