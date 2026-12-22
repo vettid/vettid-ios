@@ -260,6 +260,8 @@ public struct DeviceEntry: Decodable, Equatable, Sendable {
     public let sessionExpiresAt: String?
     /// (0.27.0) Only on an Android app's entry with a recorded signer (§11.7.1).
     public let signer: DeviceSigner?
+    /// (§10.3, §14.1) The push registration in force, on the app's own entry only.
+    public let push: PushState?
 }
 
 public struct DeviceSigner: Decodable, Equatable, Sendable {
