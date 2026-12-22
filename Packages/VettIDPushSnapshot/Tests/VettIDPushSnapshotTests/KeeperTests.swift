@@ -1,0 +1,217 @@
+import CryptoKit
+import Foundation
+import Testing
+@testable import VettIDPushSnapshot
+
+/// A recording of what the keeper does around the snapshot's files.
+final class Recorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private(set) var events: [String] = []
+    func note(_ s: String) { lock.withLock { events.append(s) } }
+}
+
+@Suite struct KeeperTests {
+    let f: Fixture
+    let keeper: PushSnapshotKeeper
+    let recorder = Recorder()
+
+    init() throws {
+        f = try Fixture()
+        keeper = PushSnapshotKeeper(store: f.store)
+    }
+
+    func state(open: PushOpenInput? = sampleOpen(), keys: PushKeysInput = sampleKeys, on: Bool = true) -> PushSnapshotState {
+        PushSnapshotState(on: on, keys: keys, open: open)
+    }
+
+    func readOpen() throws -> PushOpenPart? {
+        if case .part(let p) = try f.store.readOpen(now: Date(), erasing: false) { return p }
+        return nil
+    }
+
+    @Test func aLearnedOpeningWritesBothPartsAndAChangeReplacesOnlyThat() throws {
+        keeper.beginLearning()
+        keeper.apply(state(), learned: true)
+        keeper.flush()
+        #expect(try readOpen()?.unlockID == "unlock-1")
+        var changed = sampleOpen()
+        changed.names.devices.append(PushDeviceName(id: "d2", name: "Mac"))
+        keeper.apply(state(open: changed), learned: false)
+        keeper.flush()
+        #expect(try readOpen()?.names?.devices.count == 2)
+        // A change for another unlock_id does not replace.
+        keeper.apply(state(open: sampleOpen(unlock: "other")), learned: false)
+        keeper.flush()
+        #expect(try readOpen()?.unlockID == "unlock-1")
+    }
+
+    @Test func nothingIsWrittenWhileApplePushIsOffOrBeforeAnyCapture() throws {
+        keeper.beginLearning()
+        keeper.apply(state(on: false), learned: true)
+        keeper.flush()
+        #expect(try f.store.readKeys() == .missing)
+        // A change before the app captured since its start writes the keys part but no open part.
+        let fresh = PushSnapshotKeeper(store: f.store)
+        fresh.apply(state(), learned: false)
+        fresh.flush()
+        #expect(try f.store.readKeys() != .missing)
+        #expect(try readOpen() == nil)
+        // Not even a learned state, without a capture.
+        fresh.apply(state(), learned: true)
+        fresh.flush()
+        #expect(try readOpen() == nil)
+    }
+
+    @Test func aCloseErasesFirstAndThenRemovesTheNamedNotifications() throws {
+        keeper.beginLearning()
+        keeper.apply(state(), learned: true)
+        keeper.flush()
+        let f = f
+        let recorder = recorder
+        keeper.removeNamed = {
+            // At the moment the removal runs the open part is gone and the generation is raised.
+            recorder.note(f.exists(PushSnapshotStore.openName) ? "removed-while-present" : "removed-after-erase")
+        }
+        keeper.closeOpen()
+        keeper.flush()
+        #expect(recorder.events == ["removed-after-erase"])
+        #expect(try f.store.capture()?.generation == 2)
+    }
+
+    @Test func everyEraseKindRemovesAfterErasingAndAWriteCapturedBeforeItIsDropped() throws {
+        keeper.beginLearning()
+        keeper.apply(state(), learned: true)
+        keeper.flush()
+        let dropped = Recorder()
+        keeper.onDropped = { dropped.note("dropped") }
+        keeper.closeOpen()
+        // A change after the lock, on the capture from before it: nothing is written.
+        keeper.apply(state(), learned: false)
+        keeper.flush()
+        #expect(try readOpen() == nil)
+        // Learning again takes a new capture and writes.
+        keeper.beginLearning()
+        keeper.apply(state(), learned: true)
+        keeper.flush()
+        #expect(try readOpen() != nil)
+        // The extension (or another erase) moved the generation after this capture: the write is dropped and reported.
+        try f.store.eraseOpen()
+        keeper.apply(state(), learned: true)
+        keeper.flush()
+        #expect(try readOpen() == nil)
+        #expect(dropped.events == ["dropped"])
+    }
+
+    @Test func eraseAllRemovesEverythingThenTheNotifications() throws {
+        keeper.beginLearning()
+        keeper.apply(state(), learned: true)
+        keeper.flush()
+        let f = f
+        let recorder = recorder
+        keeper.removeNamed = { recorder.note(f.exists(PushSnapshotStore.keysName) ? "keys-present" : "keys-gone") }
+        keeper.eraseAll()
+        keeper.flush()
+        #expect(recorder.events == ["keys-gone"])
+        #expect(try f.store.readKeys() == .missing && !f.wrapper.hasKey)
+        // The keys part is made anew by the next write: a new identity.
+        keeper.beginLearning()
+        keeper.apply(state(), learned: true)
+        keeper.flush()
+        #expect(try readOpen()?.generation == 1)
+    }
+
+    @Test func aLaunchErasesTheOpenPartAndKeepsTheKeysPart() throws {
+        keeper.beginLearning()
+        keeper.apply(state(), learned: true)
+        keeper.flush()
+        let recorder = recorder
+        keeper.removeNamed = { recorder.note("removed") }
+        keeper.launch()
+        keeper.flush()
+        #expect(try readOpen() == nil)
+        #expect(try f.store.readKeys() != .missing)
+        #expect(recorder.events == ["removed"])
+    }
+
+    @Test func aNarrowerSettingIsWrittenBeforeItTakesEffect() throws {
+        keeper.beginLearning()
+        keeper.apply(state(open: sampleOpen(previews: .namesAndText), keys: keysWith(.namesAndText)), learned: true)
+        keeper.flush()
+        let f = f
+        let recorder = recorder
+        // Narrowing to Names: the files say so by the time the removal of what shows more runs.
+        keeper.narrow(state(open: sampleOpen(previews: .names), keys: keysWith(.names))) {
+            guard case .part(let keys) = try? f.store.readKeys(),
+                  case .part(let open) = try? f.store.readOpen(now: Date(), erasing: false) else { return }
+            recorder.note("then keys=\(keys.previews.rawValue) names=\(open.previewNames) text=\(open.previewText)")
+        }
+        keeper.flush()
+        #expect(recorder.events == ["then keys=names names=true text=false"])
+        // To Nothing: no names left in the open part.
+        keeper.narrow(state(open: sampleOpen(previews: .nothing), keys: keysWith(.nothing))) {
+            guard case .part(let open) = try? f.store.readOpen(now: Date(), erasing: false) else { return }
+            recorder.note("nothing names=\(open.names == nil)")
+        }
+        keeper.flush()
+        #expect(recorder.events.last == "nothing names=true")
+    }
+
+    @Test func aFailedRaiseDeletesThePartAndIsMadeAgainBeforeAnythingIsWritten() throws {
+        keeper.beginLearning()
+        keeper.apply(state(), learned: true)
+        keeper.flush()
+        let before = try #require(try f.store.capture())
+        // The key cannot be read now: the generation cannot be raised.
+        let switchable = SwitchableKey()
+        let broken = PushSnapshotStore(directory: f.directory, keys: switchable, wrapper: f.wrapper, coordination: NoCoordination())
+        let failing = PushSnapshotKeeper(store: broken)
+        let removed = Recorder()
+        failing.removeNamed = { removed.note("removed") }
+        switchable.fail = true
+        failing.closeOpen()
+        failing.flush()
+        // The part is gone and the notifications are removed all the same.
+        #expect(removed.events == ["removed"])
+        #expect(!f.exists(PushSnapshotStore.openName))
+        switchable.fail = false
+        #expect(try f.store.capture() == before)
+        // The next write first makes the erase again: the generation is raised.
+        failing.beginLearning()
+        failing.apply(state(), learned: true)
+        failing.flush()
+        #expect(try f.store.capture()?.generation == before.generation + 1)
+    }
+
+    @Test func theCoverStartsAtTheBackgroundPlusTheTimeoutOrInFrontAtLeastTwoMinutes() {
+        let backgrounded = PushCoverRule.cover(timeout: 300, backgroundedAt: 1000, now: 5000, boot: "b")
+        #expect(backgrounded == PushCover(boot: "b", at: 1300))
+        #expect(PushCoverRule.cover(timeout: 0, backgroundedAt: 1000, now: 5000, boot: "b") == PushCover(boot: "b", at: 1000))
+        #expect(PushCoverRule.cover(timeout: 60, backgroundedAt: nil, now: 5000, boot: "b") == PushCover(boot: "b", at: 5120))
+        #expect(PushCoverRule.cover(timeout: 900, backgroundedAt: nil, now: 5000, boot: "b") == PushCover(boot: "b", at: 5900))
+        // No app lock: no cover. A boot that cannot be read: none either.
+        #expect(PushCoverRule.cover(timeout: nil, backgroundedAt: nil, now: 5000, boot: "b") == nil)
+        #expect(PushCoverRule.cover(timeout: 300, backgroundedAt: nil, now: 5000, boot: "") == nil)
+        #expect(!PushClock.boot().isEmpty)
+        #expect(PushClock.now() > 0)
+    }
+
+    func keysWith(_ p: PushPreviews) -> PushKeysInput {
+        var k = sampleKeys
+        k.previews = p
+        return k
+    }
+}
+
+final class SwitchableKey: SnapshotKeyProvider, @unchecked Sendable {
+    private let lock = NSLock()
+    private var failing = false
+    var fail: Bool {
+        get { lock.withLock { failing } }
+        set { lock.withLock { failing = newValue } }
+    }
+
+    func key() throws -> SymmetricKey {
+        if fail { throw PushSnapshotError.unavailable }
+        return SymmetricKey(data: Array(repeating: 7, count: 32))
+    }
+}
