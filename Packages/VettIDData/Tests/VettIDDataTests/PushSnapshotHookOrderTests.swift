@@ -29,7 +29,8 @@ import VettIDDataTesting
         try await m.enroll(pin: pin) { _ in }
         try await m.createCredential(password: "correct horse battery", backup: true, pin: pin) { _ in }
         try await m.finishSetup()
-        // The opening's own reads have finished.
+        // The opening's own reads have finished (waited for, not guessed: a loaded machine takes seconds).
+        await m.listsRead?.value
         try await Task.sleep(for: .milliseconds(800))
         let log = Log()
         let service = service

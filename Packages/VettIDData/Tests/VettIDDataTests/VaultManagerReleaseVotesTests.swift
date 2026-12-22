@@ -67,6 +67,9 @@ import VettIDDataTesting
         service.release3ListedAs = 3
         // The read that verifies it (Try again, or the retry's own).
         await m.releaseUpdate.refreshOffer()
+        // The lists are read again when the hold ends and the site's work starts after them: wait for that read itself (on a loaded
+        // machine, as the whole package makes, it takes far longer than any fixed wait), then for the site.
+        await m.listsRead?.value
         #expect(await eventually { site.reads.contains("services.json") })
         #expect(watch.duringCheck == 0 && !m.featuresGated())
     }
