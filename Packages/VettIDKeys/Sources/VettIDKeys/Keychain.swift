@@ -12,6 +12,10 @@ public struct KeychainItem: Sendable {
     public let account: String
     /// `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` or `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`.
     public let accessible: Accessible
+    /// The keychain access group the item names (`kSecAttrAccessGroup`); nil: the app's default group, its own (the first of its
+    /// entitlements). The push-only group (PUSH-GATEWAY §10.4) is named on every item in it, and the app's own group on the
+    /// item the migration reads from it, so that neither lookup finds the other's.
+    public let accessGroup: String?
 
     public enum Accessible: Sendable {
         case afterFirstUnlockThisDeviceOnly
@@ -25,19 +29,22 @@ public struct KeychainItem: Sendable {
         }
     }
 
-    public init(account: String, accessible: Accessible) {
+    public init(account: String, accessible: Accessible, accessGroup: String? = nil) {
         self.account = account
         self.accessible = accessible
+        self.accessGroup = accessGroup
     }
 
     private var base: [CFString: Any] {
-        [
+        var q: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: Self.service,
             kSecAttrAccount: account,
             kSecUseDataProtectionKeychain: true,
             kSecAttrSynchronizable: false,
         ]
+        if let accessGroup { q[kSecAttrAccessGroup] = accessGroup }
+        return q
     }
 
     /// What the lookup itself answered (`errSecItemNotFound` is "no such item"; every other error is "failed").
@@ -88,6 +95,28 @@ public struct KeychainItem: Sendable {
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw KeysError.unavailable("keychain item \(account)")
         }
+    }
+}
+
+/// One keychain item as the file key's migration uses it (a fake in the tests).
+public protocol KeychainSlot: Sendable {
+    func lookup(_ protectedData: any ProtectedData) -> ItemLookup<[UInt8]>
+    /// Adds the item only if there is none: false when one already exists.
+    func add(_ value: [UInt8]) throws -> Bool
+    func delete() throws
+}
+
+extension KeychainItem: KeychainSlot {}
+
+/// The two keychain access groups the app lists (PUSH-GATEWAY §10.4, IOS-PLAN §6.9, 0.1.98): its own, the default and first in
+/// its entitlements, and the push-only group it shares with the notification service extension.
+public struct KeychainGroups: Sendable, Equatable {
+    public let app: String
+    public let push: String
+
+    public init(app: String, push: String) {
+        self.app = app
+        self.push = push
     }
 }
 
@@ -143,16 +172,39 @@ public struct KeychainEraser: KeyEraser {
 /// The key of the encrypted files (``EncryptedFileStore``): 32 random bytes in the keychain,
 /// `AfterFirstUnlockThisDeviceOnly` (the collector reads files while the phone is locked), made only when the lookup
 /// genuinely found none. Mirrors vettid-android `KeystoreFileStore.ALIAS`.
+///
+/// With [groups] (IOS-PLAN §6.9, 0.1.98) the key lives in the **push-only access group**, shared with the notification service
+/// extension, and an install that still has it in the app's own group is migrated, crash-safe at every step: the key is read
+/// from the old place, added to the new group, read back from it and compared, and only then is the old item deleted. A crash
+/// leaves the old item alone, or both items equal (the next call deletes the old one); the key is never in neither. Idempotent.
+/// (chosen; not in the spec) Two items that differ are never both kept in use: the push-only group's wins and the old item is
+/// left where it is, so nothing is deleted that was not proven copied.
 public final class KeychainFileKeyHolder: FileKeyHolder, @unchecked Sendable {
     public static let account = "vettid.local_files.v1"
 
-    private let item: KeychainItem
+    private let item: any KeychainSlot
+    /// The item in the app's own group, read to migrate; nil without groups.
+    private let legacy: (any KeychainSlot)?
     private let protectedData: any ProtectedData
     private let lock = NSLock()
+    /// The old item is known to be gone (this process): no more lookups of it.
+    private var legacyGone = false
 
-    public init(account: String = KeychainFileKeyHolder.account, protectedData: any ProtectedData) {
-        item = KeychainItem(account: account, accessible: .afterFirstUnlockThisDeviceOnly)
+    public init(
+        account: String = KeychainFileKeyHolder.account, protectedData: any ProtectedData, groups: KeychainGroups? = nil
+    ) {
+        item = KeychainItem(account: account, accessible: .afterFirstUnlockThisDeviceOnly, accessGroup: groups?.push)
+        legacy = groups.map { KeychainItem(account: account, accessible: .afterFirstUnlockThisDeviceOnly, accessGroup: $0.app) }
         self.protectedData = protectedData
+        legacyGone = groups == nil
+    }
+
+    /// The two slots, for the tests.
+    init(item: any KeychainSlot, legacy: (any KeychainSlot)?, protectedData: any ProtectedData) {
+        self.item = item
+        self.legacy = legacy
+        self.protectedData = protectedData
+        legacyGone = legacy == nil
     }
 
     public func key() throws -> SymmetricKey {
@@ -161,24 +213,95 @@ public final class KeychainFileKeyHolder: FileKeyHolder, @unchecked Sendable {
             case .found(var bytes):
                 defer { Bytes.wipe(&bytes) }
                 guard bytes.count == 32 else { throw KeysError.corrupt("file key") }
+                finishMigration(proven: bytes)
                 return SymmetricKey(data: bytes)
             case .missing:
-                // Add-only: a key another caller added meanwhile is read back and used, never overwritten.
-                var fresh = Randomness.bytes(32)
-                defer { Bytes.wipe(&fresh) }
-                if try item.add(fresh) { return SymmetricKey(data: fresh) }
-                guard case .found(var bytes) = item.lookup(protectedData), bytes.count == 32 else {
-                    throw KeysError.unavailable("file key")
-                }
-                defer { Bytes.wipe(&bytes) }
-                return SymmetricKey(data: bytes)
+                return try missing()
             case .unavailable:
                 throw KeysError.unavailable("file key")
             }
         }
     }
 
-    public func deleteAll() throws { try lock.withLock { try item.delete() } }
+    /// The key as it stands, never made: nil when it is genuinely missing in both places. For code that must not create one
+    /// (an erase).
+    public func existingKey() throws -> SymmetricKey? {
+        try lock.withLock {
+            switch item.lookup(protectedData) {
+            case .found(var bytes):
+                defer { Bytes.wipe(&bytes) }
+                guard bytes.count == 32 else { throw KeysError.corrupt("file key") }
+                return SymmetricKey(data: bytes)
+            case .unavailable:
+                throw KeysError.unavailable("file key")
+            case .missing:
+                guard let legacy, !legacyGone else { return nil }
+                switch legacy.lookup(protectedData) {
+                case .found(var bytes):
+                    defer { Bytes.wipe(&bytes) }
+                    guard bytes.count == 32 else { throw KeysError.corrupt("file key") }
+                    return SymmetricKey(data: bytes)
+                case .missing: return nil
+                case .unavailable: throw KeysError.unavailable("file key")
+                }
+            }
+        }
+    }
+
+    /// The new group has no key: migrate the old one, or make a fresh one when neither exists.
+    private func missing() throws -> SymmetricKey {
+        if let legacy, !legacyGone {
+            switch legacy.lookup(protectedData) {
+            case .found(var old):
+                defer { Bytes.wipe(&old) }
+                guard old.count == 32 else { throw KeysError.corrupt("file key") }
+                // Add-only, then read back: the old item is deleted only once the new one is read and equal.
+                _ = try item.add(old)
+                guard case .found(var copied) = item.lookup(protectedData), copied == old else {
+                    throw KeysError.unavailable("file key")
+                }
+                defer { Bytes.wipe(&copied) }
+                finishMigration(proven: copied)
+                return SymmetricKey(data: copied)
+            case .unavailable:
+                throw KeysError.unavailable("file key")
+            case .missing:
+                break
+            }
+        }
+        // Add-only: a key another caller added meanwhile is read back and used, never overwritten.
+        var fresh = Randomness.bytes(32)
+        defer { Bytes.wipe(&fresh) }
+        if try item.add(fresh) { return SymmetricKey(data: fresh) }
+        guard case .found(var bytes) = item.lookup(protectedData), bytes.count == 32 else {
+            throw KeysError.unavailable("file key")
+        }
+        defer { Bytes.wipe(&bytes) }
+        return SymmetricKey(data: bytes)
+    }
+
+    /// The new item holds [proven] (just read): the old item goes if it holds the same bytes. A different old item stays
+    /// (see the type's note); one that cannot be deleted now is tried again by the next call.
+    private func finishMigration(proven: [UInt8]) {
+        guard let legacy, !legacyGone else { return }
+        switch legacy.lookup(protectedData) {
+        case .found(let old):
+            guard old == proven else { return }
+            if (try? legacy.delete()) != nil { legacyGone = true }
+        case .missing:
+            legacyGone = true
+        case .unavailable:
+            return
+        }
+    }
+
+    /// Deletes the key in both places (a wipe).
+    public func deleteAll() throws {
+        try lock.withLock {
+            try item.delete()
+            try legacy?.delete()
+        }
+    }
 }
 
 /// Wrapped seeds in the keychain (ciphertext only; the wrapping key comes from a hardware key agreement),

@@ -232,3 +232,21 @@ public final class PushSnapshotStore: @unchecked Sendable {
 
     static func newIdentity() -> String { randomBytes(16).map { String(format: "%02x", $0) }.joined() }
 }
+
+extension PushSnapshotStore {
+    /// The first-run cleanup's and a wipe's erase of the app group's files (IOS-PLAN §6.9: "the first-run cleanup covers that
+    /// group and the app group's files"): everything ``eraseAll()`` removes, best effort and with the generation raised first
+    /// when the key is still readable, then the whole directory, whatever it holds (a stale file, a temporary file of an
+    /// interrupted write). Throws only when the directory cannot be removed. Idempotent.
+    public func eraseDirectory() throws {
+        // The key may be gone or unreadable (a stale installation): the files go all the same.
+        try? eraseAll()
+        do {
+            try FileManager.default.removeItem(at: directory)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+            return
+        } catch {
+            throw PushSnapshotError.unavailable
+        }
+    }
+}

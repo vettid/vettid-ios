@@ -206,3 +206,28 @@ import Testing
         #expect(throws: PushSnapshotError.self) { try timed.run { throw PushSnapshotError.unavailable } }
     }
 }
+
+@Suite struct DirectoryEraseTests {
+    @Test func theCleanupRemovesTheWholeDirectoryAndTheKeyWhateverIsInIt() throws {
+        let f = try Fixture()
+        let capture = try f.store.storeKeys(sampleKeys)
+        _ = try f.store.writeOpen(sampleOpen(), capture: capture, mode: .create)
+        try Data("stale".utf8).write(to: f.url("stray-file"))
+        try Data("tmp".utf8).write(to: f.url(".open.1234.tmp"))
+        try f.store.eraseDirectory()
+        #expect(!FileManager.default.fileExists(atPath: f.directory.path))
+        #expect(!f.wrapper.hasKey)
+        // Nothing there: nothing to do, no error.
+        try f.store.eraseDirectory()
+    }
+
+    @Test func theCleanupGoesOnWhenTheKeyCannotBeRead() throws {
+        let f = try Fixture()
+        _ = try f.store.storeKeys(sampleKeys)
+        let switchable = SwitchableKey()
+        let blind = PushSnapshotStore(directory: f.directory, keys: switchable, wrapper: f.wrapper, coordination: NoCoordination())
+        switchable.fail = true
+        try blind.eraseDirectory()
+        #expect(!FileManager.default.fileExists(atPath: f.directory.path))
+    }
+}
