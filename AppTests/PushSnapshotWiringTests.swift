@@ -148,16 +148,22 @@ import VettIDPushSnapshot
     @Test func aWrittenOpenPartGivesTheNextDropItsReread() {
         var t = LearnTracker()
         t.needs = true
-        #expect(t.learned(.dropped), "the first drop asks")
-        #expect(!t.learned(.dropped), "the second, with no write between, does not")
-        #expect(!t.noCapture())
+        let first = t.learned(.dropped)
+        let second = t.learned(.dropped)
+        let noCapture = t.noCapture()
+        #expect(first, "the first drop asks")
+        #expect(!second, "the second, with no write between, does not")
+        #expect(!noCapture)
         #expect(t.needs)
-        #expect(!t.learned(.wroteOpen) && !t.needs && !t.tried)
-        #expect(t.learned(.dropped), "after a write, the next drop asks again")
+        let wrote = t.learned(.wroteOpen)
+        #expect(!wrote && !t.needs && !t.tried)
+        let again = t.learned(.dropped)
+        #expect(again, "after a write, the next drop asks again")
         // A write with no open part leaves the learning open and asks nothing.
         var u = LearnTracker()
         u.needs = true
-        #expect(!u.learned(.noOpen) && u.needs && !u.tried)
+        let none = u.learned(.noOpen)
+        #expect(!none && u.needs && !u.tried)
     }
 
     // MARK: Pinned lines
