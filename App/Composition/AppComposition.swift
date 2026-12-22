@@ -45,6 +45,9 @@ final class AppComposition {
     let releaseInbox = ReleaseUpdateInbox()
     /// The feed's notifications (IOS-PLAN §6.7): the notifier, the taps, "Show in notifications".
     let notifications = AppNotifications()
+    /// Apple push (PUSH-GATEWAY §5, §11.2): this phone's token registered with its vault, at every open of the vault, once the
+    /// iPhone allows notifications. Memory only.
+    let push: PushRegistrar
     /// Calls over the open vault (CALLS-PLAN C1), in every configuration: the call logic is built when the vault opens and
     /// stopped when it does not, with the WebRTC media engine, CallKit and the microphone gate.
     let calls: CallsHost
@@ -125,9 +128,23 @@ final class AppComposition {
             ),
             keys: hardware.appLock
         )
+        push = Self.pushRegistrar(vault, notifications)
         // The photos decoded for the lists are vault content: dropped with the connections (lock, hold) and at a wipe.
         vault.connections.onForgetAll = { ProfilePhotoCache.shared.clear() }
         resetOnWipe()
+    }
+
+    /// The push registrar over [vault], for this app's bundle id and APNs environment (``PushEnvironment``), told when the vault opens
+    /// and what the iPhone allows ([notifications]).
+    private static func pushRegistrar(_ vault: VaultManager, _ notifications: AppNotifications) -> PushRegistrar {
+        let push = PushRegistrar(
+            vault: vault.pushVaultOps(), appID: Bundle.main.bundleIdentifier ?? "", environment: PushEnvironment.current(),
+            // The OS answers in the app delegate (``AppDelegate``): with the token, or not at all.
+            requestToken: { UIApplication.shared.registerForRemoteNotifications() }
+        )
+        vault.push = push
+        notifications.allowedChanged = { push.setAllowed($0) }
+        return push
     }
 
     /// A wipe resets what lives in memory: the app lock, a setup link waiting for the welcome screen, a canary manifest
@@ -137,11 +154,13 @@ final class AppComposition {
         let inbox = inbox
         let canaryInbox = canaryInbox
         let notifications = notifications
+        let push = push
         vault.onWipe {
             lock.reset()
             inbox.consume()
             canaryInbox.reset()
             notifications.reset()
+            push.reset()
             ProfilePhotoCache.shared.clear()
         }
     }

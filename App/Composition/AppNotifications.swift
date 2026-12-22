@@ -60,6 +60,9 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     private(set) var notifier: FeedNotifier?
     /// The member allowed notifications for VettID (read at launch, on each return to the foreground and after the ask).
     private var allowed = false
+    /// Told whenever the iPhone's answer is read (at launch, on each return to the foreground, after the ask): Apple push asks for
+    /// its token once notifications are allowed (``PushRegistrar/setAllowed(_:)``).
+    var allowedChanged: @MainActor (Bool) -> Void = { _ in }
     /// Whether a notification's banner shows now (allowed, the alert setting on and the banner style not None), from the same
     /// reads; nil while a read is under way or before the first: unknown, so a banner handed over then is not counted as
     /// delivered (IOS-PLAN 0.1.96 §4.12).
@@ -225,6 +228,7 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
             self?.bannersAllowed = nil
             let s = await UNUserNotificationCenter.current().notificationSettings()
             self?.allowed = Self.allows(s.authorizationStatus)
+            self?.allowedChanged(Self.allows(s.authorizationStatus))
             self?.bannersAllowed = Self.allows(s.authorizationStatus) && Self.alerts(s.alertSetting, style: s.alertStyle)
         }
     }
@@ -276,6 +280,9 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
         let content = notification.request.content
+        // The gateway's wake (PUSH-GATEWAY §11.2): with the app in front its collector already shows what is new, so the wake's
+        // fallback text is not shown.
+        if PushPayload.suppressedInFront(content.userInfo) { return [] }
         let level = content.interruptionLevel
         guard let request = SystemNotificationPoster.request(content.userInfo) else {
             return SystemNotificationPoster.presentation(level)
