@@ -67,7 +67,7 @@ import VettIDVault
     @Test func nothingIsThePublicFormOfItsCategory() {
         let b = WakeContent.items([item("m1", "message.received")], texts: [:], mode: open(.nothing), setting: .nothing)
         #expect(b.notifications.first?.title == "New activity in VettID")
-        #expect(b.notifications.first?.names == false && b.notifications.first?.userInfo.isEmpty == true)
+        #expect(b.notifications.first?.names == false && !PushPayload.carriesNames(b.notifications.first?.userInfo ?? [:]))
         let alarm = WakeContent.items([item("a1", "credential.alarm", connection: nil)], texts: [:], mode: open(.nothing), setting: .nothing)
         #expect(alarm.notifications.first?.title == "VettID needs your attention")
     }
@@ -161,8 +161,36 @@ import VettIDVault
         let named = WakeNotification(identifier: "i", category: .messages, title: "t", names: true, itemID: "m1")
         #expect(PushPayload.carriesNames(named.userInfo) && named.userInfo[PushPayload.itemKey] as? String == "m1")
         let plain = WakeNotification(identifier: "i", category: .messages, title: "t", names: false, itemID: "m1")
-        #expect(!PushPayload.carriesNames(plain.userInfo) && plain.itemID == nil && plain.userInfo.isEmpty)
+        #expect(!PushPayload.carriesNames(plain.userInfo) && plain.itemID == nil && plain.userInfo[PushPayload.itemKey] == nil)
         #expect(!"\(named)".contains("t") || "\(named)" == "WakeNotification(messages)")
+    }
+
+    @Test func everyNotificationIsMarkedAsTheExtensionsSoThatTheAppHidesItInFront() {
+        for names in [true, false] {
+            let n = WakeNotification(identifier: "i", category: .messages, title: "t", names: names, itemID: "m1")
+            #expect(PushPayload.suppressedInFront(n.userInfo))
+        }
+        #expect(PushPayload.suppressedInFront(WakeContent.lockNotice(idle: false, setting: .names).userInfo))
+        #expect(PushPayload.suppressedInFront(WakeContent.checkDue(nil, setting: .names).userInfo))
+    }
+
+    @Test func aRequestsNotificationCarriesTheRequestMarksOfTheAppsOwn() {
+        var ask = item("g1", "grant.request", ref: "r1")
+        ask.count = nil
+        let b = WakeContent.items([ask], texts: [:], mode: open(.names), setting: .names)
+        let info = b.notifications.first?.userInfo ?? [:]
+        #expect(info[PushPayload.kindKey] as? String == "grant.request" && info[PushPayload.refKey] as? String == "r1")
+        #expect(info[PushPayload.connectionKey] as? String == "c1" && info[PushPayload.itemKey] as? String == "g1")
+        #expect(info[PushPayload.laterAskKey] == nil)
+        // A batch's later ask carries its count; a message carries no request mark.
+        var later = item("g2", "grant.request", ref: "r2")
+        later.count = 3
+        #expect(WakeContent.items([later], texts: [:], mode: open(.names), setting: .names).notifications.first?.userInfo[PushPayload.laterAskKey] as? Int == 3)
+        let message = WakeContent.items([item("m1", "message.received", ref: "x")], texts: [:], mode: open(.names), setting: .names)
+        #expect(message.notifications.first?.userInfo[PushPayload.kindKey] == nil)
+        // The public form carries none.
+        let pub = WakeContent.items([ask], texts: [:], mode: open(.nothing), setting: .nothing)
+        #expect(pub.notifications.first?.userInfo[PushPayload.kindKey] == nil)
     }
 
     @Test func theCheckDueNoticeSaysCountsOnly() {

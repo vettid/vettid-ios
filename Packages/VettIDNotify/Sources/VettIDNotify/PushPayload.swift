@@ -29,6 +29,16 @@ public enum PushPayload: Equatable, Sendable {
     /// for that reason.
     public static let namesKey = "vettid.names"
 
+    /// The `userInfo` keys of a request's notification (IOS-PLAN 0.1.95 §4.12): the app's poster and the extension set the same ones.
+    public static let kindKey = "vettid.kind"
+    public static let refKey = "vettid.ref"
+    public static let connectionKey = "vettid.connection"
+    public static let laterAskKey = "vettid.later_ask"
+
+    /// The `userInfo` key marking a notification the extension built (all of its notifications carry it): the app does not show
+    /// them while it is in front, where its own collector shows what is new (PUSH-GATEWAY §11.2).
+    public static let extensionKey = "vettid.extension"
+
     /// Whether [userInfo] marks a notification that carries names or message text.
     public static func carriesNames(_ userInfo: [AnyHashable: Any]) -> Bool { userInfo[namesKey] as? Bool == true }
 
@@ -45,5 +55,8 @@ public enum PushPayload: Equatable, Sendable {
     }
 
     /// Whether a notification about to be shown while the app is in front is the gateway's wake, which is not shown then.
-    public static func suppressedInFront(_ userInfo: [AnyHashable: Any]) -> Bool { classify(userInfo) == .wake }
+    /// The extension's own notifications are not shown then either: with the app in front they would repeat what its collector shows.
+    public static func suppressedInFront(_ userInfo: [AnyHashable: Any]) -> Bool {
+        classify(userInfo) == .wake || userInfo[extensionKey] as? Bool == true
+    }
 }

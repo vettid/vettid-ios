@@ -46,6 +46,9 @@ public final class FeedNotifier {
     /// after a `vote.result` item arrived.
     private let refreshVotes: @MainActor () async -> Bool
     private let voteListWait: Duration
+    /// Whether the notification service extension already notified the item (its ledger of HMACs, IOS-PLAN §6.9; PUSH-GATEWAY §11.2
+    /// step 5): such an item is not posted again by an arrival (a replay of a waiting ask is posted all the same).
+    private let alreadyNotified: @MainActor (_ itemID: String) -> Bool
     /// The item notifications this process posted that may still show.
     private(set) var posted = Set<String>()
     /// Each posted notification's posting, numbered in order: a notification replaced in place gets a new one.
@@ -81,8 +84,10 @@ public final class FeedNotifier {
         messageText: @escaping @MainActor (_ connectionID: String, _ messageID: String) -> String?,
         refreshVotes: @escaping @MainActor () async -> Bool,
         voteListWait: Duration,
-        canAlert: @escaping @MainActor () async -> Bool = { true }
+        canAlert: @escaping @MainActor () async -> Bool = { true },
+        alreadyNotified: @escaping @MainActor (_ itemID: String) -> Bool = { _ in false }
     ) {
+        self.alreadyNotified = alreadyNotified
         self.canAlert = canAlert
         self.refreshVotes = refreshVotes
         self.voteListWait = voteListWait
@@ -241,6 +246,8 @@ public final class FeedNotifier {
     private func deliver(_ item: FeedItem, votesFresh: Bool, replay: Bool) -> Int? {
         // Looked at again: the item may have been read, or its screen opened, while the list was read.
         guard let category = NotificationMapping.category(item), notifiable(item) else { return nil }
+        // The extension notified it already, and the app was not open to show it (a replay is posted on purpose).
+        guard replay || !alreadyNotified(item.itemID) else { return nil }
         let p = previews()
         let text: String? = if p == .namesAndText, item.kind == "message.received", let c = item.connectionID, let m = item.ref {
             messageText(c, m)

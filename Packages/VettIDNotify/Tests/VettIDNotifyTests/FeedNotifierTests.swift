@@ -64,8 +64,9 @@ import VettIDVault
             messageText: { [unowned self] _, _ in text },
             refreshVotes: { [unowned self] in await refreshVotes() },
             voteListWait: .milliseconds(150),
-            canAlert: { [unowned self] in bannersOn }
+            canAlert: { [unowned self] in bannersOn }, alreadyNotified: { [unowned self] in notified.contains($0) }
         )
+        var notified = Set<String>() // the items the extension's ledger holds
 
         func refreshVotes() async -> Bool {
             votesRead += 1

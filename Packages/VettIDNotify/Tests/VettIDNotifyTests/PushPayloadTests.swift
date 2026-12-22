@@ -39,7 +39,20 @@ import Testing
         #expect(!PushPayload.suppressedInFront([:]))
     }
 
+    @Test func theExtensionsOwnNotificationsAreHiddenInFrontToo() {
+        #expect(PushPayload.suppressedInFront([PushPayload.extensionKey: true, PushPayload.itemKey: "m1"]))
+        let off: [AnyHashable: Any] = [PushPayload.extensionKey: false, PushPayload.itemKey: "m1"]
+        #expect(!PushPayload.suppressedInFront(off))
+        #expect(!PushPayload.suppressedInFront([PushPayload.itemKey: "m1"]), "the app's own notification is judged by its screen")
+    }
+
     #if os(iOS)
+    @Test func theRequestKeysArethePostersOwn() {
+        #expect(PushPayload.kindKey == SystemNotificationPoster.kindKey && PushPayload.refKey == SystemNotificationPoster.refKey)
+        #expect(PushPayload.connectionKey == SystemNotificationPoster.connectionKey)
+        #expect(PushPayload.laterAskKey == SystemNotificationPoster.laterAskKey)
+    }
+
     @Test func theItemKeyIsThePostersOwn() {
         #expect(PushPayload.itemKey == SystemNotificationPoster.itemKey)
     }

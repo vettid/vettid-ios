@@ -17,9 +17,13 @@ public struct WakeNotification: Equatable, Sendable, CustomStringConvertible, Cu
     public var names: Bool
     /// A tap opens that feed item; set only for a notification that names.
     public var itemID: String?
+    /// A request's feed item (its kind, `ref` and connection), as the app's own poster marks a request's notification (IOS-PLAN
+    /// 0.1.95 §4.12), so that a tap and the app's banner choice treat it as the request. Set only with the item, so only when it names.
+    public var request: RequestMark?
 
     public init(
-        identifier: String, category: NotifyCategory, title: String, body: String? = nil, names: Bool = false, itemID: String? = nil
+        identifier: String, category: NotifyCategory, title: String, body: String? = nil, names: Bool = false, itemID: String? = nil,
+        request: RequestMark? = nil
     ) {
         self.identifier = identifier
         self.category = category
@@ -27,6 +31,7 @@ public struct WakeNotification: Equatable, Sendable, CustomStringConvertible, Cu
         self.body = body
         self.names = names
         self.itemID = names ? itemID : nil
+        self.request = names ? request : nil
     }
 
     /// The category's sound (a bundled file, set here, never from a payload; nil: none).
@@ -35,12 +40,18 @@ public struct WakeNotification: Equatable, Sendable, CustomStringConvertible, Cu
     /// One thread per category (PUSH-GATEWAY §11.2 step 4).
     public var threadIdentifier: String { category.identifier }
 
-    /// The notification's `userInfo`: the marks of a notification that names (the item a tap opens, and the removal's mark); none
-    /// for one that does not.
+    /// The notification's `userInfo`: the extension's mark (the app does not show it while it is in front), and for a notification
+    /// that names the marks the removal and a tap use: the item, and a request's kind, `ref` and connection.
     public var userInfo: [AnyHashable: Any] {
-        var info: [AnyHashable: Any] = [:]
+        var info: [AnyHashable: Any] = [PushPayload.extensionKey: true]
         if names { info[PushPayload.namesKey] = true }
         if let itemID { info[PushPayload.itemKey] = itemID }
+        if let r = request {
+            info[PushPayload.kindKey] = r.kind
+            info[PushPayload.refKey] = r.ref
+            if let c = r.connectionID { info[PushPayload.connectionKey] = c }
+            if let n = r.laterAsk { info[PushPayload.laterAskKey] = n }
+        }
         return info
     }
 

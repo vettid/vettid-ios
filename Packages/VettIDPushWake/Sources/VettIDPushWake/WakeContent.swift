@@ -154,8 +154,16 @@ public enum WakeContent {
         let n = NotificationContent.of(item, category: category, previews: rules.previews, names: rules.names, messageText: text)
         // With no open part there are no names to show: the alarm's title names nobody, and it is never removed for that reason.
         return WakeNotification(
-            identifier: id, category: category, title: n.title, body: n.body, names: n.names && !rules.closed, itemID: item.itemID
+            identifier: id, category: category, title: n.title, body: n.body, names: n.names && !rules.closed, itemID: item.itemID,
+            request: request(item)
         )
+    }
+
+    /// A request's mark, as the app's notifier sets it: an ask's feed item with its `ref`; a batch's later ask by its count.
+    private static func request(_ item: FeedItem) -> RequestMark? {
+        guard let ref = item.ref, FeedAsks.approvalKey(item.kind, ref: ref) != nil else { return nil }
+        let later = FeedAsks.askKinds.contains(item.kind) ? item.count.flatMap { $0 >= 2 ? $0 : nil } : nil
+        return RequestMark(kind: item.kind, ref: ref, connectionID: item.connectionID, laterAsk: later)
     }
 
     /// The summary of several items: messages from one connection say its name ("3 new messages from Sam Lee"); other messages
