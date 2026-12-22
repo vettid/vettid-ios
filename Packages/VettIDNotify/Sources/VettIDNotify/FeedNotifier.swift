@@ -172,17 +172,23 @@ public final class FeedNotifier {
     /// show it. Any other shows with the usual options (the app's own notifier skips an item the extension notified, so it would show
     /// nowhere), and so does one that names no item (a lock or check notice, the alarm in its public form).
     public func hides(_ userInfo: [AnyHashable: Any]) -> Bool {
-        guard let id = userInfo[PushPayload.itemKey] as? String else { return false }
+        hides(
+            itemID: userInfo[PushPayload.itemKey] as? String, kind: userInfo[PushPayload.kindKey] as? String,
+            ref: userInfo[PushPayload.refKey] as? String, connectionID: userInfo[PushPayload.connectionKey] as? String
+        )
+    }
+
+    /// ``hides(_:)`` for the marks already read out of the `userInfo` (they cross to the main actor; the `userInfo` itself does not).
+    public func hides(itemID: String?, kind: String?, ref: String?, connectionID: String?) -> Bool {
+        guard let id = itemID else { return false }
         if posted.contains(id) { return true }
         switch visible() {
         case nil: return false
         case .notifications: return true
         case .target(let t):
-            guard let kind = userInfo[PushPayload.kindKey] as? String,
-                  let ref = userInfo[PushPayload.refKey] as? String else { return false }
+            guard let kind, let ref else { return false }
             let item = FeedItem(
-                itemID: id, seq: 0, kind: kind, at: "", status: FeedManager.statusActive,
-                connectionID: userInfo[PushPayload.connectionKey] as? String, ref: ref
+                itemID: id, seq: 0, kind: kind, at: "", status: FeedManager.statusActive, connectionID: connectionID, ref: ref
             )
             return FeedKinds.target(item) == t
         }

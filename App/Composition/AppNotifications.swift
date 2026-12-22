@@ -312,8 +312,15 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         // whose screen is in front; any other, and every notice that names no item, shows with the usual options, since the app's own
         // notifier skips what the extension notified.
         if PushPayload.isExtensions(content.userInfo) {
-            let userInfo = content.userInfo
-            if await MainActor.run(body: { notifier?.hides(userInfo) ?? false }) { return [] }
+            let info = content.userInfo
+            let id = info[PushPayload.itemKey] as? String
+            let kind = info[PushPayload.kindKey] as? String
+            let ref = info[PushPayload.refKey] as? String
+            let connection = info[PushPayload.connectionKey] as? String
+            let hidden = await MainActor.run {
+                notifier?.hides(itemID: id, kind: kind, ref: ref, connectionID: connection) ?? false
+            }
+            if hidden { return [] }
             return SystemNotificationPoster.presentation(level)
         }
         guard let request = SystemNotificationPoster.request(content.userInfo) else {

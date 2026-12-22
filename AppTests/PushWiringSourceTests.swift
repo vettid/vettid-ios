@@ -57,7 +57,8 @@ struct PushWiringSourceTests {
         try pinned("App/Composition/AppNotifications.swift", [
             "alreadyNotified: { [weak self] in await self?.alreadyNotified($0) ?? false }",
             "if PushPayload.isExtensions(content.userInfo) {",
-            "if await MainActor.run(body: { notifier?.hides(userInfo) ?? false }) { return [] }",
+            "notifier?.hides(itemID: id, kind: kind, ref: ref, connectionID: connection) ?? false",
+            "if hidden { return [] }",
         ])
         try pinned("App/Composition/AppPushSnapshot.swift", [
             "notifications.alreadyNotified = { [weak self] itemID in await self?.alreadyNotified(itemID) ?? false }",
