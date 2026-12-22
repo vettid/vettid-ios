@@ -5,6 +5,7 @@ import VettIDCalls
 import VettIDCallsWebRTC
 import VettIDData
 import VettIDKeys
+import VettIDPushSnapshot
 import VettIDRelay
 import VettIDSettings
 import VettIDUI
@@ -48,6 +49,9 @@ final class AppComposition {
     /// Apple push (PUSH-GATEWAY §5, §11.2): this phone's token registered with its vault, at every open of the vault, once the
     /// iPhone allows notifications. Memory only.
     let push: PushRegistrar
+    /// The push snapshot for the notification service extension (IOS-PLAN §6.9, 0.1.98): written while Apple push is on, erased as the
+    /// vault stops being open.
+    let pushSnapshot: AppPushSnapshot
     /// Calls over the open vault (CALLS-PLAN C1), in every configuration: the call logic is built when the vault opens and
     /// stopped when it does not, with the WebRTC media engine, CallKit and the microphone gate.
     let calls: CallsHost
@@ -71,6 +75,20 @@ final class AppComposition {
         ))
     }
 
+    /// The vault manager's services that the environment and the system provide.
+    private static func configureServices(_ config: inout VaultManagerConfig, _ environment: AppEnvironment) {
+        config.releaseTagPrefix = environment.releaseTagPrefix
+        // IOS-PLAN §6.6: while the app is open the relay WebSocket collects (RELAY-PROTOCOL §6.4); the long-poll is its
+        // fallback, and the collection stops when the app leaves the foreground.
+        config.collectMode = .webSocket
+        // The public votes site (IOS-PLAN §4.16): its own ephemeral session, no cookies, no cache, no redirects.
+        config.votesSite = URLSessionVoteSite(base: environment.votesURL)
+        // An expensive or constrained path counts as metered (VAULT-MESSAGING 0.83.6 §10.19.6, owner decision a): the download
+        // cap of a `gave_up` vote's rows.json.
+        config.networkMeter = PathNetworkMeter()
+        config.backgroundTasks = SystemBackgroundTasks()
+    }
+
     init(environment: AppEnvironment, wiring: AppWiring) {
         self.environment = environment
         network = wiring.network
@@ -79,14 +97,19 @@ final class AppComposition {
         let startOver = AttestStartOver()
         let hardware = wiring.hardware(protectedData, startOver)
         self.hardware = hardware
+        // The state files' key lives in the push-only keychain access group shared with the notification service extension (IOS-PLAN
+        // §6.9, 0.1.98); an install that has it in the app's own group is migrated at its first read.
+        let fileKey = KeychainFileKeyHolder(protectedData: protectedData, groups: PushSnapshotGroups.current()?.keychain)
+        let snapshot = AppPushSnapshot(groups: PushSnapshotGroups.current(), fileKey: fileKey, protectedData: protectedData)
+        pushSnapshot = snapshot
         let keys = VaultKeys(
             appKeys: hardware.appKeys, seedWrap: hardware.seedWrap, wrapped: KeychainWrappedKeyStore(protectedData: protectedData),
-            phone: hardware.phone, files: KeychainFileKeyHolder(protectedData: protectedData)
+            phone: hardware.phone, files: fileKey
         )
-        // §6.1: every VettID keychain item, then each key source through its protocol; refused while the vault
-        // manager's files exist.
+        // §6.1: the push snapshot's files first (while the state files' key still exists), then every VettID keychain item, the
+        // push-only group's included, then each key source through its protocol; refused while the vault manager's files exist.
         firstRun = FirstRunGate(FirstRunCleanup(
-            directory: directory, protectedData: protectedData, erasers: [KeychainEraser()] + hardware.erasers,
+            directory: directory, protectedData: protectedData, erasers: [snapshot.eraser, KeychainEraser()] + hardware.erasers,
             dataFiles: VaultFiles.all(in: directory)
         ))
         let trust = wiring.trust
@@ -104,31 +127,23 @@ final class AppComposition {
             enrolledAttestation: .nitro(roots: trust.nitroRoots),
             deviceName: UIDevice.current.model,
             prepare: { try gate.ensure() },
-            wipeTargets: AppWipeTargets(data: directory, hardware: hardware.erasers),
+            wipeTargets: AppWipeTargets(data: directory, hardware: hardware.erasers, snapshot: snapshot.eraser),
             // Settings → Attestation names the environment this build talks to as vettid-android does (`PRODUCTION`, …).
             environment: environment.kind.rawValue.uppercased()
         )
         config.attestStartOver = startOver
-        config.releaseTagPrefix = environment.releaseTagPrefix
-        // IOS-PLAN §6.6: while the app is open the relay WebSocket collects (RELAY-PROTOCOL §6.4); the long-poll is its
-        // fallback, and the collection stops when the app leaves the foreground.
-        config.collectMode = .webSocket
-        // The public votes site (IOS-PLAN §4.16): its own ephemeral session, no cookies, no cache, no redirects.
-        config.votesSite = URLSessionVoteSite(base: environment.votesURL)
-        // An expensive or constrained path counts as metered (VAULT-MESSAGING 0.83.6 §10.19.6, owner decision a): the download
-        // cap of a `gave_up` vote's rows.json.
-        config.networkMeter = PathNetworkMeter()
-        config.backgroundTasks = SystemBackgroundTasks()
+        Self.configureServices(&config, environment)
         vault = VaultManager(config: config)
         calls = CallsHost(vault: vault, audio: { RtcCallAudioSession() }, engines: { WebRtcMediaEngineFactory(audioSession: $0) })
         releaseNotes = ReleaseNotesClient(manifestURL: environment.manifestURL)
-        appLock = AppLock(
-            store: FileAppLockStore(
-                directory: directory, keys: KeychainFileKeyHolder(protectedData: protectedData), protectedData: protectedData
-            ),
-            keys: hardware.appLock
-        )
+        let lockStore = FileAppLockStore(directory: directory, keys: fileKey, protectedData: protectedData)
+        appLock = AppLock(store: lockStore, keys: hardware.appLock)
         push = Self.pushRegistrar(vault, notifications)
+        // Apple push is allowed: the registrar asks for its token, and the snapshot is written (turned on is a state learned).
+        notifications.allowedChanged = { [push] in
+            push.setAllowed($0)
+            snapshot.allowedChanged($0)
+        }
         // The photos decoded for the lists are vault content: dropped with the connections (lock, hold) and at a wipe.
         vault.connections.onForgetAll = { ProfilePhotoCache.shared.clear() }
         resetOnWipe()
@@ -155,7 +170,9 @@ final class AppComposition {
         let canaryInbox = canaryInbox
         let notifications = notifications
         let push = push
+        let snapshot = pushSnapshot
         vault.onWipe {
+            snapshot.wiped()
             lock.reset()
             inbox.consume()
             canaryInbox.reset()
@@ -173,13 +190,17 @@ final class AppComposition {
         CanaryManifestFiles.sweepInbox()
         _ = try? firstRun.ensure()
         // A wipe a crash interrupted is finished before anything reads a local file (the app lock's included).
-        if firstRun.isOpen { vault.resumePendingWipe() }
+        if firstRun.isOpen {
+            vault.resumePendingWipe()
+            pushSnapshot.launchErase()
+        }
         startAppLock()
         let lock = appLock
         // Covered too while the return's check has not run: a tap decided from UIKit's "became active" can come before it.
         notifications.appCovered = { lock.state == .locked || lock.state == .pending || lock.foregroundCheckPending }
         notifications.lockUp = { lock.state == .locked || lock.state == .pending }
         notifications.start(vault: vault)
+        pushSnapshot.start(vault: vault, appLock: appLock, previews: notifications.previews, notifications: notifications)
         // A change refused later with a wait keeps that wait whichever screen is open, so none sends during it.
         WaitRegistry.shared.follow(vault)
         // The calls follow the vault: built at an open, stopped at a lock or a sign-out; a lock waits for a live call's hang-up.
@@ -221,6 +242,7 @@ final class AppComposition {
                 return
             }
             vault.resumePendingWipe()
+            self?.pushSnapshot.launchErase()
             await lock.startOffMain()
         }
     }

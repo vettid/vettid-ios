@@ -12,6 +12,9 @@ import VettIDKeys
 struct AppWipeTargets: WipeTargets {
     let data: URL
     let hardware: [any KeyEraser]
+    /// The push snapshot's files and key (IOS-PLAN §6.9, 0.1.98), erased first: while the state files' key exists, so that the
+    /// generation is raised before the open part goes.
+    var snapshot: any KeyEraser = PushSnapshotEraser(store: nil)
 
     var marker: URL { data.appendingPathComponent(LocalWipe.marker) }
 
@@ -35,7 +38,7 @@ struct AppWipeTargets: WipeTargets {
 
     var kept: [URL] { [data.appendingPathComponent(FirstRunCleanup.markerName)] }
 
-    var erasers: [any KeyEraser] { [KeychainEraser()] + hardware }
+    var erasers: [any KeyEraser] { [snapshot, KeychainEraser()] + hardware }
 
     func keysLeft() throws -> Bool { try KeychainEraser().itemsLeft() }
 
