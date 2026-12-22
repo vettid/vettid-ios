@@ -24,12 +24,12 @@ final class AppPushSnapshot {
     /// A coordinated section that cannot be entered in this time fails (and is owed or retried), so that no wait outlasts the
     /// background task that holds it.
     private static let coordinationTimeout: TimeInterval = 8
-    /// The ledger read is made before a notification is posted, on the main actor: a section not entered in this time reads as "not
-    /// notified" and the item posts as it would without an extension.
+    /// The whole wait for the extension's ledger (the read of its section included): not answered in this time reads as "not notified",
+    /// and the item posts as it would without an extension.
     private static let ledgerTimeout: TimeInterval = 1
     let keeper: PushSnapshotKeeper?
-    /// Reads the extension's ledger of notified items (a short coordination of its own: the read is made on the main actor).
-    private let ledger: PushSnapshotStore?
+    /// Reads the extension's ledger of notified items once for a batch, off the main actor (a short coordination of its own).
+    private let ledger: NotifiedLookup?
     /// Erases the snapshot's files and key: first among the erasers of the first-run cleanup and a wipe.
     let eraser: any KeyEraser
 
@@ -65,10 +65,11 @@ final class AppPushSnapshot {
         let directory = PushSnapshotStore.directory(in: container)
         let wrapper = SecureEnclaveSeedCopyWrapper(group: groups.keychain.push)
         let coordination = FileCoordination(directory: directory, timeout: Self.coordinationTimeout)
-        ledger = PushSnapshotStore(
+        let ledgerStore = PushSnapshotStore(
             directory: directory, keys: SnapshotFileKey(holder: fileKey, creating: false), wrapper: wrapper,
             coordination: FileCoordination(directory: directory, timeout: Self.ledgerTimeout)
         )
+        ledger = NotifiedLookup(timeout: .seconds(Self.ledgerTimeout)) { ledgerStore.notifiedSet() }
         keeper = PushSnapshotKeeper(
             store: PushSnapshotStore(
                 directory: directory, keys: SnapshotFileKey(holder: fileKey, creating: true), wrapper: wrapper, coordination: coordination
@@ -95,7 +96,7 @@ final class AppPushSnapshot {
         vault.pushHooks.learnt = { [weak self] in self?.evaluate() }
         vault.pushHooks.invalidated = { [weak keeper] in keeper?.closeOpenAndWait() }
         notifications.eraseThenRemove = { [weak self] reason in self?.cleared(reason) }
-        notifications.alreadyNotified = { [weak self] itemID in self?.alreadyNotified(itemID) ?? false }
+        notifications.alreadyNotified = { [weak self] itemID in await self?.alreadyNotified(itemID) ?? false }
         notifications.settingChanging = { [weak self] chosen, apply in self?.settingChanging(chosen, apply) ?? apply() }
         let center = NotificationCenter.default
         observers = [
@@ -112,9 +113,9 @@ final class AppPushSnapshot {
 
     /// Whether the extension already notified [itemID] (PUSH-GATEWAY §11.2 step 5): the notifier then does not post it again. Not before
     /// the first-run cleanup has run (before it, the state files' key is not read).
-    func alreadyNotified(_ itemID: String) -> Bool {
+    func alreadyNotified(_ itemID: String) async -> Bool {
         guard ready, let ledger else { return false }
-        return ledger.wasNotified(itemID)
+        return await ledger.contains(itemID)
     }
 
     // MARK: Events

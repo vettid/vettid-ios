@@ -35,8 +35,9 @@ public enum PushPayload: Equatable, Sendable {
     public static let connectionKey = "vettid.connection"
     public static let laterAskKey = "vettid.later_ask"
 
-    /// The `userInfo` key marking a notification the extension built (all of its notifications carry it): the app does not show
-    /// them while it is in front, where its own collector shows what is new (PUSH-GATEWAY §11.2).
+    /// The `userInfo` key marking a notification the extension built (all of its notifications carry it). With the app in front the
+    /// app hides one only when it has posted that item itself or the item's screen is in front (``FeedNotifier/hides(_:)``); any other
+    /// shows with the usual options, since the app's own notifier skips an item the extension notified.
     public static let extensionKey = "vettid.extension"
 
     /// Whether [userInfo] marks a notification that carries names or message text.
@@ -55,8 +56,8 @@ public enum PushPayload: Equatable, Sendable {
     }
 
     /// Whether a notification about to be shown while the app is in front is the gateway's wake, which is not shown then.
-    /// The extension's own notifications are not shown then either: with the app in front they would repeat what its collector shows.
-    public static func suppressedInFront(_ userInfo: [AnyHashable: Any]) -> Bool {
-        classify(userInfo) == .wake || userInfo[extensionKey] as? Bool == true
-    }
+    public static func suppressedInFront(_ userInfo: [AnyHashable: Any]) -> Bool { classify(userInfo) == .wake }
+
+    /// Whether [userInfo] marks a notification the notification service extension built.
+    public static func isExtensions(_ userInfo: [AnyHashable: Any]) -> Bool { userInfo[extensionKey] as? Bool == true }
 }

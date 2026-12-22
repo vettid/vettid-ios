@@ -37,8 +37,9 @@ public struct FileCoordination: SnapshotCoordination {
             }
             if done.wait(timeout: .now() + timeout) == .timedOut {
                 // Not entered: given up at once, and never waited for (a coordinator that does not answer its cancel cannot hold the
-                // caller). Entered meanwhile: its body is running and ends by itself, so that [body] never outlives this call.
-                if section.giveUp() == .entered { done.wait() }
+                // caller). Entered meanwhile, or finished: its body runs or ran and ends by itself, so that [body] never outlives this call.
+                let phase = section.giveUp()
+                if phase == .entered || phase == .finished { done.wait() }
             }
             switch section.result {
             case .success(let value)?: return value

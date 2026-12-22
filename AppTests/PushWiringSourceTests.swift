@@ -55,11 +55,13 @@ struct PushWiringSourceTests {
     @Test(.enabled(if: PushWiringSourceTests.onSimulator, "the sources are not on a phone"))
     func theNotifierAsksTheExtensionsLedgerBeforePosting() throws {
         try pinned("App/Composition/AppNotifications.swift", [
-            "alreadyNotified: { [weak self] in self?.alreadyNotified($0) ?? false }",
+            "alreadyNotified: { [weak self] in await self?.alreadyNotified($0) ?? false }",
+            "if PushPayload.isExtensions(content.userInfo) {",
+            "if await MainActor.run(body: { notifier?.hides(userInfo) ?? false }) { return [] }",
         ])
         try pinned("App/Composition/AppPushSnapshot.swift", [
-            "notifications.alreadyNotified = { [weak self] itemID in self?.alreadyNotified(itemID) ?? false }",
-            "return ledger.wasNotified(itemID)",
+            "notifications.alreadyNotified = { [weak self] itemID in await self?.alreadyNotified(itemID) ?? false }",
+            "return await ledger.contains(itemID)",
         ])
     }
 }

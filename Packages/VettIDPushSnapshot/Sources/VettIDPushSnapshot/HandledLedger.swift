@@ -135,19 +135,103 @@ extension PushSnapshotStore {
         try coordination.run(creating: creating) { try body(SnapshotSection(store: self)) }
     }
 
-    /// Whether the extension already notified [itemID] (its ledger, with the device key of the keys part): the app checks it before it
-    /// posts an item's notification, so that one the extension showed is not shown twice. False where there is no snapshot, keys
-    /// part or ledger, or when any of them cannot be read: the app then posts as it would without an extension.
-    public func wasNotified(_ itemID: String, now: Date = Date()) -> Bool {
-        guard exists else { return false }
-        let found: Bool? = try? section { s in
-            guard case .part(let keys) = try s.keys(),
-                  let mac = HandledLedger.mac(.notified, itemID, key: keys.hmacKey) else { return false }
-            return try s.ledger(identity: keys.identity, now: now).contains(.notified, mac, now: now)
+    /// The items the extension notified, as the app can ask about them: the ledger's HMACs and the keys part's device key, read in one
+    /// coordinated section. nil where there is no snapshot, keys part or ledger, or when any of them cannot be read: the app then posts
+    /// as it would without an extension.
+    public func notifiedSet(now: Date = Date()) -> NotifiedSet? {
+        guard exists else { return nil }
+        return try? section { s -> NotifiedSet? in
+            guard case .part(let keys) = try s.keys() else { return nil }
+            return NotifiedSet(key: keys.hmacKey, macs: try s.ledger(identity: keys.identity, now: now).macs(.notified, now: now))
         }
-        return found ?? false
     }
+
+    /// Whether the extension already notified [itemID] (see ``notifiedSet(now:)``).
+    public func wasNotified(_ itemID: String, now: Date = Date()) -> Bool { notifiedSet(now: now)?.contains(itemID) ?? false }
 
     /// Whether the snapshot's directory is there at all (the extension coordinates nothing before the app made it).
     public var exists: Bool { FileManager.default.fileExists(atPath: directory.path) }
+}
+
+/// What the extension's ledger held when it was read: asks "was this item notified" without any more reading.
+public struct NotifiedSet: Sendable {
+    let key: String
+    let macs: Set<String>
+
+    public func contains(_ itemID: String) -> Bool {
+        guard let mac = HandledLedger.mac(.notified, itemID, key: key) else { return false }
+        return macs.contains(mac)
+    }
+}
+
+/// The app's questions to the extension's ledger, one read for a batch: the read runs off the caller's thread, is shared by the
+/// questions that come while it runs and for [freshFor] after it, and the whole wait of a question, the read of the section included,
+/// ends after [timeout]: a question not answered then is "not notified" (the item posts as it would without an extension).
+public final class NotifiedLookup: @unchecked Sendable {
+    private let read: @Sendable () -> NotifiedSet?
+    private let timeout: Duration
+    private let freshFor: Duration
+    private let lock = NSLock()
+    private var cached: (set: NotifiedSet?, at: ContinuousClock.Instant)?
+    private var inFlight: Task<NotifiedSet?, Never>?
+
+    public init(timeout: Duration = .seconds(1), freshFor: Duration = .seconds(1), read: @escaping @Sendable () -> NotifiedSet?) {
+        self.timeout = timeout
+        self.freshFor = freshFor
+        self.read = read
+    }
+
+    public func contains(_ itemID: String) async -> Bool {
+        await current()?.contains(itemID) ?? false
+    }
+
+    private func current() async -> NotifiedSet? {
+        let task: Task<NotifiedSet?, Never> = lock.withLock {
+            if let cached, cached.at.duration(to: .now) < freshFor { return Task { cached.set } }
+            if let inFlight { return inFlight }
+            let read = read
+            let started = Task.detached { () -> NotifiedSet? in
+                let set = read()
+                self.finished(set)
+                return set
+            }
+            inFlight = started
+            return started
+        }
+        return await Self.first(task, within: timeout)
+    }
+
+    private func finished(_ set: NotifiedSet?) {
+        lock.withLock {
+            cached = (set, .now)
+            inFlight = nil
+        }
+    }
+
+    /// [task]'s answer, or nil when it is not there in [wait]; the first of the two wins and the caller does not wait for the other.
+    private static func first(_ task: Task<NotifiedSet?, Never>, within wait: Duration) async -> NotifiedSet? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<NotifiedSet?, Never>) in
+            let once = Once(continuation)
+            Task { once.finish(await task.value) }
+            Task {
+                try? await Task.sleep(for: wait)
+                once.finish(nil)
+            }
+        }
+    }
+
+    private final class Once: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<NotifiedSet?, Never>?
+
+        init(_ continuation: CheckedContinuation<NotifiedSet?, Never>) { self.continuation = continuation }
+
+        func finish(_ answer: NotifiedSet?) {
+            let c = lock.withLock { () -> CheckedContinuation<NotifiedSet?, Never>? in
+                defer { continuation = nil }
+                return continuation
+            }
+            c?.resume(returning: answer)
+        }
+    }
 }

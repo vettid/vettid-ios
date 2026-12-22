@@ -3,7 +3,6 @@ import Testing
 import VettIDData
 import VettIDVault
 @testable import VettIDNotify
-
 /// Feed items as notifications (ANDROID-PLAN §4 Notification modes 7 and 8). Mirrors the feed part of vettid-android
 /// `FeedNotifierTest`.
 @MainActor
@@ -64,9 +63,10 @@ import VettIDVault
             messageText: { [unowned self] _, _ in text },
             refreshVotes: { [unowned self] in await refreshVotes() },
             voteListWait: .milliseconds(150),
-            canAlert: { [unowned self] in bannersOn }, alreadyNotified: { [unowned self] in notified.contains($0) }
+            canAlert: { [unowned self] in bannersOn },
+            alreadyNotified: lookup ? { [unowned self] id in notified.contains(id) } as @MainActor (String) async -> Bool : nil
         )
-        var notified = Set<String>() // the items the extension's ledger holds
+        var (notified, lookup) = (Set<String>(), false) // the extension's ledger, and whether the notifier asks it
 
         func refreshVotes() async -> Bool {
             votesRead += 1

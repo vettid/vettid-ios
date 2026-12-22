@@ -39,11 +39,12 @@ import Testing
         #expect(!PushPayload.suppressedInFront([:]))
     }
 
-    @Test func theExtensionsOwnNotificationsAreHiddenInFrontToo() {
-        #expect(PushPayload.suppressedInFront([PushPayload.extensionKey: true, PushPayload.itemKey: "m1"]))
-        let off: [AnyHashable: Any] = [PushPayload.extensionKey: false, PushPayload.itemKey: "m1"]
-        #expect(!PushPayload.suppressedInFront(off))
-        #expect(!PushPayload.suppressedInFront([PushPayload.itemKey: "m1"]), "the app's own notification is judged by its screen")
+    @Test func onlyTheWakeIsHiddenInFrontByItsPayloadAndTheExtensionsAreRecognizedByTheirMark() {
+        let wake: [AnyHashable: Any] = ["aps": ["alert": ["loc-key": PushPayload.wakeKey]]]
+        #expect(PushPayload.suppressedInFront(wake))
+        let mine: [AnyHashable: Any] = [PushPayload.extensionKey: true, PushPayload.itemKey: "m1"]
+        #expect(!PushPayload.suppressedInFront(mine) && PushPayload.isExtensions(mine))
+        #expect(!PushPayload.isExtensions([PushPayload.extensionKey: false]) && !PushPayload.isExtensions([PushPayload.itemKey: "m1"]))
     }
 
     #if os(iOS)

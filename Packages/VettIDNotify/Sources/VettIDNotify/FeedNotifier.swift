@@ -47,8 +47,11 @@ public final class FeedNotifier {
     private let refreshVotes: @MainActor () async -> Bool
     private let voteListWait: Duration
     /// Whether the notification service extension already notified the item (its ledger of HMACs, IOS-PLAN §6.9; PUSH-GATEWAY §11.2
-    /// step 5): such an item is not posted again by an arrival (a replay of a waiting ask is posted all the same).
-    private let alreadyNotified: @MainActor (_ itemID: String) -> Bool
+    /// step 5): such an item is not posted again by an arrival (a replay of a waiting ask is posted all the same). Asked off the
+    /// main actor and bounded in time by the caller; none: every item posts.
+    private let alreadyNotified: (@MainActor (_ itemID: String) async -> Bool)?
+    /// The arrivals waiting for that answer: one that is read, archived or deleted meanwhile, or whose feed is forgotten, is dropped.
+    private var asking = Set<String>()
     /// The item notifications this process posted that may still show.
     private(set) var posted = Set<String>()
     /// Each posted notification's posting, numbered in order: a notification replaced in place gets a new one.
@@ -85,7 +88,7 @@ public final class FeedNotifier {
         refreshVotes: @escaping @MainActor () async -> Bool,
         voteListWait: Duration,
         canAlert: @escaping @MainActor () async -> Bool = { true },
-        alreadyNotified: @escaping @MainActor (_ itemID: String) -> Bool = { _ in false }
+        alreadyNotified: (@MainActor (_ itemID: String) async -> Bool)? = nil
     ) {
         self.alreadyNotified = alreadyNotified
         self.canAlert = canAlert
@@ -138,6 +141,22 @@ public final class FeedNotifier {
         // This arrival replaces the last one's mark.
         alerted.remove(item.itemID)
         guard NotificationMapping.category(item) != nil, notifiable(item) else { return nil }
+        // An item the extension notified is not posted again (a replay is posted on purpose). The answer is waited for off the main
+        // actor, so nothing is returned now.
+        if !replay, let alreadyNotified {
+            let id = item.itemID
+            asking.insert(id)
+            Task { [weak self] in
+                let notified = await alreadyNotified(id)
+                guard let self, self.asking.remove(id) != nil, !notified else { return }
+                self.go(item, replay: false)
+            }
+            return nil
+        }
+        return go(item, replay: replay)
+    }
+
+    private func go(_ item: FeedItem, replay: Bool) -> Int? {
         guard item.kind == "vote.result", previews() != .nothing else { return deliver(item, votesFresh: true, replay: replay) }
         let refresh = refreshVotes
         let wait = voteListWait
@@ -146,6 +165,27 @@ public final class FeedNotifier {
             self?.deliver(item, votesFresh: fresh, replay: replay)
         }
         return nil
+    }
+
+    /// Whether the notification service extension's notification [userInfo] is hidden while the app is in front: only when this
+    /// process has posted that item itself, or the item's screen (or the Notifications list) is in front, where the bell and the screen
+    /// show it. Any other shows with the usual options (the app's own notifier skips an item the extension notified, so it would show
+    /// nowhere), and so does one that names no item (a lock or check notice, the alarm in its public form).
+    public func hides(_ userInfo: [AnyHashable: Any]) -> Bool {
+        guard let id = userInfo[PushPayload.itemKey] as? String else { return false }
+        if posted.contains(id) { return true }
+        switch visible() {
+        case nil: return false
+        case .notifications: return true
+        case .target(let t):
+            guard let kind = userInfo[PushPayload.kindKey] as? String,
+                  let ref = userInfo[PushPayload.refKey] as? String else { return false }
+            let item = FeedItem(
+                itemID: id, seq: 0, kind: kind, at: "", status: FeedManager.statusActive,
+                connectionID: userInfo[PushPayload.connectionKey] as? String, ref: ref
+            )
+            return FeedKinds.target(item) == t
+        }
     }
 
     /// Whether this process's notification [id] may still show: posted, and not removed since (its item read, archived or
@@ -246,8 +286,6 @@ public final class FeedNotifier {
     private func deliver(_ item: FeedItem, votesFresh: Bool, replay: Bool) -> Int? {
         // Looked at again: the item may have been read, or its screen opened, while the list was read.
         guard let category = NotificationMapping.category(item), notifiable(item) else { return nil }
-        // The extension notified it already, and the app was not open to show it (a replay is posted on purpose).
-        guard replay || !alreadyNotified(item.itemID) else { return nil }
         let p = previews()
         let text: String? = if p == .namesAndText, item.kind == "message.received", let c = item.connectionID, let m = item.ref {
             messageText(c, m)
@@ -293,6 +331,7 @@ public final class FeedNotifier {
     public func itemsChanged(_ items: [FeedItem]) {
         let active = Set(items.filter { $0.status == FeedManager.statusActive }.map(\.itemID))
         forget(alerted.union(adding.keys).union(waiters.keys).filter { !active.contains($0) })
+        asking.formIntersection(active)
         let gone = posted.subtracting(active)
         guard !gone.isEmpty else { return }
         posted.subtract(gone)
@@ -302,6 +341,7 @@ public final class FeedNotifier {
     /// The feed was forgotten (``FeedManager/onCleared``: the vault locked, was held or wiped): no notification names
     /// anything any more.
     public func cleared() {
+        asking = []
         let all = posted.sorted()
         posted = []
         forget(alerted.union(adding.keys).union(waiters.keys))

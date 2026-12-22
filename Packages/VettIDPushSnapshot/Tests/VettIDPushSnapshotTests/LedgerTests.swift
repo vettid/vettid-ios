@@ -132,3 +132,51 @@ import Testing
         #expect(!f.store.wasNotified("m1") && !f.exists(PushSnapshotStore.keysName))
     }
 }
+
+@Suite struct NotifiedLookupTests {
+    private final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private(set) var reads = 0
+        func hit() { lock.withLock { reads += 1 } }
+    }
+
+    private func set(with id: String) -> NotifiedSet {
+        let key = Data(repeating: 5, count: 32).base64EncodedString()
+        return NotifiedSet(key: key, macs: Set([HandledLedger.mac(.notified, id, key: key)].compactMap { $0 }))
+    }
+
+    @Test func oneReadServesABatchAndWhatItHoldsIsFound() async {
+        let counter = Counter()
+        let held = set(with: "a1")
+        let lookup = NotifiedLookup(freshFor: .seconds(5)) {
+            counter.hit()
+            return held
+        }
+        async let a = lookup.contains("a1")
+        async let b = lookup.contains("b2")
+        async let c = lookup.contains("a1")
+        let (x, y, z) = await (a, b, c)
+        #expect(x && !y && z && counter.reads == 1)
+        #expect(await lookup.contains("a1") && counter.reads == 1, "still fresh")
+    }
+
+    @Test func aReadThatNeverEndsAnswersNotNotifiedWithinTheTimeoutAndIsNotStartedAgainWhileItRuns() async {
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }
+        let counter = Counter()
+        let lookup = NotifiedLookup(timeout: .milliseconds(300)) {
+            counter.hit()
+            gate.wait()
+            return nil
+        }
+        let start = Date()
+        #expect(await lookup.contains("a1") == false)
+        #expect(Date().timeIntervalSince(start) < 2)
+        #expect(await lookup.contains("a1") == false && counter.reads == 1)
+    }
+
+    @Test func aReadThatFindsNothingMeansNotNotified() async {
+        let lookup = NotifiedLookup { nil }
+        #expect(await lookup.contains("a1") == false)
+    }
+}

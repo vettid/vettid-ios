@@ -64,7 +64,7 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     var eraseThenRemove: (@MainActor (FeedClearReason) -> Void)?
     /// Whether the notification service extension already notified an item (its ledger, IOS-PLAN §6.9): such an item is not posted
     /// again. Unset where there is no snapshot: nothing is notified by an extension, and every item posts.
-    var alreadyNotified: @MainActor (String) -> Bool = { _ in false }
+    var alreadyNotified: @MainActor (String) async -> Bool = { _ in false }
     /// A choice of what notifications show, before it takes effect: the push snapshot is written with it first when it is narrower
     /// (IOS-PLAN §6.9), then [apply] runs. Unset where there is no snapshot.
     var settingChanging: (@MainActor (NotificationPreviews, @escaping @MainActor () -> Void) -> Void)?
@@ -126,7 +126,7 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
                 let s = await center.notificationSettings()
                 return Self.alerts(s.alertSetting, style: s.alertStyle)
             },
-            alreadyNotified: { [weak self] in self?.alreadyNotified($0) ?? false }
+            alreadyNotified: { [weak self] in await self?.alreadyNotified($0) ?? false }
         )
         self.notifier = notifier
         posting = { [weak notifier] in notifier?.posting($0) }
@@ -308,6 +308,14 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         // fallback text is not shown.
         if PushPayload.suppressedInFront(content.userInfo) { return [] }
         let level = content.interruptionLevel
+        // The notification service extension's notification (PUSH-GATEWAY §11.2): hidden only for an item the app posted itself or
+        // whose screen is in front; any other, and every notice that names no item, shows with the usual options, since the app's own
+        // notifier skips what the extension notified.
+        if PushPayload.isExtensions(content.userInfo) {
+            let userInfo = content.userInfo
+            if await MainActor.run(body: { notifier?.hides(userInfo) ?? false }) { return [] }
+            return SystemNotificationPoster.presentation(level)
+        }
         guard let request = SystemNotificationPoster.request(content.userInfo) else {
             return SystemNotificationPoster.presentation(level)
         }
