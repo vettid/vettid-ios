@@ -104,6 +104,7 @@ public final class SystemNotificationPoster: NotificationPoster {
         var info: [AnyHashable: Any] = [:]
         if let item = n.itemID { info[itemKey] = item }
         if let p = n.posting { info[postingKey] = p }
+        if n.names { info[PushPayload.namesKey] = true }
         if let r = n.request {
             info[kindKey] = r.kind
             info[refKey] = r.ref
@@ -191,9 +192,10 @@ public final class SystemNotificationPoster: NotificationPoster {
         }
     }
 
-    /// The feed item notifications among [delivered] (identifier, `userInfo`): the others are kept.
+    /// The feed item notifications among [delivered] (identifier, `userInfo`), and any other that carries names or message text
+    /// (``PushPayload/namesKey``, which the notification service extension's notifications also carry): the others are kept.
     nonisolated static func itemIDs(_ delivered: [(String, [AnyHashable: Any])]) -> [String] {
-        delivered.filter { itemID($0.1) != nil }.map(\.0)
+        delivered.filter { itemID($0.1) != nil || PushPayload.carriesNames($0.1) }.map(\.0)
     }
 }
 #endif

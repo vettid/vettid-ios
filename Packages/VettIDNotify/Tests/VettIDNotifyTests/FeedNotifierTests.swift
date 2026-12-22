@@ -510,6 +510,9 @@ import UserNotifications
             ("f1", [SystemNotificationPoster.itemKey: "f1"]), ("other", [:]), ("x", ["something": "else"]),
         ]
         #expect(SystemNotificationPoster.itemIDs(delivered) == ["f1"])
+        // The extension's notifications carry names under the same marker, and are found by it.
+        let withMark: [(String, [AnyHashable: Any])] = delivered + [("ext", [PushPayload.namesKey: true]), ("pub", [PushPayload.namesKey: false])]
+        #expect(SystemNotificationPoster.itemIDs(withMark) == ["f1", "ext"])
         #expect(SystemNotificationPoster.itemID([SystemNotificationPoster.itemKey: "f2"]) == "f2")
     }
 }

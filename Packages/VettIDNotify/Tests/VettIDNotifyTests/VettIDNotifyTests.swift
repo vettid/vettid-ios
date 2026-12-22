@@ -45,4 +45,16 @@ import VettIDData
         #expect(SystemNotificationPoster.request(SystemNotificationPoster.userInfo(n))?.laterAsk == 3)
     }
 }
+
+/// The mark of a notification that carries names or message text (IOS-PLAN §6.9, 0.1.98): the removal at a lock finds them by it.
+@Suite struct NamesMarkTests {
+    @Test func aNotificationThatNamesCarriesTheMark() {
+        var n = LocalNotification(id: "f1", category: .messages, title: "t", publicTitle: "p", itemID: "f1", names: true)
+        #expect(PushPayload.carriesNames(SystemNotificationPoster.userInfo(n)))
+        n.names = false
+        #expect(!PushPayload.carriesNames(SystemNotificationPoster.userInfo(n)))
+        #expect(!PushPayload.carriesNames([:]))
+        #expect(!PushPayload.carriesNames([PushPayload.namesKey: "yes"]))
+    }
+}
 #endif

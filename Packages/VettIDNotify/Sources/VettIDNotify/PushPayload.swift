@@ -21,7 +21,16 @@ public enum PushPayload: Equatable, Sendable {
     public static let wakeKey = "WAKE_FALLBACK"
 
     /// The `userInfo` key of the app's own notification of a feed item (the poster's, which exists on iOS only; a test holds them equal).
-    static let itemKey = "vettid.feed_item"
+    public static let itemKey = "vettid.feed_item"
+
+    /// The `userInfo` key marking a notification that carries names or message text (IOS-PLAN §6.9, 0.1.98): the app's own poster
+    /// and the notification service extension set it to `true`, and the removal at a lock, a hold, a wipe and the cover finds
+    /// the notifications to remove by it. A notification without it (the held and locked notices, a public form) is never removed
+    /// for that reason.
+    public static let namesKey = "vettid.names"
+
+    /// Whether [userInfo] marks a notification that carries names or message text.
+    public static func carriesNames(_ userInfo: [AnyHashable: Any]) -> Bool { userInfo[namesKey] as? Bool == true }
 
     public static func classify(_ userInfo: [AnyHashable: Any]) -> PushPayload {
         let aps = userInfo["aps"] as? [String: Any]
