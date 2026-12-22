@@ -215,3 +215,24 @@ final class SwitchableKey: SnapshotKeyProvider, @unchecked Sendable {
         return SymmetricKey(data: Array(repeating: 7, count: 32))
     }
 }
+
+@Suite struct KeeperWaitTests {
+    @Test func theWaitingErasesReturnOnlyWhenTheErasureIsDone() throws {
+        let f = try Fixture()
+        let keeper = PushSnapshotKeeper(store: f.store)
+        let removed = Recorder()
+        keeper.removeNamed = { removed.note("removed") }
+        #expect(!keeper.hasCapture)
+        keeper.beginLearning()
+        #expect(keeper.hasCapture)
+        keeper.apply(PushSnapshotState(on: true, keys: sampleKeys, open: sampleOpen()), learned: true)
+        keeper.closeOpenAndWait()
+        // Done on return: the part is gone, the notifications were asked to go, and the capture is spent.
+        #expect(try f.store.readOpen(now: Date(), erasing: false) == .none)
+        #expect(removed.events == ["removed"])
+        #expect(!keeper.hasCapture)
+        keeper.eraseAllAndWait()
+        #expect(try f.store.readKeys() == .missing)
+        #expect(removed.events.count == 2)
+    }
+}

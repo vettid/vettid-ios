@@ -81,6 +81,8 @@ public final class PushSnapshotKeeper: @unchecked Sendable {
     /// Bumped, synchronously, by every erase this keeper is asked for: a capture from before one is stale.
     private var erases = 0
     private var learning: (erases: Int, capture: SnapshotCapture?)?
+    /// ``beginLearning()`` was asked for since the last erase.
+    private var learningAsked = false
     private var lastKeys: PushKeysInput?
     /// An erase that failed: it is made again before anything is written.
     private var eraseOwed: EraseKind?
@@ -99,13 +101,19 @@ public final class PushSnapshotKeeper: @unchecked Sendable {
 
     /// The app is about to ask for the vault's state: the generation and the identity are taken now.
     public func beginLearning() {
-        let mark = lock.withLock { erases }
+        let mark = lock.withLock { () -> Int in
+            learningAsked = true
+            return erases
+        }
         job { [self] in
             let capture = (try? store.capture()) ?? nil
             // An erase asked for since: this capture is from before it.
             lock.withLock { if erases == mark { learning = (mark, capture) } }
         }
     }
+
+    /// Whether a capture has been asked for since the last erase: only then can a state be written.
+    public var hasCapture: Bool { lock.withLock { learningAsked } }
 
     // MARK: Writing
 
@@ -158,6 +166,19 @@ public final class PushSnapshotKeeper: @unchecked Sendable {
         erase(.all)
     }
 
+    /// ``closeOpen()``, returning when the erase is done (and the removal asked for): for a caller that must not go on before it, such
+    /// as a collector about to ack the message that ended the opening. Never call it from the keeper's own queue.
+    public func closeOpenAndWait() {
+        erase(.open)
+        flush()
+    }
+
+    /// ``eraseAll()``, returning when it is done: a wipe erases the keychain right after.
+    public func eraseAllAndWait() {
+        erase(.all)
+        flush()
+    }
+
     /// The erase every launch makes (IOS-PLAN §6.9: "at every launch").
     public func launch() {
         erase(.open)
@@ -167,6 +188,7 @@ public final class PushSnapshotKeeper: @unchecked Sendable {
         lock.withLock {
             erases += 1
             learning = nil
+            learningAsked = false
             if kind == .all { lastKeys = nil }
         }
         job { [self] in
