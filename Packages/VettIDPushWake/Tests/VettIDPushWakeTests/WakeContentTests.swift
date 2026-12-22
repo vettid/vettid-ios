@@ -182,15 +182,26 @@ import VettIDVault
         #expect(info[PushPayload.kindKey] as? String == "grant.request" && info[PushPayload.refKey] as? String == "r1")
         #expect(info[PushPayload.connectionKey] as? String == "c1" && info[PushPayload.itemKey] as? String == "g1")
         #expect(info[PushPayload.laterAskKey] == nil)
-        // A batch's later ask carries its count; a message carries no request mark.
+        // A batch's later ask carries its count; a message carries only the item's marks.
         var later = item("g2", "grant.request", ref: "r2")
         later.count = 3
         #expect(WakeContent.items([later], texts: [:], mode: open(.names), setting: .names).notifications.first?.userInfo[PushPayload.laterAskKey] as? Int == 3)
         let message = WakeContent.items([item("m1", "message.received", ref: "x")], texts: [:], mode: open(.names), setting: .names)
-        #expect(message.notifications.first?.userInfo[PushPayload.kindKey] == nil)
+        #expect(message.notifications.first?.userInfo[PushPayload.laterAskKey] == nil, "a message is no ask: no later-ask count")
         // The public form carries none.
         let pub = WakeContent.items([ask], texts: [:], mode: open(.nothing), setting: .nothing)
         #expect(pub.notifications.first?.userInfo[PushPayload.kindKey] == nil)
+    }
+
+    @Test func everyItemThatNamesCarriesItsKindRefAndConnectionSoThatTheAppCanJudgeItsScreen() {
+        let message = WakeContent.items([item("m1", "message.received", ref: "x1")], texts: [:], mode: open(.names), setting: .names)
+        let info = message.notifications.first?.userInfo ?? [:]
+        #expect(info[PushPayload.kindKey] as? String == "message.received" && info[PushPayload.refKey] as? String == "x1")
+        #expect(info[PushPayload.connectionKey] as? String == "c1" && info[PushPayload.itemKey] as? String == "m1")
+        // Public forms carry no id of an item.
+        let pub = WakeContent.items([item("m1", "message.received", ref: "x1")], texts: [:], mode: open(.nothing), setting: .nothing)
+        let none = pub.notifications.first?.userInfo ?? [:]
+        #expect(none[PushPayload.kindKey] == nil && none[PushPayload.itemKey] == nil && none[PushPayload.connectionKey] == nil)
     }
 
     @Test func theCheckDueNoticeSaysCountsOnly() {

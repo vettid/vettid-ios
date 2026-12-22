@@ -90,35 +90,69 @@ public final class WakeProcessor: Sendable {
         let events = try await collect(keys)
 
         // 3. Invalidate for every held and locking not handled before.
-        let (handledNow, afterSweep) = try await invalidating(events, keys: keys, first: first, out: out, swept: swept)
+        let (handledNow, afterSweep) = try await invalidating(events, keys: keys, first: first, swept: swept)
         swept = afterSweep
 
         // 4. The extras are added, one by one and each waited for, before the hand-over of the main content.
-        let planned = try plan(events: events, handled: handledNow, swept: swept)
-        var shown: [FeedItem] = []
+        let planned = try plan(events: events, handled: handledNow)
+        var shown = Shown()
         for extra in planned.outputs.dropFirst() {
             guard !out.isDone else { break }
-            if await center.add(extra.notification) { shown.append(contentsOf: extra.items) }
+            if await center.add(extra.notification) {
+                shown.items.append(contentsOf: extra.items)
+                shown.macs.append(contentsOf: extra.macs)
+            }
         }
 
-        // 5. Hand over, in one section that reads the keys and the open part again; what was shown is recorded after it.
-        let sweepAfter = try handOver(out, events: events, handled: handledNow, shown: shown, swept: swept)
+        // 5. Hand over, in one section that reads the keys and the open part again; what was shown is recorded in it. Where that
+        // section fails, what the extras showed is recorded in a short one of its own.
+        let sweepAfter: Bool
+        do {
+            sweepAfter = try handOver(out, events: events, handled: handledNow, shown: shown, swept: swept)
+        } catch {
+            recordShown(keys, shown)
+            throw error
+        }
         if sweepAfter { await sweep() }
     }
 
-    /// The events handled in this run (recorded as handled, so that their notices may show), and whether the named notifications were swept.
+    /// What the extras showed: their items (notified) and the events whose notices they were (handled).
+    private struct Shown: Sendable {
+        var items: [FeedItem] = []
+        var macs: [String] = []
+    }
+
+    /// Records [shown] in a section of its own (best effort: nothing more can be done where this fails too).
+    private func recordShown(_ keys: PushKeysPart, _ shown: Shown) {
+        guard !shown.items.isEmpty || !shown.macs.isEmpty else { return }
+        try? store.section { s in
+            let now = clock.now()
+            var ledger = try s.ledger(identity: keys.identity, now: now)
+            for item in shown.items {
+                if let mac = HandledLedger.mac(.notified, item.itemID, key: keys.hmacKey) { ledger.record(.notified, mac, now: now) }
+            }
+            for mac in shown.macs { ledger.record(.handled, mac, now: now) }
+            try s.save(ledger)
+        }
+    }
+
+    /// An event of the vault's state and the HMAC it is recorded as handled by.
+    private typealias Pending = (event: WakeStateEvent, mac: String)
+
+    /// The generation is raised and the open part erased for the events not handled before (durably, before anything is shown); returns
+    /// them when that went through (they are recorded as handled only once their notice shows, or when they have none), and whether the
+    /// named notifications were swept.
     private func invalidating(
-        _ events: WakeEvents, keys: PushKeysPart, first: First, out: any WakeHandOver, swept: Bool
-    ) async throws -> (handled: [WakeStateEvent], swept: Bool) {
-        let pending = events.state.compactMap { e -> (WakeStateEvent, String)? in
+        _ events: WakeEvents, keys: PushKeysPart, first: First, swept: Bool
+    ) async throws -> (handled: [Pending], swept: Bool) {
+        let pending = events.state.compactMap { e -> Pending? in
             guard let mac = HandledLedger.mac(.handled, e.msgID, key: keys.hmacKey), !first.handled.contains(mac) else { return nil }
             return (e, mac)
         }
         guard !pending.isEmpty else { return ([], swept) }
-        // The notices are built only for events recorded as handled in this run.
-        let recorded = try invalidate(keys, pending.map(\.1), out)
+        let raised = try invalidate()
         if !swept { await sweep() }
-        return (recorded ? pending.map(\.0) : [], true)
+        return (raised ? pending : [], true)
     }
 
     private func readFirst() throws -> First {
@@ -144,26 +178,18 @@ public final class WakeProcessor: Sendable {
         return try WakeCollector.open(messages, sessions: keys.sessions, vaultRelayKey: keys.vaultRelayKey, now: clock.now())
     }
 
-    /// The generation is raised and the open part erased, durably, and only then are the messages recorded as handled; all in one
-    /// section. Returns whether they were recorded. With no generation file (only the app creates it), a generation that could not be
-    /// raised, or the wake's content already handed over (the deadline's fallback shows no notice for them), nothing is recorded, so the
+    /// The generation is raised and the open part erased, durably, in one section. Returns whether the generation was raised: with no
+    /// generation file (only the app creates it), or one that could not be raised, nothing is recorded and no notice is shown, so the
     /// event is taken again on a later wake.
-    private func invalidate(_ keys: PushKeysPart, _ macs: [String], _ out: any WakeHandOver) throws -> Bool {
+    private func invalidate() throws -> Bool {
         try store.section { s in
-            let raised: Bool
             do {
-                raised = try s.invalidate()
+                return try s.invalidate()
             } catch {
                 // The generation could not be raised (the part is deleted all the same, but nothing may be recorded): this wake
                 // goes on in the closed form, and the event is taken again next time.
                 return false
             }
-            guard raised, !out.isDone else { return false }
-            let now = clock.now()
-            var ledger = try s.ledger(identity: keys.identity, now: now)
-            for mac in macs { ledger.record(.handled, mac, now: now) }
-            try s.save(ledger)
-            return true
         }
     }
 
@@ -172,6 +198,8 @@ public final class WakeProcessor: Sendable {
         var notification: WakeNotification
         var items: [FeedItem] = []
         var alarm = false
+        /// The HMACs of the events this is the notice of.
+        var macs: [String] = []
     }
 
     private struct Planned: Sendable {
@@ -182,11 +210,11 @@ public final class WakeProcessor: Sendable {
     }
 
     /// The outputs for what the snapshot holds now (read in a section), in the order they are shown: the first is the main content.
-    private func plan(events: WakeEvents, handled: [WakeStateEvent], swept: Bool) throws -> Planned {
+    private func plan(events: WakeEvents, handled: [Pending]) throws -> Planned {
         try store.section { s in try plan(s, events: events, handled: handled) }
     }
 
-    private func plan(_ s: SnapshotSection, events: WakeEvents, handled: [WakeStateEvent]) throws -> Planned {
+    private func plan(_ s: SnapshotSection, events: WakeEvents, handled: [Pending]) throws -> Planned {
         let now = clock.now()
         guard case .part(let keys) = try s.keys() else {
             _ = try s.open(now: now, erasing: true)
@@ -196,7 +224,7 @@ public final class WakeProcessor: Sendable {
         if case .part(let p) = try s.open(now: now, erasing: true) { open = p }
         let ledger = try s.ledger(identity: keys.identity, now: now)
         let mode = WakeContent.mode(setting: keys.previews, open: open, coverPassed: open.map { coverPassed($0.cover) } ?? false)
-        var outputs = Self.notices(handled, keys: keys, now: now).map { Output(notification: $0) }
+        var outputs = Self.notices(handled, keys: keys, now: now).map { Output(notification: $0.0, macs: [$0.1]) }
         let fresh = events.items.filter { item in
             guard let mac = HandledLedger.mac(.notified, item.itemID, key: keys.hmacKey) else { return false }
             return !ledger.contains(.notified, mac, now: now)
@@ -215,11 +243,11 @@ public final class WakeProcessor: Sendable {
     }
 
     /// The hand-over of the main content, in one section that reads the keys and the open part again (the app may have erased the part
-    /// since): the content is built from what the section reads. [shown]: the items of the extras that were added, recorded as notified
-    /// with the main content's own once it is handed over. Returns whether a sweep follows (the content could not name anyone and
-    /// nothing was swept before).
+    /// since): the content is built from what the section reads. Recorded in it: what the extras [shown], the main content's own items
+    /// and event once it is handed over, and the events that have no notice. Returns whether a sweep follows (the content could not
+    /// name anyone and nothing was swept before).
     private func handOver(
-        _ out: any WakeHandOver, events: WakeEvents, handled: [WakeStateEvent], shown: [FeedItem], swept: Bool
+        _ out: any WakeHandOver, events: WakeEvents, handled: [Pending], shown: Shown, swept: Bool
     ) throws -> Bool {
         try store.section { s -> Bool in
             let now = clock.now()
@@ -232,20 +260,27 @@ public final class WakeProcessor: Sendable {
             }
             var ledger = planned.ledger
             var recorded = false
-            func record(_ items: [FeedItem]) {
+            func record(items: [FeedItem] = [], handled macs: [String] = []) {
                 for item in items {
                     if let mac = HandledLedger.mac(.notified, item.itemID, key: planned.keys.hmacKey) {
                         ledger.record(.notified, mac, now: now)
                         recorded = true
                     }
                 }
+                for mac in macs {
+                    ledger.record(.handled, mac, now: now)
+                    recorded = true
+                }
             }
-            record(shown)
+            record(items: shown.items, handled: shown.macs)
+            // An event with no notice has nothing to show: it is handled once the generation is raised.
+            let withNotice = Set(planned.outputs.flatMap(\.macs))
+            record(handled: handled.map(\.mac).filter { !withNotice.contains($0) })
             // Something that was not swept before this read, and cannot show names now, is swept after.
             var sweepAfter = false
             if case .open = planned.mode {} else if !swept { sweepAfter = true }
             let claimed = out.handOver(planned.outputs.first?.notification)
-            if claimed, let main = planned.outputs.first { record(main.items) }
+            if claimed, let main = planned.outputs.first { record(items: main.items, handled: main.macs) }
             if recorded { try s.save(ledger) }
             return sweepAfter
         }
@@ -254,15 +289,17 @@ public final class WakeProcessor: Sendable {
     /// The vault's own notices for the events handled now: the lock notice, only for a `vault.locking` whose `unlock_id` is the keys
     /// part's and while its `exp` holds (VAULT-MESSAGING §10.2; with no `exp` it is not shown: chosen; not in the spec), and one
     /// "Daily check due" with the counts of the newest `vault.held` ("a device keeps the newest by ts").
-    private static func notices(_ pending: [WakeStateEvent], keys: PushKeysPart, now: Date) -> [WakeNotification] {
-        var outputs: [WakeNotification] = []
-        for e in pending {
-            guard case .locking(let unlockID, let idle, let expires) = e.kind else { continue }
+    private static func notices(_ pending: [Pending], keys: PushKeysPart, now: Date) -> [(WakeNotification, String)] {
+        var outputs: [(WakeNotification, String)] = []
+        for p in pending {
+            guard case .locking(let unlockID, let idle, let expires) = p.event.kind else { continue }
             guard let unlockID, unlockID == keys.unlockID, let expires, now <= expires else { continue }
-            outputs.append(WakeContent.lockNotice(idle: idle, setting: keys.previews))
+            outputs.append((WakeContent.lockNotice(idle: idle, setting: keys.previews), p.mac))
         }
-        let held = pending.filter { if case .held = $0.kind { true } else { false } }.max { $0.sent < $1.sent }
-        if let held, case .held(let waiting) = held.kind { outputs.append(WakeContent.checkDue(waiting, setting: keys.previews)) }
+        let held = pending.filter { if case .held = $0.event.kind { true } else { false } }.max { $0.event.sent < $1.event.sent }
+        if let held, case .held(let waiting) = held.event.kind {
+            outputs.append((WakeContent.checkDue(waiting, setting: keys.previews), held.mac))
+        }
         return outputs
     }
 

@@ -20,10 +20,25 @@ public struct WakeNotification: Equatable, Sendable, CustomStringConvertible, Cu
     /// A request's feed item (its kind, `ref` and connection), as the app's own poster marks a request's notification (IOS-PLAN
     /// 0.1.95 §4.12), so that a tap and the app's banner choice treat it as the request. Set only with the item, so only when it names.
     public var request: RequestMark?
+    /// What the app judges the item's screen by while it is in front (ids, never names): the item's kind, `ref` and connection, as the
+    /// app's notifier would find the item's target. Set only with the item, so only when it names; a request carries them in `request`.
+    public var item: ItemMark?
+
+    public struct ItemMark: Equatable, Sendable {
+        public var kind: String
+        public var ref: String?
+        public var connectionID: String?
+
+        public init(kind: String, ref: String?, connectionID: String?) {
+            self.kind = kind
+            self.ref = ref
+            self.connectionID = connectionID
+        }
+    }
 
     public init(
         identifier: String, category: NotifyCategory, title: String, body: String? = nil, names: Bool = false, itemID: String? = nil,
-        request: RequestMark? = nil
+        request: RequestMark? = nil, item: ItemMark? = nil
     ) {
         self.identifier = identifier
         self.category = category
@@ -32,6 +47,7 @@ public struct WakeNotification: Equatable, Sendable, CustomStringConvertible, Cu
         self.names = names
         self.itemID = names ? itemID : nil
         self.request = names ? request : nil
+        self.item = names ? item : nil
     }
 
     /// The category's sound (a bundled file, set here, never from a payload; nil: none).
@@ -41,7 +57,8 @@ public struct WakeNotification: Equatable, Sendable, CustomStringConvertible, Cu
     public var threadIdentifier: String { category.identifier }
 
     /// The notification's `userInfo`: the extension's mark (the app does not show it while it is in front), and for a notification
-    /// that names the marks the removal and a tap use: the item, and a request's kind, `ref` and connection.
+    /// that names the marks the removal, a tap and the app in front use: the item, and its kind, `ref` and connection (a request's as the
+    /// app's own poster sets them).
     public var userInfo: [AnyHashable: Any] {
         var info: [AnyHashable: Any] = [PushPayload.extensionKey: true]
         if names { info[PushPayload.namesKey] = true }
@@ -51,6 +68,10 @@ public struct WakeNotification: Equatable, Sendable, CustomStringConvertible, Cu
             info[PushPayload.refKey] = r.ref
             if let c = r.connectionID { info[PushPayload.connectionKey] = c }
             if let n = r.laterAsk { info[PushPayload.laterAskKey] = n }
+        } else if let m = item {
+            info[PushPayload.kindKey] = m.kind
+            if let r = m.ref { info[PushPayload.refKey] = r }
+            if let c = m.connectionID { info[PushPayload.connectionKey] = c }
         }
         return info
     }

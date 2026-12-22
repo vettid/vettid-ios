@@ -111,6 +111,70 @@ import VettIDRelay
         #expect(f.relay.finishes == 2)
     }
 
+    /// Fails the [failing]th section only.
+    final class FailingNth: SnapshotCoordination, @unchecked Sendable {
+        private let lock = NSLock()
+        private var calls = 0
+        let failing: Int
+        init(failing: Int) { self.failing = failing }
+
+        func run<T>(creating: Bool, _ body: () throws -> T) throws -> T {
+            let n = lock.withLock { () -> Int in
+                calls += 1
+                return calls
+            }
+            if n == failing { throw PushSnapshotError.coordinationTimeout }
+            return try body()
+        }
+    }
+
+    private func handledCount(_ f: WakeFixture) throws -> Int {
+        try f.store.section { try $0.ledger(identity: f.capture.identity, now: f.clock.now()) }.counts.handled
+    }
+
+    @Test func anEventWhoseNoticeCouldNotBeAddedIsNotRecordedSoALaterWakeShowsIt() async throws {
+        let f = try WakeFixture()
+        try f.openVault()
+        try f.held(messages: 1, requests: 0, msgID: "h-1")
+        try f.locking(unlockID: "unlock-1", msgID: "l-1")
+        f.center.failAdds = true
+        let first = await f.wake()
+        #expect(first.content?.identifier == "vettid.vault.locked" && f.center.added.isEmpty)
+        #expect(try handledCount(f) == 1, "the lock was shown; the check notice was not")
+        f.center.failAdds = false
+        let later = await f.wake()
+        #expect(later.content?.identifier == "vettid.owner_check.due", "the check notice comes on a later wake")
+    }
+
+    @Test func aDeadlineThatFiresWhileTheExtrasAreAddedLeavesTheMainNoticeUnrecorded() async throws {
+        let f = try WakeFixture()
+        try f.openVault()
+        try f.held(messages: 1, requests: 0, msgID: "h-1")
+        try f.locking(unlockID: "unlock-1", msgID: "l-1")
+        let out = Handed()
+        f.center.setOnAdd { _ = out.handOver(nil) }
+        await f.processor.run(out)
+        #expect(out.content == nil && f.center.added.count == 1)
+        #expect(try handledCount(f) == 1, "only the check notice, which was added, is recorded")
+        let later = await f.wake()
+        #expect(later.content?.identifier == "vettid.vault.locked", "the lock notice comes on a later wake")
+    }
+
+    @Test func extrasShownAreRecordedEvenWhenTheHandOverSectionFails() async throws {
+        let f = try WakeFixture()
+        try f.openVault()
+        try f.held(messages: 1, requests: 0, msgID: "h-1")
+        try f.locking(unlockID: "unlock-1", msgID: "l-1")
+        // Sections: the first read, the invalidation, the plan, the hand-over (fails), the record of what was shown.
+        let failing = PushSnapshotStore(
+            directory: f.directory, keys: FixedKey(), wrapper: f.wrapper, coordination: FailingNth(failing: 4)
+        )
+        let out = Handed()
+        await WakeProcessor(store: failing, wrapper: f.wrapper, relay: f.relay, center: f.center, clock: f.clock).run(out)
+        #expect(out.done && out.content == nil && f.center.added.map(\.identifier) == ["vettid.owner_check.due"])
+        #expect(try handledCount(f) == 1, "the check notice shown is recorded")
+    }
+
     /// The app erases the open part after the extension read it and before it hands over: nothing names anyone.
     final class ErasingRelay: WakeRelaySource, @unchecked Sendable {
         let inner: FakeRelay

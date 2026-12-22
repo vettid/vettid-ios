@@ -155,7 +155,7 @@ public enum WakeContent {
         // With no open part there are no names to show: the alarm's title names nobody, and it is never removed for that reason.
         return WakeNotification(
             identifier: id, category: category, title: n.title, body: n.body, names: n.names && !rules.closed, itemID: item.itemID,
-            request: request(item)
+            request: request(item), item: .init(kind: item.kind, ref: item.ref, connectionID: item.connectionID)
         )
     }
 
