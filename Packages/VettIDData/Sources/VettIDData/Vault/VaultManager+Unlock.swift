@@ -151,7 +151,6 @@ extension VaultManager {
     func unlockStep(
         pin: String, options: UnlockOptions, path: UnlockSecretPath = .current, beforeOpen: @MainActor () async -> Void = {}
     ) async -> UnlockAttempt {
-        await pushHooks.beforeLearning?()
         return await unlockOutcome(pin: pin, options: options, route: UnlockRoute(path: path), beforeOpen: beforeOpen).attempt
     }
 
@@ -162,6 +161,9 @@ extension VaultManager {
     func unlockOutcome(
         pin: String, options: UnlockOptions, route: UnlockRoute, beforeOpen: @MainActor () async -> Void = {}
     ) async -> UnlockStepOutcome {
+        // Every unlock request (the unlock screen's, "Finish the move"'s, the release update's) tells the app the vault's state: the push
+        // snapshot's generation is taken, and awaited, before it goes out (IOS-PLAN §6.9, 0.1.98).
+        await pushHooks.beforeLearning?()
         let o = await unlockOnce(pin: pin, options: options, route: route, beforeOpen: beforeOpen)
         await noteMoveOutcome(o.attempt, abandoning: route.release != nil)
         return o

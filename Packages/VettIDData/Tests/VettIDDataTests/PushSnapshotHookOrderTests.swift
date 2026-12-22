@@ -44,4 +44,26 @@ import VettIDDataTesting
         try await m.refresh()
         #expect(log.events == ["capture-begins", "capture-before-request", "learnt"])
     }
+
+    /// Every unlock request awaits the capture first: the unlock screen's path and "Finish the move"'s and the release update's all go
+    /// through ``VaultManager/unlockOutcome(pin:options:route:beforeOpen:)``, which holds the await.
+    @Test func anUnlockWaitsForTheCaptureBeforeItsRequestGoesOut() async throws {
+        defer { phone.close() }
+        let m = phone.manager
+        _ = try await m.redeemSetupCode(.secret(service.secret))
+        try await m.enroll(pin: pin) { _ in }
+        try await m.createCredential(password: "correct horse battery", backup: true, pin: pin) { _ in }
+        try await m.finishSetup()
+        try await m.lock()
+        try await Task.sleep(for: .milliseconds(800))
+        let log = Log()
+        let service = service
+        m.pushHooks.beforeLearning = { [log] in
+            let seen = service.requestsSeen.count
+            try? await Task.sleep(for: .milliseconds(150))
+            log.events.append(service.requestsSeen.count == seen ? "capture-before-request" : "request-raced-the-capture")
+        }
+        #expect(try await m.unlock(pin: pin) == .success)
+        #expect(log.events == ["capture-before-request"])
+    }
 }
