@@ -144,6 +144,22 @@ import VettIDPushSnapshot
         }
     }
 
+    /// One re-read per drop: a write that reaches the open part gives the next drop its re-read again; no write, no second one.
+    @Test func aWrittenOpenPartGivesTheNextDropItsReread() {
+        var t = LearnTracker()
+        t.needs = true
+        #expect(t.learned(.dropped), "the first drop asks")
+        #expect(!t.learned(.dropped), "the second, with no write between, does not")
+        #expect(!t.noCapture())
+        #expect(t.needs)
+        #expect(!t.learned(.wroteOpen) && !t.needs && !t.tried)
+        #expect(t.learned(.dropped), "after a write, the next drop asks again")
+        // A write with no open part leaves the learning open and asks nothing.
+        var u = LearnTracker()
+        u.needs = true
+        #expect(!u.learned(.noOpen) && u.needs && !u.tried)
+    }
+
     // MARK: Pinned lines
 
     private func code(_ path: String) throws -> [String] {
@@ -165,6 +181,8 @@ import VettIDPushSnapshot
         #expect(snapshot.contains("vault.pushHooks.beforeLearning = { [weak self] in await self?.capture() }"))
         #expect(snapshot.contains("await keeper.beginLearning()"))
         #expect(snapshot.contains("rereads.count += 1"))
+        // What is written is the choice already made (a narrow in progress included), never the setting as it still stands.
+        #expect(snapshot.contains("let state = makeState(source: source, open: open, previews: lastPreviews)"))
         // A dropped write is read again through the one phase reader, never by a read of the snapshot's own.
         let root = try code("App/VettIDApp.swift")
         #expect(root.contains(".onChange(of: pushRereads) { Task { await reader.tryAgain() } }"))

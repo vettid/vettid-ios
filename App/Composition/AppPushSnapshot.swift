@@ -44,8 +44,7 @@ final class AppPushSnapshot {
     private var lastUnlockID: String?
     private var lastPreviews: NotificationPreviews = .names
     /// The vault was just learned open (or its opening's name changed), and the open part is not written yet.
-    private var needsLearn = false
-    private var relearnTried = false
+    private var learn = LearnTracker()
     private var backgroundedAt: Double?
     private var clock: Task<Void, Never>?
     private var observers: [any NSObjectProtocol] = []
@@ -124,8 +123,8 @@ final class AppPushSnapshot {
         guard let keeper, turnedOn, ready else { return }
         // Turned on while the vault is open: a state learned, so the generation is taken first.
         let needsCapture = !keeper.hasCapture && isOpen
-        needsLearn = isOpen
-        relearnTried = false
+        learn.needs = isOpen
+        learn.tried = false
         guard needsCapture else { return evaluate() }
         Task { @MainActor [weak self] in
             await self?.capture()
@@ -144,7 +143,7 @@ final class AppPushSnapshot {
             notifications?.removeNamed()
             return
         }
-        needsLearn = false
+        learn.needs = false
         switch reason {
         case .lock, .hold: keeper.closeOpen()
         case .wipe: keeper.eraseAll()
@@ -175,9 +174,13 @@ final class AppPushSnapshot {
     /// is taken again with the vault's status read, and the state is written from its answer (IOS-PLAN §6.9). The read goes through
     /// the app's one phase reader: the root watches ``rereads`` and asks it, so this never reads the status itself.
     private func relearn() {
-        guard isOpen, !relearnTried else { return }
-        needsLearn = true
-        relearnTried = true
+        guard isOpen, learn.noCapture() else { return }
+        reread()
+    }
+
+    private func reread() {
+        guard isOpen else { return }
+        learn.needs = true
         rereads.count += 1
     }
 
@@ -233,18 +236,18 @@ final class AppPushSnapshot {
         }
         wasSignedOut = false
         if open, unlockID != nil, !wasOpen || unlockID != lastUnlockID {
-            needsLearn = true
-            relearnTried = false
+            learn.needs = true
+            learn.tried = false
         }
         if !open {
             // The vault stopped being open without a clear (a check past its deadline, an update required first).
             if wasOpen { keeper.closeOpen() }
-            needsLearn = false
+            learn.needs = false
         }
         wasOpen = open
         lastUnlockID = open ? unlockID : nil
-        let state = makeState(source: source, open: open, previews: previews?.previews ?? .names)
-        if needsLearn {
+        let state = makeState(source: source, open: open, previews: lastPreviews)
+        if learn.needs {
             if keeper.hasCapture {
                 // Learned only once an open part was written: a state with none (no deadline yet) is written when it has one.
                 keeper.apply(state, learned: true, outcome: { [weak self] result in
@@ -261,8 +264,7 @@ final class AppPushSnapshot {
 
     /// What a learned write did: the open part is learned only when it was written; a drop asks for the status read again.
     private func learned(_ result: ApplyOutcome) {
-        needsLearn = Self.stillLearning(after: result)
-        if result == .dropped { relearn() }
+        if learn.learned(result) { reread() }
     }
 
     /// Whether the open state still has to be learned after a learned write: only a write that put an open part there ends it (a
@@ -325,7 +327,7 @@ final class AppPushSnapshot {
     private func settingChanging(_ chosen: NotificationPreviews, _ apply: @escaping @MainActor () -> Void) {
         let before = lastPreviews
         lastPreviews = chosen
-        guard let keeper, let vault else { return apply() }
+        guard ready, let keeper, let vault else { return apply() }
         let state = makeState(source: vault.pushSnapshotSource(), open: isOpen, previews: chosen)
         if Self.rank(chosen) < Self.rank(before) {
             keeper.narrow(state) { Task { @MainActor in apply() } }
@@ -374,6 +376,36 @@ final class BackgroundSection: PushSnapshotSection, @unchecked Sendable {
     /// The task's id, known only once it has begun, for its expiration handler.
     private final class TaskBox: @unchecked Sendable {
         var raw = 0
+    }
+}
+
+/// What is still to be learned, and whether a re-read of the status was asked for it since (one re-read per drop: a write that
+/// reaches the open part gives the next drop its re-read again).
+struct LearnTracker {
+    var needs = false
+    var tried = false
+
+    /// A learned write ended with [result]; whether the status is to be read again.
+    mutating func learned(_ result: ApplyOutcome) -> Bool {
+        needs = AppPushSnapshot.stillLearning(after: result)
+        switch result {
+        case .wroteOpen:
+            tried = false
+            return false
+        case .dropped:
+            guard !tried else { return false }
+            tried = true
+            return true
+        case .noOpen, .failed, .skipped:
+            return false
+        }
+    }
+
+    /// The state came with no capture: one re-read, until a write has reached the open part.
+    mutating func noCapture() -> Bool {
+        guard !tried else { return false }
+        tried = true
+        return true
     }
 }
 
