@@ -61,6 +61,11 @@ public struct HandledLedger: Codable, Equatable, Sendable {
 
     public var counts: (notified: Int, handled: Int) { (notified.count, handled.count) }
 
+    /// The HMACs recorded under [kind] and not yet past their retention at [now].
+    public func macs(_ kind: Kind, now: Date) -> Set<String> {
+        Set(entries(kind).filter { Double($0.value) + Self.retention > now.timeIntervalSince1970 }.keys)
+    }
+
     private func entries(_ kind: Kind) -> [String: Int64] { kind == .notified ? notified : handled }
 
     private mutating func set(_ kind: Kind, _ e: [String: Int64]) {

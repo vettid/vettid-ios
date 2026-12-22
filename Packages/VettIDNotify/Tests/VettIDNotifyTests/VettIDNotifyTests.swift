@@ -56,5 +56,14 @@ import VettIDData
         #expect(!PushPayload.carriesNames([:]))
         #expect(!PushPayload.carriesNames([PushPayload.namesKey: "yes"]))
     }
+
+    /// The leftover sweep finds the extension's notifications by the same mark as the app's own item notifications.
+    @Test func theSweepFindsTheMarkedAndTheItemNotifications() {
+        let delivered: [(String, [AnyHashable: Any])] = [
+            ("f1", [SystemNotificationPoster.itemKey: "f1"]), ("other", [:]), ("x", ["something": "else"]),
+            ("ext", [PushPayload.namesKey: true]), ("pub", [PushPayload.namesKey: false]),
+        ]
+        #expect(SystemNotificationPoster.itemIDs(delivered) == ["f1", "ext"])
+    }
 }
 #endif
