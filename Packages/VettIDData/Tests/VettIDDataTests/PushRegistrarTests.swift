@@ -469,6 +469,28 @@ final class PushTestClock: @unchecked Sendable {
         #expect(r.vault.confirms.isEmpty)
     }
 
+    @Test func anEndedWindowsTimerDoesNotEndTheNextWindow() async {
+        // Pending; the app comes back after the window ran out (its timer not fired yet) and the open registers again.
+        let r = rig()
+        r.vault.registerAnswers = [.registered(FakePushVault.state(.pending))]
+        r.registrar.setAllowed(true)
+        r.registrar.tokenReceived(Self.tokenA)
+        await r.registrar.drain()
+        #expect(await eventually { r.sleeper.pending == [600] })
+        r.clock.advance(601)
+        r.vault.holdRegister = true
+        r.registrar.vaultOpened()
+        #expect(await eventually { r.vault.isHolding })
+        // The old window's timer fires while that register is out, and queues its end behind it.
+        r.sleeper.fire(600)
+        for _ in 0..<20 { await Task.yield() }
+        r.vault.release(.registered(FakePushVault.state(.pending)))
+        await r.registrar.drain()
+        #expect(r.vault.registers.count == 2)
+        #expect(r.registrar.state == .verifying, "the new window is kept")
+        #expect(r.sleeper.pending == [600], "no retry is scheduled")
+    }
+
     @Test func anAnswerAfterAWipeChangesNothing() async {
         let r = rig()
         r.vault.holdRegister = true

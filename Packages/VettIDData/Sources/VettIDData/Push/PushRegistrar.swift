@@ -324,14 +324,16 @@ public final class PushRegistrar {
         // The earlier registration stays in force at the vault until the confirmation, but a retry after a failed one must send,
         // so it is not taken for registered meanwhile.
         registeredToken = nil
-        verifyUntil = monotonic() + Self.challengeWindow
+        let until = monotonic() + Self.challengeWindow
+        verifyUntil = until
         state = .verifying
         let sleep = sleep
         verifyEnd = Task { @MainActor [weak self, sleep] in
             try? await sleep(Self.challengeWindow)
             guard !Task.isCancelled, let self else { return }
             self.verifyEnd = nil
-            self.enqueue { if self.state == .verifying { self.registerAgain() } }
+            // Only this window's end: a job queued behind a register that started a new window ends nothing.
+            self.enqueue { if self.state == .verifying, self.verifyUntil == until { self.registerAgain() } }
         }
     }
 
