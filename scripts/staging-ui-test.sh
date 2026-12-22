@@ -14,7 +14,8 @@
 #                     testStagingMessageReceive, testStagingPhotoSend, testStagingPhotoReceive, testStagingInvite,
 #                     testStagingApproveRequest, testStagingRotate, testStagingSendAll, testStagingWaitMessage,
 #                     testStagingTransferIn, testStagingTransferOut, testStagingSignIn, testStagingLook, testStagingCheck,
-#                     testStagingCallPlace, testStagingCallAnswer, testStagingOwedBanner or testStagingOwedCheck
+#                     testStagingCallPlace, testStagingCallAnswer, testStagingOwedBanner, testStagingOwedCheck or
+#                     testStagingPushWake (see scripts/staging-arrival-test.sh)
 #                     (both through scripts/staging-arrival-test.sh --test <test>)
 #   --inputs <file>   a private file outside the repository (chmod 600) with lines NAME=value for
 #                     VETTID_STAGING_EMAIL, VETTID_STAGING_CODE, VETTID_STAGING_PIN, VETTID_STAGING_PASSWORD and, for
@@ -201,7 +202,7 @@ NAMES=(VETTID_STAGING_EMAIL VETTID_STAGING_CODE VETTID_STAGING_PIN VETTID_STAGIN
 OPTIONAL=(VETTID_STAGING_LINK VETTID_STAGING_TRANSFER_CODE VETTID_STAGING_TRANSFER_TIMEOUT VETTID_STAGING_SAFETY_CODE VETTID_STAGING_PEER_NAME VETTID_STAGING_MESSAGE VETTID_STAGING_EXPECT
   VETTID_STAGING_PHOTO_TIMEOUT VETTID_STAGING_PHOTO_EXISTING VETTID_STAGING_WAIT VETTID_STAGING_MATCH_CODE
   VETTID_STAGING_SIGNIN_LOCK VETTID_STAGING_CALL_SECONDS VETTID_STAGING_CALL_WAIT VETTID_STAGING_ITEM_NAME VETTID_STAGING_ARRIVAL_VIEW
-  VETTID_STAGING_ARRIVAL_EXPECT_SYSTEM_BANNER VETTID_STAGING_OWED_ITEM VETTID_STAGING_OWED_ASKS)
+  VETTID_STAGING_ARRIVAL_EXPECT_SYSTEM_BANNER VETTID_STAGING_OWED_ITEM VETTID_STAGING_OWED_ASKS VETTID_STAGING_PUSH_SETTLE)
 ALL=("${NAMES[@]}" "${OPTIONAL[@]}")
 BUNDLE_ID=com.vettid.app.staging
 
@@ -229,14 +230,14 @@ case "${TEST}" in
   testStagingInvite|testStagingApproveRequest|testStagingRotate|testStagingSendAll|testStagingWaitMessage) ;;
   testStagingTransferIn|testStagingTransferOut|testStagingSignIn|testStagingApprovalsArrival) ;;
   testStagingLook|testStagingCheck|testStagingCallPlace|testStagingCallAnswer|testStagingReleaseGate) ;;
-  testStagingOwedBanner|testStagingOwedCheck) ;;
+  testStagingOwedBanner|testStagingOwedCheck|testStagingPushWake) ;;
   *) echo "--test must be testStagingEnroll, testStagingUnlockLock, testStagingApproveUpdate," \
        "testStagingApproveUpdateAtUnlock, testStagingCheckNow, testStagingWrongPinInPasswordChange," \
        "testStagingConnectAccept, testStagingConnectApprove, testStagingMessageSend, testStagingMessageReceive," \
        "testStagingPhotoSend, testStagingPhotoReceive, testStagingInvite, testStagingApproveRequest," \
        "testStagingRotate, testStagingSendAll, testStagingWaitMessage, testStagingTransferIn, testStagingTransferOut," \
        "testStagingSignIn, testStagingApprovalsArrival, testStagingCallPlace, testStagingCallAnswer,"  \
-       "testStagingLook, testStagingCheck, testStagingOwedBanner or testStagingOwedCheck" >&2
+       "testStagingLook, testStagingCheck, testStagingOwedBanner, testStagingOwedCheck or testStagingPushWake" >&2
      usage ;;
 esac
 
@@ -430,6 +431,8 @@ xcodebuild test-without-building \
     if (/(ARRIVAL_(?:INDICATOR|INDICATOR_WITH_BANNER|INDICATOR_BACK|ROW_EXPIRES)): ((?:pill|pill_urgent|bell|none)(?::(?:[0-9]{1,2}:[0-9]{2}|nomatch))?|[0-9]{1,2}:[0-9]{2}|nomatch)\s*$/) {
       $_ = "$1: $2\n"; next
     }
+    if (/(PUSH_WAKE): (shown|none)\s*$/) { $_ = "$1: $2\n"; next }
+    if (/(PUSH_WAKE_AFTER|PUSH_SETTLED): ([0-9]{1,3})\s*$/) { $_ = "$1: $2\n"; next }
     if (/ARRIVAL_ROWS: ([0-9]{1,2})\s*$/) { $_ = "ARRIVAL_ROWS: $1\n"; next }
     if (/ARRIVAL_BANNER_SECONDS: ([0-9]{1,3}|stayed)\s*$/) { $_ = "ARRIVAL_BANNER_SECONDS: $1\n"; next }
     if (/ARRIVAL_VIEW_TAPPED_AT: ([0-9]{1,3}\.[0-9]|none)\s*$/) { $_ = "ARRIVAL_VIEW_TAPPED_AT: $1\n"; next }
