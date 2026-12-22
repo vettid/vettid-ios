@@ -321,7 +321,13 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
                 notifier?.hides(itemID: id, kind: kind, ref: ref, connectionID: connection) ?? false
             }
             if hidden { return [] }
-            return SystemNotificationPoster.presentation(level)
+            // A request's notification from the extension is answered as the app's own is (IOS-PLAN §4.12: one banner per request);
+            // any other shows with the usual options.
+            guard let id, let request = SystemNotificationPoster.request(info),
+                  FeedAsks.approvalKey(request.kind, ref: request.ref) != nil else {
+                return SystemNotificationPoster.presentation(level)
+            }
+            return await present(request, id: id, level: level, posting: nil, extern: notification.request.identifier)
         }
         guard let request = SystemNotificationPoster.request(content.userInfo) else {
             return SystemNotificationPoster.presentation(level)
@@ -334,8 +340,10 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// The presentation of the request [mark]'s notification [id], after its wait for the entry if it has one.
     /// [posting]: the posting the notification carries; one that is not the notifier's current posting of [id] (replaced in
     /// place since, or from before) is answered with none, and nothing is removed for it.
+    /// [extern]: the identifier of the extension's notification, which the notifier did not post (it has no posting, and is removed
+    /// by that identifier when the answer is none).
     func present(
-        _ mark: RequestMark, id: String, level: UNNotificationInterruptionLevel, posting current: Int?
+        _ mark: RequestMark, id: String, level: UNNotificationInterruptionLevel, posting current: Int?, extern: String? = nil
     ) async -> UNNotificationPresentationOptions {
         // The 3 s of an owed request run from the notifier's own posting (IOS-PLAN 0.1.96 §4.12), not the delivery date.
         let postedAt = current.flatMap { notifier?.postedAt(id, posting: $0) }
@@ -345,9 +353,10 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         )
         let answer = await arrivals.choices.answer(
             note, blocked: requestBlocked, active: { UIApplication.shared.applicationState == .active },
-            posted: { [weak self] in current != nil && self?.posting(id) == current }
+            posted: { [weak self] in extern != nil || (current != nil && self?.posting(id) == current) }
         )
         if answer == .remove, let current { notifier?.remove(id, posting: current) }
+        if answer == .remove, let extern { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [extern]) }
         return Self.options(answer, level: level)
     }
 
