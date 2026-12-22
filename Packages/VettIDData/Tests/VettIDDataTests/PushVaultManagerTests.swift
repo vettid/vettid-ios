@@ -76,5 +76,6 @@ import VettIDVault
         await m.wipeThisPhone()
         #expect(push.state == .idle)
         #expect(await push.challenge("late") == false)
+        #expect(!service.pushRequests.contains("push.unregister"), "a wipe sends no push.unregister")
     }
 }

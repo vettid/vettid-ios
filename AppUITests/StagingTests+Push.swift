@@ -51,7 +51,7 @@ extension StagingTests {
         let clear = waitUntil(timeout: 10) { !springboard.descendants(matching: .any).matching(Self.wakeMatch).firstMatch.exists }
         guard clear else {
             print("PUSH_WAKE: inconclusive")
-            fail(app, "A notification \"\(Self.wakeText)\" was already showing before the sign-in.")
+            fail(app, "A notification \"\(Self.wakeText)\" was already showing before the sign-in.", onlyInFront: true)
             app.activate()
             return
         }
@@ -61,7 +61,7 @@ extension StagingTests {
         print("ARRIVAL_READY: yes")
         let found = watchForWake(since: ready, before: before)
         print("PUSH_WAKE: \(found ? "shown" : "none")")
-        if !found { fail(app, "No notification \"\(Self.wakeText)\" within \(Int(Self.wakeWatch)) s of the sign-in.") }
+        if !found { fail(app, "No notification \"\(Self.wakeText)\" within \(Int(Self.wakeWatch)) s of the sign-in.", onlyInFront: true) }
 
         // The request is visible in the open app, and the vault stays open.
         app.activate()

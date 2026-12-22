@@ -263,7 +263,7 @@ public final class PushRegistrar {
         limitedUntil = nil
         backoff.reset()
         confirmBackoff.reset()
-        // The token is the old vault's: dropped here and at the OS, so that a later enrollment is given a fresh one. No
+        // The token is dropped here and given back to the OS (``dropToken``), so that the next open asks for one again. No
         // `push.unregister` is sent (PUSH-GATEWAY §11.1 item 4: the vault is gone, and so is its registration).
         token = nil
         retryAt = nil

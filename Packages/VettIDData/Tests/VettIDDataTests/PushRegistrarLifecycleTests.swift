@@ -49,10 +49,12 @@ extension PushRegistrarTests {
         r.registrar.tokenNeeded(.blobInvalid) // queued behind the register
         r.registrar.vaultOpened()
         r.registrar.reset()
+        let asks = r.asks.count
         r.vault.release(.noAnswer)
         await r.registrar.drain()
         #expect(r.registrar.state == .idle)
         #expect(r.vault.registers.count == 1, "nothing was sent after the wipe")
+        #expect(r.asks.count == asks, "no job queued before the wipe asked the OS for a token")
         #expect(r.sleeper.pending.isEmpty, "no retry or window survives")
         #expect(r.sleeper.requested.isEmpty)
     }
