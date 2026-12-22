@@ -36,7 +36,9 @@
 #                        already in the Notification Center ("PUSH_WAKE_BEFORE: <n>"), waits 35 s so that the app is suspended
 #                        ("PUSH_SUSPENDED: 35") and prints "ARRIVAL_READY: yes"; the sign-in then wakes the phone, and the
 #                        test watches SpringBoard for 90 s for a new "New activity in VettID" (a banner, or more in the
-#                        Notification Center than before): "PUSH_WAKE: shown|none" and "PUSH_WAKE_AFTER: <s>" (fails when none).
+#                        Notification Center than before): "PUSH_WAKE: shown|none" and "PUSH_WAKE_AFTER: <s>" (fails when none),
+#                        and "PUSH_WAKE_FORM: fallback|content" (the fallback text, or the extension's own content; the text
+#                        itself is never printed, and a picture of it is attached only with --keep-result).
 #                        The app's "Show in notifications" must be on Names and the phone's Show Previews not Never. The
 #                        app is then opened again with the vault left open (never locked). Needs a Staging build with Push
 #                        on its App ID; the in-app banner does not apply

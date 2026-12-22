@@ -1,9 +1,10 @@
 import XCTest
 
 /// Apple push on a real phone (PUSH-GATEWAY §5, §6, §11.2; P-1a: no notification extension, so the wake shows the app's own
-/// fallback text). `scripts/staging-arrival-test.sh --test testStagingPushWake` starts a member-site sign-in after `ARRIVAL_READY`:
+/// fallback text, or the extension's content). `scripts/staging-arrival-test.sh --test testStagingPushWake` starts a member-site sign-in after `ARRIVAL_READY`:
 /// the vault then wakes the phone through the gateway, and the wake's `WAKE_FALLBACK` text ("New activity in VettID") shows.
-/// Nothing printed or attached holds a token, a code or a payload. The app's "Show in notifications" must be on Names and the
+/// Nothing printed holds a token, a code, a payload or a notification's text, and a picture of the notification is attached only
+/// when the result bundle is kept (`--keep-result`). The app's "Show in notifications" must be on Names and the
 /// phone's Show Previews not Never: with Nothing or Never the app's own notification would read the same as the wake's. The
 /// phone's Auto-Lock must be Never and the phone unlocked: a banner counts only when it is on screen (hittable), not as a
 /// lock-screen list entry. The Notification Center look late in the watch is best-effort (grouping or history can hide a real
@@ -22,7 +23,7 @@ extension StagingTests {
     /// wake is showing (else `PUSH_WAKE: inconclusive`, and no sign-in starts); count the wakes in the Notification Center
     /// (`PUSH_WAKE_BEFORE`); `ARRIVAL_READY: yes`; watch SpringBoard for a NEW wake (a
     /// banner, or more in the Notification Center than before) for up to 90 s and print `PUSH_WAKE: shown|none` and
-    /// `PUSH_WAKE_AFTER: <s>`. Fails when none shows. Then the app is opened again with the vault left open (not locked).
+    /// `PUSH_WAKE_AFTER: <s>`, then `PUSH_WAKE_FORM: fallback|content` (the wake's fallback text, or the extension's content). Fails when none shows. Then the app is opened again with the vault left open (not locked).
     @MainActor
     func testStagingPushWake() throws {
         let pin = try Self.pin()
@@ -55,7 +56,7 @@ extension StagingTests {
             app.activate()
             return
         }
-        let before = wakesInNotificationCenter()
+        let before = wakesInNotificationCenter().count
         print("PUSH_WAKE_BEFORE: \(before)")
         let ready = Date()
         print("ARRIVAL_READY: yes")
@@ -75,18 +76,33 @@ extension StagingTests {
 
     /// The elements of the Notification Center that carry the wake's text now (the center is opened and closed).
     @MainActor
-    private func wakesInNotificationCenter(screenshotIfMoreThan limit: Int? = nil) -> Int {
+    private func wakesInNotificationCenter(screenshotIfMoreThan limit: Int? = nil) -> (count: Int, label: String) {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
         top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)))
         Thread.sleep(forTimeInterval: 2)
-        let count = springboard.descendants(matching: .any).matching(Self.wakeMatch).count
-        if let limit, count > limit { attachScreenshot(of: springboard.descendants(matching: .any).matching(Self.wakeMatch).firstMatch) }
+        let matches = springboard.descendants(matching: .any).matching(Self.wakeMatch)
+        let count = matches.count
+        // The newest is the first listed; only its label is judged, and it is never printed.
+        let label = count > 0 ? matches.firstMatch.label : ""
+        if let limit, count > limit, Self.keepsResult { attachScreenshot(of: matches.firstMatch) }
         XCUIDevice.shared.press(.home)
-        return count
+        return (count, label)
     }
 
-    private static var wakeMatch: NSPredicate { NSPredicate(format: "label CONTAINS[c] %@", wakeText) }
+    /// Any VettID notification: the wake's own fallback, or what the notification service extension makes of it. The app is suspended
+    /// when it is watched for, so any that shows is the wake's.
+    private static var wakeMatch: NSPredicate { NSPredicate(
+        // Not the app's icon on the home screen, whose label is the app's name too.
+        format: "label CONTAINS[c] %@ AND elementType != %d", appName, XCUIElement.ElementType.icon.rawValue
+    ) }
+    /// The app's name, as the notification's label starts with it.
+    private static let appName = "VettID"
+    /// Whether [label] is the wake's fallback text (the title or the body), and not the extension's content.
+    static func isFallback(_ label: String) -> Bool { label.localizedCaseInsensitiveContains(wakeText) }
+
+    /// Whether the app keeps the result bundle (a picture of the notification is attached only then).
+    private static var keepsResult: Bool { ProcessInfo.processInfo.environment["VETTID_STAGING_KEEP_RESULT"] == "1" }
 
     /// Whether SpringBoard shows a NEW wake within ``wakeWatch`` s of [start]: a banner (the app is suspended, so any that shows
     /// came after the sign-in), and, late in the watch, more in the Notification Center than [before] (a banner shows only about
@@ -102,18 +118,23 @@ extension StagingTests {
             if banner.exists, banner.isHittable { return found(start, banner) }
             if !listed, Date() > start.addingTimeInterval(Self.wakeWatch * 2 / 3) {
                 listed = true
-                if wakesInNotificationCenter(screenshotIfMoreThan: before) > before { return found(start) }
+                let counted = wakesInNotificationCenter(screenshotIfMoreThan: before)
+                if counted.count > before { return found(start, label: counted.label) }
             }
             Thread.sleep(forTimeInterval: 0.5)
         }
         return false
     }
 
-    /// [shown]: the element that shows the wake (a banner), its picture kept; the Notification Center's is kept as it is read.
+    /// [shown]: the element that shows the wake (a banner), its picture kept only with the result bundle; [listed]: the label of the
+    /// Notification Center's newest entry, judged and never printed.
     @MainActor
-    private func found(_ start: Date, _ shown: XCUIElement? = nil) -> Bool {
+    private func found(_ start: Date, _ shown: XCUIElement? = nil, label listed: String = "") -> Bool {
         print("PUSH_WAKE_AFTER: \(Int(Date().timeIntervalSince(start).rounded()))")
-        if let shown { attachScreenshot(of: shown) }
+        // Only the form is printed, never the text.
+        let label = shown?.label ?? listed
+        print("PUSH_WAKE_FORM: \(Self.isFallback(label) ? "fallback" : "content")")
+        if let shown, Self.keepsResult { attachScreenshot(of: shown) }
         return true
     }
 
