@@ -1377,7 +1377,7 @@ if [[ ${SELF_TEST} -eq 1 ]]; then
     unextend "${config}" "that links a library of its own" "install_name_tool -change \$(xcrun otool -L NotificationService | sed 1d | awk '{print \$1}' | grep '^/usr/lib/' | grep -v libSystem | head -1) @rpath/X NotificationService" "the extension links"
     # ... and this one lists a name that only contains libSystem's, so that the exact match is what refuses it.
     unextend "${config}" "that lists only a name containing libSystem's" "install_name_tool -change /usr/lib/libSystem.B.dylib /usr/lib/libSystem.B.dylib.old NotificationService" "did not list libSystem"
-    unextend "${config}" "whose binary otool cannot read" "printf 'not a binary' > NotificationService"
+    unextend "${config}" "whose binary otool cannot read" "printf 'not a binary' > NotificationService" "otool -L of the extension's binary failed"
     unextend "${config}" "next to a second one" "mkdir ../Second.appex"
     unextend "${config}" "that is not there" "rm Info.plist"
   done
