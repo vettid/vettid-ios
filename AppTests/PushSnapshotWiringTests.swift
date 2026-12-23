@@ -198,14 +198,15 @@ import VettIDPushSnapshot
         #expect(snapshot.contains("guard let epoch = token.epoch else { return }"))
         // An unlock that opened or a check that passed keeps its capture until the learned write is done (or an erase, or the limit).
         #expect(snapshot.contains("guard learnedWrite else { return keeper?.endLearning(ending) ?? () }"))
-        #expect(snapshot.contains("defer { releaseHeld() }"))
+        #expect(snapshot.contains("case .wroteOpen, .dropped: releaseHeld()"))
         #expect(snapshot.contains("for token in ending { keeper?.endLearning(token) }"))
         #expect(snapshot.contains("rereads.count += 1"))
         // What is written is the choice already made (a narrow in progress included), never the setting as it still stands.
         #expect(snapshot.contains("let state = makeState(source: source, open: open, previews: lastPreviews)"))
         // Signed out: everything of the snapshot goes (once); a vault that stopped being open without a clear closes the open part.
         #expect(snapshot.contains("if !wasSignedOut { keeper.eraseAll() }"))
-        #expect(snapshot.contains("if wasOpen { keeper.closeOpen() }"))
+        #expect(snapshot.contains("if wasOpen { keeper?.closeOpen() }"))
+        #expect(snapshot.contains("if !open { stoppedBeingOpen() }"))
         // A locked or pending phase is covered; a wipe erases everything, a lock or a hold the open part.
         #expect(snapshot.contains("case .locked, .pending: position = .covering"))
         #expect(snapshot.contains("case .lock, .hold: keeper.closeOpen()"))
