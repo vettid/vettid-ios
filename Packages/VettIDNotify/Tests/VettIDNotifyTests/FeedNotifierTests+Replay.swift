@@ -124,18 +124,57 @@ extension FeedNotifierTests {
         return i
     }
 
-    /// An arrival still waiting for the extension's ledger may be posted a moment later: the extension's notification of the same item
-    /// does not show next to it.
-    @Test func anExtensionNotificationIsHiddenWhileTheAppsArrivalOfTheItemIsPending() async {
+    private func hidesAfterWait(_ w: World, _ id: String, wait: Duration = .seconds(5)) async -> Bool {
+        await w.notifier.hides(itemID: id, kind: nil, ref: nil, connectionID: nil, wait: wait)
+    }
+
+    /// An arrival still waiting for the extension's ledger is waited for: when the ledger says the extension did not notify the item
+    /// the app posts it, and the extension's notification of the same item does not show next to it.
+    @Test func anExtensionNotificationIsHiddenWhenTheLedgerLetsTheAppPostTheItem() async {
         let w = World()
         w.lookup = true
         w.delaysLedger = true
-        #expect(!w.notifier.hides(info("m1")))
+        #expect(await hidesAfterWait(w, "m1") == false, "no arrival of it")
         w.arrive(item("m1"))
-        #expect(w.notifier.hides(info("m1")), "its arrival is waiting for the ledger")
-        #expect(!w.notifier.hides(info("m2")), "another item")
+        #expect(!w.notifier.hides(info("m1")), "not decided yet")
+        #expect(await hidesAfterWait(w, "m1"), "the app posted it")
+        #expect(w.poster.shown["m1"] != nil)
+        #expect(await hidesAfterWait(w, "m2") == false, "another item")
+    }
+
+    /// The ledger says the extension notified the item: the app posts nothing, so the extension's notification must show.
+    @Test func anExtensionNotificationShowsWhenTheLedgerSaysItNotifiedTheItem() async {
+        let w = World()
+        w.lookup = true
+        w.delaysLedger = true
+        w.notified = ["m1"]
+        w.arrive(item("m1"))
+        #expect(await hidesAfterWait(w, "m1") == false, "the app posts nothing")
+        #expect(w.poster.shown["m1"] == nil)
+    }
+
+    /// The wait is bounded: an answer that is not in in time leaves the extension's notification showing.
+    @Test func theWaitForTheLedgerRunsOut() async {
+        let w = World()
+        w.lookup = true
+        w.delaysLedger = true
+        w.arrive(item("m1"))
+        let started = ContinuousClock.now
+        #expect(await hidesAfterWait(w, "m1", wait: .milliseconds(20)) == false, "undecided: it shows")
+        #expect(ContinuousClock.now - started < .milliseconds(150), "returned before the ledger answered")
         await settle { w.poster.shown.count == 1 }
-        #expect(w.notifier.hides(info("m1")), "posted now")
+    }
+
+    /// An arrival dropped meanwhile (the feed forgotten) ends the wait at once.
+    @Test func theWaitEndsWhenTheArrivalIsDropped() async {
+        let w = World()
+        w.lookup = true
+        w.delaysLedger = true
+        w.arrive(item("m1"))
+        let waiting = Task { await hidesAfterWait(w, "m1") }
+        await settle()
+        w.notifier.cleared()
+        #expect(await waiting.value == false)
     }
 
     /// An item read, archived or deleted removes the extension's notification of it (its identifier is not the app's), and its

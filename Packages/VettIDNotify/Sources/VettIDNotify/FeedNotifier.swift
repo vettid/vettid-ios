@@ -62,6 +62,9 @@ public final class FeedNotifier {
     }
 
     private var askedCount = 0
+    /// The ``hides(itemID:kind:ref:connectionID:wait:)`` calls waiting for the ledger's answer on an item, by number.
+    private var decisionWaiters: [Int: (id: String, continuation: CheckedContinuation<Void, Never>)] = [:]
+    private var decisionCount = 0
     /// The unread items and the ids of the other items of the last ``itemsChanged(_:)``, to tell what left since.
     private var lastActive: [String: FeedItem] = [:]
     private var lastInactive = Set<String>()
@@ -180,8 +183,18 @@ public final class FeedNotifier {
             asking.removeFirst()
             let id = first.item.itemID
             if !skip { _ = go(first.item, replay: false) }
+            // A `vote.result` is posted after its list read: its waiters are told then.
+            if skip || first.item.kind != "vote.result" || previews() == .nothing { resolveDecision(id) }
             // Decided: a banner's ask waiting for this item is answered by what was posted, or none.
             if adding[id] == nil, first.item.kind != "vote.result" || skip { resolveWaiters(id, false) }
+        }
+    }
+
+    /// Wakes the hide asks waiting on [id]'s decision.
+    private func resolveDecision(_ id: String) {
+        for (n, w) in decisionWaiters where w.id == id {
+            decisionWaiters[n] = nil
+            w.continuation.resume()
         }
     }
 
@@ -194,6 +207,7 @@ public final class FeedNotifier {
         guard asking.contains(where: { $0.item.itemID == id }) else { return }
         asking.removeAll { $0.item.itemID == id }
         resolveWaiters(id, false)
+        resolveDecision(id)
     }
 
     private func go(_ item: FeedItem, replay: Bool) -> Int? {
@@ -203,28 +217,56 @@ public final class FeedNotifier {
         Task { [weak self] in
             let fresh = await Self.within(wait, refresh)
             self?.deliver(item, votesFresh: fresh, replay: replay)
+            self?.resolveDecision(item.itemID)
         }
         return nil
     }
 
+    /// How long ``hides(itemID:kind:ref:connectionID:wait:)`` waits for the extension's ledger on an item (the notification center's
+    /// `willPresent` must answer within a moment).
+    public nonisolated static let defaultHideWait: Duration = .seconds(2)
+
     /// Whether the notification service extension's notification [userInfo] is hidden while the app is in front: only when this
     /// process has posted that item itself, or the item's screen (or the Notifications list) is in front, where the bell and the screen
     /// show it. Any other shows with the usual options (the app's own notifier skips an item the extension notified, so it would show
-    /// nowhere), and so does one that names no item (a lock or check notice, the alarm in its public form).
+    /// nowhere), and so does one that names no item (a lock or check notice, the alarm in its public form). An arrival of the item
+    /// still waiting for the ledger is not counted here: see ``hides(itemID:kind:ref:connectionID:wait:)``.
     public func hides(_ userInfo: [AnyHashable: Any]) -> Bool {
-        hides(
+        hidesNow(
             itemID: userInfo[PushPayload.itemKey] as? String, kind: userInfo[PushPayload.kindKey] as? String,
             ref: userInfo[PushPayload.refKey] as? String, connectionID: userInfo[PushPayload.connectionKey] as? String
         )
     }
 
     /// ``hides(_:)`` for the marks already read out of the `userInfo` (they cross to the main actor; the `userInfo` itself does not).
-    public func hides(itemID: String?, kind: String?, ref: String?, connectionID: String?) -> Bool {
+    /// An arrival of the item still waiting for the extension's ledger is waited for, at most [wait]: the app posts it only when the
+    /// ledger says the extension did not notify it, and only then is the extension's notification hidden (else the item would show
+    /// nowhere). If the answer is not in by then, the extension's notification shows.
+    public func hides(
+        itemID: String?, kind: String?, ref: String?, connectionID: String?, wait: Duration = FeedNotifier.defaultHideWait
+    ) async -> Bool {
+        if let id = itemID, !posted.contains(id), asking.contains(where: { $0.item.itemID == id }) {
+            await decided(id, within: wait)
+        }
+        return hidesNow(itemID: itemID, kind: kind, ref: ref, connectionID: connectionID)
+    }
+
+    /// Returns when [id]'s arrival is decided (posted, skipped or dropped), or after [wait].
+    private func decided(_ id: String, within wait: Duration) async {
+        decisionCount += 1
+        let n = decisionCount
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            decisionWaiters[n] = (id, c)
+            Task { [weak self] in
+                try? await Task.sleep(for: wait)
+                if let w = self?.decisionWaiters.removeValue(forKey: n) { w.continuation.resume() }
+            }
+        }
+    }
+
+    private func hidesNow(itemID: String?, kind: String?, ref: String?, connectionID: String?) -> Bool {
         guard let id = itemID else { return false }
         if posted.contains(id) { return true }
-        // An arrival of the item still waiting for the extension's ledger: the app may post it a moment later, so the extension's
-        // notification does not show next to it.
-        if asking.contains(where: { $0.item.itemID == id }) { return true }
         switch visible() {
         case nil: return false
         case .notifications: return true
@@ -386,7 +428,10 @@ public final class FeedNotifier {
         forget(alerted.union(adding.keys).union(waiters.keys).filter { !active.contains($0) })
         let droppedAsks = asking.filter { !active.contains($0.item.itemID) }.map(\.item.itemID)
         asking.removeAll { !active.contains($0.item.itemID) }
-        for id in droppedAsks { resolveWaiters(id, false) }
+        for id in droppedAsks {
+            resolveWaiters(id, false)
+            resolveDecision(id)
+        }
         // Items that left the unread state since the last call (gone from the list, or read, archived), and those already not unread at
         // the first one (read on another device before this process saw them): the extension may have notified any of them.
         let inactive = Set(items.filter { $0.status != FeedManager.statusActive }.map(\.itemID))
@@ -412,8 +457,12 @@ public final class FeedNotifier {
     /// The feed was forgotten (``FeedManager/onCleared``: the vault locked, was held or wiped): no notification names
     /// anything any more.
     public func cleared() {
-        for a in asking { resolveWaiters(a.item.itemID, false) }
+        let waiting = asking.map(\.item.itemID)
         asking = []
+        for id in waiting {
+            resolveWaiters(id, false)
+            resolveDecision(id)
+        }
         let all = posted.sorted()
         posted = []
         forget(alerted.union(adding.keys).union(waiters.keys))

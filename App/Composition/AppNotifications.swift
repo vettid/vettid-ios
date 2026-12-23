@@ -317,9 +317,7 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
             let kind = info[PushPayload.kindKey] as? String
             let ref = info[PushPayload.refKey] as? String
             let connection = info[PushPayload.connectionKey] as? String
-            let hidden = await MainActor.run {
-                notifier?.hides(itemID: id, kind: kind, ref: ref, connectionID: connection) ?? false
-            }
+            let hidden = await notifier?.hides(itemID: id, kind: kind, ref: ref, connectionID: connection) ?? false
             if hidden { return [] }
             // A request's notification from the extension is answered as the app's own is (IOS-PLAN §4.12: one banner per request);
             // any other shows with the usual options.
