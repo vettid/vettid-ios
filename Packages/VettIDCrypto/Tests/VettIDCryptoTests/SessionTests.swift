@@ -297,6 +297,29 @@ struct SessionTests {
         #expect(try Keyring.import(try Keyring().export()).current() == nil)
     }
 
+    /// The receive side alone: the send key and the rk are not in it, and the restored keyring opens what the peer sends.
+    @Test func receiveOnlyExportHoldsNoSendKeyAndStillOpens() throws {
+        let (a1, v1) = try pair()
+        let (a2, v2) = try pair()
+        let k = Keyring()
+        k.activate(a1, now: now)
+        k.activate(a2, now: now.addingTimeInterval(60))
+        let state = try k.exportReceiveOnly()
+        let text = String(bytes: state, encoding: .utf8) ?? ""
+        #expect(!text.contains("send_key") && !text.contains("\"rk\""))
+        let restored = try Keyring.import(state)
+        let m = ping()
+        #expect(try restored.open(try Envelope.parse(try v1.seal(m)), now: now.addingTimeInterval(120)).inner.type == "x.y")
+        #expect(try restored.open(try Envelope.parse(try v2.seal(m)), now: now.addingTimeInterval(120)).inner.type == "x.y")
+        expectCrypto(.protocolViolation) { _ = try #require(restored.current()).seal(m) }
+        // Sending and receiving move no byte of it (only keys do), so a save that changed counters alone rewrites nothing.
+        _ = try #require(k.current()).seal(m)
+        _ = try k.open(try Envelope.parse(try v2.seal(m)), now: now.addingTimeInterval(120))
+        #expect(try k.exportReceiveOnly() == state)
+        // The full export is unchanged: it keeps the send key.
+        #expect((String(bytes: try k.export(), encoding: .utf8) ?? "").contains("send_key"))
+    }
+
     @Test func epochPolicyExportAndImport() throws {
         let (a, v) = try pair()
         #expect(!a.needsRekey(now: now.addingTimeInterval(6 * 86_400)))

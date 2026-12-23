@@ -58,6 +58,8 @@
 	<string>$(VETTID_ACCOUNT_HOST)</string>
 	<key>VettIDEnvironment</key>
 	<string>$(VETTID_ENVIRONMENT)</string>
+	<key>VettIDKeychainPrefix</key>
+	<string>$(AppIdentifierPrefix)</string>
 	<key>VettIDManifestHost</key>
 	<string>$(VETTID_MANIFEST_HOST)</string>
 	<key>VettIDManifestKeys</key>

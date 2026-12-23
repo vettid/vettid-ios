@@ -105,6 +105,7 @@ struct RootView: View {
             environment: environment, vault: composition.vault, inbox: composition.inbox, canaryInbox: composition.canaryInbox,
             appLock: composition.appLock, releaseNotes: composition.releaseNotes, releaseInbox: composition.releaseInbox,
             inviteInbox: composition.inviteInbox, notifications: composition.notifications, calls: composition.calls,
+            pushRereads: composition.pushSnapshot.rereads.count,
             networkRestores: composition.network?.restoreCount
         )
     }
@@ -130,6 +131,9 @@ struct AppRoot: View {
     /// How many times a network came back (nil without a network monitor): each time, a phase that could not be read for want
     /// of one is read again.
     let networkRestores: Int?
+    /// How many times the push snapshot asked for the vault's status to be read again (a dropped write): each time the phase reader
+    /// is asked for that read, so it still runs one at a time.
+    let pushRereads: Int
     /// Where the member is in the open app, kept while the check past the deadline covers it.
     @State private var shell: ShellModel
     /// The last phase shown before "Finish the move" began (``RootHold``).
@@ -148,9 +152,10 @@ struct AppRoot: View {
     init(
         environment: AppEnvironment, vault: VaultManager, inbox: SetupLinkInbox, canaryInbox: CanaryManifestInbox, appLock: AppLock,
         releaseNotes: any ReleaseNotesRepository, releaseInbox: ReleaseUpdateInbox, inviteInbox: InviteLinkInbox,
-        notifications: AppNotifications? = nil, calls: CallsHost? = nil, networkRestores: Int? = nil
+        notifications: AppNotifications? = nil, calls: CallsHost? = nil, pushRereads: Int = 0, networkRestores: Int? = nil
     ) {
         self.networkRestores = networkRestores
+        self.pushRereads = pushRereads
         self.environment = environment
         self.vault = vault
         self.inbox = inbox
@@ -198,6 +203,8 @@ struct AppRoot: View {
             // A network that comes back reads a phase that could not be read for want of one (IOS-PLAN §6.6): through the same
             // reader, so it never runs beside another read.
             .onChange(of: networkRestores) { Task { await reader.ask() } }
+            // A write of the push snapshot that was dropped needs the vault's status read again (IOS-PLAN §6.9): through the same reader.
+            .onChange(of: pushRereads) { Task { await reader.tryAgain() } }
             // A start before the first unlock (or while the iPhone was locked) read nothing: read again once the app is
             // active and protected data is available (IOS-PLAN §6.1, §6.3).
             .onChange(of: scenePhase) { _, now in

@@ -58,8 +58,15 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// notification is answered); a notification replaced in place has another. Unwired: none, nothing is posted.
     var posting: @MainActor (String) -> Int? = { _ in nil }
     private(set) var notifier: FeedNotifier?
+    /// The vault stopped being open (a lock, a hold, a wipe; ``FeedClearReason``): the push snapshot's open part is erased first and
+    /// the notifications that carry names are removed after (IOS-PLAN §6.9, 0.1.98; ``removeNamed()``). Unset where there is no
+    /// snapshot: the notifications go at once.
+    var eraseThenRemove: (@MainActor (FeedClearReason) -> Void)?
+    /// A choice of what notifications show, before it takes effect: the push snapshot is written with it first when it is narrower
+    /// (IOS-PLAN §6.9), then [apply] runs. Unset where there is no snapshot.
+    var settingChanging: (@MainActor (NotificationPreviews, @escaping @MainActor () -> Void) -> Void)?
     /// The member allowed notifications for VettID (read at launch, on each return to the foreground and after the ask).
-    private var allowed = false
+    private(set) var allowed = false
     /// Told whenever the iPhone's answer is read (at launch, on each return to the foreground, after the ask): Apple push asks for
     /// its token once notifications are allowed (``PushRegistrar/setAllowed(_:)``).
     var allowedChanged: @MainActor (Bool) -> Void = { _ in }
@@ -69,6 +76,14 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     private(set) var bannersAllowed: Bool?
     private var settingsRead: Task<Void, Never>?
     private var background: (any NSObjectProtocol)?
+
+    /// The previews choice goes through the push snapshot first when it narrows what a notification may show (IOS-PLAN §6.9).
+    private func wirePreviewChoice(_ notifier: FeedNotifier) {
+        previews.onSet = { [weak notifier, weak self] chosen in
+            let apply: @MainActor () -> Void = { notifier?.previewsChanged(chosen) }
+            if let changing = self?.settingChanging { changing(chosen, apply) } else { apply() }
+        }
+    }
 
     /// Hooks the notifier to [vault]'s feed and sets this as the notification center's delegate.
     func start(vault: VaultManager) {
@@ -111,7 +126,7 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         )
         self.notifier = notifier
         posting = { [weak notifier] in notifier?.posting($0) }
-        previews.onSet = { [weak notifier] in notifier?.previewsChanged($0) }
+        wirePreviewChoice(notifier)
         wireArrivals(vault.feed, notifier)
         notifier.start()
         refreshAllowed()
@@ -142,7 +157,8 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
             })
         }
         feed.onCleared = { [weak notifier, weak self] reason in
-            notifier?.cleared()
+            // The open part first, then the notifications (IOS-PLAN §6.9).
+            if let erase = self?.eraseThenRemove { erase(reason) } else { notifier?.cleared() }
             self?.feedCleared(reason)
         }
         feed.onWaitingAsk = { [weak notifier, weak self] in self?.replay($0, notifier) }
@@ -163,6 +179,9 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         guard let posting = notifier?.replayed(item) else { return }
         arrivals.replaying(kind: item.kind, ref: item.ref, itemID: item.itemID, posting: posting)
     }
+
+    /// The notifications that carry names or message text are removed (the push snapshot's open part is already erased).
+    func removeNamed() { notifier?.cleared() }
 
     /// The feed was cleared: what is owed its in-app banner stays through a hold, and goes with a vault lock or a wipe.
     func feedCleared(_ reason: FeedClearReason) {

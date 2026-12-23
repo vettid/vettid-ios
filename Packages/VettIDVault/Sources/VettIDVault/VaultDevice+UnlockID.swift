@@ -20,12 +20,19 @@ extension VaultDevice {
             openings += 1
             openingID = id
         }
+        pushOpeningChanged()
     }
 
     /// A `vault.status`'s `unlock_id`; absent or of another form: none. Not applied when an opening came between the
     /// request ([mark]) and its answer: the answer may name the one before.
     func noteUnlockID(_ id: String?, since mark: Int) {
-        openingLock.withLock { if openings == mark { openingID = UnlockIds.of(id) } }
+        let changed = openingLock.withLock { () -> Bool in
+            guard openings == mark else { return false }
+            let before = openingID
+            openingID = UnlockIds.of(id)
+            return openingID != before
+        }
+        if changed { pushOpeningChanged() }
     }
 
     /// The name of a lock that ended as "opened again" ([dead]) is forgotten, unless this device has learned a newer one since:
@@ -33,12 +40,13 @@ extension VaultDevice {
     public func forgetUnlockID(ifEqual dead: String?) {
         guard let dead else { return }
         // A `vault.status` answer already on its way is dropped too (it may name the dead opening): the mark moves.
-        openingLock.withLock {
-            if openingID == dead {
-                openings += 1
-                openingID = nil
-            }
+        let changed = openingLock.withLock { () -> Bool in
+            guard openingID == dead else { return false }
+            openings += 1
+            openingID = nil
+            return true
         }
+        if changed { pushOpeningChanged() }
     }
 
     /// (0.56.1) A recovery open is an opening: the `unlock_id` of its result (`""` from a release before L: none).

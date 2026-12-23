@@ -67,11 +67,12 @@ import VettIDTesting
     /// keychain item and key; the first-run cleanup's marker stays.
     @Test func theWipeErasesTheAppsDirectoriesAndKeys() throws {
         let data = try AppDirectories.data()
-        let t = AppWipeTargets(data: data, hardware: [NoSecureHardware(sourceID: "test")])
+        let t = AppWipeTargets(data: data, hardware: [NoSecureHardware(sourceID: "test")], snapshot: PushSnapshotEraser(store: nil))
         #expect(t.dirs == [data] && t.scratch.count == 4)
         #expect(t.marker.deletingLastPathComponent() == data)
         #expect(t.kept == [data.appendingPathComponent(FirstRunCleanup.markerName)])
-        #expect(t.erasers.first is KeychainEraser)
+        // The push snapshot first (while the state files' key exists), then every keychain item, then the hardware's.
+        #expect(t.erasers.first is PushSnapshotEraser && t.erasers.dropFirst().first is KeychainEraser && t.erasers.count == 3)
     }
 
     /// The placeholder never declares keys missing on an iPhone (where it may stand in for keys it cannot see): its
