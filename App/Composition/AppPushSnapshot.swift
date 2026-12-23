@@ -36,8 +36,6 @@ final class AppPushSnapshot {
     private var wasAllowed = false
     private var launched = false
     private var wasSignedOut = false
-    /// The captures taken and not yet ended.
-    private var began = 0
     /// The first-run cleanup has run and the launch erase was made: before it nothing here reads a key.
     private var ready = false
     /// Asked (counted) when a dropped write needs the vault's status read again: the app's root asks the phase reader, the one
@@ -83,8 +81,8 @@ final class AppPushSnapshot {
         guard let keeper else { return }
         keeper.removeNamed = { [weak notifications] in Task { @MainActor in notifications?.removeNamed() } }
         keeper.onDropped = { [weak self] in Task { @MainActor in self?.relearn() } }
-        vault.pushHooks.beforeLearning = { [weak self] in await self?.capture() }
-        vault.pushHooks.learningEnded = { [weak self] in self?.captureEnded() }
+        vault.pushHooks.beforeLearning = { [weak self] in await self?.capture() ?? .none }
+        vault.pushHooks.learningEnded = { [weak self] in self?.captureEnded($0) }
         vault.pushHooks.changed = { [weak self] in self?.evaluate() }
         vault.pushHooks.learnt = { [weak self] in self?.evaluate() }
         vault.pushHooks.invalidated = { [weak keeper] in keeper?.closeOpenAndWait() ?? true }
@@ -115,17 +113,17 @@ final class AppPushSnapshot {
     }
 
     /// The generation and the identity, taken (and waited for) before a request that tells the app the vault's state is sent.
-    private func capture() async {
-        guard ready, let keeper else { return }
-        began += 1
-        await keeper.beginLearning()
+    private func capture() async -> PushLearningToken {
+        // A request begun before the keeper is ready takes no capture: its token is a no-op.
+        guard ready, let keeper else { return .none }
+        return PushLearningToken(epoch: await keeper.beginLearning().epoch)
     }
 
-    /// The request a capture was taken for is over: paired with ``capture()`` (a request that took none ends none).
-    private func captureEnded() {
-        guard began > 0 else { return }
-        began -= 1
-        keeper?.endLearning()
+    /// The request a capture was taken for is over: paired with ``capture()`` through its token (a request that took none ends none,
+    /// and an end from before an erase does not count against a newer capture).
+    private func captureEnded(_ token: PushLearningToken) {
+        guard let epoch = token.epoch else { return }
+        keeper?.endLearning(PushSnapshotKeeper.LearningToken(epoch: epoch))
     }
 
     /// Apple push is allowed (read at launch, on each return to the foreground and after the ask): turned on is a state learned.
@@ -139,9 +137,9 @@ final class AppPushSnapshot {
         learn.tried = false
         guard needsCapture else { return evaluate() }
         Task { @MainActor [weak self] in
-            await self?.capture()
+            let token = await self?.capture() ?? .none
             self?.evaluate()
-            self?.captureEnded()
+            self?.captureEnded(token)
         }
     }
 

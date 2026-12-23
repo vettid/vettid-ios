@@ -184,13 +184,18 @@ import VettIDPushSnapshot
         let snapshot = try code("App/Composition/AppPushSnapshot.swift")
         #expect(snapshot.contains("keeper.narrow(state) { Task { @MainActor in apply() } }"))
         #expect(snapshot.contains("vault.pushHooks.invalidated = { [weak keeper] in keeper?.closeOpenAndWait() ?? true }"))
-        #expect(snapshot.contains("vault.pushHooks.beforeLearning = { [weak self] in await self?.capture() }"))
-        #expect(snapshot.contains("await keeper.beginLearning()"))
-        #expect(snapshot.contains("vault.pushHooks.learningEnded = { [weak self] in self?.captureEnded() }"))
-        #expect(snapshot.contains("keeper?.endLearning()"))
+        #expect(snapshot.contains("vault.pushHooks.beforeLearning = { [weak self] in await self?.capture() ?? .none }"))
+        #expect(snapshot.contains("return PushLearningToken(epoch: await keeper.beginLearning().epoch)"))
+        #expect(snapshot.contains("vault.pushHooks.learningEnded = { [weak self] in self?.captureEnded($0) }"))
+        #expect(snapshot.contains("keeper?.endLearning(PushSnapshotKeeper.LearningToken(epoch: epoch))"))
         // Turning Apple push on takes a capture and ends it after the write (else it stays outstanding until an erase).
-        let turnedOn = try #require(snapshot.firstIndex(of: "await self?.capture()"))
-        #expect(Array(snapshot[turnedOn...].prefix(3)) == ["await self?.capture()", "self?.evaluate()", "self?.captureEnded()"])
+        let turnedOn = try #require(snapshot.firstIndex(of: "let token = await self?.capture() ?? .none"))
+        #expect(Array(snapshot[turnedOn...].prefix(3)) == [
+            "let token = await self?.capture() ?? .none", "self?.evaluate()", "self?.captureEnded(token)",
+        ])
+        // A request begun before the keeper is ready takes no capture and its token is a no-op.
+        #expect(snapshot.contains("guard ready, let keeper else { return .none }"))
+        #expect(snapshot.contains("guard let epoch = token.epoch else { return }"))
         #expect(snapshot.contains("rereads.count += 1"))
         // What is written is the choice already made (a narrow in progress included), never the setting as it still stands.
         #expect(snapshot.contains("let state = makeState(source: source, open: open, previews: lastPreviews)"))

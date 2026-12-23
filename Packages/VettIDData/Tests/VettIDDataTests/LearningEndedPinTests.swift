@@ -12,25 +12,25 @@ import Testing
 
     @Test func theStatusReadEndsItsCapture() throws {
         let text = try lines("VaultManager.swift")
-        let begin = try #require(text.firstIndex(of: "await pushHooks.beforeLearning?()"))
-        #expect(text[begin...].prefix(6).contains("pushHooks.learningEnded?()"))
+        let begin = try #require(text.firstIndex(of: "let token = await pushHooks.beforeLearning?() ?? .none"))
+        #expect(text[begin...].prefix(6).contains("pushHooks.learningEnded?(token)"))
         #expect(text[begin + 1] == "defer {")
     }
 
     @Test func theUnlockEndsItsCapture() throws {
         let text = try lines("VaultManager+Unlock.swift")
-        let begin = try #require(text.firstIndex(of: "await pushHooks.beforeLearning?()"))
-        #expect(text[begin + 1] == "defer { pushHooks.learningEnded?() }")
+        let begin = try #require(text.firstIndex(of: "let token = await pushHooks.beforeLearning?() ?? .none"))
+        #expect(text[begin + 1] == "defer { pushHooks.learningEnded?(token) }")
     }
 
     @Test func theOwnerCheckEndsItsCapture() throws {
         let text = try lines("OwnerCheckManager.swift")
-        let begin = try #require(text.firstIndex(of: "await beforeLearning?()"))
-        #expect(text[begin + 1] == "defer { learningEnded?() }")
+        let begin = try #require(text.firstIndex(of: "let token = await beforeLearning?() ?? .none"))
+        #expect(text[begin + 1] == "defer { learningEnded?(token) }")
     }
 
     @Test func theOwnerCheckHookIsWiredToTheAppsHook() throws {
         let text = try lines("VaultManager+PushSnapshot.swift")
-        #expect(text.contains("ownerChecks.learningEnded = { hooks.learningEnded?() }"))
+        #expect(text.contains("ownerChecks.learningEnded = { hooks.learningEnded?($0) }"))
     }
 }

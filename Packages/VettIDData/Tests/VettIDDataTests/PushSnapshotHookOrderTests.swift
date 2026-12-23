@@ -40,6 +40,7 @@ import VettIDDataTesting
             try? await Task.sleep(for: .milliseconds(150))
             // No request went out while the capture was being taken.
             log.events.append(service.requestsSeen.count == seen ? "capture-before-request" : "request-raced-the-capture")
+            return .none
         }
         m.pushHooks.learnt = { [log] in log.events.append("learnt") }
         try await m.refresh()

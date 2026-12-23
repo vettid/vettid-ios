@@ -1,12 +1,21 @@
 import Foundation
 
+/// The capture a request took before it learned the vault's state (``PushSnapshotHooks/beforeLearning``), handed back to the end
+/// of that request (``PushSnapshotHooks/learningEnded``) so that each end counts for its own begin only. `none`: no capture was
+/// taken (the push snapshot was not ready), and the end counts for nothing.
+public struct PushLearningToken: Sendable, Equatable {
+    public let epoch: Int?
+    public init(epoch: Int?) { self.epoch = epoch }
+    public static let none = PushLearningToken(epoch: nil)
+}
+
 /// What the app hears from the vault session for the push snapshot (IOS-PLAN §6.9, 0.1.98), and what it tells the session; set
 /// by the app at launch, readable from any thread.
 public final class PushSnapshotHooks: @unchecked Sendable {
     private let lock = NSLock()
     private var invalidatedStored: (@Sendable () -> Bool)?
-    private var beforeLearningStored: (@MainActor @Sendable () async -> Void)?
-    private var learningEndedStored: (@MainActor @Sendable () -> Void)?
+    private var beforeLearningStored: (@MainActor @Sendable () async -> PushLearningToken)?
+    private var learningEndedStored: (@MainActor @Sendable (PushLearningToken) -> Void)?
     private var learntStored: (@MainActor @Sendable () -> Void)?
     private var changedStored: (@MainActor @Sendable () -> Void)?
 
@@ -20,15 +29,15 @@ public final class PushSnapshotHooks: @unchecked Sendable {
     }
 
     /// Awaited just before a request that tells the app the vault's state (an unlock, a status read, an owner check) is sent: the
-    /// push snapshot's generation and identity are taken, and have been when this returns.
-    public var beforeLearning: (@MainActor @Sendable () async -> Void)? {
+    /// push snapshot's generation and identity are taken, and have been when this returns. The token it returns goes to the end.
+    public var beforeLearning: (@MainActor @Sendable () async -> PushLearningToken)? {
         get { lock.withLock { beforeLearningStored } }
         set { lock.withLock { beforeLearningStored = newValue } }
     }
 
-    /// Called once for each ``beforeLearning``, when the request it was taken for is over, on every path (an answer, an error, a
+    /// Called once for each ``beforeLearning``, with its token, when the request it was taken for is over, on every path (an answer, an error, a
     /// cancellation): the next capture is then a new one.
-    public var learningEnded: (@MainActor @Sendable () -> Void)? {
+    public var learningEnded: (@MainActor @Sendable (PushLearningToken) -> Void)? {
         get { lock.withLock { learningEndedStored } }
         set { lock.withLock { learningEndedStored = newValue } }
     }

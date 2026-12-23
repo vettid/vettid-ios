@@ -704,10 +704,10 @@ public final class VaultManager: AccountRepository, VaultRepository, CredentialR
 // The phase read.
 extension VaultManager {
     public func refresh() async throws {
-        await pushHooks.beforeLearning?()
+        let token = await pushHooks.beforeLearning?() ?? .none
         defer {
             pushHooks.learnt?()
-            pushHooks.learningEnded?()
+            pushHooks.learningEnded?(token)
         }
         let gen = record.generation
         let changes = phaseChanges
