@@ -134,6 +134,8 @@ public final class WakeProcessor: Sendable {
             sweepAfter = try handOver(out, events: events, handled: handledNow, shown: shown, swept: swept, run: run)
         } catch {
             recordShown(shown, run: run)
+            // The section failed (or its save): an extra shown after the sweep may name someone, and the content was not handed over.
+            if !swept { await sweep() }
             throw error
         }
         if sweepAfter { await sweep() }
@@ -222,6 +224,7 @@ public final class WakeProcessor: Sendable {
     private func invalidate(_ run: Run) throws -> Bool {
         try store.section { s in
             do {
+                // Defensive: the plan refuses in both cases (no generation file, or one that cannot be raised).
                 let raised = try s.invalidate(identity: run.identity)
                 if !raised { run.forceClosed() }
                 return raised

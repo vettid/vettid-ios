@@ -132,4 +132,27 @@ import VettIDRelay
         #expect(center.removed == [["named"], ["named"]], "swept after the extra too")
         #expect(out.done)
     }
+
+    @Test func extrasShownAfterTheSweepAreSweptAgainWhenTheHandOverSectionFails() async throws {
+        let f = try WakeFixture()
+        try f.openVault()
+        try f.held(messages: 1, requests: 0, msgID: "h-1")
+        try f.feed("m1", kind: "message.received", connection: "c1", ref: "msg-1")
+        // Sections: the first read, the invalidation (swept), the plan (the vault is open again: the message is an extra that names
+        // Sam), the check before it, the hand-over (not obtained).
+        let center = FakeCenter(delivered: ["named"])
+        let coordination = WakeConsistencyTests.HookCoordination()
+        coordination.before(3) { [f] in
+            if let capture = try? f.store.capture() {
+                f.capture = capture
+                try? f.openVault()
+            }
+        }
+        coordination.fail(5)
+        let out = Handed()
+        await processor(f, center: center, coordination).run(out)
+        #expect(center.added.map(\.identifier).contains { $0.contains("m1") }, "the extra naming Sam was shown")
+        #expect(center.removed == [["named"], ["named"]], "swept after the extra too")
+        #expect(out.done)
+    }
 }

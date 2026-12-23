@@ -14,15 +14,20 @@ import VettIDRelay
         private let lock = NSLock()
         private var calls = 0
         private var hooks: [Int: @Sendable () -> Void] = [:]
+        private var failing: Set<Int> = []
+
+        /// The [n]th section is not obtained.
+        func fail(_ n: Int) { lock.withLock { _ = failing.insert(n) } }
 
         func before(_ n: Int, _ hook: @escaping @Sendable () -> Void) { lock.withLock { hooks[n] = hook } }
 
         func run<T>(creating: Bool, _ body: () throws -> T) throws -> T {
-            let hook: (@Sendable () -> Void)? = lock.withLock {
+            let (hook, fails): ((@Sendable () -> Void)?, Bool) = lock.withLock {
                 calls += 1
-                return hooks[calls]
+                return (hooks[calls], failing.contains(calls))
             }
             hook?()
+            if fails { throw PushSnapshotError.coordinationTimeout }
             return try body()
         }
     }
@@ -120,7 +125,7 @@ import VettIDRelay
         }
         let out = await f.wake()
         #expect(out.done && out.content == nil)
-        #expect(f.center.added.map(\.identifier) == ["vettid.owner_check.due"])
+        #expect(f.center.added.map(\.identifier) == ["vettid.owner_check.due"], "nothing else was added or handed over")
         #expect(
             !FileManager.default.fileExists(atPath: f.directory.appendingPathComponent(PushSnapshotStore.handledName).path),
             "the new identity's ledger is untouched"
