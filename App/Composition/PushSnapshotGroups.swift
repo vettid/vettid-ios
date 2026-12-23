@@ -34,7 +34,7 @@ struct SnapshotFileKey: SnapshotKeyProvider {
     func key() throws -> SymmetricKey {
         do {
             if creating { return try holder.key() }
-            guard let key = try holder.existingKey() else { throw PushSnapshotError.unavailable }
+            guard let key = try holder.existingKey() else { throw PushSnapshotError.keyMissing }
             return key
         } catch is KeysError {
             throw PushSnapshotError.unavailable

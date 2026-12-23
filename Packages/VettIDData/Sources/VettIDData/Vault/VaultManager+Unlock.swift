@@ -164,6 +164,7 @@ extension VaultManager {
         // Every unlock request (the unlock screen's, "Finish the move"'s, the release update's) tells the app the vault's state: the push
         // snapshot's generation is taken, and awaited, before it goes out (IOS-PLAN §6.9, 0.1.98).
         await pushHooks.beforeLearning?()
+        defer { pushHooks.learningEnded?() }
         let o = await unlockOnce(pin: pin, options: options, route: route, beforeOpen: beforeOpen)
         await noteMoveOutcome(o.attempt, abandoning: route.release != nil)
         return o

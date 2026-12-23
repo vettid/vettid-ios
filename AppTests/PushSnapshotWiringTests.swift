@@ -186,6 +186,8 @@ import VettIDPushSnapshot
         #expect(snapshot.contains("vault.pushHooks.invalidated = { [weak keeper] in keeper?.closeOpenAndWait() ?? true }"))
         #expect(snapshot.contains("vault.pushHooks.beforeLearning = { [weak self] in await self?.capture() }"))
         #expect(snapshot.contains("await keeper.beginLearning()"))
+        #expect(snapshot.contains("vault.pushHooks.learningEnded = { [weak self] in self?.captureEnded() }"))
+        #expect(snapshot.contains("keeper?.endLearning()"))
         #expect(snapshot.contains("rereads.count += 1"))
         // What is written is the choice already made (a narrow in progress included), never the setting as it still stands.
         #expect(snapshot.contains("let state = makeState(source: source, open: open, previews: lastPreviews)"))

@@ -43,6 +43,8 @@ public final class OwnerCheckManager: OwnerCheckRepository {
 
     /// Called just before the check is sent: a passed check tells the app the vault is open and not held (IOS-PLAN §6.9, 0.1.98).
     @ObservationIgnored public var beforeLearning: (@MainActor () async -> Void)?
+    /// Called once for each ``beforeLearning``, when the check is over.
+    @ObservationIgnored public var learningEnded: (@MainActor () -> Void)?
     public private(set) var ownerCheck: OwnerCheckView? {
         didSet {
             // Read first: a value set from within ``onHeldChange`` (nested) clears it.
@@ -352,6 +354,7 @@ public final class OwnerCheckManager: OwnerCheckRepository {
         let until = holdOff?.until.map(clampHoldOff)
         let cleared = clears
         await beforeLearning?()
+        defer { learningEnded?() }
         do {
             let r = try await vault {
                 try await self.ops().check(

@@ -6,6 +6,7 @@ public final class PushSnapshotHooks: @unchecked Sendable {
     private let lock = NSLock()
     private var invalidatedStored: (@Sendable () -> Bool)?
     private var beforeLearningStored: (@MainActor @Sendable () async -> Void)?
+    private var learningEndedStored: (@MainActor @Sendable () -> Void)?
     private var learntStored: (@MainActor @Sendable () -> Void)?
     private var changedStored: (@MainActor @Sendable () -> Void)?
 
@@ -23,6 +24,13 @@ public final class PushSnapshotHooks: @unchecked Sendable {
     public var beforeLearning: (@MainActor @Sendable () async -> Void)? {
         get { lock.withLock { beforeLearningStored } }
         set { lock.withLock { beforeLearningStored = newValue } }
+    }
+
+    /// Called once for each ``beforeLearning``, when the request it was taken for is over, on every path (an answer, an error, a
+    /// cancellation): the next capture is then a new one.
+    public var learningEnded: (@MainActor @Sendable () -> Void)? {
+        get { lock.withLock { learningEndedStored } }
+        set { lock.withLock { learningEndedStored = newValue } }
     }
 
     /// Called when a status read has finished and the phase it read is set (the push snapshot writes from what it learned).

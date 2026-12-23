@@ -198,9 +198,12 @@ public final class PushSnapshotStore: @unchecked Sendable {
     }
 
     /// [full]: the generation file's writes go to the drive (`F_FULLFSYNC`): it is the one durable invalidation point.
-    func save(_ value: some Encodable, purpose: String, name: String, full: Bool = false) throws {
+    func save(
+        _ value: some Encodable, purpose: String, name: String, full: Bool = false, using provider: (any SnapshotKeyProvider)? = nil
+    ) throws {
         let plain = Array(try JSONEncoder().encode(value))
-        try SnapshotFiles.atomicWrite(try SnapshotBlob.seal(try keys.key(), purpose: purpose, plain), to: url(name), full: full)
+        let sealed = try SnapshotBlob.seal(try (provider ?? keys).key(), purpose: purpose, plain)
+        try SnapshotFiles.atomicWrite(sealed, to: url(name), full: full)
     }
 
     func loadKeys() throws -> KeysRead {
@@ -235,8 +238,10 @@ public final class PushSnapshotStore: @unchecked Sendable {
         do {
             if case .part(var generation) = try loadGeneration(using: erasingKeys) {
                 generation.generation &+= 1
-                try save(generation, purpose: Self.generationPurpose, name: Self.generationName, full: true)
+                try save(generation, purpose: Self.generationPurpose, name: Self.generationName, full: true, using: erasingKeys)
             }
+        } catch PushSnapshotError.keyMissing {
+            // No key: nothing can read the part (the extension's side included), so there is nothing to raise; the part goes.
         } catch {
             failure = error
         }

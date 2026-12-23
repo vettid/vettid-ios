@@ -81,19 +81,34 @@ enum SnapshotFiles {
     /// With [durable] the removal fails when the directory cannot be opened or synced (the open part's: it must be gone for good).
     static func remove(_ url: URL, durable: Bool = false) throws {
         if unlink(url.path) != 0 {
-            if errno == ENOENT { return }
-            throw PushSnapshotError.unavailable
+            guard errno == ENOENT else { throw PushSnapshotError.unavailable }
+            // Already gone: with [durable] the removal that made it so may not be on the drive yet, so the directory is synced all the
+            // same (a directory that is not there has nothing to sync).
+            guard durable, FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path) else { return }
+            if !syncDirectory(url.deletingLastPathComponent(), full: true) { throw PushSnapshotError.unavailable }
+            return
         }
         let synced = syncDirectory(url.deletingLastPathComponent(), full: durable)
         if durable, !synced { throw PushSnapshotError.unavailable }
     }
 
-    /// How a directory is synced: replaced by a test.
-    nonisolated(unsafe) static var directorySync: (_ path: String, _ full: Bool) -> Bool = { path, full in
+    /// How a directory is synced: replaced by a test, which holds ``syncOverride`` (a lock-protected box) for its own directory.
+    static func directorySync(_ path: String, _ full: Bool) -> Bool {
+        if let override = syncOverride.value(for: path) { return override }
         let dfd = Darwin.open(path, O_RDONLY | O_CLOEXEC)
         guard dfd >= 0 else { return false }
         defer { Darwin.close(dfd) }
         return flush(dfd, full: full)
+    }
+
+    /// Directories whose sync is made to answer a given way (tests only; nothing is set in the app).
+    static let syncOverride = SyncOverride()
+
+    final class SyncOverride: @unchecked Sendable {
+        private let lock = NSLock()
+        private var answers: [String: Bool] = [:]
+        func value(for path: String) -> Bool? { lock.withLock { answers[path] } }
+        func set(_ answer: Bool?, for path: String) { lock.withLock { answers[path] = answer } }
     }
 
     @discardableResult
