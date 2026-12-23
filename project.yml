@@ -151,6 +151,10 @@ targets:
         # makes it production, and the app tells the vault which environment its token is for from its provisioning profile
         # (Push/PushEnvironment.swift).
         aps-environment: development
+        # Time Sensitive Notifications (IOS-PLAN §6.7): the security, owner-check and request notifications use the time-sensitive
+        # interruption level, whether the app posts them or the notification service extension hands them over; the capability is
+        # the app's (its App ID), so the extension does not list it.
+        com.apple.developer.usernotifications.time-sensitive: true
         # The push snapshot (IOS-PLAN §6.9, 0.1.98; PUSH-GATEWAY §10.4): the App Group the app and its notification service
         # extension share, and the keychain access groups: the app's own first (its default, so no existing item moves), then the
         # push-only group it shares with the extension, which holds the state files' key and the snapshot's Secure Enclave key.
@@ -264,8 +268,8 @@ targets:
   # wake's own fallback ("New activity in VettID") when it cannot finish. It links VettIDPushWake and the packages that one
   # uses (VettIDPushSnapshot, VettIDRelay, VettIDCrypto, VettIDNotify with VettIDData and VettIDVault for the Content rules,
   # VettIDKeys for the keychain read), is built extension-API-only, and its entitlements list only the App Group and the
-  # push-only keychain access group (not the app's own group), and no Time Sensitive Notifications capability (the level is set
-  # in code). Built in every configuration of the VettID app (the dev stack app has none).
+  # push-only keychain access group (not the app's own group), and no Time Sensitive Notifications capability (the app's has it:
+  # the extension's content counts as the app's notification, and the level is set in code). Built in every configuration of the VettID app (the dev stack app has none).
   NotificationService:
     type: app-extension
     platform: iOS

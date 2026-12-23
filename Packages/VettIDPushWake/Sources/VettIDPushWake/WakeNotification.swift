@@ -82,8 +82,8 @@ public struct WakeNotification: Equatable, Sendable, CustomStringConvertible, Cu
 
     #if canImport(UserNotifications)
     /// The content to hand to the system: the category (its hidden-previews placeholder is the app's), the sound, the interruption
-    /// level and the thread, set here. The Time Sensitive level takes effect only where the app has the capability; without it the
-    /// system shows the notification as active.
+    /// level and the thread, set here. The Time Sensitive level takes effect because the app has the capability (its App ID's; the
+    /// extension's content counts as the app's notification); without it the system would show the notification as active.
     public func content() -> UNMutableNotificationContent {
         let c = UNMutableNotificationContent()
         c.title = title
