@@ -142,8 +142,8 @@ public final class WakeProcessor: Sendable {
         do {
             return try handOver(out, events: events, handled: handled, shown: shown, swept: swept, run: run)
         } catch {
-            recordShown(shown, run: run)
             if !swept { await sweep() }
+            recordShown(shown, run: run)
             throw error
         }
     }
@@ -197,10 +197,12 @@ public final class WakeProcessor: Sendable {
         } catch {
             // The section was not obtained: what names someone is still removed (a held or locking was collected), then the wake's own
             // content.
-            if !swept { await sweep() }
+            await sweep()
             throw error
         }
-        if !swept { await sweep() }
+        // Owed again whatever was swept before the collection: a notification that names may have been posted since (the app
+        // reopening during the relay await, another wake's hand-over), and IOS-PLAN §6.9 has the erase first, then the same removal.
+        await sweep()
         return (raised ? pending : [], true)
     }
 

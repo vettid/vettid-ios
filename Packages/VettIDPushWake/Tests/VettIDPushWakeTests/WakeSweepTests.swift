@@ -155,4 +155,55 @@ import VettIDRelay
         #expect(center.removed == [["named"], ["named"]], "swept after the extra too")
         #expect(out.done)
     }
+
+    @Test func aSweepMadeBeforeTheCollectionDoesNotStandInForTheOneOwedAfterTheInvalidation() async throws {
+        let f = try WakeFixture()
+        // No open part at the first read: it sweeps. The app opens the vault while the relay is awaited, and a held is collected.
+        try f.held(messages: 1, requests: 0, msgID: "h-1")
+        f.relay.onCollect = { [f] in
+            if let capture = try? f.store.capture() {
+                f.capture = capture
+                try? f.openVault()
+            }
+        }
+        let center = FakeCenter(delivered: ["named"])
+        let out = Handed()
+        await processor(f, center: center, NoCoordination()).run(out)
+        #expect(center.removed == [["named"], ["named"]], "swept after the erase too")
+        #expect(!f.hasOpen)
+        #expect(out.done)
+    }
+
+    @Test func aSweepMadeBeforeTheCollectionDoesNotStandInWhenTheInvalidationSectionFails() async throws {
+        let f = try WakeFixture()
+        try f.held(messages: 1, requests: 0, msgID: "h-1")
+        f.relay.onCollect = { [f] in
+            if let capture = try? f.store.capture() {
+                f.capture = capture
+                try? f.openVault()
+            }
+        }
+        let center = FakeCenter(delivered: ["named"])
+        let out = Handed()
+        // Sections: the first read (closed: swept), the invalidation (not obtained).
+        await processor(f, center: center, FailingCoordination(failing: 2)).run(out)
+        #expect(center.removed == [["named"], ["named"]])
+        #expect(out.done && out.content == nil)
+    }
+
+    @Test func aLedgerSaveThatFailsInTheHandOverSectionStillSweepsAndFallsBack() async throws {
+        let f = try WakeFixture()
+        try f.openVault()
+        try f.held(messages: 1, requests: 0, msgID: "h-1")
+        try f.locking(unlockID: "unlock-1", msgID: "l-1")
+        // The directory stops accepting writes once the first extra is added: the ledger save of the hand-over throws.
+        let dir = f.directory.path
+        defer { _ = try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir) }
+        let center = FakeCenter(delivered: ["named"])
+        center.setOnAdd { _ = try? FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: dir) }
+        let out = Handed()
+        await processor(f, center: center, NoCoordination()).run(out)
+        #expect(out.done, "the content was handed over before the save failed")
+        #expect(center.removed.count == 2, "swept after the invalidation, and again for what the extras showed")
+    }
 }
