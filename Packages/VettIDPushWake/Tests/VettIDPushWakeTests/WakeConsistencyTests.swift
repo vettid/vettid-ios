@@ -104,6 +104,29 @@ import VettIDRelay
         #expect(!FileManager.default.fileExists(atPath: f.directory.appendingPathComponent(PushSnapshotStore.handledName).path))
     }
 
+    @Test func extrasShownBeforeARelinkAreNotRecordedInTheNewLedger() async throws {
+        let f = try WakeFixture()
+        try f.openVault()
+        try f.held(messages: 1, requests: 0, msgID: "h-1")
+        try f.locking(unlockID: "unlock-1", msgID: "l-1")
+        // The app links again once the check notice is shown: the hand-over then reads another identity's keys part.
+        let input = PushKeysInput(
+            sessions: f.sessions, relayURL: "https://relay.example", vaultRelayKey: Base64s.encodeStd(f.vaultRelay.publicKey),
+            relaySeed: f.seed, previews: .names, unlockID: "unlock-1"
+        )
+        f.center.setOnAdd { [f] in
+            try? f.store.eraseAll()
+            if let capture = try? f.store.storeKeys(input) { f.capture = capture }
+        }
+        let out = await f.wake()
+        #expect(out.done && out.content == nil)
+        #expect(f.center.added.map(\.identifier) == ["vettid.owner_check.due"])
+        #expect(
+            !FileManager.default.fileExists(atPath: f.directory.appendingPathComponent(PushSnapshotStore.handledName).path),
+            "the new identity's ledger is untouched"
+        )
+    }
+
     @Test func extrasShownAreRecordedWhenThePlanInTheHandOverSectionFails() async throws {
         let f = try WakeFixture()
         try f.openVault()
