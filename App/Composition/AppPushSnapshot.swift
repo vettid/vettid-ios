@@ -44,7 +44,15 @@ final class AppPushSnapshot {
     /// The captures of requests that ended in a state to be written as learned, and whose end waits for that write
     /// (``captureEnded(_:learnedWrite:)``); and the limit after which they end whatever happened (10 s from the oldest one held,
     /// so a later one does not extend it; chosen; not in the spec).
-    private var held: [PushSnapshotKeeper.LearningToken] = []
+    private struct Held {
+        let token: PushSnapshotKeeper.LearningToken
+        /// The order the hold was taken in: a learned write's outcome releases only the holds taken before that write was applied.
+        let sequence: Int
+    }
+
+    private var held: [Held] = []
+    /// How many holds were taken so far.
+    private(set) var holdCount = 0
     private var heldLimit: Task<Void, Never>?
     /// How long the oldest capture held waits for its write (a test sets it shorter).
     var heldFor: Duration = .seconds(10)
@@ -163,9 +171,13 @@ final class AppPushSnapshot {
         // An unlock that opened or a check that passed is written as learned from the app's observation of the answer, which comes
         // after this: a capture begun in between would replace the one the answer was learned against. So the end waits for that
         // write's outcome (or an erase, or the vault not being open, or the limit, so that it is always ended).
-        held.append(ending)
+        holdCount += 1
+        held.append(Held(token: ending, sequence: holdCount))
         // One limit, from the oldest capture held: a later one waits no longer than it.
-        guard heldLimit == nil else { return }
+        if heldLimit == nil { startLimit() }
+    }
+
+    private func startLimit() {
         let limit = heldFor
         heldLimit = Task { @MainActor [weak self] in
             try? await Task.sleep(for: limit)
@@ -174,14 +186,36 @@ final class AppPushSnapshot {
         }
     }
 
-    /// Ends the captures that waited for a learned write.
-    func releaseHeld() {
+    /// Ends the captures that waited for a learned write: all of them, or only those taken up to [sequence] (the holds that existed
+    /// when the write was applied). The limit runs again from now for those left.
+    func releaseHeld(upTo sequence: Int? = nil) {
         heldLimit?.cancel()
         heldLimit = nil
-        let ending = held
-        held = []
-        for token in ending { keeper?.endLearning(token) }
+        let limit = sequence ?? Int.max
+        let ending = held.filter { $0.sequence <= limit }
+        held.removeAll { $0.sequence <= limit }
+        if !held.isEmpty { startLimit() }
+        for hold in ending { keeper?.endLearning(hold.token) }
     }
+
+    /// A sign-out or an account change: everything of the snapshot goes, and the captures held end with it.
+    func erasedForSignOut() {
+        releaseHeld()
+        keeper?.eraseAll()
+    }
+
+    /// Drops the holds an erase made void (their end counts for nothing), and the limit when none is left.
+    func dropVoidHolds() {
+        guard let keeper else { return }
+        held.removeAll { $0.token.epoch != keeper.eraseEpoch }
+        if held.isEmpty {
+            heldLimit?.cancel()
+            heldLimit = nil
+        }
+    }
+
+    /// Whether the limit that ends the held captures is running.
+    var heldLimitRunning: Bool { heldLimit != nil }
 
     /// Apple push is allowed (read at launch, on each return to the foreground and after the ask): turned on is a state learned.
     func allowedChanged(_ allowed: Bool) {
@@ -304,7 +338,7 @@ final class AppPushSnapshot {
         let unlockID = source?.unlockID
         if vault.phase == .signedOut {
             // An account change or a sign-out: nothing of the snapshot is kept.
-            if !wasSignedOut { keeper.eraseAll() }
+            if !wasSignedOut { erasedForSignOut() }
             wasSignedOut = true
             wasOpen = false
             return
@@ -321,8 +355,10 @@ final class AppPushSnapshot {
         if learn.needs {
             if keeper.hasCapture {
                 // Learned only once an open part was written: a state with none (no deadline yet) is written when it has one.
+                // The outcome is bound to this erase epoch and to the holds taken so far: a hold taken after waits for its own write.
+                let epoch = keeper.eraseEpoch, holds = holdCount
                 keeper.apply(state, learned: true, outcome: { [weak self] result in
-                    Task { @MainActor in self?.learned(result) }
+                    Task { @MainActor in self?.learned(result, epoch: epoch, holds: holds) }
                 })
             } else {
                 // The state came by a path that took no capture first: read the vault's status (which takes one).
@@ -345,10 +381,14 @@ final class AppPushSnapshot {
     /// The captures held end only when a write used the capture they stand for (an open part written, or the write dropped): a result of
     /// another request's write that wrote nothing (no open state yet, apple push off, a failure to retry) leaves them held, until a
     /// write, an erase, the vault not being open, or the limit.
-    func learned(_ result: ApplyOutcome) {
+    /// [epoch] and [holds]: the erase epoch and the number of holds taken when the write was applied (nil: all that are held); after an
+    /// erase the holds of that epoch are gone already, and a hold taken since waits for its own write.
+    func learned(_ result: ApplyOutcome, epoch: Int? = nil, holds: Int? = nil) {
         if learn.learned(result) { reread() }
         switch result {
-        case .wroteOpen, .dropped: releaseHeld()
+        case .wroteOpen, .dropped:
+            if let epoch, epoch != keeper?.eraseEpoch { break }
+            releaseHeld(upTo: holds)
         case .noOpen, .skipped, .failed: break
         }
     }
@@ -416,7 +456,13 @@ final class AppPushSnapshot {
         guard ready, let keeper, let vault else { return apply() }
         let state = makeState(source: vault.pushSnapshotSource(), open: isOpen, previews: chosen)
         if Self.rank(chosen) < Self.rank(before) {
-            keeper.narrow(state) { Task { @MainActor in apply() } }
+            keeper.narrow(state) { [weak self] in
+                Task { @MainActor in
+                    // A narrow that had to erase the open part made the captures held void.
+                    self?.dropVoidHolds()
+                    apply()
+                }
+            }
         } else {
             keeper.apply(state, learned: false)
             apply()

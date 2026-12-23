@@ -56,15 +56,18 @@ import VettIDPushSnapshot
     }
 
     @Test func aLaterCaptureHeldDoesNotExtendTheLimitOfTheOldest() async {
-        let w = World(heldFor: .milliseconds(300))
+        let w = World(heldFor: .seconds(1))
         let start = ContinuousClock.now
         await w.holdOne()
-        try? await Task.sleep(for: .milliseconds(200))
+        try? await Task.sleep(for: .milliseconds(600))
         await w.holdOne()
         #expect(w.snapshot.heldCount == 2)
-        // The limit counts from the first: it has passed by 420 ms, though the second was held only 220 ms before.
-        await poll(.milliseconds(420) - (ContinuousClock.now - start)) { w.snapshot.heldCount == 0 }
+        // The limit counts from the first: it ends both at about 1 s, not 1.6 s after the second was held.
+        await poll(.seconds(5)) { w.snapshot.heldCount == 0 }
+        let took = ContinuousClock.now - start
         #expect(w.snapshot.heldCount == 0 && w.keeper.outstandingCaptures == 0)
+        #expect(took >= .milliseconds(950), "not before the limit")
+        #expect(took < .milliseconds(1550), "not counted from the second")
     }
 
     @Test func aRequestThatLearnedNothingEndsAtOnce() async {
@@ -108,5 +111,35 @@ import VettIDPushSnapshot
         await w.holdOne()
         w.snapshot.stoppedBeingOpen()
         #expect(w.snapshot.heldCount == 0, "the vault stopped being open")
+        #expect(!w.snapshot.heldLimitRunning)
+        await w.holdOne()
+        w.snapshot.erasedForSignOut()
+        #expect(w.snapshot.heldCount == 0 && !w.snapshot.heldLimitRunning, "a sign-out")
+    }
+
+    /// A narrower setting that had to erase the open part makes the holds void: they and their limit go.
+    @Test func aNarrowErasingTheOpenPartDropsTheHeldOnesAndTheirLimit() async {
+        let w = World()
+        await w.holdOne()
+        w.snapshot.dropVoidHolds()
+        #expect(w.snapshot.heldCount == 1 && w.snapshot.heldLimitRunning, "no erase: the hold stands")
+        w.keeper.closeOpenAndWait()
+        w.snapshot.dropVoidHolds()
+        #expect(w.snapshot.heldCount == 0 && !w.snapshot.heldLimitRunning)
+    }
+
+    /// A learned write's outcome releases the holds taken before it was applied, and only those, and only within the same erase epoch.
+    @Test func anOutcomeReleasesOnlyTheHoldsTakenBeforeItsWrite() async {
+        let w = World()
+        await w.holdOne()
+        let applied = (epoch: w.keeper.eraseEpoch, holds: w.snapshot.holdCount)
+        await w.holdOne()
+        w.snapshot.learned(.wroteOpen, epoch: applied.epoch, holds: applied.holds)
+        #expect(w.snapshot.heldCount == 1, "the newer hold waits for its own write")
+        #expect(w.snapshot.heldLimitRunning, "and its limit runs")
+        w.snapshot.learned(.dropped, epoch: applied.epoch + 1, holds: w.snapshot.holdCount)
+        #expect(w.snapshot.heldCount == 1, "an outcome of another epoch releases nothing")
+        w.snapshot.learned(.wroteOpen, epoch: applied.epoch, holds: w.snapshot.holdCount)
+        #expect(w.snapshot.heldCount == 0 && !w.snapshot.heldLimitRunning)
     }
 }
