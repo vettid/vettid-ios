@@ -264,12 +264,13 @@ targets:
       - package: VettIDCallsWebRTC
 
   # The notification service extension (PUSH-GATEWAY §11.2, IOS-PLAN §6.7, §6.9). It reads the push snapshot, collects from the
-  # relay without acking, opens what it collected in memory, builds one notification by the Content rules and hands over the
-  # wake's own fallback ("New activity in VettID") when it cannot finish. It links VettIDPushWake and the packages that one
+  # relay without acking, opens what it collected in memory, builds the notifications by the Content rules (the main one is handed
+  # over, the others are added first) and hands over the wake's own fallback ("New activity in VettID") when it cannot finish. It links VettIDPushWake and the packages that one
   # uses (VettIDPushSnapshot, VettIDRelay, VettIDCrypto, VettIDNotify with VettIDData and VettIDVault for the Content rules,
   # VettIDKeys for the keychain read), is built extension-API-only, and its entitlements list only the App Group and the
   # push-only keychain access group (not the app's own group), and no Time Sensitive Notifications capability (the app's has it:
-  # the extension's content counts as the app's notification, and the level is set in code). Built in every configuration of the VettID app (the dev stack app has none).
+  # the extension's content counts as the app's notification, and the level is set in code). Built in every configuration of the VettID
+  # app (the dev stack app has none).
   NotificationService:
     type: app-extension
     platform: iOS
