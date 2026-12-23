@@ -8,7 +8,7 @@ import VettIDVault
 extension FeedNotifierTests.World {
     /// The extension's ledger's answer (after a while when slow).
     func ledgerAnswer(_ id: String) async -> Bool {
-        if delaysLedger { try? await Task.sleep(for: .milliseconds(200)) }
+        if delaysLedger || slowLedger.contains(id) { try? await Task.sleep(for: .milliseconds(200)) }
         return notified.contains(id)
     }
 }

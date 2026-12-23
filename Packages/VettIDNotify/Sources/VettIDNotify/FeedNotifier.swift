@@ -179,6 +179,12 @@ public final class FeedNotifier {
     private func answered(_ token: Int, notified: Bool) {
         guard let at = asking.firstIndex(where: { $0.token == token }) else { return }
         asking[at].notified = notified
+        decideAnswered()
+    }
+
+    /// Decides the arrivals answered at the front of the queue, in order. Also run after an arrival is removed from the queue: the
+    /// ones answered behind it were only waiting for it.
+    private func decideAnswered() {
         while let first = asking.first, let skip = first.notified {
             asking.removeFirst()
             let id = first.item.itemID
@@ -208,6 +214,7 @@ public final class FeedNotifier {
         asking.removeAll { $0.item.itemID == id }
         resolveWaiters(id, false)
         resolveDecision(id)
+        decideAnswered()
     }
 
     private func go(_ item: FeedItem, replay: Bool) -> Int? {
@@ -332,6 +339,8 @@ public final class FeedNotifier {
     private func addEnded(_ id: String, generation: Int, _ stands: Bool) {
         guard adding[id] == generation else { return }
         adding[id] = nil
+        // The add failed: nothing of this process shows, so the extension's notification of the item must not be hidden.
+        if !stands { posted.remove(id) }
         if let asking = waiters.removeValue(forKey: id), !asking.isEmpty {
             for w in asking { w.resume(returning: stands) }
         } else if stands {
@@ -432,6 +441,7 @@ public final class FeedNotifier {
             resolveWaiters(id, false)
             resolveDecision(id)
         }
+        decideAnswered()
         // Items that left the unread state since the last call (gone from the list, or read, archived), and those already not unread at
         // the first one (read on another device before this process saw them): the extension may have notified any of them.
         let inactive = Set(items.filter { $0.status != FeedManager.statusActive }.map(\.itemID))
