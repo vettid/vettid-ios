@@ -36,6 +36,11 @@ final class AppPushSnapshot {
     private var wasAllowed = false
     private var launched = false
     private var wasSignedOut = false
+    /// The captures of requests that ended in a state to be written as learned, and whose end waits for that write
+    /// (``captureEnded(_:learnedWrite:)``); and the limit after which they end whatever happened.
+    private var held: [PushSnapshotKeeper.LearningToken] = []
+    private var heldLimit: Task<Void, Never>?
+    private static let heldFor: Duration = .seconds(10)
     /// The first-run cleanup has run and the launch erase was made: before it nothing here reads a key.
     private var ready = false
     /// Asked (counted) when a dropped write needs the vault's status read again: the app's root asks the phase reader, the one
@@ -82,7 +87,7 @@ final class AppPushSnapshot {
         keeper.removeNamed = { [weak notifications] in Task { @MainActor in notifications?.removeNamed() } }
         keeper.onDropped = { [weak self] in Task { @MainActor in self?.relearn() } }
         vault.pushHooks.beforeLearning = { [weak self] in await self?.capture() ?? .none }
-        vault.pushHooks.learningEnded = { [weak self] in self?.captureEnded($0) }
+        vault.pushHooks.learningEnded = { [weak self] in self?.captureEnded($0, learnedWrite: $1) }
         vault.pushHooks.changed = { [weak self] in self?.evaluate() }
         vault.pushHooks.learnt = { [weak self] in self?.evaluate() }
         vault.pushHooks.invalidated = { [weak keeper] in keeper?.closeOpenAndWait() ?? true }
@@ -121,9 +126,29 @@ final class AppPushSnapshot {
 
     /// The request a capture was taken for is over: paired with ``capture()`` through its token (a request that took none ends none,
     /// and an end from before an erase does not count against a newer capture).
-    private func captureEnded(_ token: PushLearningToken) {
+    private func captureEnded(_ token: PushLearningToken, learnedWrite: Bool = false) {
         guard let epoch = token.epoch else { return }
-        keeper?.endLearning(PushSnapshotKeeper.LearningToken(epoch: epoch))
+        let ending = PushSnapshotKeeper.LearningToken(epoch: epoch)
+        guard learnedWrite else { return keeper?.endLearning(ending) ?? () }
+        // An unlock that opened or a check that passed is written as learned from the app's observation of the answer, which comes
+        // after this: a capture begun in between would replace the one the answer was learned against. So the end waits for that
+        // write's outcome (or an erase, or the vault not being open, or the limit, so that it is always ended).
+        held.append(ending)
+        heldLimit?.cancel()
+        heldLimit = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.heldFor)
+            guard !Task.isCancelled else { return }
+            self?.releaseHeld()
+        }
+    }
+
+    /// Ends the captures that waited for a learned write.
+    private func releaseHeld() {
+        heldLimit?.cancel()
+        heldLimit = nil
+        let ending = held
+        held = []
+        for token in ending { keeper?.endLearning(token) }
     }
 
     /// Apple push is allowed (read at launch, on each return to the foreground and after the ask): turned on is a state learned.
@@ -144,10 +169,16 @@ final class AppPushSnapshot {
     }
 
     /// Off (Settings → Notifications, a later row): everything of the snapshot, then the notifications that carry names.
-    func off() { keeper?.eraseAll() }
+    func off() {
+        releaseHeld()
+        keeper?.eraseAll()
+    }
 
     /// A wipe: erased and waited for, because the keychain (the state files' key) is erased right after.
-    func wiped() { keeper?.eraseAllAndWait() }
+    func wiped() {
+        releaseHeld()
+        keeper?.eraseAllAndWait()
+    }
 
     private func cleared(_ reason: FeedClearReason) {
         guard let keeper else {
@@ -155,6 +186,7 @@ final class AppPushSnapshot {
             return
         }
         learn.needs = false
+        releaseHeld()
         switch reason {
         case .lock, .hold: keeper.closeOpen()
         case .wipe: keeper.eraseAll()
@@ -254,6 +286,7 @@ final class AppPushSnapshot {
             // The vault stopped being open without a clear (a check past its deadline, an update required first).
             if wasOpen { keeper.closeOpen() }
             learn.needs = false
+            releaseHeld()
         }
         wasOpen = open
         lastUnlockID = open ? unlockID : nil
@@ -266,6 +299,7 @@ final class AppPushSnapshot {
                 })
             } else {
                 // The state came by a path that took no capture first: read the vault's status (which takes one).
+                releaseHeld()
                 relearn()
             }
         } else {
@@ -275,6 +309,7 @@ final class AppPushSnapshot {
 
     /// What a learned write did: the open part is learned only when it was written; a drop asks for the status read again.
     private func learned(_ result: ApplyOutcome) {
+        defer { releaseHeld() }
         if learn.learned(result) { reread() }
     }
 

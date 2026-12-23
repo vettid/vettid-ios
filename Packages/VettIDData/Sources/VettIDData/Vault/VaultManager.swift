@@ -707,7 +707,7 @@ extension VaultManager {
         let token = await pushHooks.beforeLearning?() ?? .none
         defer {
             pushHooks.learnt?()
-            pushHooks.learningEnded?(token)
+            pushHooks.learningEnded?(token, false)
         }
         let gen = record.generation
         let changes = phaseChanges
