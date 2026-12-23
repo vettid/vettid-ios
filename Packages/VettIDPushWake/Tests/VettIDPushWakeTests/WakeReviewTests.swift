@@ -165,9 +165,9 @@ import VettIDRelay
         try f.openVault()
         try f.held(messages: 1, requests: 0, msgID: "h-1")
         try f.locking(unlockID: "unlock-1", msgID: "l-1")
-        // Sections: the first read, the invalidation, the plan, the hand-over (fails), the record of what was shown.
+        // Sections: the first read, the invalidation, the plan, the check before the add, the hand-over (fails), the record of what was shown.
         let failing = PushSnapshotStore(
-            directory: f.directory, keys: FixedKey(), wrapper: f.wrapper, coordination: FailingNth(failing: 4)
+            directory: f.directory, keys: FixedKey(), wrapper: f.wrapper, coordination: FailingNth(failing: 5)
         )
         let out = Handed()
         await WakeProcessor(store: failing, wrapper: f.wrapper, relay: f.relay, center: f.center, clock: f.clock).run(out)

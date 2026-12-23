@@ -86,8 +86,12 @@ final class FakeRelay: WakeRelaySource, @unchecked Sendable {
     private(set) var finishes = 0
     func finish() { lock.withLock { finishes += 1 } }
 
+    /// Told at each collect, before it answers (a test's hook: the app acts while the wake collects).
+    var onCollect: (@Sendable () -> Void)?
+
     func collect(relayURL: String, relaySeed: [UInt8]) async throws -> [RelayMessage] {
-        try lock.withLock {
+        onCollect?()
+        return try lock.withLock {
             collects += 1
             seeds.append(relaySeed)
             if let failure { throw failure }

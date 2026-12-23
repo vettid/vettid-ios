@@ -107,9 +107,20 @@ public struct SnapshotSection {
     /// A `vault.held` or `vault.locking` is handled: the generation is raised (even with no open part) and the part erased, durably.
     /// Returns whether the generation was raised: false when there is no readable generation file of the keys part's identity (only
     /// the app creates it), and then nothing may be recorded as handled.
+    ///
+    /// The part is erased even when the generation cannot be read (a transient read or key failure): that failure is then thrown, so
+    /// the caller knows nothing may be recorded and shows nothing that names anyone.
     public func invalidate() throws -> Bool {
-        let current = try store.currentCapture()
+        let current: SnapshotCapture?
+        var failure: (any Error)?
+        do {
+            current = try store.currentCapture()
+        } catch {
+            current = nil
+            failure = error
+        }
         try store.eraseOpenLocked()
+        if let failure { throw failure }
         return current != nil
     }
 
