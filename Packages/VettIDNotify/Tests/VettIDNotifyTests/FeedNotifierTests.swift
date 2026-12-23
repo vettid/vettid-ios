@@ -24,12 +24,8 @@ import VettIDVault
             if held { answers.append(added) } else { added(takes) }
         }
 
-        /// Every removal asked for, shown or not (the extension's notifications are not in [shown]).
-        var removeRequests: [[String]] = []
-
         func remove(_ ids: [String]) {
-            removeRequests.append(ids)
-            for id in ids where shown.removeValue(forKey: id) != nil { log.append("remove:\(id)") }
+            for id in ids { log.append(shown.removeValue(forKey: id) != nil ? "remove:\(id)" : "gone:\(id)") }
         }
 
         func removeLeftovers() { leftoverSweeps += 1 }

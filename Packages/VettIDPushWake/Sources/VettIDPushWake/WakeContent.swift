@@ -125,7 +125,9 @@ public enum WakeContent {
         if publicForm {
             return WakeBuild(
                 notifications: [
-                    WakeNotification(identifier: PushPayload.extensionSummaryIdentifier(category), category: category, title: category.publicTitle)
+                    WakeNotification(
+                        identifier: PushPayload.extensionSummaryIdentifier(category), category: category, title: category.publicTitle
+                    )
                 ],
                 notified: notified
             )
