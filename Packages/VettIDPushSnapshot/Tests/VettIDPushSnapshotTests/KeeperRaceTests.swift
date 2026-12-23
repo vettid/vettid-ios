@@ -54,12 +54,12 @@ import Testing
     /// The generation moves (the extension heard a lock) after the capture is taken and before the write: nothing is created.
     @Test func aGenerationRaisedAfterTheCaptureDropsTheWrite() async throws {
         #expect(outcome(state(), learned: false) == .noOpen)
-        await keeper.beginLearning()
+        let began = await keeper.beginLearning()
         try other.eraseOpen()
         #expect(outcome(state(), learned: true) == .dropped)
         #expect(!openExists())
         #expect(dropped.value == 1)
-        keeper.endLearning()
+        keeper.endLearning(began)
         // A capture taken after, then the write: made.
         await keeper.beginLearning()
         #expect(outcome(state(), learned: true) == .wroteOpen)
@@ -308,10 +308,10 @@ final class BlockingCoordination: SnapshotCoordination, @unchecked Sendable {
     }
 
     func writeOpen() async {
-        await keeper.beginLearning()
+        let began = await keeper.beginLearning()
         keeper.apply(state(), learned: true)
         keeper.flush()
-        keeper.endLearning()
+        keeper.endLearning(began)
     }
 
     /// Notifications off: a narrower setting makes no write, and the wider open part must not stay.
@@ -408,27 +408,79 @@ final class BlockingCoordination: SnapshotCoordination, @unchecked Sendable {
         keeper.apply(state(), learned: false)
         keeper.flush()
         for _ in 0 ..< 2 {
-            await keeper.beginLearning()
+            let began = await keeper.beginLearning()
             keeper.apply(state(), learned: true)
             keeper.flush()
-            keeper.endLearning()
+            keeper.endLearning(began)
         }
         #expect(openExists())
         // A drop (the generation moved after the capture), then the re-read.
-        await keeper.beginLearning()
+        let began = await keeper.beginLearning()
         try other.eraseOpen()
         let dropped = KeeperRaceTests.Box<ApplyOutcome>()
         keeper.apply(state(), learned: true, outcome: { dropped.value = $0 })
         keeper.flush()
-        keeper.endLearning()
+        keeper.endLearning(began)
         #expect(dropped.value == .dropped)
-        await keeper.beginLearning()
+        let beganAgain = await keeper.beginLearning()
         let wrote = KeeperRaceTests.Box<ApplyOutcome>()
         keeper.apply(state(), learned: true, outcome: { wrote.value = $0 })
         keeper.flush()
-        keeper.endLearning()
+        keeper.endLearning(beganAgain)
         #expect(wrote.value == .wroteOpen)
         #expect(openExists())
+    }
+
+    /// Sets up an open part, a begin B after an erase, and the stale end(s); then the generation moves and C begins: C must overlap
+    /// B (so B's capture stands and the write is dropped) unless an end wrongly counted.
+    private func learnedOutcome() -> ApplyOutcome? {
+        let box = KeeperRaceTests.Box<ApplyOutcome>()
+        keeper.apply(state(), learned: true, outcome: { box.value = $0 })
+        keeper.flush()
+        return box.value
+    }
+
+    private func writeAfterAnotherBeginWithin(_ staleEnds: () -> Void) async throws -> ApplyOutcome? {
+        keeper.apply(state(), learned: false)
+        keeper.flush()
+        let a = await keeper.beginLearning()
+        keeper.closeOpen()
+        keeper.flush()
+        _ = await keeper.beginLearning()
+        keeper.endLearning(a)
+        staleEnds()
+        try other.eraseOpen()
+        await keeper.beginLearning()
+        return learnedOutcome()
+    }
+
+    /// Begin A, an erase, begin B, the end of A, begin C: A's end does not count against B, so C does not replace B's capture
+    /// while B is in flight.
+    @Test func theEndOfARequestBegunBeforeAnEraseDoesNotEndTheNewerCapture() async throws {
+        #expect(try await writeAfterAnotherBeginWithin {} == .dropped)
+        #expect(!openExists())
+    }
+
+    /// An end that comes from before the app was ready took no capture: it counts for nothing.
+    @Test func anEndFromBeforeReadyDoesNotCount() async throws {
+        #expect(try await writeAfterAnotherBeginWithin { keeper.endLearning(.none) } == .dropped)
+        #expect(!openExists())
+    }
+
+    /// Old completions arriving one after another while a new request is in flight do not end it.
+    @Test func oldCompletionsDuringANewRequestDoNotEndIt() async throws {
+        keeper.apply(state(), learned: false)
+        keeper.flush()
+        let old1 = await keeper.beginLearning()
+        let old2 = await keeper.beginLearning()
+        keeper.closeOpen()
+        keeper.flush()
+        _ = await keeper.beginLearning()
+        keeper.endLearning(old1)
+        keeper.endLearning(old2)
+        try other.eraseOpen()
+        await keeper.beginLearning()
+        #expect(learnedOutcome() == .dropped)
     }
 
     /// A begin that is never ended (a path that forgot) keeps every later capture overlapping: the test pins what the pairing is for.

@@ -161,7 +161,8 @@ public final class PushSnapshotKeeper: @unchecked Sendable {
     /// The app is about to ask for the vault's state: the generation and the identity are taken now, and this returns only when
     /// they have been (so the request that follows goes out after the capture, never before it). A capture that is not done within
     /// [timeout] is a failed one (nothing is created against it); the late result is dropped.
-    public func beginLearning(timeout: TimeInterval = PushSnapshotKeeper.captureTimeout) async {
+    @discardableResult
+    public func beginLearning(timeout: TimeInterval = PushSnapshotKeeper.captureTimeout) async -> LearningToken {
         let (mark, overlapping) = lock.withLock { () -> (Int, Bool) in
             learningAsked = true
             outstanding += 1
@@ -188,12 +189,23 @@ public final class PushSnapshotKeeper: @unchecked Sendable {
                 done.resume()
             }
         }
+        return LearningToken(epoch: mark)
+    }
+
+    /// What ``beginLearning(timeout:)`` gives back: the erase count at the begin. The end it is passed to counts only while that
+    /// count still stands, so that the end of a request begun before an erase cannot end a newer request's capture.
+    public struct LearningToken: Sendable, Equatable {
+        public let epoch: Int
+        public init(epoch: Int) { self.epoch = epoch }
+        /// A request that took no capture (the app was not ready): its end counts for nothing.
+        public static let none = LearningToken(epoch: -1)
     }
 
     /// The request that ``beginLearning(timeout:)`` was taken for is over (its answer is in, or it failed): the next capture is a
-    /// new one and replaces this one. Called once for each begin, on every path.
-    public func endLearning() {
-        lock.withLock { outstanding = max(0, outstanding - 1) }
+    /// new one and replaces this one. Called once for each begin, on every path, with the begin's own token; an erase since the
+    /// begin zeroed the count this end would take from, so it counts for nothing.
+    public func endLearning(_ token: LearningToken) {
+        lock.withLock { if token.epoch == erases { outstanding = max(0, outstanding - 1) } }
     }
 
     /// Decides, once, which of two racing ends resumes a continuation.

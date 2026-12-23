@@ -26,7 +26,8 @@ struct PushSnapshotGroups: Equatable {
 }
 
 /// The state files' key as the snapshot's files use it. [creating] false never makes one (an erase): a key that is not there
-/// is "unavailable", and the files are removed all the same.
+/// counts as erased (``PushSnapshotError/keyMissing``) and the files are removed all the same; "unavailable" means the keychain is
+/// locked or busy.
 struct SnapshotFileKey: SnapshotKeyProvider {
     let holder: KeychainFileKeyHolder
     let creating: Bool
