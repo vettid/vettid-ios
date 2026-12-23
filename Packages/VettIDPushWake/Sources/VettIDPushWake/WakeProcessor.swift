@@ -117,12 +117,15 @@ public final class WakeProcessor: Sendable {
             // extra was built for (the same identity and mode). The add itself waits for the system and so cannot be inside the
             // section: an erase landing between this check and the add can still let one extra through, which the app's own
             // removal of the notifications that name someone (done after every erase) then takes away.
-            guard !out.isDone, allows(planned.mode, run: run) else { break }
+            guard allows(planned.mode, run: run), !out.isDone else { break }
             if await center.add(extra.notification) {
                 shown.items.append(contentsOf: extra.items)
                 shown.macs.append(contentsOf: extra.macs)
             }
         }
+
+        // An extra shown after the sweep may name someone: the sweep is owed again if the hand-over cannot name anyone.
+        if !shown.items.isEmpty || !shown.macs.isEmpty { swept = false }
 
         // 5. Hand over, in one section that reads the keys and the open part again; what was shown is recorded in it. Where that
         // section fails, what the extras showed is recorded in a short one of its own.
@@ -177,7 +180,15 @@ public final class WakeProcessor: Sendable {
             return (e, mac)
         }
         guard !pending.isEmpty else { return ([], swept) }
-        let raised = try invalidate(run)
+        let raised: Bool
+        do {
+            raised = try invalidate(run)
+        } catch {
+            // The section was not obtained: what names someone is still removed (a held or locking was collected), then the wake's own
+            // content.
+            if !swept { await sweep() }
+            throw error
+        }
         if !swept { await sweep() }
         return (raised ? pending : [], true)
     }
@@ -211,7 +222,7 @@ public final class WakeProcessor: Sendable {
     private func invalidate(_ run: Run) throws -> Bool {
         try store.section { s in
             do {
-                let raised = try s.invalidate()
+                let raised = try s.invalidate(identity: run.identity)
                 if !raised { run.forceClosed() }
                 return raised
             } catch {
