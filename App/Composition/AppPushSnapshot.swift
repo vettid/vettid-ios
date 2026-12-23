@@ -68,7 +68,7 @@ final class AppPushSnapshot {
     private var lastUnlockID: String?
     private var lastPreviews: NotificationPreviews = .names
     /// The vault was just learned open (or its opening's name changed), and the open part is not written yet.
-    private var learn = LearnTracker()
+    var learn = LearnTracker()
     private var backgroundedAt: Double?
     private var clock: Task<Void, Never>?
     private var observers: [any NSObjectProtocol] = []
@@ -122,7 +122,7 @@ final class AppPushSnapshot {
         vault.pushHooks.learningEnded = { [weak self] in self?.captureEnded($0, learnedWrite: $1) }
         vault.pushHooks.changed = { [weak self] in self?.evaluate() }
         vault.pushHooks.learnt = { [weak self] in self?.evaluate() }
-        vault.pushHooks.invalidated = { [weak keeper] in keeper?.closeOpenAndWait() ?? true }
+        vault.pushHooks.invalidated = invalidationHook()
         notifications.eraseThenRemove = { [weak self] reason in self?.cleared(reason) }
         notifications.alreadyNotified = { [weak self] itemID in await self?.alreadyNotified(itemID) ?? false }
         notifications.settingChanging = { [weak self] chosen, apply in self?.settingChanging(chosen, apply) ?? apply() }
@@ -137,6 +137,16 @@ final class AppPushSnapshot {
         ]
         track()
         startClock()
+    }
+
+    /// What runs when a `vault.held` or `vault.locking` was collected, on the collecting thread: the open part is erased (and waited
+    /// for), and the holds that erase made void are dropped on the main actor.
+    func invalidationHook() -> @Sendable () -> Bool {
+        { [weak keeper, weak self] in
+            let erased = keeper?.closeOpenAndWait() ?? true
+            Task { @MainActor in self?.dropVoidHolds() }
+            return erased
+        }
     }
 
     /// Whether the extension already notified [itemID] (PUSH-GATEWAY §11.2 step 5): the notifier then does not post it again. Not before
@@ -169,7 +179,8 @@ final class AppPushSnapshot {
     func captureEnded(_ token: PushLearningToken, learnedWrite: Bool = false) {
         guard let epoch = token.epoch else { return }
         let ending = PushSnapshotKeeper.LearningToken(epoch: epoch)
-        guard learnedWrite else { return keeper?.endLearning(ending) ?? () }
+        // A capture of an earlier epoch (an erase came since) is void: its end counts for nothing, and it is not held.
+        guard learnedWrite, epoch == keeper?.eraseEpoch else { return keeper?.endLearning(ending) ?? () }
         // An unlock that opened or a check that passed is written as learned from the app's observation of the answer, which comes
         // after this: a capture begun in between would replace the one the answer was learned against. So the end waits for that
         // write's outcome (or an erase, or the vault not being open, or the limit, so that it is always ended).
@@ -211,10 +222,10 @@ final class AppPushSnapshot {
     func dropVoidHolds() {
         guard let keeper else { return }
         held.removeAll { $0.token.epoch != keeper.eraseEpoch }
-        if held.isEmpty {
-            heldLimit?.cancel()
-            heldLimit = nil
-        }
+        heldLimit?.cancel()
+        heldLimit = nil
+        // The limit of the holds left counts from the oldest of them.
+        if !held.isEmpty { startLimit() }
     }
 
     /// Whether the limit that ends the held captures is running.
@@ -387,10 +398,11 @@ final class AppPushSnapshot {
     /// [epoch] and [holds]: the erase epoch and the number of holds taken when the write was applied (nil: all that are held); after an
     /// erase the holds of that epoch are gone already, and a hold taken since waits for its own write.
     func learned(_ result: ApplyOutcome, epoch: Int? = nil, holds: Int? = nil) {
+        // The outcome of a write applied before an erase says nothing of the state now: no learning is counted, no status read asked.
+        if let epoch, epoch != keeper?.eraseEpoch { return }
         if learn.learned(result) { reread() }
         switch result {
         case .wroteOpen, .dropped:
-            if let epoch, epoch != keeper?.eraseEpoch { break }
             releaseHeld(upTo: holds)
         case .noOpen, .skipped, .failed: break
         }

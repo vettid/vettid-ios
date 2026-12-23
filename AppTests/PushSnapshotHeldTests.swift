@@ -71,21 +71,21 @@ import VettIDPushSnapshot
     }
 
     @Test func aHoldLeftAfterAPartialReleaseKeepsItsOwnLimit() async {
-        let w = World(heldFor: .seconds(2))
+        let w = World(heldFor: .seconds(3))
         let start = ContinuousClock.now
         await w.holdOne()
         let applied = (epoch: w.keeper.eraseEpoch, holds: w.snapshot.holdCount)
-        try? await Task.sleep(for: .milliseconds(500))
+        try? await Task.sleep(for: .seconds(1))
         await w.holdOne()
-        try? await Task.sleep(for: .milliseconds(500))
+        try? await Task.sleep(for: .seconds(1))
         w.snapshot.learned(.wroteOpen, epoch: applied.epoch, holds: applied.holds)
         #expect(w.snapshot.heldCount == 1)
-        // The one left was held at 0.5 s: it ends at about 2.5 s, not 2 s after the release (3 s).
-        await poll(.seconds(6)) { w.snapshot.heldCount == 0 }
+        // The one left was held at 1 s: it ends at about 4 s, not 3 s after the release (5 s).
+        await poll(.seconds(8)) { w.snapshot.heldCount == 0 }
         let took = ContinuousClock.now - start
         #expect(w.snapshot.heldCount == 0 && w.keeper.outstandingCaptures == 0)
-        #expect(took >= .milliseconds(2450), "not before its limit")
-        #expect(took < .milliseconds(2900), "not counted from the release")
+        #expect(took >= .milliseconds(3900), "not before its limit")
+        #expect(took < .milliseconds(4700), "not counted from the release")
     }
 
     @Test func aRequestThatLearnedNothingEndsAtOnce() async {
@@ -159,5 +159,52 @@ import VettIDPushSnapshot
         #expect(w.snapshot.heldCount == 1, "an outcome of another epoch releases nothing")
         w.snapshot.learned(.wroteOpen, epoch: applied.epoch, holds: w.snapshot.holdCount)
         #expect(w.snapshot.heldCount == 0 && !w.snapshot.heldLimitRunning)
+    }
+
+    /// A capture of an earlier erase epoch is void at its end: it is not held, and no limit runs for it.
+    @Test func aCaptureOfAnEarlierEpochIsNotHeldAtItsEnd() async {
+        let w = World()
+        let token = PushLearningToken(epoch: await w.keeper.beginLearning().epoch)
+        w.keeper.closeOpenAndWait()
+        w.snapshot.captureEnded(token, learnedWrite: true)
+        #expect(w.snapshot.heldCount == 0 && !w.snapshot.heldLimitRunning)
+    }
+
+    /// The erase of a collected `vault.held` or `vault.locking` makes the holds void: they are dropped with it.
+    @Test func theInvalidationHookDropsTheHoldsTheEraseMadeVoid() async {
+        let w = World()
+        await w.holdOne()
+        #expect(w.snapshot.invalidationHook()())
+        await poll(.seconds(3)) { w.snapshot.heldCount == 0 }
+        #expect(w.snapshot.heldCount == 0 && !w.snapshot.heldLimitRunning)
+    }
+
+    /// When holds survive the drop of the void ones, the limit counts from the oldest of those left.
+    @Test func theLimitRestartsFromTheOldestHoldLeftAfterVoidOnesAreDropped() async {
+        let w = World(heldFor: .seconds(3))
+        let start = ContinuousClock.now
+        await w.holdOne()
+        try? await Task.sleep(for: .seconds(1))
+        w.keeper.closeOpenAndWait()
+        await w.holdOne()
+        w.snapshot.dropVoidHolds()
+        #expect(w.snapshot.heldCount == 1 && w.snapshot.heldLimitRunning)
+        // The first hold's limit would end this one at 3 s; counted from its own hold (1 s) it ends at about 4 s.
+        await poll(.seconds(8)) { w.snapshot.heldCount == 0 }
+        let took = ContinuousClock.now - start
+        #expect(w.snapshot.heldCount == 0 && w.keeper.outstandingCaptures == 0)
+        #expect(took >= .milliseconds(3900) && took < .milliseconds(4700))
+    }
+
+    /// The outcome of a write applied in an earlier erase epoch counts for nothing: the status is not learned from it.
+    @Test func anOutcomeOfAnEarlierEpochChangesNothingOfWhatIsLearned() async {
+        let w = World()
+        w.snapshot.learn.needs = true
+        w.snapshot.learned(.wroteOpen, epoch: w.keeper.eraseEpoch + 1, holds: 0)
+        #expect(w.snapshot.learn.needs, "still to be learned")
+        w.snapshot.learned(.dropped, epoch: w.keeper.eraseEpoch + 1, holds: 0)
+        #expect(!w.snapshot.learn.tried, "no re-read counted")
+        w.snapshot.learned(.wroteOpen, epoch: w.keeper.eraseEpoch, holds: 0)
+        #expect(!w.snapshot.learn.needs, "its own epoch's write learns it")
     }
 }

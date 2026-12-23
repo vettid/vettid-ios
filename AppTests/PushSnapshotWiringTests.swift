@@ -186,7 +186,8 @@ import VettIDPushSnapshot
         #expect(Array(snapshot[narrowing...].prefix(4)) == [
             "keeper.narrow(state) { [weak self] in", "Task { @MainActor in", "self?.dropVoidHolds()", "apply()",
         ])
-        #expect(snapshot.contains("vault.pushHooks.invalidated = { [weak keeper] in keeper?.closeOpenAndWait() ?? true }"))
+        #expect(snapshot.contains("vault.pushHooks.invalidated = invalidationHook()"))
+        #expect(snapshot.contains("let erased = keeper?.closeOpenAndWait() ?? true"))
         #expect(snapshot.contains("vault.pushHooks.beforeLearning = { [weak self] in await self?.capture() ?? .none }"))
         #expect(snapshot.contains("return PushLearningToken(epoch: await keeper.beginLearning().epoch)"))
         #expect(snapshot.contains("vault.pushHooks.learningEnded = { [weak self] in self?.captureEnded($0, learnedWrite: $1) }"))
@@ -200,7 +201,7 @@ import VettIDPushSnapshot
         #expect(snapshot.contains("guard ready, let keeper else { return .none }"))
         #expect(snapshot.contains("guard let epoch = token.epoch else { return }"))
         // An unlock that opened or a check that passed keeps its capture until the learned write is done (or an erase, or the limit).
-        #expect(snapshot.contains("guard learnedWrite else { return keeper?.endLearning(ending) ?? () }"))
+        #expect(snapshot.contains("guard learnedWrite, epoch == keeper?.eraseEpoch else { return keeper?.endLearning(ending) ?? () }"))
         #expect(snapshot.contains("releaseHeld(upTo: holds)"))
         #expect(snapshot.contains("for hold in ending { keeper?.endLearning(hold.token) }"))
         #expect(snapshot.contains("rereads.count += 1"))
