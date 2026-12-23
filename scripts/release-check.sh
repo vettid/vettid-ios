@@ -1123,10 +1123,12 @@ check_extension() {
     # made on purpose, here, with its reason). `otool -L`: the first line is the file, the rest are its dependencies.
     # (`otool` failing, or an answer that lacks libSystem, which every binary links, is a failure of the check itself.)
     v=$(xcrun otool -L "${appex}/NotificationService" 2>/dev/null) || v=""
-    if ! grep -qF '/usr/lib/libSystem.B.dylib' <<<"${v}"; then
+    v=$(sed '1d' <<<"${v}" | sed -E 's/^[[:space:]]+//; s/ \(compatibility.*$//')
+    # An exact entry: a name that merely contains it (libSystem.B.dylib.old) is not libSystem.
+    if ! grep -qxF '/usr/lib/libSystem.B.dylib' <<<"${v}"; then
       problems+=("otool -L of the extension's binary failed or did not list libSystem")
     else
-      v=$(sed '1d' <<<"${v}" | sed -E 's/^[[:space:]]+//; s/ \(compatibility.*$//' | grep -vE '^(/usr/lib/|/System/Library/)' | tr '\n' ' ' || true)
+      v=$(grep -vE '^(/usr/lib/|/System/Library/)' <<<"${v}" | tr '\n' ' ' || true)
       [[ -z "${v}" ]] || problems+=("the extension links '${v}', expected system libraries and frameworks only")
     fi
     # The wake's fallback text resolves in the extension's own strings, as in the app's.
@@ -1349,14 +1351,19 @@ if [[ ${SELF_TEST} -eq 1 ]]; then
   plant_in_extension Staging check_staging "127.0.0.1"
   # The extension's bundle: a second extension, another bundle id, another extension point, other versions or a missing one.
   unextend() {
-    local config=$1 what=$2 command=$3
+    local config=$1 what=$2 command=$3 expect=${4:-} out
     local copy="${OUT}/planted/${config}-appex/VettID.app"
     rm -rf "${OUT}/planted/${config}-appex"
     mkdir -p "$(dirname "${copy}")"
     cp -R "$(app_of "${config}")" "${copy}"
     (cd "${copy}/PlugIns/NotificationService.appex" && eval "${command}")
-    if check_extension "${copy}" "${config}" >/dev/null 2>&1; then
+    if out=$(check_extension "${copy}" "${config}" 2>&1 >/dev/null); then
       echo "self-test FAILED: ${config} accepted an app with an extension ${what}" >&2
+      exit 1
+    fi
+    # [expect]: the case is refused by its own check, not by another one first.
+    if [[ -n "${expect}" && "${out}" != *"${expect}"* ]]; then
+      echo "self-test FAILED: ${config} refused an app with an extension ${what}, but not for '${expect}': ${out}" >&2
       exit 1
     fi
     echo "self-test: ${config} refuses an app with an extension ${what}"
@@ -1365,7 +1372,10 @@ if [[ ${SELF_TEST} -eq 1 ]]; then
     unextend "${config}" "of another bundle id" "plutil -replace CFBundleIdentifier -string com.vettid.other Info.plist"
     unextend "${config}" "of another extension point" "plutil -replace NSExtension.NSExtensionPointIdentifier -string com.apple.widgetkit-extension Info.plist"
     unextend "${config}" "of another version" "plutil -replace CFBundleVersion -string 999 Info.plist"
-    unextend "${config}" "that links a library of its own" "install_name_tool -change /usr/lib/libSystem.B.dylib @rpath/X NotificationService"
+    # Each case reaches its own check alone: this one keeps libSystem and adds a library of its own (another system library renamed).
+    unextend "${config}" "that links a library of its own" "install_name_tool -change \$(xcrun otool -L NotificationService | sed 1d | awk '{print \$1}' | grep '^/usr/lib/' | grep -v libSystem | head -1) @rpath/X NotificationService" "the extension links"
+    # ... and this one lists a name that only contains libSystem's, so that the exact match is what refuses it.
+    unextend "${config}" "that lists only a name containing libSystem's" "install_name_tool -change /usr/lib/libSystem.B.dylib /usr/lib/libSystem.B.dylib.old NotificationService" "did not list libSystem"
     unextend "${config}" "whose binary otool cannot read" "printf 'not a binary' > NotificationService"
     unextend "${config}" "next to a second one" "mkdir ../Second.appex"
     unextend "${config}" "that is not there" "rm Info.plist"
