@@ -124,6 +124,14 @@ public struct SnapshotSection {
         return current != nil
     }
 
+    /// ``invalidate()`` for the keys part of [identity] only: where the keys part now readable is another identity's (the app linked
+    /// again since the wake collected), nothing is raised or erased, so the new account's part stays, and false is returned.
+    public func invalidate(identity: String) throws -> Bool {
+        // A keys part that cannot be read (a transient key failure) does not stop the erase: the part is erased all the same.
+        if let read = try? store.loadKeys(), case .part(let keys) = read, keys.identity != identity { return false }
+        return try invalidate()
+    }
+
     /// The ledger: empty when there is none, when it does not open, or when it is another identity's.
     public func ledger(identity: String, now: Date) throws -> HandledLedger {
         switch try store.load(HandledLedger.self, purpose: PushSnapshotStore.handledPurpose, name: PushSnapshotStore.handledName) {

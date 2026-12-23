@@ -80,6 +80,21 @@ import Testing
         #expect(try f.store.capture()?.generation == capture.generation + 2)
     }
 
+    @Test func invalidatingForAnotherIdentityRaisesAndErasesNothing() throws {
+        let f = try Fixture()
+        let capture = try f.store.storeKeys(sampleKeys)
+        #expect(try f.store.writeOpen(sampleOpen(), capture: capture, mode: .create) == .written)
+        // A wake that collected under an earlier identity: the keys part now is another account's.
+        let other = try f.store.section { try $0.invalidate(identity: capture.identity + "-earlier") }
+        #expect(!other)
+        #expect(f.exists(PushSnapshotStore.openName), "the new account's part stays")
+        #expect(try f.store.capture()?.generation == capture.generation)
+        let same = try f.store.section { try $0.invalidate(identity: capture.identity) }
+        #expect(same)
+        #expect(!f.exists(PushSnapshotStore.openName))
+        #expect(try f.store.capture()?.generation == capture.generation + 1)
+    }
+
     @Test func invalidatingWithNoGenerationFileRecordsNothingButStillErasesThePart() throws {
         let f = try Fixture()
         let capture = try f.store.storeKeys(sampleKeys)
