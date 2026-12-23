@@ -37,7 +37,8 @@ final class AppPushSnapshot {
     private var launched = false
     private var wasSignedOut = false
     /// The captures of requests that ended in a state to be written as learned, and whose end waits for that write
-    /// (``captureEnded(_:learnedWrite:)``); and the limit after which they end whatever happened.
+    /// (``captureEnded(_:learnedWrite:)``); and the limit after which they end whatever happened (10 s; chosen; not in the
+    /// spec).
     private var held: [PushSnapshotKeeper.LearningToken] = []
     private var heldLimit: Task<Void, Never>?
     private static let heldFor: Duration = .seconds(10)
