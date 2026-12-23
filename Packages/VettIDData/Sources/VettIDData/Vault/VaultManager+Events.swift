@@ -363,7 +363,7 @@ extension VaultManager {
         // the replay). What the device had already acked is kept in memory and handled at the foreground (``replayHeldEvents()``);
         // the rest the relay delivers again after its lease.
         if dropsInHeldBackground(m) { return }
-        ownerChecks.onEvent(m)
+        ownerChecks.onEvent(m); pushEvent(m)
         if supersededByReread(m) { return }
         // Nothing the vault sends is taken into the app's lists while a lock is pending (as vettid-android).
         if lockGuard.takesEvents() {

@@ -30,6 +30,7 @@
 		18FFB0CAFA34956EF5D9D1D1 /* OwnerCheckCatalogUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 315C075B82D0070840AA3DE0 /* OwnerCheckCatalogUITests.swift */; };
 		1A8FFBAE4AB255DD0DAA926C /* ItemsCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDD69AF1283FBA35B9C2E65B /* ItemsCatalog.swift */; };
 		1AD4A3C73EBCF4A4AB0D09B2 /* vettid_general.caf in Resources */ = {isa = PBXBuildFile; fileRef = 1E1921FE67777CBB6E43F45E /* vettid_general.caf */; };
+		1B12EDAA90CE095AE3616C3D /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 9537A84B07EA4161CC55C037 /* Localizable.xcstrings */; };
 		1CC08682E5472A741A8D68B7 /* VettIDApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5C81B56C71C53452A052D2A /* VettIDApp.swift */; };
 		1DDCB5CC9A61A5860F3A956B /* VettIDConnections in Frameworks */ = {isa = PBXBuildFile; productRef = 77A776902039E904AFFB0F35 /* VettIDConnections */; };
 		1F05DB55F0E418F33066E8A1 /* NetworkMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FE83D26BC9EFF256296FC7B /* NetworkMonitor.swift */; };
@@ -48,6 +49,7 @@
 		2ED9F7D436AE5EBE6EC6A918 /* VettIDCrypto in Frameworks */ = {isa = PBXBuildFile; productRef = 2628100D3340AAA9869F33DF /* VettIDCrypto */; };
 		3038151F076162BD2127BC3F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AB0B96F2AA5C25C8DBAE14D6 /* Assets.xcassets */; };
 		34D5AD803AA496D57470232B /* VaultUITestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 461CF475BEF16D6D464D6ECE /* VaultUITestCase.swift */; };
+		3822DCD03C71714673B9EF47 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 9537A84B07EA4161CC55C037 /* Localizable.xcstrings */; };
 		39B37FECFC4A4C167B610AFD /* AppNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = D699240BD1D9309A3E11DD26 /* AppNotifications.swift */; };
 		3BD41C42921CAB7D8EE4AACC /* AppRoot+Phases.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0C727B416BCA092434EE72E /* AppRoot+Phases.swift */; };
 		3BDC50D1B60B3C9D8BFF60CF /* OnboardingCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = F75EB86F0AEDA6ABA253BBC1 /* OnboardingCatalog.swift */; };
@@ -90,6 +92,7 @@
 		80917292E1FA6C377B2456F2 /* CallsCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = E617EAA90484DE23347EBCA3 /* CallsCatalog.swift */; };
 		814F50A550C773F29C92FD86 /* UnlockCatalogUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7CBD1579C61594821245EF5 /* UnlockCatalogUITests.swift */; };
 		8216EC5366C9E37FFD6DCD23 /* AppComposition.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9AE8109566BB532DFAC5A50 /* AppComposition.swift */; };
+		86F9BED619B8E2D57ACEECC9 /* PushWiringSourceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAD2B943531D1AC9087D6E4F /* PushWiringSourceTests.swift */; };
 		87ED7C9081CC9E7EE5314F6F /* LockedPhoneDeviceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E07961C2D265B2A813664FD6 /* LockedPhoneDeviceTests.swift */; };
 		88AF4E861941438E01BE51AE /* OnboardingCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = F75EB86F0AEDA6ABA253BBC1 /* OnboardingCatalog.swift */; };
 		8A1371DFC969D905FB2C31BA /* SettingsFlowsCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93AFC9E49CAEEB5D0ABC86DF /* SettingsFlowsCatalog.swift */; };
@@ -136,6 +139,7 @@
 		B8FE96EB5C7249F6899AE2E2 /* VettIDAttestation in Frameworks */ = {isa = PBXBuildFile; productRef = 83E6F916B2AD81D983010440 /* VettIDAttestation */; };
 		BB5A5073F54CB1B3491349D9 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18D27D877D6472CB1E622763 /* AppDelegate.swift */; };
 		BCDA2651E192F50CFFC6029A /* vettid_message.caf in Resources */ = {isa = PBXBuildFile; fileRef = E6B395AB586511F6FD05BFC0 /* vettid_message.caf */; };
+		BDB9E603C47D872298A81D2E /* PushWiringTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A6C33B3C5A4370FDA0B22EB /* PushWiringTests.swift */; };
 		BE1A5C782200D278726FE11A /* OnboardingCatalogScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA04E2F7EF12B3C666A4CDC7 /* OnboardingCatalogScreen.swift */; };
 		C0637A00FD1447A4A4C583B6 /* ShellCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2C4EF17933B13C37D62C1ED /* ShellCatalog.swift */; };
 		C08AE4F5C6230F3C38A555DD /* VettIDDevices in Frameworks */ = {isa = PBXBuildFile; productRef = 29DFC2B30963794399EAFDBB /* VettIDDevices */; };
@@ -147,6 +151,7 @@
 		CAA0E28A24397037F4AD5CB6 /* ItemsCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDD69AF1283FBA35B9C2E65B /* ItemsCatalog.swift */; };
 		CAF876EB1323DED3CF2DA236 /* SecretFieldsCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CD49E03766207BEA08874AC /* SecretFieldsCatalog.swift */; };
 		CC1E817023C89EADA8D15F89 /* VettIDAltChanTesting in Frameworks */ = {isa = PBXBuildFile; productRef = 5A3EEF226DB58AF9D30CC799 /* VettIDAltChanTesting */; };
+		CC702180D3D15366D402A83A /* StagingTests+Push.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0CE5C3130D4BABAA6EF342E /* StagingTests+Push.swift */; };
 		CC9EEF03E7D81A1EEBAA10C2 /* VettIDApprovals in Frameworks */ = {isa = PBXBuildFile; productRef = 7878205240D15E4858E8CD77 /* VettIDApprovals */; };
 		CEF943BBC7A1EA02A3326719 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 5419A46086305A3A71AFECC8 /* PrivacyInfo.xcprivacy */; };
 		CFBE64FEEE60DFB5A0D4D48D /* AppEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 412ACBC39A6E3761D83FDE48 /* AppEnvironment.swift */; };
@@ -261,6 +266,7 @@
 		73DDC346A3EF2FEF621FF3BD /* VettIDSettings */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VettIDSettings; path = Packages/VettIDSettings; sourceTree = SOURCE_ROOT; };
 		74EC5C6CC1B084E36755AF51 /* VettIDNotifications */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VettIDNotifications; path = Packages/VettIDNotifications; sourceTree = SOURCE_ROOT; };
 		79889C52954429AEC439F28D /* VettIDDevStackUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = VettIDDevStackUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		7A6C33B3C5A4370FDA0B22EB /* PushWiringTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushWiringTests.swift; sourceTree = "<group>"; };
 		7B2D61CBC349989091764337 /* VettIDMessages */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VettIDMessages; path = Packages/VettIDMessages; sourceTree = SOURCE_ROOT; };
 		7D7EDC35DFC7C75093301E1B /* vettid_urgent.caf */ = {isa = PBXFileReference; path = vettid_urgent.caf; sourceTree = "<group>"; };
 		7E77B96EF99D2D40E1073B67 /* VettIDKeys */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VettIDKeys; path = Packages/VettIDKeys; sourceTree = SOURCE_ROOT; };
@@ -272,6 +278,7 @@
 		8EA490A99EEA3D46D0CCDA5B /* VettIDOnboarding */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VettIDOnboarding; path = Packages/VettIDOnboarding; sourceTree = SOURCE_ROOT; };
 		93AFC9E49CAEEB5D0ABC86DF /* SettingsFlowsCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsFlowsCatalog.swift; sourceTree = "<group>"; };
 		9506AF3AA287477B16E8612D /* StagingTests+Mesh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StagingTests+Mesh.swift"; sourceTree = "<group>"; };
+		9537A84B07EA4161CC55C037 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		9812A6CD3A1425C23018950A /* StagingTests+Transfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StagingTests+Transfer.swift"; sourceTree = "<group>"; };
 		99011BCFDF16002458067C88 /* ShellCatalogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellCatalogTests.swift; sourceTree = "<group>"; };
 		9B4477541F907F6E92A131BB /* KeychainTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainTests.swift; sourceTree = "<group>"; };
@@ -292,12 +299,14 @@
 		CA9F0084CA34E6D53027BDA1 /* VettIDTesting */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VettIDTesting; path = Packages/VettIDTesting; sourceTree = SOURCE_ROOT; };
 		CEAFD630960C3CA7D7885DEB /* GalleryScreenshots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryScreenshots.swift; sourceTree = "<group>"; };
 		CFA68187A029100B91C5AFE3 /* releaselog-pins-production */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "releaselog-pins-production"; path = "ReleaseLogPins/releaselog-pins-production"; sourceTree = SOURCE_ROOT; };
+		D0CE5C3130D4BABAA6EF342E /* StagingTests+Push.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StagingTests+Push.swift"; sourceTree = "<group>"; };
 		D3E562565C9E85E0B7683321 /* CameraUsageDescriptionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraUsageDescriptionTests.swift; sourceTree = "<group>"; };
 		D50DB0492C0D1C055B025A94 /* VettIDVotes */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VettIDVotes; path = Packages/VettIDVotes; sourceTree = SOURCE_ROOT; };
 		D514812201A5DEC43CCCEEAD /* NotificationWiringSourceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationWiringSourceTests.swift; sourceTree = "<group>"; };
 		D699240BD1D9309A3E11DD26 /* AppNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppNotifications.swift; sourceTree = "<group>"; };
 		D78BD3F6C3BB2643C264466A /* AppEnvironmentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppEnvironmentTests.swift; sourceTree = "<group>"; };
 		D7BCCA07A6EB68F91B7BAD23 /* VettIDDevices */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VettIDDevices; path = Packages/VettIDDevices; sourceTree = SOURCE_ROOT; };
+		DAD2B943531D1AC9087D6E4F /* PushWiringSourceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushWiringSourceTests.swift; sourceTree = "<group>"; };
 		DF184030262E43FB151252EE /* DevStackWiring.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevStackWiring.swift; sourceTree = "<group>"; };
 		E07961C2D265B2A813664FD6 /* LockedPhoneDeviceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockedPhoneDeviceTests.swift; sourceTree = "<group>"; };
 		E0C727B416BCA092434EE72E /* AppRoot+Phases.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppRoot+Phases.swift"; sourceTree = "<group>"; };
@@ -435,6 +444,7 @@
 				39B4AB4B72BB97ADAF9F4F12 /* StagingTests+Owed.swift */,
 				36D9DAAD0D4FA63B87FE8F25 /* StagingTests+OwedCheck.swift */,
 				1AFE8FE46F7ABE0D9CA0684B /* StagingTests+Photos.swift */,
+				D0CE5C3130D4BABAA6EF342E /* StagingTests+Push.swift */,
 				24559846CBCA58120178ADCA /* StagingTests+ReleaseGate.swift */,
 				1E64F5D58939E907529DC4FA /* StagingTests+SignIn.swift */,
 				9812A6CD3A1425C23018950A /* StagingTests+Transfer.swift */,
@@ -471,6 +481,8 @@
 				6F7BEE9D1A68B506BF601FEE /* OwnerCheckCoverTests.swift */,
 				82E1E00285D9A5B5B9B19A72 /* PasscodeChangeDeviceTests.swift */,
 				8DCA5F5A4698204295F4776B /* PhotoPermissionsTests.swift */,
+				DAD2B943531D1AC9087D6E4F /* PushWiringSourceTests.swift */,
+				7A6C33B3C5A4370FDA0B22EB /* PushWiringTests.swift */,
 				B0D14B2DBE5EF0620ED73CEC /* SecureEnclaveDeviceTests.swift */,
 				27784FA957AF2CC5794ED472 /* SecureInputTests.swift */,
 				8AEDC2092576019C0AD948E1 /* SecureLayerProbeTests.swift */,
@@ -536,6 +548,7 @@
 				0A179D7136DE7C03261D8D10 /* CallsConversation.swift */,
 				7F2EA67554B107444FF813EF /* CanaryManifestFiles.swift */,
 				E19B16C3C80D7D44FEA75D72 /* InstalledFromBuild.swift */,
+				9537A84B07EA4161CC55C037 /* Localizable.xcstrings */,
 				651F1FB251573B18571FE4F0 /* OpenedLinks.swift */,
 				5F6186A3A8FB23316632B0B8 /* OwnerCheckDeferral.swift */,
 				5419A46086305A3A71AFECC8 /* PrivacyInfo.xcprivacy */,
@@ -832,6 +845,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				3038151F076162BD2127BC3F /* Assets.xcassets in Resources */,
+				1B12EDAA90CE095AE3616C3D /* Localizable.xcstrings in Resources */,
 				9AB9CC38BC79E190CC822002 /* PrivacyInfo.xcprivacy in Resources */,
 				06AADD32A0A1CF4F421DD741 /* releaselog-pins-production in Resources */,
 				1AD4A3C73EBCF4A4AB0D09B2 /* vettid_general.caf in Resources */,
@@ -846,6 +860,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				7A9EB1B9D72CFBDEBFEEA40C /* Assets.xcassets in Resources */,
+				3822DCD03C71714673B9EF47 /* Localizable.xcstrings in Resources */,
 				CEF943BBC7A1EA02A3326719 /* PrivacyInfo.xcprivacy in Resources */,
 				B08D183DB53F898A53BB256A /* vettid_general.caf in Resources */,
 				BCDA2651E192F50CFFC6029A /* vettid_message.caf in Resources */,
@@ -959,6 +974,8 @@
 				EA989A05A068E243533C3451 /* OwnerCheckCoverTests.swift in Sources */,
 				5FBFB663688197A814401138 /* PasscodeChangeDeviceTests.swift in Sources */,
 				ADA6D6AB984FC3CF825EA65B /* PhotoPermissionsTests.swift in Sources */,
+				86F9BED619B8E2D57ACEECC9 /* PushWiringSourceTests.swift in Sources */,
+				BDB9E603C47D872298A81D2E /* PushWiringTests.swift in Sources */,
 				B80076DE16F2BEDB9AC3AE54 /* SecureEnclaveDeviceTests.swift in Sources */,
 				6C78BEF34322DEFA23FAF443 /* SecureInputTests.swift in Sources */,
 				0D2C3958FE202A659B64B79B /* SecureLayerProbeTests.swift in Sources */,
@@ -1019,6 +1036,7 @@
 				0129C1971F7B6AE032C7FABA /* StagingTests+Owed.swift in Sources */,
 				759B75F2A7AC4326D859771E /* StagingTests+OwedCheck.swift in Sources */,
 				92ABE83488BD43FFAE0F21B4 /* StagingTests+Photos.swift in Sources */,
+				CC702180D3D15366D402A83A /* StagingTests+Push.swift in Sources */,
 				3E536FB22BDF591219171CB0 /* StagingTests+ReleaseGate.swift in Sources */,
 				0312DA9D2B04CA6C9CCBA677 /* StagingTests+SignIn.swift in Sources */,
 				9677BF2DC1585290382C8F93 /* StagingTests+Transfer.swift in Sources */,

@@ -347,6 +347,7 @@ extension FakeVaultService {
         case "credential.create": try create(m, body)
         case "credential.get": try reply(m.type, #"{"credential":"\#(currentBlob)","version":\#(credentialVersion),"updated_at":"2026-10-18T00:00:00Z"}"#, re: m.id)
         case "vault.status": try status(m)
+        case "push.register", "push.confirm", "push.unregister": try pushRequest(m, body)
         case Self.typeOwnerCheck: try ownerCheck(m, body)
         case "credential.ack": try credentialAck(m, body)
         case "settings.get": try reply(m.type, #"{"version":\#(settingsVersion),"settings":{"credential.backup":\#(backup),"credential.unlock_ttl_seconds":\#(unlockTtl),"owner_check.interval_seconds":\#(Int(checkInterval)),"owner_check.hold":\#(!holdOffValue)\#(idleSupportedValue ? #","idle_lock.after_seconds":\#(Int(idleAfterValue))"# : "")}}"#, re: m.id)

@@ -57,6 +57,9 @@ public final class VaultManager: AccountRepository, VaultRepository, CredentialR
     /// When the device last dropped an authenticated message for its time (expired, or from the future): a wrong clock on
     /// this phone is the likely cause of a request that then gets no answer (``noted(_:since:resend:)``).
     @ObservationIgnored var timeDropAt: Date?
+    /// The Apple push registration (VAULT-MESSAGING §14.1), set by the app at launch: told when the vault opens and when the
+    /// vault asks for a token. Memory only.
+    @ObservationIgnored public var push: PushRegistrar?
     public let apiOrigin: String
     /// DevStack hints come with the dev stack's helpers (I1.3).
     public var devHint: String? { nil }

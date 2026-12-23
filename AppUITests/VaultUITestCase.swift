@@ -206,9 +206,16 @@ class VaultUITestCase: XCTestCase {
     }
 
     /// Fails with [what] and the app's visible failure text, with a screenshot attached. `continueAfterFailure` is false,
-    /// so the test stops here.
+    /// so the test stops here. With [onlyInFront] (a test that sends the app away), neither is taken while the app is not in
+    /// front: the screen is then another app's (the springboard), and is not attached.
     @MainActor
-    func fail(_ app: XCUIApplication, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+    func fail(
+        _ app: XCUIApplication, _ what: String, onlyInFront: Bool = false, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        guard !onlyInFront || app.state == .runningForeground else {
+            XCTFail(what, file: file, line: line)
+            return
+        }
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "failure"
         shot.lifetime = .keepAlways

@@ -144,6 +144,7 @@ extension VaultManager {
     /// The vault opened (an unlock, the end of onboarding, a start while open): the account is read again. [continued]: only
     /// a status read that could not be made came since the vault was last open, so the feed's opening goes on.
     func onOpened(continued: Bool = false) {
+        push?.vaultOpened()
         Task { [weak self] in await self?.refreshAccount() }
         // (VAULT-MESSAGING 0.70.0 §10.4.2) A vault that did not know `pending.list` is asked again after each unlock, not
         // after a passed owner check.

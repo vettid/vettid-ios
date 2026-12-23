@@ -12,6 +12,7 @@
 #   scripts/staging-arrival-test.sh --device <id> --inputs <file> [--email-from <file>] [--view | --view-late]
 #                                   [--expect-system-banner] [--build] [--skip-build] [--keep-result]
 #                                   [--test testStagingOwedBanner --item <item>] [--starts <n>] [--gap <s>]
+#                                   [--test testStagingPushWake [--settle <s>]]
 #
 #   --device <id>        the iPhone (`xcrun devicectl list devices`)
 #   --inputs <file>      a private file outside the repository (chmod 600) with VETTID_STAGING_PIN and
@@ -29,6 +30,18 @@
 #   --keep-result        keep the result bundle, whose screenshots show the banner, the indicator and Approvals
 #   --test <test>        testStagingApprovalsArrival (the default) or testStagingOwedBanner, the owed in-app banners
 #                        (IOS-PLAN 0.1.96 §4.12), whose scenario --item names (VETTID_STAGING_OWED_ITEM; see the test)
+#                        testStagingPushWake: Apple push's wake (PUSH-GATEWAY §6; P-1a, no extension): the test unlocks, allows
+#                        notifications if asked, stays in front with the vault open for --settle seconds (10 to 300, default
+#                        45) so that the registration and its challenge complete, goes to the home screen, counts the wakes
+#                        already in the Notification Center ("PUSH_WAKE_BEFORE: <n>"), waits 35 s so that the app is suspended
+#                        ("PUSH_SUSPENDED: 35") and prints "ARRIVAL_READY: yes"; the sign-in then wakes the phone, and the
+#                        test watches SpringBoard for 90 s for a new "New activity in VettID" (a banner, or more in the
+#                        Notification Center than before): "PUSH_WAKE: shown|none" and "PUSH_WAKE_AFTER: <s>" (fails when none).
+#                        The app's "Show in notifications" must be on Names and the phone's Show Previews not Never. The
+#                        app is then opened again with the vault left open (never locked). Needs a Staging build with Push
+#                        on its App ID; the in-app banner does not apply
+#                        The phone's Auto-Lock must be Never and the phone unlocked (a banner counts only when it is on screen).
+#   --settle <s>         the seconds testStagingPushWake stays in front before the home screen (VETTID_STAGING_PUSH_SETTLE)
 #   --agent-dir <dir>    a vettid-agent connector for the second connection's ask (test-only, staging-only): DIR holds
 #                        the binary (vettid-agent), its passphrase file (pass, owner-only; the connector refuses one
 #                        without at least three of lower-case, upper-case, digits and symbols) and its state (state/).
@@ -59,7 +72,7 @@ HOST=${VETTID_MEMBER_HOST:-member.staging.vettid.org}
 
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
-DEVICE="" INPUTS="" EMAIL_FROM="" VIEW=0 EXPECT_SYSTEM=0 BUILD=0 SKIP=0 KEEP=0 TEST=testStagingApprovalsArrival ITEM="" STARTS=1 GAP=0.2 AGENT_DIR="" AGENT_ASK=0 AGENT_GAP=0.2
+DEVICE="" INPUTS="" EMAIL_FROM="" VIEW=0 EXPECT_SYSTEM=0 BUILD=0 SKIP=0 KEEP=0 TEST=testStagingApprovalsArrival SETTLE="" GAP_GIVEN=0 ITEM="" STARTS=1 GAP=0.2 AGENT_DIR="" AGENT_ASK=0 AGENT_GAP=0.2
 need() { [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || { echo "$1 needs a value (see --help)" >&2; exit 2; }; }
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -73,25 +86,38 @@ while [[ $# -gt 0 ]]; do
     --skip-build) SKIP=1; shift ;;
     --keep-result) KEEP=1; shift ;;
     --test) need "$1" "${2:-}"; TEST=${2:-}; shift 2 ;;
+    --settle) need "$1" "${2:-}"; SETTLE=${2:-}; shift 2 ;;
     --item) need "$1" "${2:-}"; ITEM=${2:-}; shift 2 ;;
     --starts) need "$1" "${2:-}"; STARTS=${2:-}; shift 2 ;;
-    --gap) need "$1" "${2:-}"; GAP=${2:-}; shift 2 ;;
+    --gap) need "$1" "${2:-}"; GAP=${2:-}; GAP_GIVEN=1; shift 2 ;;
     --agent-dir) need "$1" "${2:-}"; AGENT_DIR=${2:-}; shift 2 ;;
     --agent-ask) AGENT_ASK=1; shift ;;
-    --agent-gap) need "$1" "${2:-}"; AGENT_GAP=${2:-}; shift 2 ;;
+    --agent-gap) need "$1" "${2:-}"; AGENT_GAP=${2:-}; GAP_GIVEN=1; shift 2 ;;
     -h|--help) usage ;;
     *) echo "unknown argument: $1" >&2; usage ;;
   esac
 done
 [[ "${HOST}" =~ ^[a-z0-9.-]+\.staging\.vettid\.org$ ]] || { echo "refusing: VETTID_MEMBER_HOST must be a host name ending in .staging.vettid.org" >&2; exit 1; }
 if [[ ${BUILD} -eq 0 && ${SKIP} -eq 0 ]]; then echo "give --build (build first) or --skip-build (reuse the last build)" >&2; exit 2; fi
-case "${TEST}" in testStagingApprovalsArrival|testStagingOwedBanner|testStagingOwedCheck) ;; *) echo "--test: testStagingApprovalsArrival, testStagingOwedBanner or testStagingOwedCheck" >&2; exit 2 ;; esac
+case "${TEST}" in testStagingApprovalsArrival|testStagingOwedBanner|testStagingOwedCheck|testStagingPushWake) ;; *) echo "--test: testStagingApprovalsArrival, testStagingOwedBanner, testStagingOwedCheck or testStagingPushWake" >&2; exit 2 ;; esac
+if [[ -n "${SETTLE}" ]]; then
+  [[ "${TEST}" == testStagingPushWake ]] || { echo "--settle only goes with --test testStagingPushWake" >&2; exit 2; }
+  if ! [[ "${SETTLE}" =~ ^[0-9]{2,3}$ ]] || (( 10#${SETTLE} < 10 || 10#${SETTLE} > 300 )); then
+    echo "--settle must be 10 to 300 seconds" >&2; exit 2
+  fi
+  SETTLE=$((10#${SETTLE}))
+fi
 [[ "${STARTS}" =~ ^[0-4]$ ]] || { echo "--starts must be 0 to 4" >&2; exit 2; }
 if [[ ${STARTS} -eq 0 && ${AGENT_ASK} -eq 0 ]]; then echo "--starts 0 needs --agent-ask (the agent's ask alone)" >&2; exit 2; fi
 [[ "${GAP}" =~ ^[0-9]{1,2}(\.[0-9]{1,2})?$ ]] || { echo "--gap must be seconds (0 to 99.99)" >&2; exit 2; }
 [[ "${AGENT_GAP}" =~ ^[0-9]{1,2}(\.[0-9]{1,2})?$ ]] || { echo "--agent-gap must be seconds (0 to 99.99)" >&2; exit 2; }
 if [[ ( ${AGENT_ASK} -eq 1 || "${ITEM}" == pair ) && ! -x "${AGENT_DIR}/vettid-agent" ]]; then
   echo "--agent-ask and --item pair need --agent-dir with the vettid-agent binary" >&2; exit 2
+fi
+if [[ "${TEST}" == testStagingPushWake ]]; then
+  if [[ "${VIEW}" != 0 || ${EXPECT_SYSTEM} -eq 1 || -n "${ITEM}" || -n "${AGENT_DIR}" || ${AGENT_ASK} -eq 1 || ${STARTS} -ne 1 || ${GAP_GIVEN} -eq 1 ]]; then
+    echo "--test testStagingPushWake takes none of --view, --view-late, --expect-system-banner, --item, --agent-dir, --agent-ask, --gap, --agent-gap and no --starts but 1" >&2; exit 2
+  fi
 fi
 [[ "${ITEM}" =~ ^[a-z_]*$ ]] || { echo "--item: lower-case letters and _ only" >&2; exit 2; }
 # Under a due check the vault holds and pauses agents (VAULT-MESSAGING §3.6): an agent's ask cannot wait under it.
@@ -138,10 +164,11 @@ fi
 
 # The test's inputs: the private file and the option, in a temporary copy.
 IN="${WORK}/inputs"
-grep -v -E '^(VETTID_STAGING_EMAIL|VETTID_STAGING_ARRIVAL_VIEW|VETTID_STAGING_ARRIVAL_EXPECT_SYSTEM_BANNER|VETTID_STAGING_WAIT|VETTID_STAGING_OWED_ITEM|VETTID_STAGING_OWED_ASKS)=' \
+grep -v -E '^(VETTID_STAGING_EMAIL|VETTID_STAGING_ARRIVAL_VIEW|VETTID_STAGING_ARRIVAL_EXPECT_SYSTEM_BANNER|VETTID_STAGING_WAIT|VETTID_STAGING_OWED_ITEM|VETTID_STAGING_OWED_ASKS|VETTID_STAGING_PUSH_SETTLE)=' \
   "${INPUTS}" >"${IN}" || true
 if [[ "${VIEW}" != 0 ]]; then printf '\nVETTID_STAGING_ARRIVAL_VIEW=%s\n' "${VIEW}" >>"${IN}"; fi
 if [[ ${EXPECT_SYSTEM} -eq 1 ]]; then printf '\nVETTID_STAGING_ARRIVAL_EXPECT_SYSTEM_BANNER=1\n' >>"${IN}"; fi
+if [[ -n "${SETTLE}" ]]; then printf '\nVETTID_STAGING_PUSH_SETTLE=%s\n' "${SETTLE}" >>"${IN}"; fi
 if [[ -n "${ITEM}" ]]; then printf '\nVETTID_STAGING_OWED_ITEM=%s\n' "${ITEM}" >>"${IN}"; fi
 # The owner-check test counts one banner per waiting ask: the sign-ins leave one (a later start replaces the earlier).
 if [[ "${TEST}" == testStagingOwedCheck ]]; then
@@ -154,9 +181,9 @@ if [[ ${KEEP} -eq 1 ]]; then args+=(--keep-result); fi
 
 # The test's lines go through a pipe, so that the sign-in starts the moment the phone is ready.
 mkfifo "${WORK}/lines"
-# From here an interrupt does not stop this script, so that the run ends when the test does (about six minutes), with its
-# final lock of the vault. xcodebuild may still cancel the test on the interrupt itself: then the vault stays unlocked;
-# lock it by hand.
+# From here an interrupt does not stop this script, so that the run ends when the test does (about six minutes; the
+# push wake test about three), with its final lock of the vault (not the push wake test, which leaves the vault open).
+# xcodebuild may still cancel the test on the interrupt itself: then the vault stays unlocked; lock it by hand.
 trap '' INT HUP
 PAIR_LOG="${WORK}/pair.log"
 # Set for every run: it only lets an AGENT_PAIR_LINK line through to this script, which never prints it.

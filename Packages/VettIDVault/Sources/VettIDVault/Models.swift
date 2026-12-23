@@ -260,6 +260,22 @@ public struct DeviceEntry: Decodable, Equatable, Sendable {
     public let sessionExpiresAt: String?
     /// (0.27.0) Only on an Android app's entry with a recorded signer (§11.7.1).
     public let signer: DeviceSigner?
+    /// (§10.3, §14.1) The push registration in force, on the app's own entry only. Read leniently as vettid-android reads it: one
+    /// that is malformed or has a value this app does not know is nil, and does not fail the whole list.
+    public var push: PushState? { lenientPush?.value }
+    private let lenientPush: LenientValue<PushState>?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, state, name, ik, createdAt, lastActiveAt, sessionExpiresAt, signer
+        case lenientPush = "push"
+    }
+}
+
+/// A member that decodes to nil instead of failing its parent.
+struct LenientValue<T: Decodable & Equatable & Sendable>: Decodable, Equatable, Sendable {
+    let value: T?
+
+    init(from decoder: Decoder) throws { value = try? T(from: decoder) }
 }
 
 public struct DeviceSigner: Decodable, Equatable, Sendable {
