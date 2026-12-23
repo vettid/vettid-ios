@@ -166,6 +166,8 @@ public final class FeedNotifier {
             let token = askedCount
             asking.removeAll { $0.item.itemID == id }
             asking.append(Asked(token: token, item: item, notified: nil))
+            // The earlier arrival of this item may have been all the ones answered behind it were waiting for.
+            decideAnswered()
             Task { [weak self] in
                 let notified = await alreadyNotified(id)
                 self?.answered(token, notified: notified)
@@ -252,10 +254,22 @@ public final class FeedNotifier {
     public func hides(
         itemID: String?, kind: String?, ref: String?, connectionID: String?, wait: Duration = FeedNotifier.defaultHideWait
     ) async -> Bool {
-        if let id = itemID, !posted.contains(id), asking.contains(where: { $0.item.itemID == id }) {
-            await decided(id, within: wait)
+        if let id = itemID {
+            // The ledger's answer, then the add of the notification the app posts: both within the one bound.
+            let deadline = ContinuousClock.now.advanced(by: wait)
+            while awaitingOutcome(id) {
+                let left = deadline - ContinuousClock.now
+                guard left > .zero else { break }
+                await decided(id, within: left)
+            }
         }
         return hidesNow(itemID: itemID, kind: kind, ref: ref, connectionID: connectionID)
+    }
+
+    /// Whether [id]'s arrival waits for the ledger's answer, or its notification is being added to the center (posted only once it
+    /// stands).
+    private func awaitingOutcome(_ id: String) -> Bool {
+        adding[id] != nil || (!posted.contains(id) && asking.contains { $0.item.itemID == id })
     }
 
     /// Returns when [id]'s arrival is decided (posted, skipped or dropped), or after [wait].
@@ -341,6 +355,7 @@ public final class FeedNotifier {
         adding[id] = nil
         // The add failed: nothing of this process shows, so the extension's notification of the item must not be hidden.
         if !stands { posted.remove(id) }
+        defer { resolveDecision(id) }
         if let asking = waiters.removeValue(forKey: id), !asking.isEmpty {
             for w in asking { w.resume(returning: stands) }
         } else if stands {
@@ -353,6 +368,7 @@ public final class FeedNotifier {
             alerted.remove(id)
             adding[id] = nil
             for w in waiters.removeValue(forKey: id) ?? [] { w.resume(returning: false) }
+            resolveDecision(id)
         }
     }
 

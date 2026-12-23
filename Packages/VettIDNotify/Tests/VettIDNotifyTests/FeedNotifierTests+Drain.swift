@@ -52,4 +52,49 @@ extension FeedNotifierTests {
         ok.arrive(message("m1"))
         #expect(ok.notifier.hides([PushPayload.itemKey: "m1"]))
     }
+
+    /// An arrival that arrives again goes to the back of the queue: the one answered behind its earlier arrival is decided then.
+    @Test func anItemAnsweredBehindOneThatArrivesAgainIsDecidedAtOnce() async {
+        let w = World()
+        w.lookup = true
+        w.slowLedger = ["a"]
+        w.arrive(message("a"))
+        w.arrive(message("b"))
+        await settle()
+        #expect(w.poster.shown.isEmpty, "B waits behind A")
+        w.arrive(message("a"))
+        #expect(w.poster.shown["b"] != nil, "B is posted when A moves behind it")
+        #expect(w.poster.shown["a"] == nil)
+    }
+
+    /// The extension's notification is hidden only once the app's own add stands: while it is under way the hide ask waits.
+    @Test func aHideAskWaitsForTheAddUnderWayAndHidesOnlyIfItStood() async {
+        for stands in [true, false] {
+            let w = World()
+            w.poster.held = true
+            w.arrive(message("m1"))
+            var finished = false
+            let hide = Task {
+                let r = await w.notifier.hides(itemID: "m1", kind: nil, ref: nil, connectionID: nil, wait: .seconds(5))
+                finished = true
+                return r
+            }
+            await settle { finished }
+            #expect(!finished, "the add is not answered yet")
+            let started = ContinuousClock.now
+            w.poster.answers[0](stands)
+            #expect(await hide.value == stands)
+            #expect(ContinuousClock.now - started < .seconds(2), "not by timing out")
+        }
+    }
+
+    @Test func aHideAskWaitingForAnAddGivesUpAtTheBound() async {
+        let w = World()
+        w.poster.held = true
+        w.arrive(message("m1"))
+        let started = ContinuousClock.now
+        let hidden = await w.notifier.hides(itemID: "m1", kind: nil, ref: nil, connectionID: nil, wait: .milliseconds(150))
+        #expect(ContinuousClock.now - started < .seconds(2))
+        #expect(hidden, "as posted: the add has not failed")
+    }
 }
