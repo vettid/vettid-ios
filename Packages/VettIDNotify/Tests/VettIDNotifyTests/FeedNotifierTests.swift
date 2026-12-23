@@ -66,8 +66,7 @@ import VettIDVault
             canAlert: { [unowned self] in bannersOn },
             alreadyNotified: lookup ? { [unowned self] id in await ledgerAnswer(id) } as @MainActor (String) async -> Bool : nil
         )
-        var (notified, lookup, delaysLedger) = (Set<String>(), false, false) // the extension's ledger, whether it is asked, and slow
-        var slowLedger = Set<String>() // the items whose answer alone is slow
+        var (notified, lookup, delaysLedger, slowLedger) = (Set<String>(), false, false, Set<String>()) // ledger, asked, slow, slow ones
 
         func refreshVotes() async -> Bool {
             votesRead += 1

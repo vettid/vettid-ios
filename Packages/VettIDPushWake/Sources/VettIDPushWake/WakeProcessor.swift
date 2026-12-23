@@ -129,17 +129,26 @@ public final class WakeProcessor: Sendable {
 
         // 5. Hand over, in one section that reads the keys and the open part again; what was shown is recorded in it. Where that
         // section fails, what the extras showed is recorded in a short one of its own.
-        let sweepAfter: Bool
+        let sweepAfter = try await handingOver(out, events: events, handled: handledNow, shown: shown, swept: swept, run: run)
+        if sweepAfter { await sweep() }
+    }
+
+    // swiftlint:disable function_parameter_count
+    /// ``handOver(_:events:handled:shown:swept:run:)``; where it fails, what the extras showed is recorded, and the sweep owed for them
+    /// is made (an extra shown after the sweep may name someone, and the content was not handed over).
+    private func handingOver(
+        _ out: any WakeHandOver, events: WakeEvents, handled: [Pending], shown: Shown, swept: Bool, run: Run
+    ) async throws -> Bool {
         do {
-            sweepAfter = try handOver(out, events: events, handled: handledNow, shown: shown, swept: swept, run: run)
+            return try handOver(out, events: events, handled: handled, shown: shown, swept: swept, run: run)
         } catch {
             recordShown(shown, run: run)
-            // The section failed (or its save): an extra shown after the sweep may name someone, and the content was not handed over.
             if !swept { await sweep() }
             throw error
         }
-        if sweepAfter { await sweep() }
     }
+
+    // swiftlint:enable function_parameter_count
 
     /// What the extras showed: their items (notified) and the events whose notices they were (handled).
     private struct Shown: Sendable {
