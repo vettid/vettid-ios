@@ -24,6 +24,7 @@ extension StagingTests {
     /// (`PUSH_WAKE_BEFORE`); `ARRIVAL_READY: yes`; watch SpringBoard for a NEW wake (a
     /// banner, or more in the Notification Center than before) for up to 90 s and print `PUSH_WAKE: shown|none` and
     /// `PUSH_WAKE_AFTER: <s>`, then `PUSH_WAKE_FORM: fallback|content` (the wake's fallback text, or the extension's content). Fails when none shows. Then the app is opened again with the vault left open (not locked).
+    /// A sign-in within 10 minutes of the previous one, or past 10 a day, wakes nothing (VAULT-MESSAGING §10.4.1, §14.2); the script guards against both.
     @MainActor
     func testStagingPushWake() throws {
         let pin = try Self.pin()

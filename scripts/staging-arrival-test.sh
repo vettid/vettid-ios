@@ -12,7 +12,7 @@
 #   scripts/staging-arrival-test.sh --device <id> --inputs <file> [--email-from <file>] [--view | --view-late]
 #                                   [--expect-system-banner] [--build] [--skip-build] [--keep-result]
 #                                   [--test testStagingOwedBanner --item <item>] [--starts <n>] [--gap <s>]
-#                                   [--test testStagingPushWake [--settle <s>]]
+#                                   [--test testStagingPushWake [--settle <s>]] [--wait-batch] [--force]
 #
 #   --device <id>        the iPhone (`xcrun devicectl list devices`)
 #   --inputs <file>      a private file outside the repository (chmod 600) with VETTID_STAGING_PIN and
@@ -57,6 +57,18 @@
 #                        --gap seconds apart (default 0.2). The starts are reported as "ARRIVAL_SIGNIN_START<k>: <code>";
 #                        a 429 (the site's limit) stops further starts. The service keeps one pending sign-in per email:
 #                        a later start replaces the earlier one
+#   --wait-batch         when the last sign-in this script started (for the same --inputs file) is under 10 minutes old,
+#                        sleep until 610 s have passed instead of refusing (VAULT-MESSAGING §10.4.1, the 10-minute batch)
+#   --force              start although 10 or more sign-ins were started in the last 24 hours (the sign-in ask rate)
+#
+# Two limits of the vault make a sign-in wake nothing (VAULT-MESSAGING §10.4.1, §14.2), so this script guards both with a
+# stamp file of the sign-ins it started (epoch seconds, one per line), kept per --inputs file outside the repository in
+# ${XDG_STATE_HOME:-$HOME/.local/state}/vettid-staging/, named from a SHA-256 of that file's path (never the member's data).
+# (1) Asks from one connection within 10 minutes of the first form one batch; later ones only update the batch's feed item
+# count, which does not wake the app. A start under 600 s after the last is refused, or with --wait-batch waited for.
+# (2) At most 10 sign-in asks per connection per 24 hours; past that the ask is suppressed (no feed item, no wake) while the
+# site still answers 202. With 10 or more in the last 24 hours the script warns, naming when the oldest leaves the window,
+# and refuses without --force. A stamp is added only when a sign-in is started. Stamps of runs made by hand are not known.
 #
 # Each sign-in costs one of the site's 30 starts per client address per hour; this script starts --starts of them and
 # never retries. The vault raises at most 10 sign-in asks per 24 hours from the service's connection (VAULT-MESSAGING
@@ -74,7 +86,7 @@ HOST=${VETTID_MEMBER_HOST:-member.staging.vettid.org}
 
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
-DEVICE="" INPUTS="" EMAIL_FROM="" VIEW=0 EXPECT_SYSTEM=0 BUILD=0 SKIP=0 KEEP=0 TEST=testStagingApprovalsArrival SETTLE="" GAP_GIVEN=0 ITEM="" STARTS=1 GAP=0.2 AGENT_DIR="" AGENT_ASK=0 AGENT_GAP=0.2
+DEVICE="" INPUTS="" EMAIL_FROM="" VIEW=0 EXPECT_SYSTEM=0 BUILD=0 SKIP=0 KEEP=0 TEST=testStagingApprovalsArrival SETTLE="" GAP_GIVEN=0 ITEM="" STARTS=1 GAP=0.2 AGENT_DIR="" AGENT_ASK=0 AGENT_GAP=0.2 WAIT_BATCH=0 FORCE=0
 need() { [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || { echo "$1 needs a value (see --help)" >&2; exit 2; }; }
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -95,6 +107,8 @@ while [[ $# -gt 0 ]]; do
     --agent-dir) need "$1" "${2:-}"; AGENT_DIR=${2:-}; shift 2 ;;
     --agent-ask) AGENT_ASK=1; shift ;;
     --agent-gap) need "$1" "${2:-}"; AGENT_GAP=${2:-}; GAP_GIVEN=1; shift 2 ;;
+    --wait-batch) WAIT_BATCH=1; shift ;;
+    --force) FORCE=1; shift ;;
     -h|--help) usage ;;
     *) echo "unknown argument: $1" >&2; usage ;;
   esac
@@ -147,6 +161,36 @@ private_file() {
 private_file "${INPUTS}"
 if [[ -n "${EMAIL_FROM}" ]]; then private_file "${EMAIL_FROM}"; fi
 
+# The vault's batch and rate limits on sign-in asks (VAULT-MESSAGING §10.4.1): see the usage. Only runs that start a sign-in.
+STAMPS=""
+case "${ITEM}" in settings|open|pair|unpair|restore|system_look|system_look_ts) ;; *)
+  if [[ ${STARTS} -gt 0 ]]; then
+    ABS_INPUTS=$(cd "$(dirname "${INPUTS}")" && pwd -P)/$(basename "${INPUTS}")
+    STAMP_DIR=${XDG_STATE_HOME:-${HOME}/.local/state}/vettid-staging
+    mkdir -p "${STAMP_DIR}"; chmod 700 "${STAMP_DIR}"
+    STAMPS="${STAMP_DIR}/signins-$(printf '%s' "${ABS_INPUTS}" | shasum -a 256 | cut -c1-32)"
+    touch "${STAMPS}"; chmod 600 "${STAMPS}"
+    now=$(date +%s)
+    last=$(grep -E '^[0-9]+$' "${STAMPS}" | sort -n | tail -1 || true)
+    if [[ -n "${last}" ]] && (( now - last < 600 )); then
+      if [[ ${WAIT_BATCH} -eq 1 ]]; then
+        echo "the last sign-in was $((now - last)) s ago: waiting $((610 - (now - last))) s so that this one is not in its 10-minute batch (VAULT-MESSAGING §10.4.1)" >&2
+        sleep $((610 - (now - last)))
+        now=$(date +%s)
+      else
+        echo "refusing: the last sign-in was $((now - last)) s ago; asks within 10 minutes of the first form one batch that only updates its count and wakes nothing (VAULT-MESSAGING §10.4.1, §14.2). Wait $((600 - (now - last))) s, or use --wait-batch" >&2
+        exit 1
+      fi
+    fi
+    recent=$(grep -E '^[0-9]+$' "${STAMPS}" | awk -v n="${now}" '$1 > n - 86400' | sort -n || true)
+    if [[ -n "${recent}" ]] && (( $(printf '%s\n' "${recent}" | wc -l) >= 10 )); then
+      oldest=$(printf '%s\n' "${recent}" | head -1)
+      echo "warning: $(printf '%s\n' "${recent}" | wc -l | tr -d ' ') sign-ins in the last 24 hours; the vault answers at most 10 sign-in asks per connection per 24 hours and suppresses the rest, with no wake (VAULT-MESSAGING §10.4.1). The oldest leaves the window at $(date -r $((oldest + 86400)) '+%Y-%m-%d %H:%M:%S %Z')" >&2
+      if [[ ${FORCE} -eq 0 ]]; then echo "refusing; use --force to start anyway" >&2; exit 1; fi
+    fi
+  fi ;;
+esac
+
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/vettid-arrival.XXXXXX")
 chmod 700 "${WORK}"
 trap 'rm -rf "${WORK}"' EXIT
@@ -195,6 +239,7 @@ started=0 start_code=none marks="" count=0 limited=0
 # One sign-in start; a 429 (the site's limit) stops the later ones. The first start's answer is the one checked at the end.
 start_one() {
   count=$((count + 1))
+  if [[ -n "${STAMPS}" ]]; then date +%s >>"${STAMPS}"; fi
   local code
   code=$(curl -sS --max-time 30 -c "${WORK}/jar${count}" -X POST -H 'Content-Type: application/json' \
     --data-binary "@${WORK}/body" -o "${WORK}/out${count}" -w '%{http_code}' "https://${HOST}/api/signin/start") || true
