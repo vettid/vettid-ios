@@ -48,6 +48,8 @@ final class AppPushSnapshot {
         let token: PushSnapshotKeeper.LearningToken
         /// The order the hold was taken in: a learned write's outcome releases only the holds taken before that write was applied.
         let sequence: Int
+        /// When it was taken: the limit counts from the oldest hold left.
+        let since: ContinuousClock.Instant
     }
 
     private var held: [Held] = []
@@ -172,22 +174,23 @@ final class AppPushSnapshot {
         // after this: a capture begun in between would replace the one the answer was learned against. So the end waits for that
         // write's outcome (or an erase, or the vault not being open, or the limit, so that it is always ended).
         holdCount += 1
-        held.append(Held(token: ending, sequence: holdCount))
+        held.append(Held(token: ending, sequence: holdCount, since: .now))
         // One limit, from the oldest capture held: a later one waits no longer than it.
         if heldLimit == nil { startLimit() }
     }
 
     private func startLimit() {
-        let limit = heldFor
+        guard let oldest = held.first else { return }
+        let deadline = oldest.since + heldFor
         heldLimit = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: limit)
+            try? await Task.sleep(until: deadline, clock: .continuous)
             guard !Task.isCancelled else { return }
             self?.releaseHeld()
         }
     }
 
     /// Ends the captures that waited for a learned write: all of them, or only those taken up to [sequence] (the holds that existed
-    /// when the write was applied). The limit runs again from now for those left.
+    /// when the write was applied). The limit runs again for those left, from the oldest of them.
     func releaseHeld(upTo sequence: Int? = nil) {
         heldLimit?.cancel()
         heldLimit = nil

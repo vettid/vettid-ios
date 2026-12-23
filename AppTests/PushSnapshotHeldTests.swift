@@ -70,6 +70,24 @@ import VettIDPushSnapshot
         #expect(took < .milliseconds(1550), "not counted from the second")
     }
 
+    @Test func aHoldLeftAfterAPartialReleaseKeepsItsOwnLimit() async {
+        let w = World(heldFor: .seconds(2))
+        let start = ContinuousClock.now
+        await w.holdOne()
+        let applied = (epoch: w.keeper.eraseEpoch, holds: w.snapshot.holdCount)
+        try? await Task.sleep(for: .milliseconds(500))
+        await w.holdOne()
+        try? await Task.sleep(for: .milliseconds(500))
+        w.snapshot.learned(.wroteOpen, epoch: applied.epoch, holds: applied.holds)
+        #expect(w.snapshot.heldCount == 1)
+        // The one left was held at 0.5 s: it ends at about 2.5 s, not 2 s after the release (3 s).
+        await poll(.seconds(6)) { w.snapshot.heldCount == 0 }
+        let took = ContinuousClock.now - start
+        #expect(w.snapshot.heldCount == 0 && w.keeper.outstandingCaptures == 0)
+        #expect(took >= .milliseconds(2450), "not before its limit")
+        #expect(took < .milliseconds(2900), "not counted from the release")
+    }
+
     @Test func aRequestThatLearnedNothingEndsAtOnce() async {
         let w = World()
         let token = PushLearningToken(epoch: await w.keeper.beginLearning().epoch)
