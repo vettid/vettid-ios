@@ -124,6 +124,47 @@ extension FeedNotifierTests {
         return i
     }
 
+    /// An arrival still waiting for the extension's ledger may be posted a moment later: the extension's notification of the same item
+    /// does not show next to it.
+    @Test func anExtensionNotificationIsHiddenWhileTheAppsArrivalOfTheItemIsPending() async {
+        let w = World()
+        w.lookup = true
+        w.delaysLedger = true
+        #expect(!w.notifier.hides(info("m1")))
+        w.arrive(item("m1"))
+        #expect(w.notifier.hides(info("m1")), "its arrival is waiting for the ledger")
+        #expect(!w.notifier.hides(info("m2")), "another item")
+        await settle { w.poster.shown.count == 1 }
+        #expect(w.notifier.hides(info("m1")), "posted now")
+    }
+
+    /// An item read, archived or deleted removes the extension's notification of it (its identifier is not the app's), and its
+    /// category's summary once no unread item of the category is left.
+    @Test func anItemReadRemovesTheExtensionsNotificationAndItsSummaryWhenNoneOfTheCategoryIsLeft() {
+        let w = World()
+        let a = item("m1", ref: "x1"), b = item("m2", ref: "x2"), req = item("g1", kind: "grant.request", ref: "r1")
+        w.notifier.itemsChanged([a, b, req])
+        w.poster.removeRequests = []
+        // One of two messages is read here: its own notification goes, the summary of the messages stays.
+        var read = a
+        read.status = "read"
+        w.notifier.itemsChanged([read, b, req])
+        #expect(w.poster.removeRequests == [["vettid.item.m1"]])
+        // The same list again removes nothing more.
+        w.poster.removeRequests = []
+        w.notifier.itemsChanged([read, b, req])
+        #expect(w.poster.removeRequests.isEmpty)
+        // The other is deleted on another device (gone from the list): the summary goes too, and the request's notification.
+        w.notifier.itemsChanged([read, req])
+        #expect(w.poster.removeRequests == [["vettid.item.m2", "vettid.summary.messages"]])
+        // An item already read when this process first sees it was read elsewhere: the extension may have shown it.
+        let later = World()
+        var old = item("m9", ref: "x9")
+        old.status = "read"
+        later.notifier.itemsChanged([old])
+        #expect(later.poster.removeRequests == [["vettid.item.m9", "vettid.summary.messages"]])
+    }
+
     /// While the ledger's answer is awaited the banner's ask is not answered "none shows": it waits, and gets what was decided.
     @Test func aBannersAskWaitsForTheLedgerAnswerOfItsItem() async {
         let w = World()

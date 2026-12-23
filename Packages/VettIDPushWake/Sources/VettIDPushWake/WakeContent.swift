@@ -125,7 +125,7 @@ public enum WakeContent {
         if publicForm {
             return WakeBuild(
                 notifications: [
-                    WakeNotification(identifier: "vettid.summary.\(category.rawValue)", category: category, title: category.publicTitle)
+                    WakeNotification(identifier: PushPayload.extensionSummaryIdentifier(category), category: category, title: category.publicTitle)
                 ],
                 notified: notified
             )
@@ -143,7 +143,7 @@ public enum WakeContent {
     }
 
     private static func single(_ item: FeedItem, _ category: NotifyCategory, _ rules: Rules) -> WakeNotification {
-        let id = "vettid.item.\(item.itemID)"
+        let id = PushPayload.extensionItemIdentifier(item.itemID)
         if rules.publicForm { return WakeNotification(identifier: id, category: category, title: category.publicTitle) }
         let text: String? = if rules.previews == .namesAndText, item.kind == "message.received", let c = item.connectionID,
                                let m = item.ref {
@@ -171,7 +171,7 @@ public enum WakeContent {
     private static func summary(
         _ shown: [(item: FeedItem, category: NotifyCategory)], _ category: NotifyCategory, names: FeedNames
     ) -> WakeNotification {
-        let id = "vettid.summary.\(category.rawValue)"
+        let id = PushPayload.extensionSummaryIdentifier(category)
         let n = shown.count
         let messages = shown.allSatisfy { $0.item.kind == "message.received" }
         guard messages else {

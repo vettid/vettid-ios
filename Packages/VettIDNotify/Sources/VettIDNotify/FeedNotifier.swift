@@ -62,6 +62,9 @@ public final class FeedNotifier {
     }
 
     private var askedCount = 0
+    /// The unread items and the ids of the other items of the last ``itemsChanged(_:)``, to tell what left since.
+    private var lastActive: [String: FeedItem] = [:]
+    private var lastInactive = Set<String>()
     /// The item notifications this process posted that may still show.
     private(set) var posted = Set<String>()
     /// Each posted notification's posting, numbered in order: a notification replaced in place gets a new one.
@@ -219,6 +222,9 @@ public final class FeedNotifier {
     public func hides(itemID: String?, kind: String?, ref: String?, connectionID: String?) -> Bool {
         guard let id = itemID else { return false }
         if posted.contains(id) { return true }
+        // An arrival of the item still waiting for the extension's ledger: the app may post it a moment later, so the extension's
+        // notification does not show next to it.
+        if asking.contains(where: { $0.item.itemID == id }) { return true }
         switch visible() {
         case nil: return false
         case .notifications: return true
@@ -371,17 +377,36 @@ public final class FeedNotifier {
         return posting
     }
 
-    /// The feed's items now (``FeedManager/onItems``): those read, archived or deleted here or on another device go.
+    /// The feed's items now (``FeedManager/onItems``): those read, archived or deleted here or on another device go, the
+    /// notification service extension's notification of each included (its item's, and the summary of its category once no unread
+    /// item of the category is left: a summary holds several items and says nothing of which, so it stays while any is unread).
     public func itemsChanged(_ items: [FeedItem]) {
-        let active = Set(items.filter { $0.status == FeedManager.statusActive }.map(\.itemID))
+        let activeItems = items.filter { $0.status == FeedManager.statusActive }
+        let active = Set(activeItems.map(\.itemID))
         forget(alerted.union(adding.keys).union(waiters.keys).filter { !active.contains($0) })
         let droppedAsks = asking.filter { !active.contains($0.item.itemID) }.map(\.item.itemID)
         asking.removeAll { !active.contains($0.item.itemID) }
         for id in droppedAsks { resolveWaiters(id, false) }
+        // Items that left the unread state since the last call (gone from the list, or read, archived), and those already not unread at
+        // the first one (read on another device before this process saw them): the extension may have notified any of them.
+        let inactive = Set(items.filter { $0.status != FeedManager.statusActive }.map(\.itemID))
+        var left = items.filter { inactive.contains($0.itemID) && !lastInactive.contains($0.itemID) }
+        left += lastActive.values.filter { !active.contains($0.itemID) && !inactive.contains($0.itemID) }
+        lastActive = Dictionary(activeItems.map { ($0.itemID, $0) }, uniquingKeysWith: { _, new in new })
+        lastInactive = inactive
         let gone = posted.subtracting(active)
-        guard !gone.isEmpty else { return }
         posted.subtract(gone)
-        poster.remove(gone.sorted())
+        var ids = gone.sorted()
+        let stillActive = Set(activeItems.compactMap { NotificationMapping.category($0) })
+        for item in left {
+            ids.append(PushPayload.extensionItemIdentifier(item.itemID))
+            if let category = NotificationMapping.category(item), !stillActive.contains(category) {
+                ids.append(PushPayload.extensionSummaryIdentifier(category))
+            }
+        }
+        var seen = Set<String>()
+        ids = ids.filter { seen.insert($0).inserted }
+        if !ids.isEmpty { poster.remove(ids) }
     }
 
     /// The feed was forgotten (``FeedManager/onCleared``: the vault locked, was held or wiped): no notification names

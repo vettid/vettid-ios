@@ -40,6 +40,11 @@ public enum PushPayload: Equatable, Sendable {
     /// shows with the usual options, since the app's own notifier skips an item the extension notified.
     public static let extensionKey = "vettid.extension"
 
+    /// The identifier of the extension's notification of one feed item, and of its summary of several items of a category (the
+    /// extension builds its identifiers by these, and the app removes them by these when an item is read).
+    public static func extensionItemIdentifier(_ itemID: String) -> String { "vettid.item.\(itemID)" }
+    public static func extensionSummaryIdentifier(_ category: NotifyCategory) -> String { "vettid.summary.\(category.rawValue)" }
+
     /// Whether [userInfo] marks a notification that carries names or message text.
     public static func carriesNames(_ userInfo: [AnyHashable: Any]) -> Bool { userInfo[namesKey] as? Bool == true }
 
