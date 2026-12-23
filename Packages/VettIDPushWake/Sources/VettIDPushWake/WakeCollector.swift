@@ -42,7 +42,11 @@ public enum WakeCollector {
     static let types: Set<String> = ["feed.event", "message.new", "vault.held", "vault.locking"]
 
     public static func open(_ messages: [RelayMessage], sessions: String, vaultRelayKey: String, now: Date) throws -> WakeEvents {
-        let keyring = try Keyring.import(try Base64s.decodeStd(sessions))
+        // The decoded state and the keyring's keys are wiped on every path out of here.
+        var state = try Base64s.decodeStd(sessions)
+        defer { for i in state.indices { state[i] = 0 } }
+        let keyring = try Keyring.import(state)
+        defer { keyring.destroy() }
         let vault = try Base64s.decodeStd(vaultRelayKey)
         var events = WakeEvents()
         for m in messages {
