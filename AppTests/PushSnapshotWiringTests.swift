@@ -188,6 +188,9 @@ import VettIDPushSnapshot
         #expect(snapshot.contains("await keeper.beginLearning()"))
         #expect(snapshot.contains("vault.pushHooks.learningEnded = { [weak self] in self?.captureEnded() }"))
         #expect(snapshot.contains("keeper?.endLearning()"))
+        // Turning Apple push on takes a capture and ends it after the write (else it stays outstanding until an erase).
+        let turnedOn = try #require(snapshot.firstIndex(of: "await self?.capture()"))
+        #expect(Array(snapshot[turnedOn...].prefix(3)) == ["await self?.capture()", "self?.evaluate()", "self?.captureEnded()"])
         #expect(snapshot.contains("rereads.count += 1"))
         // What is written is the choice already made (a narrow in progress included), never the setting as it still stands.
         #expect(snapshot.contains("let state = makeState(source: source, open: open, previews: lastPreviews)"))

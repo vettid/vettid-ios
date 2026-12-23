@@ -141,6 +141,7 @@ final class AppPushSnapshot {
         Task { @MainActor [weak self] in
             await self?.capture()
             self?.evaluate()
+            self?.captureEnded()
         }
     }
 
