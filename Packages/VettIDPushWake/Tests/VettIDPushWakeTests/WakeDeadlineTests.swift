@@ -58,7 +58,8 @@ import VettIDPushSnapshot
         try f.openVault()
         try f.message(connection: "c1", id: "m1", text: "hello")
         try f.feed("i1", kind: "message.received", connection: "c1", ref: "m1")
-        let processor = WakeProcessor(store: f.store, wrapper: f.wrapper, relay: f.relay, center: f.center, clock: f.clock)
+        let center = FakeCenter(delivered: ["vettid.item.named"])
+        let processor = WakeProcessor(store: f.store, wrapper: f.wrapper, relay: f.relay, center: center, clock: f.clock)
         let handed = Handed()
         let run = WakeRun(out: handed, budget: 60)
         f.relay.onCollect = {
@@ -69,8 +70,8 @@ import VettIDPushSnapshot
         #expect(waitFinished(f.relay))
         #expect(handed.done && handed.content == nil, "the wake's own content")
         #expect(counting.sectionsAfterExpiry == 1, "one section after the deadline, only to judge: \(counting.sectionsAfterExpiry)")
-        #expect(f.center.added.isEmpty && !f.store.wasNotified("i1", now: f.clock.now()))
-        #expect(f.center.sweeps == 0, "the vault is still open: nothing is removed")
+        #expect(center.added.isEmpty && !f.store.wasNotified("i1", now: f.clock.now()))
+        #expect(center.sweeps == 0, "the vault is still open: nothing is removed")
     }
 
     @Test func aHeldCollectedBeforeTheDeadlineIsStillInvalidatedAndSweptButNotRecorded() throws {
@@ -116,7 +117,8 @@ import VettIDPushSnapshot
         run.start { await processor.run(handed) }
         #expect(waitFinished(f.relay))
         #expect(f.center.added.count == 1, "the first extra only: \(f.center.added.map(\.identifier))")
-        #expect(counting.sectionsAfterExpiry == 1, "no check before a next add and no hand-over, only the judgment: \(counting.sectionsAfterExpiry)")
+        let sections = counting.sectionsAfterExpiry
+        #expect(sections == 1, "no check before a next add and no hand-over, only the judgment: \(sections)")
         #expect(handed.content == nil)
         let l = try ledger(f)
         #expect(l.counts.handled == 0 && l.counts.notified == 0, "nothing recorded after the deadline")
