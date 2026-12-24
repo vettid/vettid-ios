@@ -22,13 +22,20 @@ import VettIDVault
         #expect(try !info("").relayHeld)
     }
 
-    @Test func aRelayHeldOfAnotherShapeIsIgnored() throws {
-        let others = [
-            #","relay_held":null"#, #","relay_held":true"#, #","relay_held":{}"#, #","relay_held":{"since":7}"#,
-            #","relay_held":"2026-11-12T10:00:00Z""#, #","relay_held":{"since":"yesterday"}"#,
+    /// Only the presence counts: any value but null is held, whatever its type, and never fails the row.
+    @Test func anOddRelayHeldIsStillHeldAndTheRowStillReads() throws {
+        let odd = [
+            #","relay_held":true"#, #","relay_held":{}"#, #","relay_held":{"since":7}"#,
+            #","relay_held":"2026-11-12T10:00:00Z""#, #","relay_held":{"since":"yesterday"}"#, #","relay_held":[1]"#,
         ]
-        for extra in others {
-            #expect(try !info(extra).relayHeld, "\(extra)")
+        for extra in odd {
+            let c = try info(extra)
+            #expect(c.relayHeld && c.id == "c1" && c.state == .active, "\(extra)")
         }
+        #expect(try info(#","relay_held":{"since":7}"#).relayHeldSince == nil)
+    }
+
+    @Test func aNullRelayHeldIsNotHeld() throws {
+        #expect(try !info(#","relay_held":null"#).relayHeld)
     }
 }

@@ -95,9 +95,10 @@ public struct ConnectionInfo: Equatable, Sendable, Identifiable {
     public var asks: AskState?
     /// The connection is a service (`peer_kind: "service"`, VAULT-MESSAGING 0.69.0 §6.4), as its invitation declared.
     public var isService = false
-    /// When the vault began holding deposits to this connection (`relay_held: {since}`, VAULT-MESSAGING 0.90.0 §3.4.2 RK14,
-    /// §10.4); nil when it does not, and when the record's `relay_held` has no readable `since`. Refetched at
-    /// `connection.changed`, whose `version` does not change for it.
+    /// The vault holds deposits to this connection (`relay_held`, VAULT-MESSAGING 0.90.0 §3.4.2 RK14, §10.4): only its
+    /// presence counts. Refetched at `connection.changed`, whose `version` does not change for it.
+    public var relayHeld = false
+    /// The time of its first refusal (`relay_held.since`), when the record carried a readable one.
     public var relayHeldSince: Date?
 
     public init(id: String, name: String, state: ConnectionState) {
@@ -105,9 +106,6 @@ public struct ConnectionInfo: Equatable, Sendable, Identifiable {
         self.name = name
         self.state = state
     }
-
-    /// The vault holds deposits to this connection (``relayHeldSince`` is set).
-    public var relayHeld: Bool { relayHeldSince != nil }
 
     /// "First Last" from the names on the peer's account; nil before they arrived (§10.8).
     public var accountName: String? { AccountNames.full(firstName, lastName) }

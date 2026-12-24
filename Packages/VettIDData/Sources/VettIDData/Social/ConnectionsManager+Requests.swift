@@ -119,9 +119,17 @@ extension ConnectionsManager {
         // VAULT-MESSAGING 0.88.7 §3.4.1 "Stale is not final": the peer's rekey or reconnect makes a stale connection
         // active again; shown at once, before the list read below says so (the vault's list is authoritative).
         case "rekeyed", "reconnected": activateIfStale(conn)
+        // The connection became `stale` (VAULT-MESSAGING §10.4 "Messages on a `stale` connection"): shown at once too, so the
+        // member's messages stop showing "Sent" before, or without, the list read that follows.
+        case "stale": markStale(conn)
         default: break
         }
         Task { [weak self] in try? await self?.refresh(quietly: true) }
+    }
+
+    private func markStale(_ id: String) {
+        guard let i = connections.firstIndex(where: { $0.id == id }), connections[i].state == .active else { return }
+        connections[i].state = .stale
     }
 
     private func activateIfStale(_ id: String) {

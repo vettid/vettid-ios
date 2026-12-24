@@ -381,6 +381,16 @@ final class FakeConnectionOps: ConnectionOps {
         #expect(m.connections.map(\.state) == [.active, .active])
     }
 
+    /// `connection.event{stale}` (VAULT-MESSAGING §10.4): stale at once from the event itself, though the list read fails.
+    @Test func anActiveConnectionIsStaleAtOnceAtTheStaleEvent() async throws {
+        ops.connections = [Self.connection("c1"), Self.connection("c2")]
+        let m = manager()
+        try await m.refresh()
+        ops.failing = ["list"]
+        m.onEvent(event("connection.event", #"{"connection_id":"c1","event":"stale"}"#))
+        #expect(m.connections.map(\.state) == [.stale, .active])
+    }
+
     @Test func anUnrelatedEventLeavesStaleAsItIs() async throws {
         ops.connections = [Self.staleConnection("c1"), Self.connection("c2"), Self.connection("c3").replacingOccurrences(of: #""state":"active""#, with: #""state":"blocked""#)]
         let m = manager()
