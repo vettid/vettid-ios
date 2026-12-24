@@ -121,6 +121,7 @@ import VettIDPushSnapshot
         let sections = counting.sectionsAfterExpiry
         #expect(f.center.added.count == 1 && handed.content == nil)
         #expect(sections == 1, "only the judgment, no hand-over section: \(sections)")
+        #expect(handed.calls == 1, "the main content is not offered after the deadline's fallback: \(handed.calls)")
         #expect(try counts(f) == (0, 0))
     }
 
