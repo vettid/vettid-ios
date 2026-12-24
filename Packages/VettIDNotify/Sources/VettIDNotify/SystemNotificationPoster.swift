@@ -41,13 +41,13 @@ public final class SystemNotificationPoster: NotificationPoster {
     public nonisolated static let itemKey = "vettid.feed_item"
     /// The `userInfo` keys of a request's notification (IOS-PLAN 0.1.95 §4.12): its feed item's kind, `ref` and connection,
     /// the mark of §6.7's replay (0.1.76), and a batch's later ask's count (``RequestMark/laterAsk``).
-    public nonisolated static let kindKey = "vettid.kind"
-    public nonisolated static let refKey = "vettid.ref"
+    public nonisolated static let kindKey = PushPayload.kindKey
+    public nonisolated static let refKey = PushPayload.refKey
     /// The connection, so that a batch's notification is judged by its batch (VAULT-MESSAGING §10.4.1; chosen; not in the
     /// spec: §4.12 names only the `ref` in `userInfo`).
-    public nonisolated static let connectionKey = "vettid.connection"
+    public nonisolated static let connectionKey = PushPayload.connectionKey
     public nonisolated static let replayKey = "vettid.replay"
-    public nonisolated static let laterAskKey = "vettid.later_ask"
+    public nonisolated static let laterAskKey = PushPayload.laterAskKey
     /// The `userInfo` key holding a feed item notification's posting number (``LocalNotification/posting``, set by
     /// ``FeedNotifier`` as it posts): read by the app's `willPresent` (``posting(_:)``), which answers and removes a request's
     /// notification only while that posting is still the item's current one.
@@ -104,6 +104,7 @@ public final class SystemNotificationPoster: NotificationPoster {
         var info: [AnyHashable: Any] = [:]
         if let item = n.itemID { info[itemKey] = item }
         if let p = n.posting { info[postingKey] = p }
+        if n.names { info[PushPayload.namesKey] = true }
         if let r = n.request {
             info[kindKey] = r.kind
             info[refKey] = r.ref
@@ -178,6 +179,8 @@ public final class SystemNotificationPoster: NotificationPoster {
         center.removeDelivered(ids)
     }
 
+    /// Only delivered notifications are looked for: the app schedules no pending notification (every one is posted at once, with no
+    /// trigger), and the extension's are delivered ones, so there is nothing pending to remove for a lock, a hold or the cover.
     public func removeLeftovers() {
         sweeps += 1
         let since = posts
@@ -191,9 +194,10 @@ public final class SystemNotificationPoster: NotificationPoster {
         }
     }
 
-    /// The feed item notifications among [delivered] (identifier, `userInfo`): the others are kept.
+    /// The feed item notifications among [delivered] (identifier, `userInfo`), and any other that carries names or message text
+    /// (``PushPayload/namesKey``, which the notification service extension's notifications also carry): the others are kept.
     nonisolated static func itemIDs(_ delivered: [(String, [AnyHashable: Any])]) -> [String] {
-        delivered.filter { itemID($0.1) != nil }.map(\.0)
+        delivered.filter { itemID($0.1) != nil || PushPayload.carriesNames($0.1) }.map(\.0)
     }
 }
 #endif

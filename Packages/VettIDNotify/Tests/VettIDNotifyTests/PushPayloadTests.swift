@@ -39,7 +39,21 @@ import Testing
         #expect(!PushPayload.suppressedInFront([:]))
     }
 
+    @Test func onlyTheWakeIsHiddenInFrontByItsPayloadAndTheExtensionsAreRecognizedByTheirMark() {
+        let wake: [AnyHashable: Any] = ["aps": ["alert": ["loc-key": PushPayload.wakeKey]]]
+        #expect(PushPayload.suppressedInFront(wake))
+        let mine: [AnyHashable: Any] = [PushPayload.extensionKey: true, PushPayload.itemKey: "m1"]
+        #expect(!PushPayload.suppressedInFront(mine) && PushPayload.isExtensions(mine))
+        #expect(!PushPayload.isExtensions([PushPayload.extensionKey: false]) && !PushPayload.isExtensions([PushPayload.itemKey: "m1"]))
+    }
+
     #if os(iOS)
+    @Test func theRequestKeysArethePostersOwn() {
+        #expect(PushPayload.kindKey == SystemNotificationPoster.kindKey && PushPayload.refKey == SystemNotificationPoster.refKey)
+        #expect(PushPayload.connectionKey == SystemNotificationPoster.connectionKey)
+        #expect(PushPayload.laterAskKey == SystemNotificationPoster.laterAskKey)
+    }
+
     @Test func theItemKeyIsThePostersOwn() {
         #expect(PushPayload.itemKey == SystemNotificationPoster.itemKey)
     }

@@ -3,7 +3,6 @@ import Testing
 import VettIDData
 import VettIDVault
 @testable import VettIDNotify
-
 /// Feed items as notifications (ANDROID-PLAN §4 Notification modes 7 and 8). Mirrors the feed part of vettid-android
 /// `FeedNotifierTest`.
 @MainActor
@@ -26,7 +25,7 @@ import VettIDVault
         }
 
         func remove(_ ids: [String]) {
-            for id in ids where shown.removeValue(forKey: id) != nil { log.append("remove:\(id)") }
+            for id in ids { log.append(shown.removeValue(forKey: id) != nil ? "remove:\(id)" : "gone:\(id)") }
         }
 
         func removeLeftovers() { leftoverSweeps += 1 }
@@ -64,8 +63,10 @@ import VettIDVault
             messageText: { [unowned self] _, _ in text },
             refreshVotes: { [unowned self] in await refreshVotes() },
             voteListWait: .milliseconds(150),
-            canAlert: { [unowned self] in bannersOn }
+            canAlert: { [unowned self] in bannersOn },
+            alreadyNotified: lookup ? { [unowned self] id in await ledgerAnswer(id) } as @MainActor (String) async -> Bool : nil
         )
+        var (notified, lookup, delaysLedger, slowLedger) = (Set<String>(), false, false, Set<String>()) // ledger, asked, slow, slow ones
 
         func refreshVotes() async -> Bool {
             votesRead += 1

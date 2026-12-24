@@ -36,17 +36,17 @@ public struct FileCoordination: SnapshotCoordination {
                 done.signal()
             }
             if done.wait(timeout: .now() + timeout) == .timedOut {
-                section.cancel()
-                // The section may have been entered in the instant before the cancel: wait for its end, so that [body] never
-                // outlives this call, and keep its result if it finished.
-                done.wait()
+                // Not entered: given up at once, and never waited for (a coordinator that does not answer its cancel cannot hold the
+                // caller). Entered meanwhile, or finished: its body runs or ran and ends by itself, so that [body] never outlives this call.
+                let phase = section.giveUp()
+                if phase == .entered || phase == .finished { done.wait() }
             }
             switch section.result {
             case .success(let value)?: return value
             case .failure(let error)?:
                 if error is CancelledSection { throw PushSnapshotError.coordinationTimeout }
                 throw error
-            case nil: throw PushSnapshotError.unavailable
+            case nil: throw PushSnapshotError.coordinationTimeout
             }
         }
     }
@@ -64,13 +64,16 @@ public struct FileCoordination: SnapshotCoordination {
 
     private struct CancelledSection: Error {}
 
+    fileprivate enum Phase { case waiting, entered, finished, gaveUp }
+
     /// One coordinated section run on its own thread, so that the caller can stop waiting for it.
     private final class Section<T>: @unchecked Sendable {
         private let coordinator = NSFileCoordinator(filePresenter: nil)
         private let directory: URL
-        private let body: () throws -> T
+        private var body: (() throws -> T)?
         private let lock = NSLock()
         private var stored: Result<T, any Error>?
+        private var phase = FileCoordination.Phase.waiting
 
         init(directory: URL, body: @escaping () throws -> T) {
             self.directory = directory
@@ -81,16 +84,40 @@ public struct FileCoordination: SnapshotCoordination {
 
         func run() {
             var error: NSError?
-            var entered = false
             coordinator.coordinate(writingItemAt: directory, options: [], error: &error) { _ in
-                entered = true
-                let r = Result { try body() }
-                lock.withLock { stored = r }
+                let work: (() throws -> T)? = lock.withLock {
+                    guard phase == .waiting else { return nil }
+                    phase = .entered
+                    return body
+                }
+                guard let work else { return }
+                let r = Result { try work() }
+                lock.withLock {
+                    stored = r
+                    phase = .finished
+                    body = nil
+                }
             }
-            if !entered { lock.withLock { stored = .failure(error.map { _ in CancelledSection() } ?? PushSnapshotError.unavailable) } }
+            lock.withLock {
+                if case nil = stored { stored = .failure(CancelledSection()) }
+                body = nil
+            }
         }
 
-        func cancel() { coordinator.cancel() }
+        /// Stops waiting: a section not entered never runs its body after this. Returns the phase it was in.
+        func giveUp() -> FileCoordination.Phase {
+            let seen: FileCoordination.Phase = lock.withLock {
+                let was = phase
+                if was == .waiting {
+                    phase = .gaveUp
+                    body = nil
+                    stored = .failure(CancelledSection())
+                }
+                return was
+            }
+            if seen == .waiting { coordinator.cancel() }
+            return seen
+        }
     }
 }
 

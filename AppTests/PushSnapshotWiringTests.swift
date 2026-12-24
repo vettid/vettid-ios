@@ -182,8 +182,12 @@ import VettIDPushSnapshot
         #expect(notifications.contains("if let erase = self?.eraseThenRemove { erase(reason) } else { notifier?.cleared() }"))
         #expect(notifications.contains("if let changing = self?.settingChanging { changing(chosen, apply) } else { apply() }"))
         let snapshot = try code("App/Composition/AppPushSnapshot.swift")
-        #expect(snapshot.contains("keeper.narrow(state) { Task { @MainActor in apply() } }"))
-        #expect(snapshot.contains("vault.pushHooks.invalidated = { [weak keeper] in keeper?.closeOpenAndWait() ?? true }"))
+        let narrowing = try #require(snapshot.firstIndex(of: "keeper.narrow(state) { [weak self] in"))
+        #expect(Array(snapshot[narrowing...].prefix(4)) == [
+            "keeper.narrow(state) { [weak self] in", "Task { @MainActor in", "self?.dropVoidHolds()", "apply()",
+        ])
+        #expect(snapshot.contains("vault.pushHooks.invalidated = invalidationHook()"))
+        #expect(snapshot.contains("let erased = keeper?.closeOpenAndWait() ?? true"))
         #expect(snapshot.contains("vault.pushHooks.beforeLearning = { [weak self] in await self?.capture() ?? .none }"))
         #expect(snapshot.contains("return PushLearningToken(epoch: await keeper.beginLearning().epoch)"))
         #expect(snapshot.contains("vault.pushHooks.learningEnded = { [weak self] in self?.captureEnded($0, learnedWrite: $1) }"))
@@ -197,15 +201,18 @@ import VettIDPushSnapshot
         #expect(snapshot.contains("guard ready, let keeper else { return .none }"))
         #expect(snapshot.contains("guard let epoch = token.epoch else { return }"))
         // An unlock that opened or a check that passed keeps its capture until the learned write is done (or an erase, or the limit).
-        #expect(snapshot.contains("guard learnedWrite else { return keeper?.endLearning(ending) ?? () }"))
-        #expect(snapshot.contains("defer { releaseHeld() }"))
-        #expect(snapshot.contains("for token in ending { keeper?.endLearning(token) }"))
+        #expect(snapshot.contains("guard learnedWrite, epoch == keeper?.eraseEpoch else { return keeper?.endLearning(ending) ?? () }"))
+        #expect(snapshot.contains("releaseHeld(upTo: holds)"))
+        #expect(snapshot.contains("for hold in ending { keeper?.endLearning(hold.token) }"))
         #expect(snapshot.contains("rereads.count += 1"))
         // What is written is the choice already made (a narrow in progress included), never the setting as it still stands.
         #expect(snapshot.contains("let state = makeState(source: source, open: open, previews: lastPreviews)"))
         // Signed out: everything of the snapshot goes (once); a vault that stopped being open without a clear closes the open part.
-        #expect(snapshot.contains("if !wasSignedOut { keeper.eraseAll() }"))
-        #expect(snapshot.contains("if wasOpen { keeper.closeOpen() }"))
+        #expect(snapshot.contains("if !wasSignedOut { erasedForSignOut() }"))
+        let signOut = try #require(snapshot.firstIndex(of: "func erasedForSignOut() {"))
+        #expect(Array(snapshot[signOut...].prefix(3)) == ["func erasedForSignOut() {", "releaseHeld()", "keeper?.eraseAll()"])
+        #expect(snapshot.contains("if wasOpen { keeper?.closeOpen() }"))
+        #expect(snapshot.contains("if !open { stoppedBeingOpen() }"))
         // A locked or pending phase is covered; a wipe erases everything, a lock or a hold the open part.
         #expect(snapshot.contains("case .locked, .pending: position = .covering"))
         #expect(snapshot.contains("case .lock, .hold: keeper.closeOpen()"))

@@ -1053,9 +1053,10 @@ check_schemes() {
 # The app's entitlements, whole (the source file holds the build settings, which the signing expands): App Attest's production
 # environment, the Universal Link domain of invitations, Apple push's aps-environment (the source says development; the
 # distribution export makes it production, which the unsigned archives never show), the App Group the notification service
-# extension shares (IOS-PLAN §6.9, 0.1.98) and the keychain access groups: the app's own first (its default, so no existing item
+# extension shares (IOS-PLAN §6.9, 0.1.98), Time Sensitive Notifications (true; the extension's content is the app's notification, so the
+# extension's own list has none) and the keychain access groups: the app's own first (its default, so no existing item
 # moves), then the push-only group shared with the extension (PUSH-GATEWAY §10.4).
-EXPECTED_ENTITLEMENTS='{"aps-environment":"development","com.apple.developer.associated-domains":["applinks:relay.vettid.org"],"com.apple.developer.devicecheck.appattest-environment":"production","com.apple.security.application-groups":["group.$(VETTID_APP_BUNDLE_ID)"],"keychain-access-groups":["$(AppIdentifierPrefix)$(VETTID_APP_BUNDLE_ID)","$(AppIdentifierPrefix)$(VETTID_APP_BUNDLE_ID).push"]}'
+EXPECTED_ENTITLEMENTS='{"aps-environment":"development","com.apple.developer.associated-domains":["applinks:relay.vettid.org"],"com.apple.developer.devicecheck.appattest-environment":"production","com.apple.developer.usernotifications.time-sensitive":true,"com.apple.security.application-groups":["group.$(VETTID_APP_BUNDLE_ID)"],"keychain-access-groups":["$(AppIdentifierPrefix)$(VETTID_APP_BUNDLE_ID)","$(AppIdentifierPrefix)$(VETTID_APP_BUNDLE_ID).push"]}'
 # The notification service extension's: the same App Group and the push-only keychain access group alone (not the app's own: the
 # extension reads no other keychain item of the app), and nothing else (no push, no App Attest, no associated domain).
 EXPECTED_EXTENSION_ENTITLEMENTS='{"com.apple.security.application-groups":["group.$(VETTID_APP_BUNDLE_ID)"],"keychain-access-groups":["$(AppIdentifierPrefix)$(VETTID_APP_BUNDLE_ID).push"]}'
@@ -1376,7 +1377,7 @@ if [[ ${SELF_TEST} -eq 1 ]]; then
     unextend "${config}" "that links a library of its own" "install_name_tool -change \$(xcrun otool -L NotificationService | sed 1d | awk '{print \$1}' | grep '^/usr/lib/' | grep -v libSystem | head -1) @rpath/X NotificationService" "the extension links"
     # ... and this one lists a name that only contains libSystem's, so that the exact match is what refuses it.
     unextend "${config}" "that lists only a name containing libSystem's" "install_name_tool -change /usr/lib/libSystem.B.dylib /usr/lib/libSystem.B.dylib.old NotificationService" "did not list libSystem"
-    unextend "${config}" "whose binary otool cannot read" "printf 'not a binary' > NotificationService"
+    unextend "${config}" "whose binary otool cannot read" "printf 'not a binary' > NotificationService" "otool -L of the extension's binary failed"
     unextend "${config}" "next to a second one" "mkdir ../Second.appex"
     unextend "${config}" "that is not there" "rm Info.plist"
   done
@@ -1981,20 +1982,27 @@ PY
   nogroup="${OUT}/planted/nogroup.entitlements"
   cp Config/VettID-production.entitlements "${nogroup}"
   /usr/libexec/PlistBuddy -c 'Delete :com.apple.security.application-groups' "${nogroup}"
-  for f in "${extra}" "${nodomain}" "${noaps}" "${prodaps}" "${nopush}" "${swapped}" "${third}" "${nogroup}"; do
+  # Time Sensitive Notifications: absent, or false, is refused.
+  notime="${OUT}/planted/notime.entitlements"
+  cp Config/VettID-production.entitlements "${notime}"
+  /usr/libexec/PlistBuddy -c 'Delete :com.apple.developer.usernotifications.time-sensitive' "${notime}"
+  falsetime="${OUT}/planted/falsetime.entitlements"
+  cp Config/VettID-production.entitlements "${falsetime}"
+  /usr/libexec/PlistBuddy -c 'Set :com.apple.developer.usernotifications.time-sensitive false' "${falsetime}"
+  for f in "${extra}" "${nodomain}" "${noaps}" "${prodaps}" "${nopush}" "${swapped}" "${third}" "${nogroup}" "${notime}" "${falsetime}"; do
     if check_entitlements_file planted "${f}" >/dev/null 2>&1; then
       echo "self-test FAILED: the entitlement check accepted ${f}" >&2
       exit 1
     fi
   done
-  echo "self-test: the entitlement check refuses an added capability, a missing associated domain, a missing or other push environment and wrong groups"
+  echo "self-test: the entitlement check refuses an added capability, a missing associated domain, a missing or other push environment, wrong groups and a missing or false Time Sensitive entitlement"
   # The extension's entitlements: the app's own keychain group, a push environment, the associated domain, a missing App Group or
   # push-only group, and a third group are refused; the file as written passes.
   check_extension_entitlements_file extension Config/NotificationService.entitlements >/dev/null ||
     { echo "self-test FAILED: the extension's entitlements do not pass" >&2; exit 1; }
   for variant in "own:Add :keychain-access-groups:1 string \$(AppIdentifierPrefix)\$(VETTID_APP_BUNDLE_ID)" \
     "aps:Add :aps-environment string development" "nopush:Delete :keychain-access-groups:0" "nogroup:Delete :com.apple.security.application-groups" \
-    "domains:Add :com.apple.developer.associated-domains array"; do
+    "domains:Add :com.apple.developer.associated-domains array" "timesens:Add :com.apple.developer.usernotifications.time-sensitive bool true"; do
     f="${OUT}/planted/ext-${variant%%:*}.entitlements"
     cp Config/NotificationService.entitlements "${f}"
     /usr/libexec/PlistBuddy -c "${variant#*:}" "${f}"

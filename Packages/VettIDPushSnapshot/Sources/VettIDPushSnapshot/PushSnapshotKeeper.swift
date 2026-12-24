@@ -221,6 +221,12 @@ public final class PushSnapshotKeeper: @unchecked Sendable {
         }
     }
 
+    /// How many erases were asked for so far: the epoch a capture's token carries.
+    public var eraseEpoch: Int { lock.withLock { erases } }
+
+    /// How many captures were asked for and not ended since the last erase.
+    public var outstandingCaptures: Int { lock.withLock { outstanding } }
+
     /// Whether a capture has been asked for since the last erase: only then can a state be written.
     public var hasCapture: Bool { lock.withLock { learningAsked } }
 

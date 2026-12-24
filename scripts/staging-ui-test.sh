@@ -368,6 +368,8 @@ for n in "${ALL[@]}"; do
 done
 
 if [[ ${AUTO_MATCH} -eq 1 ]]; then export TEST_RUNNER_VETTID_STAGING_TRANSFER_AUTO_MATCH=1; fi
+# The push wake test attaches a picture of the notification only when the result bundle is kept.
+if [[ ${KEEP} -eq 1 ]]; then export TEST_RUNNER_VETTID_STAGING_KEEP_RESULT=1; fi
 if [[ "${TEST}" == testStagingReleaseGate ]]; then
   unset_inputs=()
   for n in VETTID_STAGING_PEER_NAME VETTID_STAGING_ITEM_NAME; do
@@ -432,6 +434,7 @@ xcodebuild test-without-building \
       $_ = "$1: $2\n"; next
     }
     if (/(PUSH_WAKE): (shown|none|inconclusive)\s*$/) { $_ = "$1: $2\n"; next }
+    if (/(PUSH_WAKE_FORM): (fallback|content)\s*$/) { $_ = "$1: $2\n"; next }
     if (/(PUSH_WAKE_BEFORE|PUSH_WAKE_AFTER|PUSH_SETTLED|PUSH_SUSPENDED): ([0-9]{1,3})\s*$/) { $_ = "$1: $2\n"; next }
     if (/ARRIVAL_ROWS: ([0-9]{1,2})\s*$/) { $_ = "ARRIVAL_ROWS: $1\n"; next }
     if (/ARRIVAL_BANNER_SECONDS: ([0-9]{1,3}|stayed)\s*$/) { $_ = "ARRIVAL_BANNER_SECONDS: $1\n"; next }
