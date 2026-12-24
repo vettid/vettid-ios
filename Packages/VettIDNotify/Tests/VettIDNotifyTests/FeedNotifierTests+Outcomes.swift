@@ -24,4 +24,16 @@ extension FeedNotifierTests {
         #expect(!w.notifier.alerted.contains("r1"), "the older add alerts nothing of the passive posting")
         #expect(await !w.notifier.takeAlerted("r1"))
     }
+
+    /// A `vote.result`'s hide ask waits for the list read and the posting after it, as one for an arrival waiting for the ledger does.
+    @Test func aHideAskWaitsForAVoteResultsListRead() async {
+        let w = World()
+        w.votesSlow = .milliseconds(100)
+        w.arrive(entry("v1", kind: "vote.result"))
+        let started = ContinuousClock.now
+        let hidden = await w.notifier.hides(itemID: "v1", kind: nil, ref: nil, connectionID: nil, wait: .seconds(5))
+        #expect(hidden, "posted after the read")
+        #expect(ContinuousClock.now - started < .seconds(2), "not by timing out")
+        #expect(w.poster.shown["v1"] != nil)
+    }
 }

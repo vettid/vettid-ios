@@ -82,6 +82,9 @@ public final class FeedNotifier {
     /// The items whose alerting notification is being added to the center, and the banner's asks waiting for the answer.
     private var adding: [String: Int] = [:]
     private var adds = 0
+    /// How many votes list reads (and the posts after them) are under way for a `vote.result`, by item: the item's notification is
+    /// not posted yet, but will be.
+    private var reading: [String: Int] = [:]
     private var waiters: [String: [CheckedContinuation<Bool, Never>]] = [:]
     /// Whether the iPhone's settings let a notification alert now (banners on), read when asked.
     private let canAlert: @MainActor () async -> Bool
@@ -223,12 +226,19 @@ public final class FeedNotifier {
         guard item.kind == "vote.result", previews() != .nothing else { return deliver(item, votesFresh: true, replay: replay) }
         let refresh = refreshVotes
         let wait = voteListWait
+        reading[item.itemID, default: 0] += 1
         Task { [weak self] in
             let fresh = await Self.within(wait, refresh)
             self?.deliver(item, votesFresh: fresh, replay: replay)
-            self?.resolveDecision(item.itemID)
+            self?.readEnded(item.itemID)
         }
         return nil
+    }
+
+    /// A `vote.result`'s list read ended and its notification was posted, or dropped.
+    private func readEnded(_ id: String) {
+        if let n = reading[id], n > 1 { reading[id] = n - 1 } else { reading[id] = nil }
+        resolveDecision(id)
     }
 
     /// How long ``hides(itemID:kind:ref:connectionID:wait:)`` waits for the extension's ledger on an item (the notification center's
@@ -272,10 +282,10 @@ public final class FeedNotifier {
         return hidesNow(itemID: itemID, kind: kind, ref: ref, connectionID: connectionID, countingPosted: !unanswered)
     }
 
-    /// Whether [id]'s arrival waits for the ledger's answer, or its notification is being added to the center (posted only once it
-    /// stands).
+    /// Whether [id]'s arrival waits for the ledger's answer, or its `vote.result` for its list read, or its notification is being
+    /// added to the center (posted only once it stands).
     private func awaitingOutcome(_ id: String) -> Bool {
-        adding[id] != nil || (!posted.contains(id) && asking.contains { $0.item.itemID == id })
+        adding[id] != nil || (!posted.contains(id) && (reading[id] != nil || asking.contains { $0.item.itemID == id }))
     }
 
     /// Returns when [id]'s arrival is decided (posted, skipped or dropped), or after [wait].
