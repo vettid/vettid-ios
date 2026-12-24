@@ -23,6 +23,9 @@ final class WakeAddResult: @unchecked Sendable {
         waiting?.resume(returning: value)
     }
 
+    /// Whether a wait has started and is not answered yet (for tests).
+    var isWaiting: Bool { lock.withLock { waiter != nil } }
+
     /// The answer, awaited once. A cancellation (the wake's deadline) answers `false`, so a system that never answers does not keep
     /// the wake from ending.
     func value() async -> Bool {
@@ -174,29 +177,32 @@ public final class WakeProcessor: Sendable {
         for extra in planned.outputs.dropFirst() {
             // No section is entered after the deadline.
             guard !Self.stopped, !out.isDone else { break }
-            // In one section (IOS-PLAN §6.9: what may carry names is handed over inside the file coordination): the snapshot still
-            // allows what the extra was built for (the same identity and mode, read afresh), the deadline has not fired and nothing was
-            // handed over; then the add is submitted, still inside it, so an erase by the app cannot land between the check and the
-            // submit. (The system may still apply the add after a removal the app makes through its own connection right after an
-            // erase; that window is the system's.) The submit returns at once; the system's answer is awaited after the section (the section would otherwise be held
-            // for as long as the system takes). The deadline is checked inside the section too, since entering it can wait up to the
-            // coordination's timeout.
+            // In one section (IOS-PLAN §6.9: what may carry names is handed over inside the file coordination): nothing was handed
+            // over, the snapshot still allows what the extra was built for (the same identity and mode, read afresh), and still nothing
+            // was handed over after that read; then the add is submitted, still inside it, so an erase by the app cannot land between
+            // the check and the submit. (The system may still apply the add after a removal the app makes through its own connection
+            // right after an erase; that window is the system's. So are the few instructions between the last check and the submit.)
+            // The hand-over is what tells the deadline here: the section's body runs on the coordination's own thread, outside the
+            // task, so the task's cancellation is not seen in it, and the deadline hands the fallback over before it cancels. The
+            // submit returns at once; the system's answer is awaited after the section (the section would otherwise be held for as
+            // long as the system takes).
             let pending = WakeAddResult()
             let submitted =
                 (try? store.section { s -> Bool in
-                    guard !Self.stopped, !out.isDone, try read(s, run: run, now: clock.now()).mode == planned.mode else { return false }
+                    guard !out.isDone, try read(s, run: run, now: clock.now()).mode == planned.mode, !out.isDone else { return false }
                     center.submit(extra.notification) { pending.complete($0) }
                     return true
                 }) ?? false
             guard submitted else { break }
+            // Submitted: it may show whatever the answer says (a deadline answers false for an add the system may still take), so the
+            // sweep is owed again if the hand-over cannot name anyone. The answer only decides what is recorded.
+            swept = false
             if await pending.value() {
                 shown.items.append(contentsOf: extra.items)
                 shown.macs.append(contentsOf: extra.macs)
             }
         }
 
-        // An extra shown after the sweep may name someone: the sweep is owed again if the hand-over cannot name anyone.
-        if !shown.items.isEmpty || !shown.macs.isEmpty { swept = false }
         // After the deadline what the extras showed is not recorded either (a later wake may show them again); an extra added after an
         // erase is removed when the snapshot no longer shows names.
         guard !Self.stopped else { return await sweepIfClosed(swept: swept, run: run) }
@@ -208,9 +214,9 @@ public final class WakeProcessor: Sendable {
     }
 
     // swiftlint:disable function_parameter_count
-    /// ``handOver(_:events:handled:shown:swept:run:)``; where it fails, what the extras showed is recorded (unless the deadline passed or
-    /// something was handed over already), and the sweep owed for them is made (an extra shown after the sweep may name someone, and
-    /// the content was not handed over).
+    /// ``handOver(_:events:handled:shown:swept:run:)``; where it fails, the sweep owed for the extras is made (an extra submitted after
+    /// the sweep may name someone, and the content was not handed over), then the fallback is handed over, and what the extras showed
+    /// is recorded only if that claimed it.
     private func handingOver(
         _ out: any WakeHandOver, events: WakeEvents, handled: [Pending], shown: Shown, swept: Bool, run: Run
     ) async throws -> Bool {
@@ -218,13 +224,11 @@ public final class WakeProcessor: Sendable {
             return try handOver(out, events: events, handled: handled, shown: shown, swept: swept, run: run)
         } catch {
             if !swept { await sweep() }
-            // Not after the deadline or once something was handed over (checked again inside the section, whose entry can wait up to
-            // the coordination's timeout): a later wake may show them again.
-            if !Self.stopped, !out.isDone, !shown.items.isEmpty || !shown.macs.isEmpty {
-                try? store.section { s in
-                    guard !Self.stopped, !out.isDone else { return }
-                    try recordShown(s, shown, run: run)
-                }
+            // The fallback is handed over first; the extras are recorded only if this claimed it (not after the deadline, nor once
+            // something was handed over): a later wake may show them again. A ledger save that failed after the content was handed over
+            // is therefore not tried again.
+            if out.handOver(nil), !shown.items.isEmpty || !shown.macs.isEmpty {
+                try? store.section { s in try recordShown(s, shown, run: run) }
             }
             throw error
         }
