@@ -188,7 +188,8 @@ public final class WakeProcessor: Sendable {
     }
 
     /// After the deadline, where nothing was swept: the snapshot is read (in a section, only to judge) and, when it does not show names
-    /// now or cannot be read, the notifications that carry names or text are removed.
+    /// now or cannot be read, the notifications that carry names or text are removed. Its section can wait up to the coordination's
+    /// timeout, past the system's end of the extension: then the app's own removal after its erase is what removes them.
     private func sweepIfClosed(swept: Bool, run: Run) async {
         guard !swept else { return }
         let mode = try? store.section { s in try read(s, run: run, now: clock.now()).mode }
