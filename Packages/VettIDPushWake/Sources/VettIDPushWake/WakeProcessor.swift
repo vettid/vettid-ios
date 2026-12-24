@@ -25,9 +25,13 @@ import VettIDVault
 /// After the deadline (``WakeRun`` hands the fallback over and cancels the work) the work reads nothing more for showing, adds no
 /// notification and records nothing: it stops before the next such step. What makes the wake safer still runs (chosen; not in the
 /// spec): a `vault.held` or `vault.locking` already collected is still invalidated and followed by the removal of the notifications
-/// that carry names or text, and a failure still removes them. The events not recorded are taken again on a later wake.
+/// that carry names or text, and a failure still removes them. Where nothing was swept, the snapshot is read once more (only to
+/// judge): when it no longer shows names, they are removed, as the hand-over would have done. The events not recorded, a held or
+/// locking among them, are taken again on a later wake (the relay messages are not acked). A collect the cancellation interrupts
+/// throws, and the wake ends with what it had: nothing of that collect is invalidated or shown.
 ///
-/// The ledger is only read before the hand-over (not pruned); its records, their 7-day prune and its save come after it.
+/// The ledger is only read before the hand-over, not pruned (its filter and sort cost time before the banner; its answers stay the
+/// same); its records, the 7-day prune of both lists and its save come after the hand-over.
 public final class WakeProcessor: Sendable {
     private let store: PushSnapshotStore
     private let wrapper: any SeedCopyWrapper
@@ -119,7 +123,7 @@ public final class WakeProcessor: Sendable {
 
         // 3. Invalidate for every held and locking not handled before (after the deadline too: it only erases and removes).
         let (handledNow, afterSweep) = try await invalidating(events, keys: keys, first: first, swept: swept, run: run)
-        guard !Self.stopped else { return }
+        guard !Self.stopped else { return await sweepIfClosed(swept: afterSweep, run: run) }
         try await showing(out, events: events, handled: handledNow, swept: afterSweep, run: run)
     }
 
@@ -134,7 +138,8 @@ public final class WakeProcessor: Sendable {
             // extra was built for (the same identity and mode). The add itself waits for the system and so cannot be inside the
             // section: an erase landing between this check and the add can still let one extra through, which the app's own
             // removal of the notifications that name someone (done after every erase) then takes away.
-            guard !Self.stopped, !out.isDone, allows(planned.mode, run: run), !out.isDone else { break }
+            // Checked again after `allows`, whose section can wait up to the coordination's timeout.
+            guard !Self.stopped, !out.isDone, allows(planned.mode, run: run), !Self.stopped, !out.isDone else { break }
             if await center.add(extra.notification) {
                 shown.items.append(contentsOf: extra.items)
                 shown.macs.append(contentsOf: extra.macs)
@@ -143,8 +148,9 @@ public final class WakeProcessor: Sendable {
 
         // An extra shown after the sweep may name someone: the sweep is owed again if the hand-over cannot name anyone.
         if !shown.items.isEmpty || !shown.macs.isEmpty { swept = false }
-        // After the deadline what the extras showed is not recorded either: a later wake may show them again.
-        guard !Self.stopped else { return }
+        // After the deadline what the extras showed is not recorded either (a later wake may show them again); an extra added after an
+        // erase is removed when the snapshot no longer shows names.
+        guard !Self.stopped else { return await sweepIfClosed(swept: swept, run: run) }
 
         // 5. Hand over, in one section that reads the keys and the open part again; what was shown is recorded in it. Where that
         // section fails, what the extras showed is recorded in a short one of its own.
@@ -181,6 +187,14 @@ public final class WakeProcessor: Sendable {
         try? store.section { s in try recordShown(s, shown, run: run) }
     }
 
+    /// After the deadline, where nothing was swept: the snapshot is read (in a section, only to judge) and, when it does not show names
+    /// now or cannot be read, the notifications that carry names or text are removed.
+    private func sweepIfClosed(swept: Bool, run: Run) async {
+        guard !swept else { return }
+        let mode = try? store.section { s in try read(s, run: run, now: clock.now()).mode }
+        if case .open = mode {} else { await sweep() }
+    }
+
     /// ``recordShown(_:run:)`` inside a section already held. Only for the identity the events were collected under: with another
     /// one in the files, what was shown is not recorded and the current ledger stays as it is.
     private func recordShown(_ s: SnapshotSection, _ shown: Shown, run: Run) throws {
@@ -193,7 +207,7 @@ public final class WakeProcessor: Sendable {
             if let mac = HandledLedger.mac(.notified, item.itemID, key: keys.hmacKey) { ledger.record(.notified, mac, now: now) }
         }
         for mac in shown.macs { ledger.record(.handled, mac, now: now) }
-        try s.save(ledger)
+        try s.save(ledger.pruned(now: now))
     }
 
     /// An event of the vault's state and the HMAC it is recorded as handled by.
@@ -372,7 +386,8 @@ public final class WakeProcessor: Sendable {
             let withNotice = Set(planned.outputs.flatMap(\.macs))
             record(handled: handled.map(\.mac).filter { !withNotice.contains($0) })
             if claimed, let main = planned.outputs.first { record(items: main.items, handled: main.macs) }
-            if recorded { try s.save(ledger) }
+            // Both lists pruned: a record prunes only its own, and the ledger was read without pruning.
+            if recorded { try s.save(ledger.pruned(now: now)) }
             return sweepAfter
         }
     }

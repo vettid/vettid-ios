@@ -68,8 +68,9 @@ import VettIDPushSnapshot
         run.start { await processor.run(handed) }
         #expect(waitFinished(f.relay))
         #expect(handed.done && handed.content == nil, "the wake's own content")
-        #expect(counting.sectionsAfterExpiry == 0, "no section after the deadline: \(counting.sectionsAfterExpiry)")
+        #expect(counting.sectionsAfterExpiry == 1, "one section after the deadline, only to judge: \(counting.sectionsAfterExpiry)")
         #expect(f.center.added.isEmpty && !f.store.wasNotified("i1", now: f.clock.now()))
+        #expect(f.center.sweeps == 0, "the vault is still open: nothing is removed")
     }
 
     @Test func aHeldCollectedBeforeTheDeadlineIsStillInvalidatedAndSweptButNotRecorded() throws {
@@ -115,10 +116,34 @@ import VettIDPushSnapshot
         run.start { await processor.run(handed) }
         #expect(waitFinished(f.relay))
         #expect(f.center.added.count == 1, "the first extra only: \(f.center.added.map(\.identifier))")
-        #expect(counting.sectionsAfterExpiry == 0, "no check before a next add, and no hand-over section: \(counting.sectionsAfterExpiry)")
+        #expect(counting.sectionsAfterExpiry == 1, "no check before a next add and no hand-over, only the judgment: \(counting.sectionsAfterExpiry)")
         #expect(handed.content == nil)
         let l = try ledger(f)
         #expect(l.counts.handled == 0 && l.counts.notified == 0, "nothing recorded after the deadline")
+    }
+
+    @Test func anExtraAddedAfterAnEraseIsRemovedWhenTheDeadlineStopsTheWake() throws {
+        let f = try WakeFixture()
+        try f.openVault()
+        try f.feed("a1", kind: "credential.alarm")
+        try f.locking(unlockID: "unlock-1", msgID: "l-1")
+        try f.held(messages: 1, requests: 0, msgID: "h-1")
+        // A named notification showing (the extra, as the center lists it once added).
+        let center = FakeCenter(delivered: ["vettid.item.named"])
+        let processor = WakeProcessor(store: f.store, wrapper: f.wrapper, relay: f.relay, center: center, clock: f.clock)
+        let handed = Handed()
+        let run = WakeRun(out: handed, budget: 60)
+        let sweepsAtAdd = Box<Int>(-1)
+        center.setOnAdd {
+            // The app locks after the check before the add, then the deadline fires.
+            try? f.store.section { _ = try $0.invalidate() }
+            sweepsAtAdd.update { $0 = center.sweeps }
+            run.expire()
+        }
+        run.start { await processor.run(handed) }
+        #expect(waitFinished(f.relay))
+        #expect(center.added.count == 1 && handed.content == nil)
+        #expect(center.sweeps > sweepsAtAdd.value, "removed after the deadline: \(center.sweeps) vs \(sweepsAtAdd.value) at the add")
     }
 
     @Test func theContentIsHandedOverBeforeTheLedgerIsPrunedOrSaved() async throws {
@@ -131,6 +156,7 @@ import VettIDPushSnapshot
         try f.store.section { s in
             var l = try s.ledger(identity: f.capture.identity, now: old)
             l.record(.notified, "old", now: old)
+            l.record(.handled, "old-held", now: old)
             try s.save(l)
         }
         let out = ObservedHandOver()
@@ -143,8 +169,9 @@ import VettIDPushSnapshot
         #expect(out.content?.identifier == "vettid.item.i1")
         let seen = try #require(atHandOver.value)
         #expect(!seen.notified && seen.entries == 1, "at the hand-over the ledger is still as it was: \(seen)")
-        let after = try ledger(f).counts.notified
-        #expect(f.store.wasNotified("i1", now: f.clock.now()) && after == 1, "recorded, and the old entry pruned, after: \(after)")
+        let after = try ledger(f).counts
+        #expect(f.store.wasNotified("i1", now: f.clock.now()) && after.notified == 1, "recorded, and the old entry pruned, after: \(after)")
+        #expect(after.handled == 0, "the other list is pruned too: \(after)")
     }
 
     @Test func anExpiryBeforeTheWorkIsKeptStillCancelsIt() throws {
