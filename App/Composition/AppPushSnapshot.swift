@@ -193,10 +193,14 @@ final class AppPushSnapshot {
     private func startLimit() {
         guard let oldest = held.first else { return }
         let deadline = oldest.since + heldFor
+        // The erase epoch the limit was set in: an erase since voids the holds it was set for, and the release must not end the ones taken
+        // after that erase before their own limit (the erase's drop of the void holds may not have run yet).
+        let epoch = keeper?.eraseEpoch
         heldLimit = Task { @MainActor [weak self] in
             try? await Task.sleep(until: deadline, clock: .continuous)
-            guard !Task.isCancelled else { return }
-            self?.releaseHeld()
+            guard !Task.isCancelled, let self else { return }
+            guard epoch == keeper?.eraseEpoch else { return dropVoidHolds() }
+            releaseHeld()
         }
     }
 
