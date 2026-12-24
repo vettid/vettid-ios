@@ -160,16 +160,18 @@ import VettIDRelay
         let f = try WakeFixture()
         // No open part at the first read: it sweeps. The app opens the vault while the relay is awaited, and a held is collected.
         try f.held(messages: 1, requests: 0, msgID: "h-1")
+        let center = FakeCenter()
         f.relay.onCollect = { [f] in
+            // The app posts a notification that names someone while the relay is awaited.
+            center.show("named")
             if let capture = try? f.store.capture() {
                 f.capture = capture
                 try? f.openVault()
             }
         }
-        let center = FakeCenter(delivered: ["named"])
         let out = Handed()
         await processor(f, center: center, NoCoordination()).run(out)
-        #expect(center.removed == [["named"], ["named"]], "swept after the erase too")
+        #expect(center.removed == [["named"]], "nothing named was showing at the first read: swept once, after the erase")
         #expect(!f.hasOpen)
         #expect(out.done)
     }
@@ -177,17 +179,18 @@ import VettIDRelay
     @Test func aSweepMadeBeforeTheCollectionDoesNotStandInWhenTheInvalidationSectionFails() async throws {
         let f = try WakeFixture()
         try f.held(messages: 1, requests: 0, msgID: "h-1")
+        let center = FakeCenter()
         f.relay.onCollect = { [f] in
+            center.show("named")
             if let capture = try? f.store.capture() {
                 f.capture = capture
                 try? f.openVault()
             }
         }
-        let center = FakeCenter(delivered: ["named"])
         let out = Handed()
         // Sections: the first read (closed: swept), the invalidation (not obtained).
         await processor(f, center: center, FailingCoordination(failing: 2)).run(out)
-        #expect(center.removed == [["named"], ["named"]])
+        #expect(center.removed == [["named"]], "nothing named was showing at the first read: swept once, after it")
         #expect(out.done && out.content == nil)
     }
 
@@ -204,6 +207,7 @@ import VettIDRelay
         let out = Handed()
         await processor(f, center: center, NoCoordination()).run(out)
         #expect(out.done, "the content was handed over before the save failed")
+        #expect(out.content?.identifier == "vettid.vault.locked", "the wake's own content, not the fallback")
         #expect(center.removed.count == 2, "swept after the invalidation, and again for what the extras showed")
     }
 }
