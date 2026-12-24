@@ -5,6 +5,36 @@ import VettIDPushSnapshot
 import VettIDRelay
 import VettIDVault
 
+/// The answer of one submitted add, awaited outside the section it was submitted in. An answer that arrives before the wait starts
+/// is kept, and the wait resumes exactly once.
+final class WakeAddResult: @unchecked Sendable {
+    private let lock = NSLock()
+    private var result: Bool?
+    private var waiter: CheckedContinuation<Bool, Never>?
+
+    /// Stores [value] (the first call only) and resumes a wait already started.
+    func complete(_ value: Bool) {
+        let waiting: CheckedContinuation<Bool, Never>? = lock.withLock {
+            guard result == nil else { return nil }
+            result = value
+            defer { waiter = nil }
+            return waiter
+        }
+        waiting?.resume(returning: value)
+    }
+
+    func value() async -> Bool {
+        await withCheckedContinuation { c in
+            let ready: Bool? = lock.withLock {
+                if let result { return result }
+                waiter = c
+                return nil
+            }
+            if let ready { c.resume(returning: ready) }
+        }
+    }
+}
+
 /// The notification service extension's work for one wake (PUSH-GATEWAY §11.2 steps 1 to 5, IOS-PLAN §6.9, 0.1.98), in the order
 /// the spec gives:
 ///
@@ -134,13 +164,23 @@ public final class WakeProcessor: Sendable {
         let planned = try plan(events: events, handled: handledNow, run: run)
         var shown = Shown()
         for extra in planned.outputs.dropFirst() {
-            // Checked in a section right before each add: the wake's deadline has not fired, and the snapshot still allows what the
-            // extra was built for (the same identity and mode). The add itself waits for the system and so cannot be inside the
-            // section: an erase landing between this check and the add can still let one extra through, which the app's own
-            // removal of the notifications that name someone (done after every erase) then takes away.
-            // Checked again after `allows`, whose section can wait up to the coordination's timeout.
-            guard !Self.stopped, !out.isDone, allows(planned.mode, run: run), !Self.stopped, !out.isDone else { break }
-            if await center.add(extra.notification) {
+            // No section is entered after the deadline.
+            guard !Self.stopped, !out.isDone else { break }
+            // In one section (IOS-PLAN §6.9: what may carry names is handed over inside the file coordination): the snapshot still
+            // allows what the extra was built for (the same identity and mode, read afresh), the deadline has not fired and nothing was
+            // handed over; then the add is submitted, still inside it, so an erase by the app cannot land between the check and the
+            // add. The submit returns at once; the system's answer is awaited after the section (the section would otherwise be held
+            // for as long as the system takes). The deadline is checked inside the section too, since entering it can wait up to the
+            // coordination's timeout.
+            let pending = WakeAddResult()
+            let submitted =
+                (try? store.section { s -> Bool in
+                    guard try read(s, run: run, now: clock.now()).mode == planned.mode, !Self.stopped, !out.isDone else { return false }
+                    center.submit(extra.notification) { pending.complete($0) }
+                    return true
+                }) ?? false
+            guard submitted else { break }
+            if await pending.value() {
                 shown.items.append(contentsOf: extra.items)
                 shown.macs.append(contentsOf: extra.macs)
             }
@@ -315,11 +355,6 @@ public final class WakeProcessor: Sendable {
         guard keys.identity == run.identity else { throw PushSnapshotError.unreadable }
         if run.forcedClosed { open = nil }
         return (keys, WakeContent.mode(setting: keys.previews, open: open, coverPassed: open.map { coverPassed($0.cover) } ?? false))
-    }
-
-    /// Whether the snapshot still allows what was planned in [mode] (read in a section of its own).
-    private func allows(_ mode: WakeMode, run: Run) -> Bool {
-        (try? store.section { s in try read(s, run: run, now: clock.now()).mode == mode }) ?? false
     }
 
     private func plan(_ s: SnapshotSection, events: WakeEvents, handled: [Pending], run: Run) throws -> Planned {

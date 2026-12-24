@@ -68,12 +68,23 @@ final class FakeCenter: WakeNotificationCenter, @unchecked Sendable {
     private var onAdd: (@Sendable () -> Void)?
     func setOnAdd(_ f: @escaping @Sendable () -> Void) { lock.withLock { onAdd = f } }
 
-    func add(_ notification: WakeNotification) async -> Bool {
-        let (hook, fail) = lock.withLock { (onAdd, failAdds) }
+    /// Asked at each submit whether a coordinated section is held then (a test's probe, see ``HeldCoordination``).
+    private var heldProbe: (@Sendable () -> Bool)?
+    private(set) var submittedHeld: [Bool] = []
+    /// Whether the answer comes before ``submit(_:completion:)`` returns (an early completion) or after it, on another thread.
+    var completesEarly = true
+    func setHeldProbe(_ f: @escaping @Sendable () -> Bool) { lock.withLock { heldProbe = f } }
+
+    func submit(_ notification: WakeNotification, completion: @escaping @Sendable (Bool) -> Void) {
+        let (hook, fail, probe, early) = lock.withLock { (onAdd, failAdds, heldProbe, completesEarly) }
+        if let probe { let held = probe(); lock.withLock { submittedHeld.append(held) } }
         hook?()
-        if fail { return false }
-        lock.withLock { added.append(notification) }
-        return true
+        if !fail { lock.withLock { added.append(notification) } }
+        if early {
+            completion(!fail)
+        } else {
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { completion(!fail) }
+        }
     }
 }
 
