@@ -15,7 +15,7 @@ import VettIDMessages
 
     static func state(_ s: ConnectionState, held: Bool = false, messages: [MessageInfo] = [out]) -> ConversationState {
         var c = ConnectionInfo(id: "c1", name: "", state: s)
-        if held { c.relayHeldSince = Date(timeIntervalSince1970: 1_791_115_200) }
+        if held { c.relayHeld = true }
         var st = ConversationState(connectionID: "c1")
         st.connection = c
         st.messages = messages

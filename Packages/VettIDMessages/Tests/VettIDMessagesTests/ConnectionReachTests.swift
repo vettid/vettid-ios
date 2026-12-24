@@ -8,7 +8,7 @@ import VettIDDataTesting
 @Suite struct ConnectionReachTests {
     static func connection(_ state: ConnectionState, held: Bool = false) -> ConnectionInfo {
         var c = ConnectionInfo(id: "c1", name: "", state: state)
-        if held { c.relayHeldSince = Date(timeIntervalSince1970: 1_791_115_200) }
+        if held { c.relayHeld = true }
         return c
     }
 
