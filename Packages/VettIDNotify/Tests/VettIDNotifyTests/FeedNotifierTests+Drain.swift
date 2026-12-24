@@ -97,5 +97,9 @@ extension FeedNotifierTests {
         let hidden = await w.notifier.hides(itemID: "m1", kind: nil, ref: nil, connectionID: nil, wait: .milliseconds(150))
         #expect(ContinuousClock.now - started < .seconds(2))
         #expect(!hidden, "the add may still be rejected: the extension's notification shows")
+        // At the bound the screen in front still hides it.
+        w.visible = .notifications
+        let inFront = await w.notifier.hides(itemID: "m1", kind: nil, ref: nil, connectionID: nil, wait: .milliseconds(150))
+        #expect(inFront, "the screen in front shows the item")
     }
 }
