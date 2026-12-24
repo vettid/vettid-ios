@@ -88,6 +88,7 @@ extension FeedNotifierTests {
         }
     }
 
+    /// At the bound an add still unanswered does not hide the extension's notification, so a late-rejected add leaves a banner.
     @Test func aHideAskWaitingForAnAddGivesUpAtTheBound() async {
         let w = World()
         w.poster.held = true
@@ -95,6 +96,10 @@ extension FeedNotifierTests {
         let started = ContinuousClock.now
         let hidden = await w.notifier.hides(itemID: "m1", kind: nil, ref: nil, connectionID: nil, wait: .milliseconds(150))
         #expect(ContinuousClock.now - started < .seconds(2))
-        #expect(hidden, "as posted: the add has not failed")
+        #expect(!hidden, "the add may still be rejected: the extension's notification shows")
+        // At the bound the screen in front still hides it.
+        w.visible = .notifications
+        let inFront = await w.notifier.hides(itemID: "m1", kind: nil, ref: nil, connectionID: nil, wait: .milliseconds(150))
+        #expect(inFront, "the screen in front shows the item")
     }
 }

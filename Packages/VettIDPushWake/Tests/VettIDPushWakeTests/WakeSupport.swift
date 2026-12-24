@@ -53,6 +53,8 @@ final class FakeCenter: WakeNotificationCenter, @unchecked Sendable {
 
     func setOnRemove(_ f: @escaping @Sendable () -> Void) { lock.withLock { onRemove = f } }
     var sweeps: Int { lock.withLock { removed.count } }
+    /// Shows a notification that names someone, as the app does while the wake runs.
+    func show(_ identifier: String) { lock.withLock { shown.append(identifier) } }
     func deliveredWithNames() async -> [String] { lock.withLock { shown } }
     func removeDelivered(_ identifiers: [String]) {
         let f: (@Sendable () -> Void)? = lock.withLock {

@@ -88,6 +88,24 @@ import VettIDPushSnapshot
         #expect(took < .milliseconds(4700), "not counted from the release")
     }
 
+    /// The limit set before an erase is void with it: it drops the holds that erase made void and does not end a hold taken after the
+    /// erase before that hold's own limit (the drop the erase's hook queues may not have run yet).
+    @Test func aLimitSetBeforeAnEraseDoesNotEndAHoldTakenAfterIt() async {
+        // A 3 s limit with 1.8 s waits: 1.2 s of margin on each side.
+        let w = World(heldFor: .seconds(3))
+        await w.holdOne()
+        // An erase whose drop of the void holds has not run: the hold of the earlier epoch is still listed.
+        _ = w.keeper.closeOpenAndWait()
+        try? await Task.sleep(for: .milliseconds(1800))
+        await w.holdOne()
+        #expect(w.snapshot.heldCount == 2)
+        // The first limit runs out at 3 s: only the void hold goes.
+        try? await Task.sleep(for: .milliseconds(1800))
+        #expect(w.snapshot.heldCount == 1, "the hold taken after the erase waits for its own limit (ends at about 4.8 s)")
+        await poll(.seconds(5)) { w.snapshot.heldCount == 0 }
+        #expect(w.snapshot.heldCount == 0 && w.keeper.outstandingCaptures == 0)
+    }
+
     @Test func aRequestThatLearnedNothingEndsAtOnce() async {
         let w = World()
         let token = PushLearningToken(epoch: await w.keeper.beginLearning().epoch)

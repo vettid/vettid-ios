@@ -82,6 +82,9 @@ public final class FeedNotifier {
     /// The items whose alerting notification is being added to the center, and the banner's asks waiting for the answer.
     private var adding: [String: Int] = [:]
     private var adds = 0
+    /// How many votes list reads (and the posts after them) are under way for a `vote.result`, by item: the item's notification is
+    /// not posted yet, but will be.
+    private var reading: [String: Int] = [:]
     private var waiters: [String: [CheckedContinuation<Bool, Never>]] = [:]
     /// Whether the iPhone's settings let a notification alert now (banners on), read when asked.
     private let canAlert: @MainActor () async -> Bool
@@ -223,12 +226,19 @@ public final class FeedNotifier {
         guard item.kind == "vote.result", previews() != .nothing else { return deliver(item, votesFresh: true, replay: replay) }
         let refresh = refreshVotes
         let wait = voteListWait
+        reading[item.itemID, default: 0] += 1
         Task { [weak self] in
             let fresh = await Self.within(wait, refresh)
             self?.deliver(item, votesFresh: fresh, replay: replay)
-            self?.resolveDecision(item.itemID)
+            self?.readEnded(item.itemID)
         }
         return nil
+    }
+
+    /// A `vote.result`'s list read ended and its notification was posted, or dropped.
+    private func readEnded(_ id: String) {
+        if let n = reading[id], n > 1 { reading[id] = n - 1 } else { reading[id] = nil }
+        resolveDecision(id)
     }
 
     /// How long ``hides(itemID:kind:ref:connectionID:wait:)`` waits for the extension's ledger on an item (the notification center's
@@ -252,8 +262,9 @@ public final class FeedNotifier {
     /// ledger says the extension did not notify it, and only then is the extension's notification hidden (else the item would show
     /// nowhere); the add of the app's own notification is waited for too, within the same bound, and a failed add shows the
     /// extension's. At the bound, what is known then decides: an item whose ledger answer is not in is not counted as posted (the
-    /// extension's notification shows unless the screen in front already shows the item); an item whose add is still unanswered
-    /// counts as posted, so the extension's notification is hidden.
+    /// extension's notification shows unless the screen in front already shows the item); an item whose alerting add is still
+    /// unanswered is not counted as posted either, so the extension's notification shows: a late-rejected alerting add then cannot
+    /// leave no banner at all (chosen; not in the spec). An update in place and a passive post count as posted at once.
     public func hides(
         itemID: String?, kind: String?, ref: String?, connectionID: String?, wait: Duration = FeedNotifier.defaultHideWait
     ) async -> Bool {
@@ -266,13 +277,15 @@ public final class FeedNotifier {
                 await decided(id, within: left)
             }
         }
-        return hidesNow(itemID: itemID, kind: kind, ref: ref, connectionID: connectionID)
+        // At the bound an add still unanswered is not known to stand: only the screen in front hides then.
+        let unanswered = itemID.map { adding[$0] != nil } ?? false
+        return hidesNow(itemID: itemID, kind: kind, ref: ref, connectionID: connectionID, countingPosted: !unanswered)
     }
 
-    /// Whether [id]'s arrival waits for the ledger's answer, or its notification is being added to the center (posted only once it
-    /// stands).
+    /// Whether [id]'s arrival waits for the ledger's answer, or its `vote.result` for its list read, or its notification is being
+    /// added to the center (posted only once it stands).
     private func awaitingOutcome(_ id: String) -> Bool {
-        adding[id] != nil || (!posted.contains(id) && asking.contains { $0.item.itemID == id })
+        adding[id] != nil || (!posted.contains(id) && (reading[id] != nil || asking.contains { $0.item.itemID == id }))
     }
 
     /// Returns when [id]'s arrival is decided (posted, skipped or dropped), or after [wait].
@@ -288,9 +301,11 @@ public final class FeedNotifier {
         }
     }
 
-    private func hidesNow(itemID: String?, kind: String?, ref: String?, connectionID: String?) -> Bool {
+    private func hidesNow(
+        itemID: String?, kind: String?, ref: String?, connectionID: String?, countingPosted: Bool = true
+    ) -> Bool {
         guard let id = itemID else { return false }
-        if posted.contains(id) { return true }
+        if countingPosted, posted.contains(id) { return true }
         switch visible() {
         case nil: return false
         case .notifications: return true
@@ -431,11 +446,12 @@ public final class FeedNotifier {
             postings = postings.filter { posted.contains($0.key) }
             postedAt = postedAt.filter { posted.contains($0.key) }
         }
-        // An update in place shows no banner (IOS-PLAN 0.1.95 §4.12): an earlier alerting add of the item still under way no
-        // longer tells the in-app banner that its notification shows one.
-        if n.update { forget([item.itemID]) } else { alerted.remove(item.itemID) }
+        // An update in place, or a passive notification, shows no banner (IOS-PLAN 0.1.95 §4.12): an earlier alerting add of the item
+        // still under way no longer tells the in-app banner that its notification shows one, and its answer is not this posting's.
+        let alerting = !n.update && category.level != .passive
+        if alerting { alerted.remove(item.itemID) } else { forget([item.itemID]) }
         let posting = postingCount
-        guard !n.update, category.level != .passive else {
+        guard alerting else {
             poster.post(n)
             return posting
         }
