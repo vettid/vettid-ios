@@ -119,9 +119,13 @@ public final class WakeProcessor: Sendable {
 
         // 3. Invalidate for every held and locking not handled before (after the deadline too: it only erases and removes).
         let (handledNow, afterSweep) = try await invalidating(events, keys: keys, first: first, swept: swept, run: run)
-        swept = afterSweep
         guard !Self.stopped else { return }
+        try await showing(out, events: events, handled: handledNow, swept: afterSweep, run: run)
+    }
 
+    /// Steps 4 and 5: the extras, then the hand-over of the main content; [swept]: whether the named notifications were swept.
+    private func showing(_ out: any WakeHandOver, events: WakeEvents, handled handledNow: [Pending], swept: Bool, run: Run) async throws {
+        var swept = swept
         // 4. The extras are added, one by one and each waited for, before the hand-over of the main content.
         let planned = try plan(events: events, handled: handledNow, run: run)
         var shown = Shown()

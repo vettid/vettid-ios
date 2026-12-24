@@ -1,4 +1,3 @@
-// swiftlint:disable line_length
 import Foundation
 import Testing
 import VettIDNotify
@@ -163,5 +162,3 @@ import VettIDPushSnapshot
         #expect(cancelled.value == true && handed.done)
     }
 }
-
-// swiftlint:enable line_length
