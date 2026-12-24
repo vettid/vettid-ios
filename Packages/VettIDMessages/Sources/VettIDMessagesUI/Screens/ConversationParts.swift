@@ -14,6 +14,9 @@ struct MessageList: View {
     /// The end of the list is in view (it opens there).
     @State private var atEnd = true
 
+    /// How far the connection can be reached; carried to each bubble's line (``status(_:reach:)``).
+    static func reach(_ state: ConversationState) -> ConnectionReach { .of(state.connection) }
+
     static let outOfDateID = "calls_out_of_date_row"
 
     /// "Calls may be out of date." scrolls into view when it comes and the member was at the end; never when they are reading
@@ -119,7 +122,7 @@ struct MessageList: View {
 
     private func bubble(_ m: MessageInfo) -> some View {
         let time = MessageTimes.time(m.sentAt)
-        let status = Self.status(m)
+        let status = Self.status(m, reach: Self.reach(state))
         return MessageBubble(
             BubbleText.message(m.text),
             outgoing: m.outgoing,
@@ -131,8 +134,10 @@ struct MessageList: View {
         )
     }
 
-    /// An outgoing message's state: read, delivered, or sent; nil for an incoming one.
-    static func status(_ m: MessageInfo) -> String? {
+    /// An outgoing message's state: read, delivered, or sent; nil for an incoming one. [reach] is the connection's state
+    /// (stale, or `relay_held`) as the conversation knows it; the line does not use it yet: where a message the connection
+    /// cannot reach is told apart from "Sent" (VAULT-MESSAGING 0.100.30 §10.4) is here.
+    static func status(_ m: MessageInfo, reach: ConnectionReach = .reachable) -> String? {
         guard m.outgoing else { return nil }
         if m.read { return MessagesStrings.statusRead }
         return m.delivered ? MessagesStrings.statusDelivered : MessagesStrings.statusSent
