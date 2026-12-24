@@ -253,7 +253,8 @@ public final class FeedNotifier {
     /// nowhere); the add of the app's own notification is waited for too, within the same bound, and a failed add shows the
     /// extension's. At the bound, what is known then decides: an item whose ledger answer is not in is not counted as posted (the
     /// extension's notification shows unless the screen in front already shows the item); an item whose add is still unanswered
-    /// counts as posted, so the extension's notification is hidden.
+    /// is not counted as posted either, so the extension's notification shows: a late-rejected add then cannot leave no banner at
+    /// all (chosen; not in the spec).
     public func hides(
         itemID: String?, kind: String?, ref: String?, connectionID: String?, wait: Duration = FeedNotifier.defaultHideWait
     ) async -> Bool {
@@ -266,7 +267,9 @@ public final class FeedNotifier {
                 await decided(id, within: left)
             }
         }
-        return hidesNow(itemID: itemID, kind: kind, ref: ref, connectionID: connectionID)
+        // At the bound an add still unanswered is not known to stand: only the screen in front hides then.
+        let unanswered = itemID.map { adding[$0] != nil } ?? false
+        return hidesNow(itemID: itemID, kind: kind, ref: ref, connectionID: connectionID, countingPosted: !unanswered)
     }
 
     /// Whether [id]'s arrival waits for the ledger's answer, or its notification is being added to the center (posted only once it
@@ -288,9 +291,11 @@ public final class FeedNotifier {
         }
     }
 
-    private func hidesNow(itemID: String?, kind: String?, ref: String?, connectionID: String?) -> Bool {
+    private func hidesNow(
+        itemID: String?, kind: String?, ref: String?, connectionID: String?, countingPosted: Bool = true
+    ) -> Bool {
         guard let id = itemID else { return false }
-        if posted.contains(id) { return true }
+        if countingPosted, posted.contains(id) { return true }
         switch visible() {
         case nil: return false
         case .notifications: return true
