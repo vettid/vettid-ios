@@ -102,7 +102,8 @@ func photoStatusText(_ s: PhotoStatus, _ name: String) -> String {
 /// The lines that name nobody.
 private func plainStatusText(_ t: PhotoStatus.Text) -> String {
     let texts: [PhotoStatus.Text: String] = [
-        .sending: MessagesStrings.photoSending, .notConfirmed: MessagesStrings.statusNotConfirmed, .delivered: MessagesStrings.photoDelivered,
+        .sending: MessagesStrings.photoSending, .notConfirmed: MessagesStrings.statusNotConfirmed,
+        .delivered: MessagesStrings.photoDelivered,
         .receiving: MessagesStrings.photoReceiving, .notSentBubble: MessagesStrings.photoNotSentBubble,
         .unconfirmed: MessagesStrings.photoUnconfirmed, .notDelivered: MessagesStrings.photoNotDelivered,
         .inFull: MessagesStrings.photoInFull, .inType: MessagesStrings.photoInType, .inNever: MessagesStrings.photoInNever,

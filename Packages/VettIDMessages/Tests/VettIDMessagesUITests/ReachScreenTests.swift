@@ -43,9 +43,10 @@ import VettIDMessages
 
     /// With `relay_held` on an active connection the composer stays and the line goes above it; stale wins when both apply.
     @Test func theHeldLineStandsAboveTheComposer() {
-        let held = Self.state(.active, held: true, messages: [])
+        let held = Self.state(.active, held: true)
         #expect(Composer.heldLine(held, name: "Ada") == "Waiting to reach Ada at their vault's new address.")
         #expect(Composer.note(held, name: "Ada") == nil)
+        #expect(Composer.heldLine(Self.state(.active, held: true, messages: []), name: "Ada") == nil)
         #expect(Composer.heldLine(Self.state(.active), name: "Ada") == nil)
         let both = Self.state(.stale, held: true)
         #expect(Composer.heldLine(both, name: "Ada") == nil)

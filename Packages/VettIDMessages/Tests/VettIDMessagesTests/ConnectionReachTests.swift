@@ -119,9 +119,22 @@ import VettIDDataTesting
         #expect(Self.state(stale, [failed]).reachLine == nil)
     }
 
-    @Test func theHeldLineShowsWhateverTheMessages() {
+    /// A photo goes by its attachment's state, not its receipt (the peer's vault sends the receipt before it has the photo).
+    @Test func aPhotoStillSendingIsNotConfirmedEvenWithAReceipt() {
+        let sending = Self.out(delivered: true, attachment: AttachmentInfo(attID: "a", state: .sending))
+        let done = Self.out(delivered: true, attachment: AttachmentInfo(attID: "a", state: .delivered))
+        for (c, line) in [(Self.connection(.stale), ReachLine.outOfReach), (Self.connection(.active, held: true), .held)] {
+            #expect(MessageStatus.isNotConfirmed(sending, reach: .of(c)))
+            #expect(Self.state(c, [sending]).reachLine == line)
+            #expect(Self.state(c, [done]).reachLine == nil)
+        }
+        #expect(!MessageStatus.isNotConfirmed(sending, reach: .reachable))
+    }
+
+    @Test func theHeldLineShowsOnlyWhileAMessageIsNotConfirmed() {
         let held = Self.connection(.active, held: true)
-        #expect(Self.state(held, []).reachLine == .held)
+        #expect(Self.state(held, []).reachLine == nil)
+        #expect(Self.state(held, [Self.out(delivered: true)]).reachLine == nil)
         #expect(Self.state(held, [Self.out()]).reachLine == .held)
         #expect(Self.state(Self.connection(.active), [Self.out()]).reachLine == nil)
     }
@@ -129,5 +142,32 @@ import VettIDDataTesting
     @Test func staleWinsOverHeldInTheLine() {
         #expect(Self.state(Self.connection(.stale, held: true), [Self.out()]).reachLine == .outOfReach)
         #expect(Self.state(Self.connection(.stale, held: true), []).reachLine == nil)
+    }
+
+    /// The line follows the labels: it shows exactly when some outgoing message is displayed as "Not confirmed", for every
+    /// attachment state and receipt.
+    @Test func theLineFollowsTheDisplayedLabels() {
+        for c in [Self.connection(.stale), Self.connection(.active, held: true)] {
+            for s in AttachmentState.allCases {
+                for receipt in [false, true] {
+                    let m = Self.out(delivered: receipt, attachment: AttachmentInfo(attID: "a", state: s, reason: "x"))
+                    let shown = PhotoStatus.of(m.attachment!, outgoing: true, reach: .of(c))?.text == .notConfirmed
+                    #expect((Self.state(c, [m]).reachLine != nil) == shown, "\(s) \(receipt)")
+                }
+            }
+        }
+        let failed = Self.out(attachment: AttachmentInfo(attID: "a", state: .failed, reason: "x"))
+        #expect(Self.state(Self.connection(.stale), [failed]).reachLine == nil)
+    }
+
+    /// When `relay_held` ends the usual labels come back only if the connection is not `stale` either.
+    @Test func whenHeldEndsAStaleConnectionStaysNotConfirmed() {
+        #expect(MessageStatus.of(Self.out(), reach: .of(Self.connection(.stale, held: true))) == .notConfirmed)
+        #expect(MessageStatus.of(Self.out(), reach: .of(Self.connection(.stale))) == .notConfirmed)
+        #expect(MessageStatus.of(Self.out(), reach: .of(Self.connection(.active))) == .sent)
+        var s = Self.state(Self.connection(.active, held: true), [Self.out()])
+        #expect(s.reachLine == .held)
+        s.connection = Self.connection(.active)
+        #expect(s.reachLine == nil)
     }
 }

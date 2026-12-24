@@ -31,11 +31,12 @@ public enum MessageStatus: Equatable, Sendable {
         return reach == .reachable ? .sent : .notConfirmed
     }
 
-    /// Whether the message shows "Not confirmed" (what the chat's line counts). A message with an attachment goes by the
-    /// attachment's state (§10.5.1): only `preparing` and `sending` do; `delivered` and `failed` keep their own text.
+    /// Whether the message is displayed as "Not confirmed": derived from the label the message shows (a message with an
+    /// attachment, from the photo's own label, which goes by the attachment's state and not by its receipts, §10.5.1), so
+    /// the chat's line follows what is displayed.
     public static func isNotConfirmed(_ m: MessageInfo, reach: ConnectionReach) -> Bool {
-        guard m.outgoing, reach != .reachable else { return false }
-        if let a = m.attachment { return a.state == .preparing || a.state == .sending }
+        guard m.outgoing else { return false }
+        if let a = m.attachment { return PhotoStatus.of(a, outgoing: true, reach: reach)?.text == .notConfirmed }
         return of(m, reach: reach) == .notConfirmed
     }
 }
@@ -44,7 +45,7 @@ public enum MessageStatus: Equatable, Sendable {
 public enum ReachLine: Equatable, Sendable {
     /// `stale`, while a message shows "Not confirmed": in place of the inactive-connection text.
     case outOfReach
-    /// `relay_held` on a connection that is not `stale`: above the composer.
+    /// `relay_held` on a connection that is not `stale`, while a message shows "Not confirmed": above the composer.
     case held
 }
 
@@ -59,7 +60,7 @@ extension ConversationState {
         switch reach {
         case .reachable: nil
         case .outOfReach: hasNotConfirmed ? .outOfReach : nil
-        case .held: .held
+        case .held: hasNotConfirmed ? .held : nil
         }
     }
 }
