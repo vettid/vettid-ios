@@ -180,10 +180,17 @@ struct PhotoBubble: View {
     /// The caption as the bubble shows it (§10.8): cleaned, each line isolated; "" when nothing shows.
     private var caption: String { AuthContext.bubble(message.text) }
 
+    /// The line under the bubble, as the bubble shows it (and says it aloud) for the connection's [reach].
+    static func statusLine(_ message: MessageInfo, name: String, reach: ConnectionReach) -> (status: PhotoStatus, text: String)? {
+        guard let a = message.attachment, let status = PhotoStatus.of(a, outgoing: message.outgoing, reach: reach) else { return nil }
+        return (status, photoStatusText(status, name))
+    }
+
     var body: some View {
         if let a = message.attachment {
-            let status = PhotoStatus.of(a, outgoing: message.outgoing, reach: reach)
-            let statusText = status.map { photoStatusText($0, name) }
+            let line = Self.statusLine(message, name: name, reach: reach)
+            let status = line?.status
+            let statusText = line?.text
             VStack(alignment: message.outgoing ? .trailing : .leading, spacing: Spacing.xxs) {
                 picture(a, statusText)
                 if !caption.isEmpty {

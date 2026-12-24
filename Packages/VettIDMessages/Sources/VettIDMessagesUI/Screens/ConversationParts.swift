@@ -19,6 +19,10 @@ struct MessageList: View {
 
     static let outOfDateID = "calls_out_of_date_row"
 
+    /// The stale or held line appears (or changes) while the member is at the end: the list gets shorter, so it scrolls to the end
+    /// and the newest message's status stays in view; never when the member has scrolled up.
+    static func scrollsForLine(was: ReachLine?, now: ReachLine?, atEnd: Bool) -> Bool { now != nil && was != now && atEnd }
+
     /// "Calls may be out of date." scrolls into view when it comes and the member was at the end; never when they are reading
     /// older rows, nor on a return to the screen with it already up (a change only, as vettid-android).
     static func showsOutOfDate(was: Bool, now: Bool, atEnd: Bool) -> Bool { !was && now && atEnd }
@@ -78,6 +82,11 @@ struct MessageList: View {
                 case .toEnd(let last): withAnimation { proxy.scrollTo(last, anchor: .bottom) }
                 case .keep(let first): proxy.scrollTo(first, anchor: .top)
                 case .none: break
+                }
+            }
+            .onChange(of: state.reachLine) { was, now in
+                if Self.scrollsForLine(was: was, now: now, atEnd: atEnd), let last = state.rows.last?.id {
+                    withAnimation { proxy.scrollTo(last, anchor: .bottom) }
                 }
             }
             .onChange(of: state.callsOutOfDate) { was, now in
