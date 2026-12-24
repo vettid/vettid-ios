@@ -436,11 +436,12 @@ public final class FeedNotifier {
             postings = postings.filter { posted.contains($0.key) }
             postedAt = postedAt.filter { posted.contains($0.key) }
         }
-        // An update in place shows no banner (IOS-PLAN 0.1.95 §4.12): an earlier alerting add of the item still under way no
-        // longer tells the in-app banner that its notification shows one.
-        if n.update { forget([item.itemID]) } else { alerted.remove(item.itemID) }
+        // An update in place, or a passive notification, shows no banner (IOS-PLAN 0.1.95 §4.12): an earlier alerting add of the item
+        // still under way no longer tells the in-app banner that its notification shows one, and its answer is not this posting's.
+        let alerting = !n.update && category.level != .passive
+        if alerting { alerted.remove(item.itemID) } else { forget([item.itemID]) }
         let posting = postingCount
-        guard !n.update, category.level != .passive else {
+        guard alerting else {
             poster.post(n)
             return posting
         }
