@@ -10,6 +10,7 @@ public final class WakeRun: @unchecked Sendable {
     private let lock = NSLock()
     private var timer: DispatchSourceTimer?
     private var work: Task<Void, Never>?
+    private var expired = false
 
     /// [budget]: seconds the work gets before the wake's own content is handed over.
     public init(out: any WakeHandOver, budget: TimeInterval) {
@@ -29,14 +30,23 @@ public final class WakeRun: @unchecked Sendable {
             await work()
             self.finish()
         }
-        lock.withLock { self.work = task }
+        // An expiry that came before the task was kept still stops it.
+        let late = lock.withLock { () -> Bool in
+            self.work = task
+            return expired
+        }
+        if late { task.cancel() }
     }
 
     /// The deadline passed, or the system is about to end the extension: the wake's own content now (a hand-over already made stands),
-    /// and the work is told to stop.
+    /// and the work is told to stop (it is cancelled: ``WakeProcessor`` then reads nothing more for showing, adds nothing and records
+    /// nothing).
     public func expire() {
         _ = out.handOver(nil)
-        let task = lock.withLock { work }
+        let task = lock.withLock { () -> Task<Void, Never>? in
+            expired = true
+            return work
+        }
         task?.cancel()
     }
 
