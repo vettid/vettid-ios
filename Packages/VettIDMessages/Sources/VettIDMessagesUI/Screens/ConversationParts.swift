@@ -112,7 +112,7 @@ struct MessageList: View {
     @ViewBuilder private func message(_ m: MessageInfo) -> some View {
         if m.attachment != nil {
             PhotoBubble(
-                message: m, name: name, generation: state.photoGeneration, actions: actions.photos,
+                message: m, name: name, generation: state.photoGeneration, reach: Self.reach(state), actions: actions.photos,
                 onDelete: { actions.onAskDelete(m) }
             )
         } else {
@@ -134,13 +134,16 @@ struct MessageList: View {
         )
     }
 
-    /// An outgoing message's state: read, delivered, or sent; nil for an incoming one. [reach] is the connection's state
-    /// (stale, or `relay_held`) as the conversation knows it; the line does not use it yet: where a message the connection
-    /// cannot reach is told apart from "Sent" (VAULT-MESSAGING 0.100.30 §10.4) is here.
+    /// An outgoing message's state: read, delivered, "Not confirmed" (no receipt on a connection that is `stale` or held) or
+    /// sent; nil for an incoming one. The rule is ``MessageStatus``.
     static func status(_ m: MessageInfo, reach: ConnectionReach = .reachable) -> String? {
-        guard m.outgoing else { return nil }
-        if m.read { return MessagesStrings.statusRead }
-        return m.delivered ? MessagesStrings.statusDelivered : MessagesStrings.statusSent
+        guard let s = MessageStatus.of(m, reach: reach) else { return nil }
+        switch s {
+        case .read: return MessagesStrings.statusRead
+        case .delivered: return MessagesStrings.statusDelivered
+        case .sent: return MessagesStrings.statusSent
+        case .notConfirmed: return MessagesStrings.statusNotConfirmed
+        }
     }
 
     struct Day {

@@ -366,6 +366,39 @@
         }
       }
     },
+    "messages_status_not_confirmed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not confirmed"
+          }
+        }
+      }
+    },
+    "messages_out_of_reach": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is out of reach. Messages marked \"Not confirmed\" may not have arrived."
+          }
+        }
+      }
+    },
+    "messages_relay_held": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting to reach %@ at their vault's new address."
+          }
+        }
+      }
+    },
     "messages_status_read": {
       "extractionState": "manual",
       "localizations": {

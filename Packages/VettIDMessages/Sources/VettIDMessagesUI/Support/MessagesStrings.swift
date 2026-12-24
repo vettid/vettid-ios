@@ -101,6 +101,29 @@ enum MessagesStrings {
 
     static var statusDelivered: String { String(localized: "messages_status_delivered", defaultValue: "Delivered", bundle: .module) }
 
+    static var statusNotConfirmed: String {
+        String(localized: "messages_status_not_confirmed", defaultValue: "Not confirmed", bundle: .module)
+    }
+
+    /// The line of a `stale` connection while a message shows "Not confirmed" (VAULT-MESSAGING 0.100.30 §10.4). [name] is the
+    /// connection's name, isolated.
+    static func outOfReach(_ name: String) -> String {
+        String(
+            localized: "messages_out_of_reach",
+            defaultValue: "\(name) is out of reach. Messages marked \"Not confirmed\" may not have arrived.",
+            bundle: .module
+        )
+    }
+
+    /// The line of a connection with `relay_held` that is not `stale` (VAULT-MESSAGING §10.4, approved 2026-11-12).
+    static func held(_ name: String) -> String {
+        String(
+            localized: "messages_relay_held",
+            defaultValue: "Waiting to reach \(name) at their vault's new address.",
+            bundle: .module
+        )
+    }
+
     static var statusRead: String { String(localized: "messages_status_read", defaultValue: "Read", bundle: .module) }
 
     static func outgoingLabel(_ text: String, _ time: String, _ status: String) -> String {

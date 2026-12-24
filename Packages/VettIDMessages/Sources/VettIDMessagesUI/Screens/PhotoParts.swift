@@ -102,7 +102,7 @@ func photoStatusText(_ s: PhotoStatus, _ name: String) -> String {
 /// The lines that name nobody.
 private func plainStatusText(_ t: PhotoStatus.Text) -> String {
     let texts: [PhotoStatus.Text: String] = [
-        .sending: MessagesStrings.photoSending, .delivered: MessagesStrings.photoDelivered,
+        .sending: MessagesStrings.photoSending, .notConfirmed: MessagesStrings.statusNotConfirmed, .delivered: MessagesStrings.photoDelivered,
         .receiving: MessagesStrings.photoReceiving, .notSentBubble: MessagesStrings.photoNotSentBubble,
         .unconfirmed: MessagesStrings.photoUnconfirmed, .notDelivered: MessagesStrings.photoNotDelivered,
         .inFull: MessagesStrings.photoInFull, .inType: MessagesStrings.photoInType, .inNever: MessagesStrings.photoInNever,
@@ -160,6 +160,7 @@ struct PhotoBubble: View {
     let message: MessageInfo
     let name: String
     let generation: Int
+    let reach: ConnectionReach
     let actions: PhotoActions
     let onDelete: @MainActor () -> Void
     @State private var thumb: UIImage?
@@ -180,7 +181,7 @@ struct PhotoBubble: View {
 
     var body: some View {
         if let a = message.attachment {
-            let status = PhotoStatus.of(a, outgoing: message.outgoing)
+            let status = PhotoStatus.of(a, outgoing: message.outgoing, reach: reach)
             let statusText = status.map { photoStatusText($0, name) }
             VStack(alignment: message.outgoing ? .trailing : .leading, spacing: Spacing.xxs) {
                 picture(a, statusText)
