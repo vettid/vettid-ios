@@ -176,6 +176,15 @@ import VettIDPushSnapshot
         #expect(f.center.submittedHeld == [true], "submitted in the extra's own check section: \(f.center.submittedHeld)")
     }
 
+    /// An add the system never answers: the deadline's cancellation answers it, so the wake still ends.
+    @Test func aCancelledWaitForAnAnswerThatNeverComesEndsWithFalse() async {
+        let pending = WakeAddResult()
+        let wait = Task { await pending.value() }
+        try? await Task.sleep(for: .milliseconds(50))
+        wait.cancel()
+        #expect(await wait.value == false)
+    }
+
     @Test func anEraseAfterThePlanKeepsAnExtraThatNamesSomeoneFromBeingAdded() async throws {
         let coordination = ProbeCoordination()
         let f = try WakeFixture()
