@@ -66,6 +66,13 @@ import VettIDMessages
         #expect(!MessageList.scrollsForLine(was: .held, now: .held, atEnd: true))
     }
 
+    /// The line scrolls to the end marker, which no row has as its id, and not to the last row (the out-of-date row can stand below it).
+    @Test func theLineScrollsToTheEndMarkerNotTheLastRow() {
+        let state = Self.state(.active, held: true)
+        #expect(MessageList.lineTarget() == MessageList.endID)
+        #expect(!state.rows.map(\.id).contains(MessageList.lineTarget()) && MessageList.lineTarget() != MessageList.outOfDateID)
+    }
+
     // MARK: the photo bubble
 
     static let photo = MessageInfo(
@@ -79,31 +86,12 @@ import VettIDMessages
         #expect(PhotoBubble.statusLine(Self.photo, name: "Ada", reach: .reachable)?.text == "Sending")
     }
 
-    /// Rendered: the bubble's picture says the line aloud (the visible line is hidden from the accessibility tree).
-    @Test func theRenderedBubbleShowsNotConfirmed() {
-        func labels(_ reach: ConnectionReach) -> [String] {
-            let view = PhotoBubble(
-                message: Self.photo, name: "Ada", generation: 0, reach: reach, actions: PhotoActions(), onDelete: {}
-            )
-            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-            window.rootViewController = UIHostingController(rootView: view.vettIDTheme())
-            window.isHidden = false
-            window.layoutIfNeeded()
-            return Self.accessibilityLabels(window)
-        }
-        #expect(labels(.outOfReach).contains { $0.hasSuffix("Not confirmed") })
-        #expect(labels(.reachable).contains { $0.hasSuffix("Sending") })
-    }
-
-    static func accessibilityLabels(_ view: NSObject) -> [String] {
-        var out: [String] = []
-        if let l = view.accessibilityLabel, !l.isEmpty { out.append(l) }
-        if let v = view as? UIView { for sub in v.subviews { out += accessibilityLabels(sub) } }
-        let n = view.accessibilityElementCount()
-        if n != NSNotFound, n > 0 {
-            for i in 0..<n { if let e = view.accessibilityElement(at: i) as? NSObject { out += accessibilityLabels(e) } }
-        }
-        return out
+    /// The picture says the line aloud (the visible line is hidden from the accessibility tree). The label is read from the
+    /// bubble's own function: a hosted view in a unit test builds no accessibility tree to walk.
+    @Test func thePicturesLabelSaysTheLine() {
+        let out = PhotoBubble.pictureLabel(Self.photo, name: "Ada", reach: .outOfReach)
+        let reachable = PhotoBubble.pictureLabel(Self.photo, name: "Ada", reach: .reachable)
+        #expect(out.hasSuffix(". Not confirmed") && reachable.hasSuffix(". Sending"))
     }
 }
 #endif

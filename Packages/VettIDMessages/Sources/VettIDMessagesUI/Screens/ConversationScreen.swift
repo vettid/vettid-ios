@@ -202,8 +202,8 @@ struct Composer: View {
     }
 
     /// The `relay_held` line above the composer, which stays (a connection that is `stale` shows the other line, in place of
-    /// the composer). Only where there is a composer (chosen; not in the spec: §10.4 does not say what a held connection
-    /// that is neither active nor `stale` shows).
+    /// the composer). It shows only above a composer on an active connection; other inactive states keep their usual text.
+    /// Neither case should occur: a block ends the connection's waiting messages, and a service has no chat.
     static func heldLine(_ state: ConversationState, name: String) -> String? {
         state.reachLine == .held && !state.noComposer && state.active ? MessagesStrings.held(name) : nil
     }

@@ -14,10 +14,12 @@ struct MessageList: View {
     /// The end of the list is in view (it opens there).
     @State private var atEnd = true
 
-    /// How far the connection can be reached; carried to each bubble's line (``status(_:reach:)``).
-    static func reach(_ state: ConversationState) -> ConnectionReach { .of(state.connection) }
-
     static let outOfDateID = "calls_out_of_date_row"
+    /// The marker at the very end of the list, below the last row and the "Calls may be out of date." row.
+    static let endID = "messages_end"
+
+    /// Where the list scrolls when the stale or held line comes: the end marker, not the last row (the out-of-date row can stand below it).
+    static func lineTarget() -> String { endID }
 
     /// The stale or held line appears (or changes) while the member is at the end: the list gets shorter, so it scrolls to the end
     /// and the newest message's status stays in view; never when the member has scrolled up.
@@ -70,6 +72,7 @@ struct MessageList: View {
                     if state.callsOutOfDate { CallsOutOfDateLine().id(Self.outOfDateID) }
                     // Whether the member is at the end of the list (a lazy stack's rows appear and go as they scroll in and out).
                     Color.clear.frame(height: 1)
+                        .id(Self.endID)
                         .onAppear { atEnd = true }
                         .onDisappear { atEnd = false }
                 }
@@ -85,8 +88,8 @@ struct MessageList: View {
                 }
             }
             .onChange(of: state.reachLine) { was, now in
-                if Self.scrollsForLine(was: was, now: now, atEnd: atEnd), let last = state.rows.last?.id {
-                    withAnimation { proxy.scrollTo(last, anchor: .bottom) }
+                if Self.scrollsForLine(was: was, now: now, atEnd: atEnd) {
+                    withAnimation { proxy.scrollTo(Self.lineTarget(), anchor: .bottom) }
                 }
             }
             .onChange(of: state.callsOutOfDate) { was, now in
@@ -121,7 +124,7 @@ struct MessageList: View {
     @ViewBuilder private func message(_ m: MessageInfo) -> some View {
         if m.attachment != nil {
             PhotoBubble(
-                message: m, name: name, generation: state.photoGeneration, reach: Self.reach(state), actions: actions.photos,
+                message: m, name: name, generation: state.photoGeneration, reach: state.reach, actions: actions.photos,
                 onDelete: { actions.onAskDelete(m) }
             )
         } else {
@@ -131,7 +134,7 @@ struct MessageList: View {
 
     private func bubble(_ m: MessageInfo) -> some View {
         let time = MessageTimes.time(m.sentAt)
-        let status = Self.status(m, reach: Self.reach(state))
+        let status = Self.status(m, reach: state.reach)
         return MessageBubble(
             BubbleText.message(m.text),
             outgoing: m.outgoing,
