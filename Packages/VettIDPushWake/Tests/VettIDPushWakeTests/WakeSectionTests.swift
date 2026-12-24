@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 import VettIDNotify
@@ -176,13 +177,114 @@ import VettIDPushSnapshot
         #expect(f.center.submittedHeld == [true], "submitted in the extra's own check section: \(f.center.submittedHeld)")
     }
 
-    /// An add the system never answers: the deadline's cancellation answers it, so the wake still ends.
-    @Test func aCancelledWaitForAnAnswerThatNeverComesEndsWithFalse() async {
+    /// An add the system never answers: the deadline's cancellation answers it, so the wake still ends. The wait is bounded, so a
+    /// handler that does not answer fails the test instead of hanging it.
+    @Test func aCancelledWaitForAnAnswerThatNeverComesEndsWithFalse() throws {
         let pending = WakeAddResult()
-        let wait = Task { await pending.value() }
-        try? await Task.sleep(for: .milliseconds(50))
+        let got = Box<Bool?>(nil)
+        let done = DispatchSemaphore(value: 0)
+        let wait = Task {
+            let value = await pending.value()
+            got.update { $0 = value }
+            done.signal()
+        }
+        try waitUntilWaiting(pending)
         wait.cancel()
-        #expect(await wait.value == false)
+        #expect(done.wait(timeout: .now() + 3) == .success, "the cancellation answered the wait")
+        #expect(got.value == false)
+    }
+
+    @Test func aWaitThatIsAnsweredAfterItStartedEndsWithTheAnswer() throws {
+        let pending = WakeAddResult()
+        let got = Box<Bool?>(nil)
+        let done = DispatchSemaphore(value: 0)
+        Task {
+            let value = await pending.value()
+            got.update { $0 = value }
+            done.signal()
+        }
+        try waitUntilWaiting(pending)
+        pending.complete(true)
+        #expect(done.wait(timeout: .now() + 3) == .success)
+        #expect(got.value == true)
+    }
+
+    private func waitUntilWaiting(_ pending: WakeAddResult, _ seconds: TimeInterval = 3) throws {
+        let start = Date()
+        while !pending.isWaiting {
+            try #require(Date().timeIntervalSince(start) < seconds, "the wait started")
+            Thread.sleep(forTimeInterval: 0.005)
+        }
+    }
+
+    /// An extra that was submitted owes the sweep whatever the answer: the deadline answers `false` for an add the system may still
+    /// apply, and the app's erase landed in between.
+    @Test func anExtraSubmittedAndAnsweredFalseByTheDeadlineStillOwesTheSweepAfterAnErase() throws {
+        let coordination = ProbeCoordination()
+        let f = try WakeFixture()
+        try heldAndNamedMessage(f, coordination, erase: false)
+        let center = FakeCenter(delivered: ["vettid.item.named"])
+        center.completesEarly = false
+        let processor = processor(f, center: center, coordination)
+        let handed = Handed()
+        let run = WakeRun(out: handed, budget: 60)
+        // The app erases while the add is submitted, then the deadline fires: the wait is cancelled and answers false.
+        center.setOnAdd { [store = f.store] in
+            try? store.section { _ = try $0.invalidate() }
+            run.expire()
+        }
+        run.start { await processor.run(handed) }
+        #expect(waitFinished(f.relay))
+        #expect(center.added.count == 1)
+        #expect(center.removed.count >= 2, "swept after the invalidation and again after the add: \(center.removed)")
+        #expect(center.removed.last == ["vettid.item.named"])
+    }
+
+    /// The deadline's hand-over may come while the extra's keys are read: nothing is added then.
+    @Test func aHandOverWhileTheExtraIsReadAddsNothing() async throws {
+        let coordination = ProbeCoordination()
+        let f = try WakeFixture()
+        try heldAndNamedMessage(f, coordination, erase: false)
+        let out = Handed()
+        let key = HookKey()
+        // Armed at the extra's section (the fourth); fires at the n-th key read inside it.
+        coordination.before(4) { key.arm(afterReads: Self.readsBeforeTheExtrasRead) { _ = out.handOver(nil) } }
+        await processor(f, keys: key, coordination).run(out)
+        #expect(key.fired, "the hand-over came during the extra's read")
+        #expect(f.center.added.isEmpty, "nothing added after the hand-over: \(f.center.added.map(\.identifier))")
+    }
+
+    /// The reads of keys in the extra's section before its own read of the keys part.
+    private static let readsBeforeTheExtrasRead = 0
+
+    /// A key provider that runs a hook at one of the reads made after ``arm(afterReads:_:)``.
+    final class HookKey: SnapshotKeyProvider, @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = -1
+        private var target = 0
+        private var hook: (@Sendable () -> Void)?
+        private var ran = false
+        var fired: Bool { lock.withLock { ran } }
+
+        func arm(afterReads n: Int, _ hook: @escaping @Sendable () -> Void) {
+            lock.withLock {
+                count = 0
+                target = n
+                self.hook = hook
+            }
+        }
+
+        func key() throws -> SymmetricKey {
+            let run: (@Sendable () -> Void)? = lock.withLock {
+                guard count >= 0 else { return nil }
+                defer { count += 1 }
+                guard count == target, !ran else { return nil }
+                ran = true
+                return hook
+            }
+            run?()
+            return try FixedKey().key()
+        }
     }
 
     @Test func anEraseAfterThePlanKeepsAnExtraThatNamesSomeoneFromBeingAdded() async throws {
@@ -296,5 +398,23 @@ import VettIDPushSnapshot
         await processor(f, coordination).run(out)
         #expect(f.center.added.map(\.identifier) == ["vettid.owner_check.due"] && out.content == nil)
         #expect(try counts(f) == (0, 0))
+    }
+
+    /// Where the hand-over section fails, the fallback is claimed first: nothing else can claim it before the extras are recorded,
+    /// and a claim made in the recording section loses.
+    @Test func whenTheHandOverSectionFailsTheFallbackIsClaimedBeforeTheExtrasAreRecorded() async throws {
+        let f = try WakeFixture()
+        try heldAndLocking(f)
+        // Sections: the first read, the invalidation, the plan, the check of the extra, the hand-over (fails), the recording.
+        let coordination = WakeConsistencyTests.HookCoordination()
+        coordination.fail(5)
+        let out = Handed()
+        let claimed = Box<Bool?>(nil)
+        coordination.before(6) { claimed.update { $0 = out.handOver(nil) } }
+        await processor(f, coordination).run(out)
+        #expect(claimed.value == false, "the fallback was already claimed when the recording began")
+        #expect(out.content == nil && out.done)
+        #expect(f.center.added.map(\.identifier) == ["vettid.owner_check.due"])
+        #expect(try counts(f).handled == 1, "the extra is recorded")
     }
 }
