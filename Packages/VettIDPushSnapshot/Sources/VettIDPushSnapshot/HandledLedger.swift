@@ -132,10 +132,12 @@ public struct SnapshotSection {
         return try invalidate()
     }
 
-    /// The ledger: empty when there is none, when it does not open, or when it is another identity's.
-    public func ledger(identity: String, now: Date) throws -> HandledLedger {
+    /// The ledger: empty when there is none, when it does not open, or when it is another identity's. [pruning]: false keeps the
+    /// entries past their retention and beyond the bound: its answers at [now] are the same, except that an entry the bound would drop
+    /// still counts. The extension reads it so before its hand-over, and prunes only by its records, which come after.
+    public func ledger(identity: String, now: Date, pruning: Bool = true) throws -> HandledLedger {
         switch try store.load(HandledLedger.self, purpose: PushSnapshotStore.handledPurpose, name: PushSnapshotStore.handledName) {
-        case .part(let l) where l.identity == identity && l.version == HandledLedger.version: return l.pruned(now: now)
+        case .part(let l) where l.identity == identity && l.version == HandledLedger.version: return pruning ? l.pruned(now: now) : l
         case .part, .missing, .unreadable: return HandledLedger(identity: identity)
         }
     }
