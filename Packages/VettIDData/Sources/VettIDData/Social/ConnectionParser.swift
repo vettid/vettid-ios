@@ -86,7 +86,6 @@ public enum ConnectionParser {
         }
         i.isService = c.peerKind == "service"
         i.relayHeld = c.relayHeld
-        i.relayHeldSince = instant(c.relayHeldSince)
         return i
     }
 

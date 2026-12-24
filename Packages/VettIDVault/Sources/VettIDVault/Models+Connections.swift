@@ -33,8 +33,6 @@ public struct Connection: Sendable {
     /// (`{since: "<ts>"}`). Only its presence counts: any value but null is held, whatever its type, and an odd one never
     /// makes the row fail to read.
     public let relayHeld: Bool
-    /// Its `since`, when it is an object with a string `since`.
-    public let relayHeldSince: String?
 
     /// A `<connection>` object; nil without its `id` or `state`.
     public static func of(_ o: JsonObject) -> Connection? {
@@ -47,7 +45,7 @@ public struct Connection: Sendable {
             lastActiveAt: VaultJSON.string(o, "last_active_at"), version: VaultJSON.int(o, "version") ?? 0,
             alias: VaultJSON.string(o, "alias"), note: VaultJSON.string(o, "note"), tags: VaultJSON.strings(o, "tags"),
             favorite: VaultJSON.bool(o, "favorite") ?? false, archived: VaultJSON.bool(o, "archived") ?? false, asks: asks,
-            peerKind: VaultJSON.string(o, "peer_kind"), relayHeld: relayHeld(o), relayHeldSince: relayHeldSince(o)
+            peerKind: VaultJSON.string(o, "peer_kind"), relayHeld: relayHeld(o)
         )
     }
 
@@ -55,11 +53,6 @@ public struct Connection: Sendable {
         guard let v = o["relay_held"] else { return false }
         if case .null = v { return false }
         return true
-    }
-
-    private static func relayHeldSince(_ o: JsonObject) -> String? {
-        guard case .object(let h)? = o["relay_held"] else { return nil }
-        return VaultJSON.string(h, "since")
     }
 }
 

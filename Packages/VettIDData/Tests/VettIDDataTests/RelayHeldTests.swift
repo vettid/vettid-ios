@@ -15,7 +15,6 @@ import VettIDVault
     @Test func aListRowWithRelayHeldIsHeld() throws {
         let c = try info(#","relay_held":{"since":"2026-11-12T10:00:00Z"}"#)
         #expect(c.relayHeld)
-        #expect(c.relayHeldSince == ConnectionParser.instant("2026-11-12T10:00:00Z"))
     }
 
     @Test func aRowWithoutRelayHeldIsNotHeld() throws {
@@ -32,7 +31,6 @@ import VettIDVault
             let c = try info(extra)
             #expect(c.relayHeld && c.id == "c1" && c.state == .active, "\(extra)")
         }
-        #expect(try info(#","relay_held":{"since":7}"#).relayHeldSince == nil)
     }
 
     @Test func aNullRelayHeldIsNotHeld() throws {

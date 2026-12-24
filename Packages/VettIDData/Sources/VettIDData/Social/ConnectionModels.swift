@@ -98,8 +98,6 @@ public struct ConnectionInfo: Equatable, Sendable, Identifiable {
     /// The vault holds deposits to this connection (`relay_held`, VAULT-MESSAGING 0.90.0 §3.4.2 RK14, §10.4): only its
     /// presence counts. Refetched at `connection.changed`, whose `version` does not change for it.
     public var relayHeld = false
-    /// The time of its first refusal (`relay_held.since`), when the record carried a readable one.
-    public var relayHeldSince: Date?
 
     public init(id: String, name: String, state: ConnectionState) {
         self.id = id
