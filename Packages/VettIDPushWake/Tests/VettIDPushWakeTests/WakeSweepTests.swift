@@ -158,7 +158,7 @@ import VettIDRelay
 
     @Test func aSweepMadeBeforeTheCollectionDoesNotStandInForTheOneOwedAfterTheInvalidation() async throws {
         let f = try WakeFixture()
-        // No open part at the first read: it sweeps. The app opens the vault while the relay is awaited, and a held is collected.
+        // No open part at the first read: it sweeps, and finds nothing yet. The app opens the vault while the relay is awaited, and a held is collected.
         try f.held(messages: 1, requests: 0, msgID: "h-1")
         let center = FakeCenter()
         f.relay.onCollect = { [f] in

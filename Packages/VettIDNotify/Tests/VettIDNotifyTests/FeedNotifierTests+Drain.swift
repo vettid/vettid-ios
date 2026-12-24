@@ -88,8 +88,7 @@ extension FeedNotifierTests {
         }
     }
 
-    /// At the bound an add still unanswered does not hide the extension's notification, so a late-rejected add leaves a banner; the
-    /// screen in front still hides it.
+    /// At the bound an add still unanswered does not hide the extension's notification, so a late-rejected add leaves a banner.
     @Test func aHideAskWaitingForAnAddGivesUpAtTheBound() async {
         let w = World()
         w.poster.held = true
