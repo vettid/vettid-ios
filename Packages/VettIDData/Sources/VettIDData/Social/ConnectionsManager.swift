@@ -39,8 +39,10 @@ public final class ConnectionsManager: ConnectionsRepository, ConnectionRequests
     @ObservationIgnored var generation = 0
     /// Counts the events that set a connection's state (`stale`, `rekeyed`, `reconnected`).
     @ObservationIgnored var eventSeq = 0
-    /// The state such an event set, kept over a list read that started before the event (it answers what the vault said
-    /// before) and dropped by the first read that started after it (chosen; not in the spec).
+    /// The state such an event set, kept over any read (the list or one connection) that started before the event: it answers
+    /// what the vault said before, whenever it arrives. A read that started after the event is taken as it is. The mark stays
+    /// until the connection or the open vault is forgotten, so an older read that comes last cannot undo the event (chosen;
+    /// not in the spec).
     @ObservationIgnored var eventMarks: [String: EventMark] = [:]
     struct EventMark {
         let from: ConnectionState
@@ -211,14 +213,7 @@ public final class ConnectionsManager: ConnectionsRepository, ConnectionRequests
     /// A read that [started] (the ``eventSeq`` when it was asked) before a state event does not undo it.
     func take(_ read: ConnectionRead, asked: Set<String>, started: Int) {
         var next = read.connections.filter { $0.kind == "connection" }.map(ConnectionParser.connection)
-        for i in next.indices {
-            guard let mark = eventMarks[next[i].id] else { continue }
-            if started >= mark.seq {
-                eventMarks[next[i].id] = nil
-            } else if next[i].state == mark.from {
-                next[i].state = mark.to
-            }
-        }
+        for i in next.indices { next[i] = marked(next[i], started: started) }
         let kept = Set(next.map(\.id))
         // A connection read while the list was on its way (``connection(_:)``) stays; one the vault no longer lists that
         // was known when the list was asked for (removed on another device) goes, and takes its conversation with it.
@@ -241,14 +236,24 @@ public final class ConnectionsManager: ConnectionsRepository, ConnectionRequests
         }
         for id in gone {
             authentication[id] = nil
+            eventMarks[id] = nil
             onForget(id)
         }
     }
 
     public func connection(_ id: String) async throws -> ConnectionInfo {
         let g = generation
-        let c = ConnectionParser.connection(try await guarded { try await ops().connectionGet(id) })
+        let started = eventSeq
+        let c = marked(ConnectionParser.connection(try await guarded { try await ops().connectionGet(id) }), started: started)
         if g == generation { replace(c, addIfMissing: true) }
+        return c
+    }
+
+    /// [c] as read by a read that [started] at that ``eventSeq``: an event after it set the state the read still has.
+    func marked(_ c: ConnectionInfo, started: Int) -> ConnectionInfo {
+        guard let mark = eventMarks[c.id], started < mark.seq, c.state == mark.from else { return c }
+        var c = c
+        c.state = mark.to
         return c
     }
 
