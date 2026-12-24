@@ -388,7 +388,70 @@ final class FakeConnectionOps: ConnectionOps {
         try await m.refresh()
         ops.failing = ["list"]
         m.onEvent(event("connection.event", #"{"connection_id":"c1","event":"stale"}"#))
+        // The refresh the event spawned has run (and failed) before the state is checked.
+        #expect(await eventually { ops.calls.filter { $0 == "list" }.count == 2 })
+        await Task.yield()
         #expect(m.connections.map(\.state) == [.stale, .active])
+    }
+
+    /// A list read asked before `connection.event{stale}` and answered after it does not make the connection active again; a
+    /// read asked after the event says what the vault says.
+    @Test func aReadAskedBeforeTheStaleEventDoesNotUndoIt() async throws {
+        ops.connections = [Self.connection("c1")]
+        let m = manager()
+        try await m.refresh()
+        let gate = TestDeferred<Void>()
+        ops.listGate = gate
+        let reading = Task { try await m.refresh() }
+        #expect(await eventually { ops.calls.filter { $0 == "list" }.count == 2 })
+        ops.failing = ["list"]
+        m.onEvent(event("connection.event", #"{"connection_id":"c1","event":"stale"}"#))
+        #expect(m.connections.map(\.state) == [.stale])
+        gate.complete(())
+        try await reading.value
+        #expect(m.connections.map(\.state) == [.stale])
+        // A read asked after the event is the vault's word.
+        ops.failing = []
+        ops.listGate = nil
+        try await m.refresh()
+        #expect(m.connections.map(\.state) == [.active])
+    }
+
+    /// The same for the peer's rekey: a read asked before it, answering `stale`, does not undo it.
+    @Test func aReadAskedBeforeTheRekeyDoesNotUndoIt() async throws {
+        ops.connections = [Self.staleConnection("c1")]
+        let m = manager()
+        try await m.refresh()
+        let gate = TestDeferred<Void>()
+        ops.listGate = gate
+        let reading = Task { try await m.refresh() }
+        #expect(await eventually { ops.calls.filter { $0 == "list" }.count == 2 })
+        ops.failing = ["list"]
+        m.onEvent(event("connection.event", #"{"connection_id":"c1","event":"rekeyed"}"#))
+        gate.complete(())
+        try await reading.value
+        #expect(m.connections.map(\.state) == [.active])
+        ops.failing = []
+        ops.listGate = nil
+        try await m.refresh()
+        #expect(m.connections.map(\.state) == [.stale])
+    }
+
+    /// `sync.event{connection.changed}` re-reads the list: `relay_held` that comes, then goes, at the same `version`.
+    @Test func relayHeldComesAndGoesAtTheSameVersion() async throws {
+        let held = Self.connection("c1", version: 3).replacingOccurrences(
+            of: #""version":3"#, with: #""version":3,"relay_held":{"since":"2026-11-12T10:00:00Z"}"#
+        )
+        ops.connections = [Self.connection("c1", version: 3)]
+        let m = manager()
+        try await m.refresh()
+        #expect(m.connections.map(\.relayHeld) == [false])
+        ops.connections = [held]
+        m.onEvent(event("sync.event", #"{"kind":"connection.changed","connection_id":"c1","version":3}"#))
+        #expect(await eventually { m.connections.map(\.relayHeld) == [true] })
+        ops.connections = [Self.connection("c1", version: 3)]
+        m.onEvent(event("sync.event", #"{"kind":"connection.changed","connection_id":"c1","version":3}"#))
+        #expect(await eventually { m.connections.map(\.relayHeld) == [false] })
     }
 
     @Test func anUnrelatedEventLeavesStaleAsItIs() async throws {

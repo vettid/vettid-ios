@@ -37,6 +37,16 @@ public final class ConnectionsManager: ConnectionsRepository, ConnectionRequests
     /// Bumped whenever the connections read from the open vault are dropped: a list read before is not published (chosen;
     /// not in the spec).
     @ObservationIgnored var generation = 0
+    /// Counts the events that set a connection's state (`stale`, `rekeyed`, `reconnected`).
+    @ObservationIgnored var eventSeq = 0
+    /// The state such an event set, kept over a list read that started before the event (it answers what the vault said
+    /// before) and dropped by the first read that started after it (chosen; not in the spec).
+    @ObservationIgnored var eventMarks: [String: EventMark] = [:]
+    struct EventMark {
+        let from: ConnectionState
+        let to: ConnectionState
+        let seq: Int
+    }
     /// The same for the requests (``forgetRequests()``), apart from the connections'. Today the requests are dropped only
     /// with everything else (``forgetOpenVault()`` advances both), so the two move together; apart, a later drop of the
     /// requests alone would keep a read of the connections on its way.
@@ -107,6 +117,7 @@ public final class ConnectionsManager: ConnectionsRepository, ConnectionRequests
     public func forgetOpenVault(keepingAuthentication: Bool = false) {
         generation += 1
         connections = []
+        eventMarks = [:]
         if !keepingAuthentication { authentication = [:] }
         forgetRequests()
         onForgetAll()
@@ -160,11 +171,12 @@ public final class ConnectionsManager: ConnectionsRepository, ConnectionRequests
 
     func refresh(quietly: Bool) async throws {
         let g = generation
+        let started = eventSeq
         let asked = Set(connections.map(\.id))
         let o = quietly ? quietOps : ops
         let read = try await guarded { try await readConnections(o) }
         guard g == generation else { return }
-        take(read, asked: asked)
+        take(read, asked: asked, started: started)
         if let failure = read.authFailure { throw VaultFailures.map(failure) }
     }
 
@@ -196,8 +208,17 @@ public final class ConnectionsManager: ConnectionsRepository, ConnectionRequests
     /// `connection.authenticate.result`, §10.4, so a list read cannot say whether the last verdict was a key change;
     /// without the carry-over every re-read would silently drop a warning the member MUST be shown). States the list does
     /// not name are kept, except those of connections that went.
-    func take(_ read: ConnectionRead, asked: Set<String>) {
-        let next = read.connections.filter { $0.kind == "connection" }.map(ConnectionParser.connection)
+    /// A read that [started] (the ``eventSeq`` when it was asked) before a state event does not undo it.
+    func take(_ read: ConnectionRead, asked: Set<String>, started: Int) {
+        var next = read.connections.filter { $0.kind == "connection" }.map(ConnectionParser.connection)
+        for i in next.indices {
+            guard let mark = eventMarks[next[i].id] else { continue }
+            if started >= mark.seq {
+                eventMarks[next[i].id] = nil
+            } else if next[i].state == mark.from {
+                next[i].state = mark.to
+            }
+        }
         let kept = Set(next.map(\.id))
         // A connection read while the list was on its way (``connection(_:)``) stays; one the vault no longer lists that
         // was known when the list was asked for (removed on another device) goes, and takes its conversation with it.
@@ -337,6 +358,7 @@ public final class ConnectionsManager: ConnectionsRepository, ConnectionRequests
     func forget(_ id: String) {
         connections.removeAll { $0.id == id }
         authentication[id] = nil
+        eventMarks[id] = nil
         onForget(id)
     }
 
