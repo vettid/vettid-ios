@@ -94,15 +94,18 @@ extension StagingTests {
     /// Any VettID notification: the wake's own fallback, or what the notification service extension makes of it. The app is suspended
     /// when it is watched for, so any that shows is the wake's.
     private static var wakeMatch: NSPredicate {
-        // A notification's banner or its entry in the Notification Center (an `other` or a `cell`), not the app's icon or any text or
-        // button whose label holds the app's name.
+        // A notification's banner or its entry in the Notification Center, not the app's icon or any text or button whose label holds
+        // the app's name: an `other` or a `cell` on earlier iOS; on iOS 27.3 the notification's own view, `NotificationShortLookView`
+        // (its `ListCell` and `ShortLook.Platter.Content.Seamless` buttons and its title text also hold the name, and are not counted).
         NSPredicate(
-            format: "label CONTAINS[c] %@ AND (elementType == %d OR elementType == %d)", appName,
+            format: "label CONTAINS[c] %@ AND (identifier == %@ OR elementType == %d OR elementType == %d)", appName, shortLook,
             XCUIElement.ElementType.other.rawValue, XCUIElement.ElementType.cell.rawValue
         )
     }
     /// The app's name, as the notification's label starts with it.
     private static let appName = "VettID"
+    /// SpringBoard's identifier of a notification's view on iOS 27.3 (seen in the Notification Center; the banner is matched the same way).
+    private static let shortLook = "NotificationShortLookView"
     /// Whether [label] is the wake's fallback text (the title or the body), and not the extension's content.
     static func isFallback(_ label: String) -> Bool { label.localizedCaseInsensitiveContains(wakeText) }
 
