@@ -43,4 +43,91 @@ import VettIDDataTesting
         connections.connections = [Self.connection(.stale, held: true)]
         #expect(ConnectionReach.of(m.state.connection) == .outOfReach)
     }
+
+    // MARK: the message's line
+
+    static func out(delivered: Bool = false, read: Bool = false, attachment: AttachmentInfo? = nil) -> MessageInfo {
+        MessageInfo(
+            connectionID: "c1", messageID: "m", outgoing: true, text: "Hi", sentAt: Date(timeIntervalSince1970: 0),
+            delivered: delivered, read: read, attachment: attachment
+        )
+    }
+
+    @Test func anUndeliveredMessageIsNotConfirmedWhenOutOfReachOrHeld() {
+        #expect(MessageStatus.of(Self.out(), reach: .outOfReach) == .notConfirmed)
+        #expect(MessageStatus.of(Self.out(), reach: .held) == .notConfirmed)
+    }
+
+    @Test func aReceiptMakesItDeliveredOrReadAlsoWhenOutOfReach() {
+        for r in [ConnectionReach.outOfReach, .held] {
+            #expect(MessageStatus.of(Self.out(delivered: true), reach: r) == .delivered)
+            #expect(MessageStatus.of(Self.out(delivered: true, read: true), reach: r) == .read)
+        }
+    }
+
+    @Test func onAReachableConnectionItIsSent() {
+        #expect(MessageStatus.of(Self.out(), reach: .reachable) == .sent)
+        #expect(MessageStatus.of(Self.out(delivered: true), reach: .reachable) == .delivered)
+    }
+
+    @Test func anIncomingMessageHasNoLine() {
+        let m = MessageInfo(connectionID: "c1", messageID: "i", outgoing: false, text: "Hi", sentAt: Date(timeIntervalSince1970: 0))
+        #expect(MessageStatus.of(m, reach: .outOfReach) == nil)
+        #expect(!MessageStatus.isNotConfirmed(m, reach: .outOfReach))
+    }
+
+    // MARK: photos (VAULT-MESSAGING 0.100.30 §10.4 "Attachments")
+
+    @Test func aPhotoGoesByItsAttachmentsState() {
+        func photo(_ s: AttachmentState) -> MessageInfo { Self.out(attachment: AttachmentInfo(attID: "a", state: s)) }
+        func status(_ s: AttachmentState, _ r: ConnectionReach) -> PhotoStatus? {
+            PhotoStatus.of(AttachmentInfo(attID: "a", state: s, reason: "refused:rate"), outgoing: true, reach: r)
+        }
+        for s in [AttachmentState.preparing, .sending] {
+            #expect(status(s, .outOfReach) == PhotoStatus(.notConfirmed) && status(s, .held) == PhotoStatus(.notConfirmed))
+            #expect(status(s, .reachable) == PhotoStatus(.sending))
+            #expect(MessageStatus.isNotConfirmed(photo(s), reach: .outOfReach))
+        }
+        #expect(status(.delivered, .outOfReach) == PhotoStatus(.delivered))
+        #expect(status(.failed, .outOfReach) == PhotoStatus(.notDelivered, failed: true))
+        #expect(!MessageStatus.isNotConfirmed(photo(.delivered), reach: .outOfReach))
+        #expect(!MessageStatus.isNotConfirmed(photo(.failed), reach: .held))
+    }
+
+    // MARK: the chat's line
+
+    static func state(_ c: ConnectionInfo, _ messages: [MessageInfo]) -> ConversationState {
+        var s = ConversationState(connectionID: "c1")
+        s.connection = c
+        s.messages = messages
+        return s
+    }
+
+    @Test func theStaleLineShowsOnlyWhileAMessageIsNotConfirmed() {
+        let stale = Self.connection(.stale)
+        #expect(Self.state(stale, [Self.out()]).reachLine == .outOfReach)
+        #expect(Self.state(stale, []).reachLine == nil)
+        #expect(Self.state(stale, [Self.out(delivered: true)]).reachLine == nil)
+        #expect(Self.state(stale, [Self.out(delivered: true), Self.out()]).reachLine == .outOfReach)
+    }
+
+    @Test func theStaleLineCountsAPhotoStillSending() {
+        let stale = Self.connection(.stale)
+        let sending = Self.out(attachment: AttachmentInfo(attID: "a", state: .sending))
+        let failed = Self.out(attachment: AttachmentInfo(attID: "a", state: .failed, reason: "x"))
+        #expect(Self.state(stale, [sending]).reachLine == .outOfReach)
+        #expect(Self.state(stale, [failed]).reachLine == nil)
+    }
+
+    @Test func theHeldLineShowsWhateverTheMessages() {
+        let held = Self.connection(.active, held: true)
+        #expect(Self.state(held, []).reachLine == .held)
+        #expect(Self.state(held, [Self.out()]).reachLine == .held)
+        #expect(Self.state(Self.connection(.active), [Self.out()]).reachLine == nil)
+    }
+
+    @Test func staleWinsOverHeldInTheLine() {
+        #expect(Self.state(Self.connection(.stale, held: true), [Self.out()]).reachLine == .outOfReach)
+        #expect(Self.state(Self.connection(.stale, held: true), []).reachLine == nil)
+    }
 }
