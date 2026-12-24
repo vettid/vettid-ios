@@ -15,6 +15,8 @@ import VettIDPushSnapshot
         private var hooks: [Int: @Sendable () -> Void] = [:]
         private var everyEntry: (@Sendable (Int) -> Void)?
         var isHeld: Bool { lock.withLock { depth > 0 } }
+        /// The number of the section entered last.
+        var current: Int { lock.withLock { calls } }
         func before(_ n: Int, _ hook: @escaping @Sendable () -> Void) { lock.withLock { hooks[n] = hook } }
         /// Runs [hook] before every section, with the number of that section.
         func beforeEach(_ hook: @escaping @Sendable (Int) -> Void) { lock.withLock { everyEntry = hook } }
@@ -161,6 +163,17 @@ import VettIDPushSnapshot
         let extra = try #require(f.center.added.first)
         #expect(f.center.added.count == 1 && extra.names, "the extra carries a name: \(extra.identifier)")
         #expect(out.content?.identifier == "vettid.owner_check.due")
+    }
+
+    /// The extra is checked and submitted in the same section, the fourth: no section between them where an erase could land.
+    @Test func theExtraIsSubmittedInTheSectionThatCheckedIt() async throws {
+        let coordination = ProbeCoordination()
+        let f = try WakeFixture()
+        try heldAndNamedMessage(f, coordination, erase: false)
+        f.center.setHeldProbe { coordination.isHeld && coordination.current == 4 }
+        await processor(f, coordination).run(Handed())
+        #expect(f.center.added.count == 1)
+        #expect(f.center.submittedHeld == [true], "submitted in the extra's own check section: \(f.center.submittedHeld)")
     }
 
     @Test func anEraseAfterThePlanKeepsAnExtraThatNamesSomeoneFromBeingAdded() async throws {
