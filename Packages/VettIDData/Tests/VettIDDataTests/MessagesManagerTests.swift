@@ -374,8 +374,9 @@ final class FakeMessageOps: MessageOps {
 
     /// A read cancelled with its caller (the transport says `URLError(.cancelled)`): the call throws the cancellation, not a failure.
     @Test func aReadCancelledWithItsCallerThrowsTheCancellation() async throws {
-        ops.stored["c1"] = [FakeMessageOps.message("c1", "c1-m1")]
-        let known = [ConnectionInfo(id: "c1", name: "", state: .active)]
+        let ids = (1...8).map { "c\($0)" }
+        for id in ids { ops.stored[id] = [FakeMessageOps.message(id, "\(id)-m1")] }
+        let known = ids.map { ConnectionInfo(id: $0, name: "", state: .active) }
         ops.listDelay = .seconds(5)
         ops.cancelAsURLError = true
         let ops = ops, quiet = quiet
@@ -384,6 +385,20 @@ final class FakeMessageOps: MessageOps {
         for _ in 0..<200 where ops.calls.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
         task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(ops.calls.count <= MessagesManager.readsAtOnce, "no read started after the cancellation")
+    }
+
+    /// Several chats failing: the held failure is thrown, whatever its place (the member's next step is the owner check), as
+    /// vettid-android's.
+    @Test func theHeldFailureIsThrownFirst() async throws {
+        for id in ["c1", "c2"] { ops.stored[id] = [FakeMessageOps.message(id, "\(id)-m1")] }
+        let known = ["c1", "c2"].map { ConnectionInfo(id: $0, name: "", state: .active) }
+        ops.failingWith = ["c1": VaultFailure(.vaultUnavailable), "c2": VaultFailure(.ownerCheckRequired)]
+        let ops = ops, quiet = quiet
+        let m = MessagesManager(ops: { ops }, quietOps: { quiet }, connections: { known }, refreshConnections: {})
+        #expect(await kind { try await m.refreshConversations() } == .ownerCheckRequired)
+        ops.failingWith = ["c1": VaultFailure(.vaultUnavailable), "c2": VaultFailure(.other)]
+        #expect(await kind { try await m.refreshConversations() } == .vaultUnavailable, "else the first in order")
     }
 
     /// An active chat that fails cancels no other: the slower ones before and after it are taken in, and its failure is thrown
@@ -398,7 +413,7 @@ final class FakeMessageOps: MessageOps {
         let ops = ops, quiet = quiet
         let m = MessagesManager(ops: { ops }, quietOps: { quiet }, connections: { known }, refreshConnections: {})
         let thrown = await kind { try await m.refreshConversations() }
-        #expect(thrown != nil && thrown != .network, "the failure of c3")
+        #expect(thrown == VaultFailures.opFailure("bad_request", type: "message.list"), "the failure of c3")
         #expect(ids.filter { $0 != "c3" }.allSatisfy { m.messages($0).count == 1 }, "every other chat was read")
     }
 

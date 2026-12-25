@@ -120,10 +120,11 @@ public final class MessagesManager: MessagesRepository {
     /// after the other).
     static let readsAtOnce = 4
 
-    /// The newest page of each of [ids], at most ``readsAtOnce`` at a time. A failed read neither cancels nor stops the others: the
-    /// failure first in the list's order is thrown once every read has ended, unless [quietly]: then failures are left for the
-    /// screens to retry. In a read the member asks for, a failure every chat would meet (``meetsEveryChat(_:)``) starts no more
-    /// reads and cancels nothing under way (as vettid-android). A cancellation of the caller is thrown.
+    /// The newest page of each of [ids], at most ``readsAtOnce`` at a time. A failed read cancels none of the others, and stops
+    /// them only when every chat would meet it (``meetsEveryChat(_:)``, in a read the member asks for: no more reads start, those
+    /// under way end). Once every read has ended, the held failure is thrown if there is one, else the first in the list's order
+    /// (as vettid-android), unless [quietly]: then failures are left for the screens to retry. A cancellation of the caller starts
+    /// no more reads, and is thrown.
     private func loadNewest(of ids: [String], quietly: Bool) async throws {
         var failure: ReadFailure?
         var stopping = false
@@ -138,9 +139,10 @@ public final class MessagesManager: MessagesRepository {
             while let done = await group.next() {
                 if let done {
                     // A read cancelled with the caller is no failure of its own.
-                    if !(done.error is CancellationError), failure.map({ done.index < $0.index }) ?? true { failure = done }
+                    if !(done.error is CancellationError), Self.ranks(done, before: failure) { failure = done }
                     if !quietly, Self.meetsEveryChat(done.error) { stopping = true }
                 }
+                if Task.isCancelled { stopping = true }
                 // A quiet refresh tries every conversation, whatever failed; a read stops the ones not yet started at a failure
                 // every chat would meet.
                 if next < ids.count, quietly || !stopping {
@@ -153,6 +155,16 @@ public final class MessagesManager: MessagesRepository {
         try Task.checkCancellation()
         if !quietly, let failure { throw failure.error }
     }
+
+    /// Whether the failure of [read] is the one to throw rather than [current]: a held one first (the member's next step is the owner
+    /// check), else the first in the list's order.
+    private static func ranks(_ read: ReadFailure, before current: ReadFailure?) -> Bool {
+        guard let current else { return true }
+        let held = isHeld(read.error), heldNow = isHeld(current.error)
+        return held != heldNow ? held : read.index < current.index
+    }
+
+    private nonisolated static func isHeld(_ error: any Error) -> Bool { (error as? VaultFailure)?.kind == .ownerCheckRequired }
 
     /// Held, offline, signed out, paused, no answer, or a lock pending: every chat's read would meet it, so the chats out of reach
     /// are not waited for (a read with no answer takes about 90 s). Not `vaultUnavailable`: a vault restarting for its update
