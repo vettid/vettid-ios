@@ -58,9 +58,8 @@ import VettIDDataTesting
         let ids = (1...6).map { "a\($0)" }
         let list = [ConnectionInfo(id: "s1", name: "", state: .stale), ConnectionInfo(id: "s2", name: "", state: .stale)]
             + ids.map { ConnectionInfo(id: $0, name: "", state: .active) }
-        let chats = manager(list).chatIDs()
-        #expect(chats.ids == ids + ["s1", "s2"] && chats.outOfReachFrom == 6)
-        #expect(manager(known()).chatIDs().ids == ["a1", "s1"])
+        #expect(manager(list).chatIDs() == ids + ["s1", "s2"])
+        #expect(manager(known()).chatIDs() == ["a1", "s1"])
     }
 
     /// An active service's chat is not read at an unlock either: services are never listed.

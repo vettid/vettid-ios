@@ -103,32 +103,28 @@ public final class MessagesManager: MessagesRepository {
         pendingReceipts.removeAll { $0.connectionID == connectionID }
     }
 
-    /// The connections whose chats are read: the active ones, then those out of reach (`stale`) from [outOfReachFrom] on, so
-    /// that a chat out of reach never delays the others. Never a service, a pending or a blocked connection.
-    func chatIDs() -> (ids: [String], outOfReachFrom: Int) {
+    /// The connections whose chats are read: the active ones, then those out of reach (`stale`), so that a chat out of reach
+    /// never delays the others. Never a service, a pending or a blocked connection.
+    func chatIDs() -> [String] {
         let chats = connections().filter(\.hasChat)
-        let active = chats.filter { $0.state == .active }
-        return ((active + chats.filter { $0.state != .active }).map(\.id), active.count)
+        return (chats.filter { $0.state == .active } + chats.filter { $0.state != .active }).map(\.id)
     }
 
     /// The newest page of every active connection and every one out of reach, read only over the session already open;
     /// failures are left for the screens to retry.
     func refreshConversationsQuietly() async {
-        try? await loadNewest(of: chatIDs().ids, quietly: true)
+        try? await loadNewest(of: chatIDs(), quietly: true)
     }
 
     /// How many conversations' newest pages are read at once (chosen; not in the spec: vettid-android reads them one
     /// after the other).
     static let readsAtOnce = 4
 
-    /// The newest page of each of [ids], at most ``readsAtOnce`` at a time. A failure stops the reads not yet started and
-    /// is thrown once the ones under way ended, cancelled with it (of the failures that came before the others were cancelled, the
-    /// one first in the list's order), unless [quietly]:
-    /// then failures are left for the screens to retry. A cancellation of the caller is thrown.
-    /// A failed read of [ids] from [alongsideFrom] on (the chats out of reach) neither cancels nor stops the others: it is thrown
-    /// once every read has ended, unless an earlier one failed. One that every chat would meet (``meetsEveryChat(_:)``) starts
-    /// no more of them, and cancels nothing.
-    private func loadNewest(of ids: [String], quietly: Bool, alongsideFrom: Int = .max) async throws {
+    /// The newest page of each of [ids], at most ``readsAtOnce`` at a time. A failed read neither cancels nor stops the others: the
+    /// failure first in the list's order is thrown once every read has ended, unless [quietly]: then failures are left for the
+    /// screens to retry. In a read the member asks for, a failure every chat would meet (``meetsEveryChat(_:)``) starts no more
+    /// reads and cancels nothing under way (as vettid-android). A cancellation of the caller is thrown.
+    private func loadNewest(of ids: [String], quietly: Bool) async throws {
         var failure: ReadFailure?
         var stopping = false
         let read: @MainActor @Sendable (Int) async -> ReadFailure? = { [self] i in await readNewest(ids[i], i, quietly) }
@@ -141,18 +137,12 @@ public final class MessagesManager: MessagesRepository {
             }
             while let done = await group.next() {
                 if let done {
-                    // A read cancelled because another failed is no failure of its own.
+                    // A read cancelled with the caller is no failure of its own.
                     if !(done.error is CancellationError), failure.map({ done.index < $0.index }) ?? true { failure = done }
-                    if !quietly, done.index < alongsideFrom {
-                        stopping = true
-                        group.cancelAll()
-                    } else if !quietly, Self.meetsEveryChat(done.error) {
-                        // A chat out of reach: the ones not yet started are not, but the reads under way end by themselves.
-                        stopping = true
-                    }
+                    if !quietly, Self.meetsEveryChat(done.error) { stopping = true }
                 }
-                // A quiet refresh tries every conversation, whatever failed; a read stops the ones not yet started at the
-                // first failure of an active chat.
+                // A quiet refresh tries every conversation, whatever failed; a read stops the ones not yet started at a failure
+                // every chat would meet.
                 if next < ids.count, quietly || !stopping {
                     let i = next
                     group.addTask { await read(i) }
@@ -175,7 +165,7 @@ public final class MessagesManager: MessagesRepository {
 
     /// Whether every chat (``chatIDs()``) has its newest page loaded: a load error made while one was not no longer describes
     /// the list once it is (as vettid-android's `reloadFailure`).
-    public var allChatsLoaded: Bool { chatIDs().ids.allSatisfy { paging[$0] != nil } }
+    public var allChatsLoaded: Bool { chatIDs().allSatisfy { paging[$0] != nil } }
 
     /// A read of the newest page of one conversation that ended in [error].
     private struct ReadFailure: Sendable {
@@ -208,8 +198,7 @@ public final class MessagesManager: MessagesRepository {
         if connections().isEmpty { try await refreshConnections() }
         // One run for the active chats and those out of reach, the active ones first: the call returns, and so clears the
         // screen's error, only when every one of them was read, not after the active ones alone.
-        let chats = chatIDs()
-        try await loadNewest(of: chats.ids, quietly: false, alongsideFrom: chats.outOfReachFrom)
+        try await loadNewest(of: chatIDs(), quietly: false)
     }
 
     public func load(_ connectionID: String) async throws { try await load(connectionID, quietly: false, fresh: false) }
