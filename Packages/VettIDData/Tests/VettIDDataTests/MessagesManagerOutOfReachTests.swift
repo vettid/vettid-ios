@@ -38,11 +38,11 @@ import VettIDDataTesting
         store(["s1", "a1", "svc", "p", "b"])
         let m = manager(known())
         try await m.refreshConversations()
-        #expect(ops.calls == ["list:a1:100:", "list:s1:100:"], "the active first; no service, pending or blocked one")
+        #expect(Set(ops.calls) == ["list:a1:100:", "list:s1:100:"], "no service, pending or blocked one")
         #expect(m.conversations.map(\.id).sorted() == ["a1", "s1"])
         #expect(m.conversations.first { $0.id == "s1" }?.last?.messageID == "s1-m1")
         await m.refreshConversationsQuietly()
-        #expect(quiet.calls == ["list:a1:100:", "list:s1:100:"], "the background refresh reads the same chats")
+        #expect(Set(quiet.calls) == ["list:a1:100:", "list:s1:100:"], "the background refresh reads the same chats")
     }
 
     /// Someone out of reach with no messages is not listed; with some, they are.
@@ -53,14 +53,39 @@ import VettIDDataTesting
         #expect(m.conversations.map(\.id) == ["a1"])
     }
 
-    /// The active chats come first when the read is slow: the one out of reach never delays them.
+    /// The active chats are read first: the ones out of reach come after them in the reading order, whatever the list's order.
     @Test func theActiveChatsAreStartedBeforeTheOnesOutOfReach() async throws {
         let ids = (1...6).map { "a\($0)" }
-        store(ids + ["s1", "s2"])
         let list = [ConnectionInfo(id: "s1", name: "", state: .stale), ConnectionInfo(id: "s2", name: "", state: .stale)]
             + ids.map { ConnectionInfo(id: $0, name: "", state: .active) }
-        try await manager(list).refreshConversations()
-        #expect(ops.calls.prefix(6).allSatisfy { $0.hasPrefix("list:a") } && ops.calls.suffix(2).allSatisfy { $0.hasPrefix("list:s") })
+        let chats = manager(list).chatIDs()
+        #expect(chats.ids == ids + ["s1", "s2"] && chats.outOfReachFrom == 6)
+        #expect(manager(known()).chatIDs().ids == ["a1", "s1"])
+    }
+
+    /// An active service's chat is not read at an unlock either: services are never listed.
+    @Test func anActiveServicesChatIsNotRead() async throws {
+        var service = ConnectionInfo(id: "svc", name: "", state: .active)
+        service.isService = true
+        store(["svc", "a1"])
+        let m = manager([service, ConnectionInfo(id: "a1", name: "", state: .active)])
+        try await m.refreshConversations()
+        await m.refreshConversationsQuietly()
+        #expect(ops.calls == ["list:a1:100:"] && quiet.calls == ["list:a1:100:"])
+    }
+
+    /// A chat out of reach that fails does not cancel an active chat still being read: that one is taken in, and the failure is
+    /// thrown once it has.
+    @Test func aFailedChatOutOfReachDoesNotCancelAnActiveRead() async throws {
+        store(["s1", "a1"])
+        let m = manager(known())
+        ops.listDelay = .milliseconds(150)
+        ops.slowLists = ["a1"]
+        ops.failingLists = ["s1"]
+        await #expect(throws: (any Error).self) { try await m.refreshConversations() }
+        #expect(m.messages("a1").count == 1, "the active chat, not loaded before, was read to its end")
+        // While it keeps failing, every read says so: the screen's error stays.
+        await #expect(throws: (any Error).self) { try await m.refreshConversations() }
     }
 
     /// The failure of a read stays: the call that reads the chats does not answer before those out of reach were read too, and
