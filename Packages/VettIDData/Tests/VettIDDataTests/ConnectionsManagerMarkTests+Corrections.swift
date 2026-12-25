@@ -3,9 +3,6 @@ import Testing
 @testable import VettIDData
 import VettIDDataTesting
 
-// Event bodies and fixtures stay on one line each.
-// swiftlint:disable line_length
-
 /// An event's mark against reads that correct it, reads asked before the first list, and the count of a read taken when its
 /// calls are sent. Mirrors vettid-android `ActiveAgainTest` (`withLaterState`).
 extension ConnectionsManagerTests {
@@ -96,7 +93,9 @@ extension ConnectionsManagerTests {
         let ops = ops, now = now
         // The event's own re-read cannot open a session, so only the read asked before it speaks.
         let m = ConnectionsManager(
-            ops: { asking = true; try await opening?.value(); return ops }, quietOps: { throw URLError(.notConnectedToInternet) }, now: { now }
+            ops: { asking = true; try await opening?.value(); return ops },
+            quietOps: { throw URLError(.notConnectedToInternet) },
+            now: { now }
         )
         let gate = TestDeferred<Void>()
         opening = gate
