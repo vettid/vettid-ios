@@ -297,7 +297,8 @@ public final class FeedNotifier {
     /// Whether [id]'s arrival waits for the ledger's answer, or its `vote.result` for its list read, or its notification is being
     /// added to the center (posted only once it stands).
     private func awaitingOutcome(_ id: String) -> Bool {
-        adding[id] != nil || addingPassive[id] != nil || (!posted.contains(id) && (reading[id] != nil || asking.contains { $0.item.itemID == id }))
+        if adding[id] != nil || addingPassive[id] != nil { return true }
+        return !posted.contains(id) && (reading[id] != nil || asking.contains { $0.item.itemID == id })
     }
 
     /// Returns when [id]'s arrival is decided (posted, skipped or dropped), or after [wait].
