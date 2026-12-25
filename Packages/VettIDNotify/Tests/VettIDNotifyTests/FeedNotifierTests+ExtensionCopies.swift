@@ -116,6 +116,26 @@ extension FeedNotifierTests {
         w.releaseVotes()
     }
 
+    /// The app leaves the front and the vault locks within one hide wait, before the hide resumes: hidden, as for the lock alone
+    /// (the background alone gives the usual options).
+    @Test func theBackgroundThenALockWithinOneWaitHides() async {
+        let w = World()
+        w.lookup = true
+        w.delaysLedger = true
+        w.ledgerDelay = .seconds(30)
+        w.notified = ["f1"]
+        w.notifier.itemsChanged([unread("f1")])
+        w.arrive(unread("f1"))
+        let hide = Task { await hideF1(w, wait: .seconds(30)) }
+        await until { !w.notifier.hiding.isEmpty }
+        let started = ContinuousClock.now
+        w.active = false
+        w.notifier.backgrounded()
+        w.notifier.cleared()
+        #expect(await hide.value)
+        #expect(ContinuousClock.now - started < .seconds(5))
+    }
+
     private func hideF1(_ w: World, wait: Duration = .seconds(5)) async -> Bool {
         await w.notifier.hides(itemID: "f1", kind: "message.received", ref: "m1", connectionID: "c1", wait: wait)
     }
