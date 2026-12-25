@@ -77,6 +77,28 @@ struct NotificationsTests {
         #expect(await n.present(mark, id: "i1", level: .timeSensitive, posting: 1) == [])
     }
 
+    /// The extension's notification of a request whose item is read on another device during its wait: it goes (the item left the
+    /// unread state, so no banner names it), where one still unread is answered by the choice made.
+    @Test(arguments: [true, false]) func theExtensionsRequestReadDuringItsWaitGoes(_ read: Bool) async {
+        let n = Self.live()
+        let notifier = FeedNotifier(
+            poster: QuietPoster(), previews: { .names }, open: { true }, visible: { nil }, allowed: { true },
+            names: { FeedNames() }, messageText: { _, _ in nil }, refreshVotes: { true }, voteListWait: .milliseconds(10)
+        )
+        n.notifier = notifier
+        let kind = "connection.authenticate.requested"
+        let item = { (status: String) in
+            FeedItem(itemID: "i1", seq: 1, kind: kind, at: "2026-10-09T12:00:00Z", status: status, connectionID: "c1", ref: "a1")
+        }
+        notifier.itemsChanged([item("active")])
+        let mark = RequestMark(kind: kind, ref: "a1", connectionID: "c1")
+        let task = Task { await n.present(mark, id: "i1", level: .timeSensitive, posting: nil, extern: "sys-1") }
+        for _ in 0..<200 { await Task.yield() }
+        if read { notifier.itemsChanged([item("read")]) }
+        n.arrivals.choices.choose("auth:a1", .inApp)
+        #expect(await task.value == (read ? [] : [.list, .sound]))
+    }
+
     /// Unwired, nothing shows: the vault is taken as locked.
     @Test func unwiredNoInAppBannerShows() {
         let n = AppNotifications()
@@ -178,6 +200,7 @@ struct NotificationsTests {
         func remove(_ ids: [String]) {}
         func removeLeftovers() {}
         func removeExtensionCopies(ofItems itemIDs: Set<String>) {}
+        func removeExtensionSummaries(of categories: Set<NotifyCategory>) {}
     }
 
     /// The screen in front, as the notifier reads it.

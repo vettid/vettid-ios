@@ -57,7 +57,8 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// The posting of this process's notification [id] while it is still posted (the notifier's, read when a request's
     /// notification is answered); a notification replaced in place has another. Unwired: none, nothing is posted.
     var posting: @MainActor (String) -> Int? = { _ in nil }
-    private(set) var notifier: FeedNotifier?
+    /// The feed's notifier: set by ``start(vault:)`` (and by tests).
+    var notifier: FeedNotifier?
     /// The vault stopped being open (a lock, a hold, a wipe; ``FeedClearReason``): the push snapshot's open part is erased first and
     /// the notifications that carry names are removed after (IOS-PLAN §6.9, 0.1.98; ``removeNamed()``). Unset where there is no
     /// snapshot: the notifications go at once.

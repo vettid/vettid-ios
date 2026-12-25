@@ -32,6 +32,13 @@ import VettIDVault
 
         /// The extension's delivered notifications by item (arbitrary identifiers, as the system assigns).
         var extensionCopies: [String: String] = [:]
+        /// The extension's delivered summaries by category (arbitrary identifiers: a wake's main content).
+        var extensionSummaries: [NotifyCategory: String] = [:]
+        func removeExtensionSummaries(of categories: Set<NotifyCategory>) {
+            for c in categories.sorted(by: { $0.rawValue < $1.rawValue }) {
+                if let id = extensionSummaries.removeValue(forKey: c) { log.append("remove:\(id)") }
+            }
+        }
         func removeExtensionCopies(ofItems itemIDs: Set<String>) {
             for itemID in itemIDs.sorted() {
                 if let id = extensionCopies.removeValue(forKey: itemID) { log.append("remove:\(id)") }
@@ -526,6 +533,18 @@ import UserNotifications
         ]
         #expect(SystemNotificationPoster.itemIDs(delivered) == ["f1"])
         #expect(SystemNotificationPoster.itemID([SystemNotificationPoster.itemKey: "f2"]) == "f2")
+    }
+
+    /// The extension's summaries are found by its mark and the summary's category; the app's own notification and another
+    /// category's summary are not.
+    @Test func theExtensionsSummariesAreFoundByMarkAndCategory() {
+        let mark = PushPayload.extensionKey, key = PushPayload.summaryKey
+        let delivered: [(String, [AnyHashable: Any])] = [
+            ("sys-1", [mark: true, key: "messages"]), ("sys-2", [mark: true, key: "requests"]), ("own", [key: "messages"]),
+            ("sys-3", [mark: true, PushPayload.itemKey: "f1"]),
+        ]
+        #expect(SystemNotificationPoster.extensionSummaries(of: [.messages], delivered) == ["sys-1"])
+        #expect(SystemNotificationPoster.extensionSummaries(of: [], delivered).isEmpty)
     }
 }
 

@@ -165,6 +165,17 @@ import VettIDVault
         #expect(!"\(named)".contains("t") || "\(named)" == "WakeNotification(messages)")
     }
 
+    /// A summary carries its category, so that the app finds it when it is the wake's main content; a single item's does not.
+    @Test func aSummaryCarriesItsCategory() {
+        let two = [item("m1", "message.received", ref: "x1"), item("m2", "message.received", ref: "x2")]
+        let named = WakeContent.items(two, texts: [:], mode: open(.names), setting: .names)
+        #expect(named.notifications.first?.userInfo[PushPayload.summaryKey] as? String == "messages")
+        let pub = WakeContent.items(two, texts: [:], mode: open(.nothing), setting: .nothing)
+        #expect(pub.notifications.first?.userInfo[PushPayload.summaryKey] as? String == "messages", "the public form too")
+        let one = WakeContent.items([item("m1", "message.received", ref: "x1")], texts: [:], mode: open(.names), setting: .names)
+        #expect(one.notifications.first?.userInfo[PushPayload.summaryKey] == nil)
+    }
+
     @Test func everyNotificationIsMarkedAsTheExtensionsSoThatTheAppHidesItInFront() {
         for names in [true, false] {
             let n = WakeNotification(identifier: "i", category: .messages, title: "t", names: names, itemID: "m1")

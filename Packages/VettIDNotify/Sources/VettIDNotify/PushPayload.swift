@@ -40,6 +40,10 @@ public enum PushPayload: Equatable, Sendable {
     /// shows with the usual options, since the app's own notifier skips an item the extension notified.
     public static let extensionKey = "vettid.extension"
 
+    /// The `userInfo` key of the extension's summary of several items: its category's raw value. A summary that is a wake's main content
+    /// keeps the system's identifier, so the app finds it by this, with the extension's mark, once its category has no unread item.
+    public static let summaryKey = "vettid.summary"
+
     /// The identifier of the extension's notification of one feed item, and of its summary of several items of a category (the
     /// extension builds its identifiers by these, and the app removes them by these when an item is read).
     public static func extensionItemIdentifier(_ itemID: String) -> String { "vettid.item.\(itemID)" }

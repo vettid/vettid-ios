@@ -95,6 +95,58 @@ extension FeedNotifierTests {
         w.releaseVotes()
     }
 
+    /// The app leaves the front while a `vote.result`'s votes list is still being read: nothing is posted after the read, so the hide
+    /// answers at once, with the usual options.
+    @Test func aVoteResultsHideAnswersAtOnceWhenTheAppLeavesTheFront() async {
+        let w = World()
+        w.votesGated = true
+        w.voteWait = .seconds(30)
+        w.arrive(unread("v1", kind: "vote.result"))
+        await until { w.votesRelease != nil }
+        let hide = Task { await w.notifier.hides(itemID: "v1", kind: "vote.result", ref: "m1", connectionID: "c1", wait: .seconds(30)) }
+        await until { !w.notifier.hiding.isEmpty }
+        let started = ContinuousClock.now
+        w.active = false
+        w.notifier.backgrounded()
+        #expect(await hide.value == false)
+        #expect(ContinuousClock.now - started < .seconds(5), "answered before the read ended")
+        w.releaseVotes()
+    }
+
+    /// The app only inactive for a moment (Control Center) during the read: the hide still waits for it, since the app posts after it
+    /// once active again; the extension's notification is hidden, so one banner shows.
+    @Test func aVoteResultsHideStillWaitsWhileTheAppIsOnlyInactive() async {
+        let w = World()
+        w.votesSlow = .milliseconds(300)
+        w.arrive(unread("v1", kind: "vote.result"))
+        w.active = false
+        let hide = Task { await w.notifier.hides(itemID: "v1", kind: "vote.result", ref: "m1", connectionID: "c1", wait: .seconds(5)) }
+        await until { !w.notifier.hiding.isEmpty }
+        w.active = true
+        #expect(await hide.value, "the app posted it after the read")
+        #expect(w.poster.shown["v1"] != nil)
+    }
+
+    /// The app leaves the front and the vault locks within one hide wait, before the hide resumes: hidden, as for the lock alone
+    /// (the background alone gives the usual options).
+    @Test func theBackgroundThenALockWithinOneWaitHides() async {
+        let w = World()
+        w.lookup = true
+        w.delaysLedger = true
+        w.ledgerDelay = .seconds(30)
+        w.notified = ["f1"]
+        w.notifier.itemsChanged([unread("f1")])
+        w.arrive(unread("f1"))
+        let hide = Task { await hideF1(w, wait: .seconds(30)) }
+        await until { !w.notifier.hiding.isEmpty }
+        let started = ContinuousClock.now
+        w.active = false
+        w.notifier.backgrounded()
+        w.notifier.cleared()
+        #expect(await hide.value)
+        #expect(ContinuousClock.now - started < .seconds(5))
+    }
+
     private func hideF1(_ w: World, wait: Duration = .seconds(5)) async -> Bool {
         await w.notifier.hides(itemID: "f1", kind: "message.received", ref: "m1", connectionID: "c1", wait: wait)
     }
@@ -216,5 +268,18 @@ extension FeedNotifierTests {
         await until { w.poster.answers.count == 2 }
         w.poster.answers[1](false)
         #expect(await w.notifier.hides(itemID: "v1", kind: "vote.result", ref: "m1", connectionID: "c1", wait: .milliseconds(50)))
+    }
+
+    /// The extension's summary that is a wake's main content (the system's identifier): it goes once no unread item of its category
+    /// is left, and stays while one is; a summary of another category stays.
+    @Test func theExtensionsSummaryGoesOnceItsCategoryHasNoUnreadItem() {
+        let w = World()
+        w.poster.extensionSummaries = [.messages: "sys-sum-1", .requests: "sys-sum-2"]
+        w.notifier.itemsChanged([unread("f1"), unread("f2"), unread("g1", kind: "approval.pending")])
+        w.notifier.itemsChanged([unread("f1", status: "read"), unread("f2"), unread("g1", kind: "approval.pending")])
+        #expect(w.poster.extensionSummaries[.messages] == "sys-sum-1", "a message is still unread")
+        w.notifier.itemsChanged([unread("f1", status: "read"), unread("g1", kind: "approval.pending")])
+        #expect(w.poster.extensionSummaries == [.requests: "sys-sum-2"], "no unread message left: its summary goes; another stays")
+        #expect(w.poster.log.contains("remove:sys-sum-1"))
     }
 }
