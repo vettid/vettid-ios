@@ -347,7 +347,7 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         let postedAt = current.flatMap { notifier?.postedAt(id, posting: $0) }
         let note = BannerChoices.Note(
             kind: mark.kind, ref: mark.ref, connectionID: mark.connectionID, replay: mark.replay, update: level == .passive,
-            itemID: id, laterAsk: mark.laterAsk, postedAt: postedAt, posting: current
+            itemID: id, laterAsk: mark.laterAsk, postedAt: postedAt, posting: current, fromExtension: extern != nil
         )
         let answer = await arrivals.choices.answer(
             note, blocked: requestBlocked, active: { UIApplication.shared.applicationState == .active },

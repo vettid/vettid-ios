@@ -140,10 +140,13 @@ extension BannerChoices {
         /// The notifier's posting of [itemID] this notification is (``FeedNotifier/posting(_:)``): a replay's wait is settled
         /// only by its own posting's handoff.
         public var posting: Int?
+        /// The notification service extension's notification (a push), not the app's own: a wait that ends with the scene not
+        /// active gives it the usual options, since there a push must show (IOS-PLAN §4.12, from phase P).
+        public var fromExtension: Bool
 
         public init(
             kind: String, ref: String?, connectionID: String? = nil, replay: Bool = false, update: Bool = false,
-            itemID: String? = nil, laterAsk: Int? = nil, postedAt: Date? = nil, posting: Int? = nil
+            itemID: String? = nil, laterAsk: Int? = nil, postedAt: Date? = nil, posting: Int? = nil, fromExtension: Bool = false
         ) {
             self.kind = kind
             self.ref = ref
@@ -154,6 +157,7 @@ extension BannerChoices {
             self.count = laterAsk
             self.postedAt = postedAt
             self.posting = posting
+            self.fromExtension = fromExtension
         }
 
         /// The Approvals entry's key; nil for a notification that is not a request's.

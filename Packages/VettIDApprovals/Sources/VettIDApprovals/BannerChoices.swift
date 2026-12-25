@@ -371,7 +371,7 @@ public final class BannerChoices {
     /// update in place and a request that is not time-critical from arrival get the usual options; a choice made answers, and
     /// one the banner cannot show for with none made gets the usual options; otherwise the notification waits for its entry
     /// at most ``wait``, and then, if nothing blocks and it is still posted, answers by the choice made, or, the scene still
-    /// active, with the usual options (and the request gets no in-app banner later). A batch's later ask is judged by its own
+    /// active or the notification the extension's, with the usual options (and the request gets no in-app banner later). A batch's later ask is judged by its own
     /// change (``laterSeen(_:)``). The end of a wait is decided at once, as it ends, on the main actor: the gates are read then
     /// (also for a call cancelled during its wait, which records nothing).
     public func answer(
@@ -447,7 +447,7 @@ public final class BannerChoices {
         return await wait(for: key) { [weak self] how in
             guard let self else { return .usual }
             if blocked() || ended(note, key) || !posted() { return .remove }
-            return settle(key, how, active: active)
+            return settle(key, how, active: { active() || note.fromExtension })
         }
     }
 
@@ -456,6 +456,7 @@ public final class BannerChoices {
     /// §4.12 removes a notification whose wait ends with the scene inactive, which left no banner at all when the entry was
     /// kept while the scene was inactive). With no choice: a cancelled call gets the usual options and records nothing
     /// (chosen; not in the spec); else removed when the scene is not active, or the usual options, kept as the system banner.
+    /// The extension's notification counts as active here: a push must show (IOS-PLAN §4.12, from phase P).
     private func settle(_ key: String, _ how: WaitEnd, active: () -> Bool) -> Answer {
         if let c = choices[key] { return Self.answer(c) }
         if how == .cancelled { return .usual }
@@ -489,7 +490,8 @@ public final class BannerChoices {
             if blocked() || laterEnded(note, item, count) || !posted() { return .remove }
             if let a = laterKnown(note, item, count) { return a }
             if how == .cancelled { return .usual }
-            if !active() { return .remove }
+            // The app's own notification goes with the scene not active; the extension's, a push, must show (IOS-PLAN §4.12).
+            if !active(), !note.fromExtension { return .remove }
             return ranOut(note, item, count, listOnly: false)
         }
     }
