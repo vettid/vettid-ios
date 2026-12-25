@@ -85,9 +85,10 @@ public final class FeedNotifier {
     private var hideCount = 0
     /// How many times each item with a read under way was removed (or the feed forgotten) since it began; a read ending after one posts nothing.
     private var removals: [String: Int] = [:]
-    /// How many votes list reads (and the posts after them) are under way for a `vote.result`, by item: the item's notification is
-    /// not posted yet, but will be.
+    /// How many votes list reads (and the posts after them) are under way for a `vote.result`, by item, and of those ([liveReads]) how
+    /// many may still post (no removal since they began): a hide waits only for these.
     private var reading: [String: Int] = [:]
+    private var liveReads: [String: Int] = [:]
     private var waiters: [String: [CheckedContinuation<Bool, Never>]] = [:]
     /// Whether the iPhone's settings let a notification alert now (banners on), read when asked.
     private let canAlert: @MainActor () async -> Bool
@@ -230,22 +231,23 @@ public final class FeedNotifier {
         let refresh = refreshVotes
         let wait = voteListWait
         reading[item.itemID, default: 0] += 1
+        liveReads[item.itemID, default: 0] += 1
         let removedBefore = removals[item.itemID, default: 0]
         Task { [weak self] in
             let fresh = await Self.within(wait, refresh)
             // The item may have been read, archived or deleted, or the feed forgotten, while the list was read: no notification
             // is posted for it then.
-            if let self, self.removals[item.itemID, default: 0] == removedBefore {
-                self.deliver(item, votesFresh: fresh, replay: replay)
-            }
-            self?.readEnded(item.itemID)
+            let live = self?.removals[item.itemID, default: 0] == removedBefore
+            if live { self?.deliver(item, votesFresh: fresh, replay: replay) }
+            self?.readEnded(item.itemID, live: live)
         }
         return nil
     }
 
     /// A `vote.result`'s list read ended and its notification was posted, or dropped.
-    private func readEnded(_ id: String) {
-        if let n = reading[id], n > 1 { reading[id] = n - 1 } else { reading[id] = nil; removals[id] = nil }
+    private func readEnded(_ id: String, live: Bool) {
+        if live, let n = liveReads[id] { liveReads[id] = n > 1 ? n - 1 : nil }
+        if let n = reading[id], n > 1 { reading[id] = n - 1 } else { reading[id] = nil; removals[id] = nil; liveReads[id] = nil }
         resolveDecision(id)
         readEndedHook?(id)
     }
@@ -301,11 +303,11 @@ public final class FeedNotifier {
         return hidesNow(itemID: itemID, kind: kind, ref: ref, connectionID: connectionID, countingPosted: !unanswered)
     }
 
-    /// Whether [id]'s arrival waits for the ledger's answer, or its `vote.result` for its list read (only while the app is active: else
-    /// nothing is posted after it), or its notification is being added to the center (posted only once it stands).
+    /// Whether [id]'s arrival waits for the ledger's answer, or its `vote.result` for a list read that may still post (none after the
+    /// item left the list or the app left the front), or its notification is being added to the center (posted only once it stands).
     private func awaitingOutcome(_ id: String) -> Bool {
         if adding[id] != nil || addingPassive[id] != nil { return true }
-        return !posted.contains(id) && ((reading[id] != nil && active()) || asking.contains { $0.item.itemID == id })
+        return !posted.contains(id) && (liveReads[id] != nil || asking.contains { $0.item.itemID == id })
     }
 
     /// Returns when [id]'s arrival is decided (posted, skipped or dropped), or after [wait].
@@ -504,7 +506,10 @@ public final class FeedNotifier {
         let active = Set(activeItems.map(\.itemID))
         Set(hiding.values).filter { !active.contains($0) }.forEach(resolveDecision)
         forget(alerted.union(adding.keys).union(addingPassive.keys).union(waiters.keys).filter { !active.contains($0) })
-        for id in reading.keys where !active.contains(id) { removals[id, default: 0] += 1 }
+        for id in reading.keys where !active.contains(id) {
+            removals[id, default: 0] += 1
+            liveReads[id] = nil
+        }
         let droppedAsks = asking.filter { !active.contains($0.item.itemID) }.map(\.item.itemID)
         asking.removeAll { !active.contains($0.item.itemID) }
         for id in droppedAsks {
@@ -567,6 +572,7 @@ public final class FeedNotifier {
         Set(hiding.values).forEach(resolveDecision)
         forget(alerted.union(adding.keys).union(addingPassive.keys).union(waiters.keys))
         for id in reading.keys { removals[id, default: 0] += 1 }
+        liveReads = [:]
         if !all.isEmpty { poster.remove(all) }
         poster.removeLeftovers()
     }

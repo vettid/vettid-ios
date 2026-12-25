@@ -95,25 +95,36 @@ extension FeedNotifierTests {
         w.releaseVotes()
     }
 
-    /// The app not active while a `vote.result`'s votes list is still being read (it left the front during the wait, or was woken in
-    /// the background): nothing is posted after the read, so the hide answers at once, with the usual options.
-    @Test(arguments: [false, true]) func aVoteResultsHideAnswersAtOnceWhenTheAppIsNotActive(_ alreadyInactive: Bool) async {
+    /// The app leaves the front while a `vote.result`'s votes list is still being read: nothing is posted after the read, so the hide
+    /// answers at once, with the usual options.
+    @Test func aVoteResultsHideAnswersAtOnceWhenTheAppLeavesTheFront() async {
         let w = World()
         w.votesGated = true
         w.voteWait = .seconds(30)
         w.arrive(unread("v1", kind: "vote.result"))
         await until { w.votesRelease != nil }
-        if alreadyInactive { w.active = false }
-        let started = ContinuousClock.now
         let hide = Task { await w.notifier.hides(itemID: "v1", kind: "vote.result", ref: "m1", connectionID: "c1", wait: .seconds(30)) }
-        if !alreadyInactive {
-            await until { !w.notifier.hiding.isEmpty }
-            w.active = false
-            w.notifier.backgrounded()
-        }
+        await until { !w.notifier.hiding.isEmpty }
+        let started = ContinuousClock.now
+        w.active = false
+        w.notifier.backgrounded()
         #expect(await hide.value == false)
         #expect(ContinuousClock.now - started < .seconds(5), "answered before the read ended")
         w.releaseVotes()
+    }
+
+    /// The app only inactive for a moment (Control Center) during the read: the hide still waits for it, since the app posts after it
+    /// once active again; the extension's notification is hidden, so one banner shows.
+    @Test func aVoteResultsHideStillWaitsWhileTheAppIsOnlyInactive() async {
+        let w = World()
+        w.votesSlow = .milliseconds(300)
+        w.arrive(unread("v1", kind: "vote.result"))
+        w.active = false
+        let hide = Task { await w.notifier.hides(itemID: "v1", kind: "vote.result", ref: "m1", connectionID: "c1", wait: .seconds(5)) }
+        await until { !w.notifier.hiding.isEmpty }
+        w.active = true
+        #expect(await hide.value, "the app posted it after the read")
+        #expect(w.poster.shown["v1"] != nil)
     }
 
     /// The app leaves the front and the vault locks within one hide wait, before the hide resumes: hidden, as for the lock alone
