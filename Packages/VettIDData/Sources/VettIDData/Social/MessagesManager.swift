@@ -126,7 +126,8 @@ public final class MessagesManager: MessagesRepository {
     /// one first in the list's order), unless [quietly]:
     /// then failures are left for the screens to retry. A cancellation of the caller is thrown.
     /// A failed read of [ids] from [alongsideFrom] on (the chats out of reach) neither cancels nor stops the others: it is thrown
-    /// once every read has ended, unless an earlier one failed.
+    /// once every read has ended, unless an earlier one failed. One that every chat would meet (``meetsEveryChat(_:)``) starts
+    /// no more of them, and cancels nothing.
     private func loadNewest(of ids: [String], quietly: Bool, alongsideFrom: Int = .max) async throws {
         var failure: ReadFailure?
         var stopping = false
@@ -145,6 +146,9 @@ public final class MessagesManager: MessagesRepository {
                     if !quietly, done.index < alongsideFrom {
                         stopping = true
                         group.cancelAll()
+                    } else if !quietly, Self.meetsEveryChat(done.error) {
+                        // A chat out of reach: the ones not yet started are not, but the reads under way end by themselves.
+                        stopping = true
                     }
                 }
                 // A quiet refresh tries every conversation, whatever failed; a read stops the ones not yet started at the
@@ -159,6 +163,19 @@ public final class MessagesManager: MessagesRepository {
         try Task.checkCancellation()
         if !quietly, let failure { throw failure.error }
     }
+
+    /// Held, offline, signed out, paused, no answer, or a lock pending: every chat's read would meet it, so the chats out of reach
+    /// are not waited for (a read with no answer takes about 90 s). Not `vaultUnavailable`: a vault restarting for its update
+    /// fails the first read, and the others may well load (as vettid-android).
+    nonisolated static func meetsEveryChat(_ error: any Error) -> Bool {
+        guard let f = error as? VaultFailure else { return false }
+        if f.code == VaultManager.codeLockPending { return true }
+        return [.ownerCheckRequired, .network, .offline, .unauthorized, .servicePaused, .noResponse].contains(f.kind)
+    }
+
+    /// Whether every chat (``chatIDs()``) has its newest page loaded: a load error made while one was not no longer describes
+    /// the list once it is (as vettid-android's `reloadFailure`).
+    public var allChatsLoaded: Bool { chatIDs().ids.allSatisfy { paging[$0] != nil } }
 
     /// A read of the newest page of one conversation that ended in [error].
     private struct ReadFailure: Sendable {

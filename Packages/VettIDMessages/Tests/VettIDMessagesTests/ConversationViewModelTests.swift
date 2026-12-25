@@ -304,6 +304,7 @@ import VettIDDataTesting
 @Observable
 final class SlowReads: MessagesRepository {
     var connections: [ConnectionInfo] = []
+    var allChatsLoaded = true
     var byConnection: [String: [MessageInfo]] = [:]
     private(set) var started = 0
     private(set) var maxConcurrent = 0

@@ -66,8 +66,8 @@ public struct ConversationScreen: View {
                 CenteredTitle(name)
                 ConversationBody(state: state, name: isolated, actions: actions)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // A read that failed with messages shown: they stay, and the failure is said with "Try again".
-                if let error = state.loadError, !state.messages.isEmpty {
+                // A read that failed with messages or call lines shown: they stay, and the failure is said with "Try again".
+                if let error = state.loadError, ConversationBody.failureBelow(state) {
                     ConversationBody.loadFailure(error, actions: actions)
                         .padding(.horizontal, Spacing.gutter).padding(.vertical, Spacing.s)
                 }
@@ -154,6 +154,10 @@ struct ConversationBody: View {
     static func phase(_ state: ConversationState) -> ListPhase {
         ListPhase.of(loading: state.loading, empty: state.messages.isEmpty && state.calls.isEmpty, failed: state.loadError != nil)
     }
+
+    /// Whether a failed read is said below the conversation: its messages or call lines are shown (with neither, the body
+    /// says it in their place).
+    static func failureBelow(_ state: ConversationState) -> Bool { phase(state).failedAbove(failed: state.loadError != nil) }
 
     /// An empty chat with someone out of reach (the connection is `stale`): it only says there are no messages yet.
     static func emptyOutOfReach(_ state: ConversationState) -> Bool { state.connection?.state == .stale }

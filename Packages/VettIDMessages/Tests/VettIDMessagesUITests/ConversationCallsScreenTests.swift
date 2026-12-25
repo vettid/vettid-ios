@@ -88,6 +88,19 @@ import VettIDUI
         #expect(ConversationScreen.videoCallAction(state(), ConversationActions()) == nil, "a screen without the action")
     }
 
+    /// A failed read is said below call lines with no message, as below messages; with neither, the body says it.
+    @Test func aFailedReadIsSaidBelowCallLines() {
+        var s = state(calls: [call("k1", .missed)])
+        s.messages = []
+        #expect(!ConversationBody.failureBelow(s), "no failure")
+        s.loadError = .network
+        #expect(ConversationBody.failureBelow(s) && ConversationBody.phase(s) == .rows)
+        s.calls = []
+        #expect(!ConversationBody.failureBelow(s) && ConversationBody.phase(s) == .failed, "the body says it")
+        s.messages = state().messages
+        #expect(ConversationBody.failureBelow(s))
+    }
+
     /// The calls' rows are in the list with the messages, by day; a conversation with only a call is not empty.
     @Test func theRowsAreInTheListByDay() {
         var calendar = Calendar(identifier: .gregorian)

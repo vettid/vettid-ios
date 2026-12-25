@@ -15,6 +15,7 @@ public final class FakeMessages: MessagesRepository {
     public var connections: [ConnectionInfo] = []
     /// The messages by connection, oldest first.
     public var byConnection: [String: [MessageInfo]] = [:]
+    public var allChatsLoaded = true
     /// Older pages ``loadOlder(_:)`` puts before the loaded messages, one per call, by connection.
     public var olderPages: [String: [[MessageInfo]]] = [:]
     private var sent = 0

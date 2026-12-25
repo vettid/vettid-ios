@@ -92,6 +92,29 @@ enum Samples {
         #expect(m.state.error == .noResponse && m.state.conversations.count == 1 && !m.state.loading)
     }
 
+    /// An error that came while a chat was not loaded goes once every chat is (the quiet refresh, a later page); one that came
+    /// with every chat loaded stays.
+    @Test func theErrorClearsOnceEveryChatIsLoaded() async {
+        fake.connections = [Samples.connection("c1")]
+        fake.byConnection = ["c1": [Samples.message("m1", at: 100)]]
+        let m = await model()
+        fake.allChatsLoaded = false
+        fake.fail["refreshConversations"] = VaultFailure(.network)
+        m.refresh()
+        await m.settle()
+        #expect(m.state.error == .network)
+        fake.allChatsLoaded = true
+        await waitFor { m.state.error == nil }
+        fake.allChatsLoaded = false
+        for _ in 0..<10 { await Task.yield() }
+        #expect(m.state.error == nil, "a chat unloaded again (a new connection, a lock) does not bring it back")
+        fake.allChatsLoaded = true
+        fake.fail["refreshConversations"] = VaultFailure(.network)
+        m.refresh()
+        await m.settle()
+        #expect(m.state.error == .network, "failed with every chat loaded: it stays")
+    }
+
     /// A chat out of reach that keeps failing keeps the error up at each refresh, with the chats listed.
     @Test func theErrorStaysWhileAChatOutOfReachKeepsFailing() async {
         fake.connections = [Samples.connection("c1"), Samples.connection("s1", state: .stale)]
