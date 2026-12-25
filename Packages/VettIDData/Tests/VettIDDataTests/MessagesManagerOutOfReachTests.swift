@@ -106,6 +106,21 @@ import VettIDDataTesting
         try await m.refreshConversations()
     }
 
+    /// Every chat is loaded once each has its newest page, those out of reach included, and no longer after a lock; with no
+    /// chat at all, every one is.
+    @Test func allChatsLoadedFollowsTheChatsPages() async throws {
+        store(["s1", "a1"])
+        let m = manager(known())
+        #expect(!m.allChatsLoaded)
+        try await m.load("a1")
+        #expect(!m.allChatsLoaded, "the chat out of reach is not loaded yet")
+        await m.refreshConversationsQuietly()
+        #expect(m.allChatsLoaded)
+        m.forgetOpenVault()
+        #expect(!m.allChatsLoaded)
+        #expect(manager([]).allChatsLoaded)
+    }
+
     /// An active chat and eight out of reach, every one stored.
     func many() -> [ConnectionInfo] {
         store(["a1"] + (1...8).map { "s\($0)" })
@@ -125,7 +140,7 @@ import VettIDDataTesting
         ops.failingWith = Dictionary(uniqueKeysWithValues: (1...8).map { ("s\($0)", failure) })
         let thrown = await #expect(throws: VaultFailure.self) { try await m.refreshConversations() }
         #expect(thrown?.kind == failure.kind && thrown?.code == failure.code)
-        #expect(ops.calls.count < 9, "the reads after the failure were not started")
+        #expect(ops.calls.count <= 5, "the reads after the failure were not started")
         #expect(m.messages("a1").count == 1)
     }
 

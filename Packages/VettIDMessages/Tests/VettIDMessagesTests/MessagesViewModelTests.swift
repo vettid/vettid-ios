@@ -104,7 +104,11 @@ enum Samples {
         await m.settle()
         #expect(m.state.error == .network)
         fake.allChatsLoaded = true
-        #expect(m.state.error == nil, "every chat was read since")
+        await waitFor { m.state.error == nil }
+        fake.allChatsLoaded = false
+        for _ in 0..<10 { await Task.yield() }
+        #expect(m.state.error == nil, "a chat unloaded again (a new connection, a lock) does not bring it back")
+        fake.allChatsLoaded = true
         fake.fail["refreshConversations"] = VaultFailure(.network)
         m.refresh()
         await m.settle()

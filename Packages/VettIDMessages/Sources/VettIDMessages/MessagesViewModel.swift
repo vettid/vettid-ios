@@ -55,9 +55,10 @@ public final class MessagesViewModel {
     private var local = MessagesState()
     /// Counts the reads started: only the latest one's answer is applied.
     @ObservationIgnored private var reads = 0
-    /// The error shown came while a chat was not loaded: it goes once every chat is (a later page, the quiet refresh), as
-    /// vettid-android's. One that came with every chat loaded stays until the next read.
-    private var errorWhileUnloaded = false
+    /// The error shown came while a chat was not loaded: it goes, once, when every chat is (a later page, the quiet refresh),
+    /// as vettid-android's, and does not come back when a chat is unloaded again. One that came with every chat loaded stays
+    /// until the next read.
+    @ObservationIgnored private var errorWhileUnloaded = false
 
     /// [ownerChecks]: a list refused because the daily check was due reads again by itself once a check passes, as
     /// vettid-android's.
@@ -65,6 +66,7 @@ public final class MessagesViewModel {
         self.messages = messages
         self.ownerChecks = ownerChecks
         refresh()
+        follows.add(follow(self, read: { $0.messages.allChatsLoaded }, apply: { $0.onAllChatsLoaded($1) }))
         if ownerChecks != nil {
             follows.add(follow(self, read: { $0.ownerChecks?.ownerCheck }, apply: { $0.onOwnerCheck($1) }))
         }
@@ -75,6 +77,12 @@ public final class MessagesViewModel {
         follows.cancelAll()
     }
 
+    private func onAllChatsLoaded(_ loaded: Bool) {
+        guard loaded, errorWhileUnloaded else { return }
+        errorWhileUnloaded = false
+        local.error = nil
+    }
+
     private func onOwnerCheck(_ v: OwnerCheckView?) {
         guard v?.state == .ok, local.error == .ownerCheckRequired else { return }
         refresh()
@@ -82,7 +90,6 @@ public final class MessagesViewModel {
 
     public var state: MessagesState {
         var s = local
-        if errorWhileUnloaded, messages.allChatsLoaded { s.error = nil }
         let all = messages.conversations.filter { !$0.connection.isService }
         s.conversations = all.filter { (!s.unreadOnly || $0.unread > 0) && $0.matches(s.query) }
         s.noConnections = !all.contains { $0.connection.state == .active }
