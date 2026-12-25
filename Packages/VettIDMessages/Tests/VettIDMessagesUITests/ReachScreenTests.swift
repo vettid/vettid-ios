@@ -47,10 +47,10 @@ import VettIDMessages
     /// An empty chat opened from the page of someone out of reach says only that there are no messages yet: no "Say hello", and
     /// nothing at all over a failed read (its notice says so).
     @Test func anEmptyChatOutOfReachIsNotSayHello() {
-        let stale = Self.state(.stale, messages: [])
+        var stale = Self.state(.stale, messages: [])
+        stale.loading = false
         #expect(ConversationBody.phase(stale) == .empty && ConversationBody.emptyOutOfReach(stale))
-        #expect(!ConversationBody.emptyOutOfReach(Self.state(.active, messages: [])))
-        #expect(!ConversationBody.emptyOutOfReach(Self.state(.blocked, messages: [])))
+        for other in [ConnectionState.active, .blocked] { #expect(!ConversationBody.emptyOutOfReach(Self.state(other, messages: []))) }
         var failed = stale
         failed.loadError = .network
         #expect(ConversationBody.phase(failed) == .failed)
