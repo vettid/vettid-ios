@@ -497,9 +497,8 @@ public final class FeedNotifier {
     /// The feed's items now (``FeedManager/onItems``): those read, archived or deleted here or on another device go, the
     /// notification service extension's notifications of each included: its item's, found by the extension's mark and the item's key
     /// since its identifier is the system's; its extras'; and the summary of its category posted as an extra, once no unread item of the
-    /// category is left (a summary holds several items and says nothing of which, so it stays while any is unread). A summary that is
-    /// a wake's main content keeps the system's identifier and carries no item key: it is not found here, and goes when the app leaves
-    /// the front or the vault locks. A hide still waiting on such an item ends at once, and hides (``leftUnread(_:)``).
+    /// category is left (a summary holds several items and says nothing of which, so it stays while any is unread); one that is a wake's
+    /// main content, by the mark and its category. A hide still waiting on such an item ends at once, and hides (``leftUnread(_:)``).
     public func itemsChanged(_ items: [FeedItem]) {
         let activeItems = items.filter { $0.status == FeedManager.statusActive }
         let active = Set(activeItems.map(\.itemID))
@@ -529,17 +528,15 @@ public final class FeedNotifier {
         notKnownShown.subtract(gone)
         var ids = gone.sorted()
         let stillActive = Set(activeItems.compactMap { NotificationMapping.category($0) })
-        for item in left {
-            ids.append(PushPayload.extensionItemIdentifier(item.itemID))
-            if let category = NotificationMapping.category(item), !stillActive.contains(category) {
-                ids.append(PushPayload.extensionSummaryIdentifier(category))
-            }
-        }
+        let summaries = Set(left.compactMap { NotificationMapping.category($0) }).subtracting(stillActive)
+        ids += left.map { PushPayload.extensionItemIdentifier($0.itemID) } + summaries.sorted { $0.rawValue < $1.rawValue }
+            .map(PushPayload.extensionSummaryIdentifier)
         var seen = Set<String>()
         ids = ids.filter { seen.insert($0).inserted }
         if !ids.isEmpty { poster.remove(ids) }
         let copies = gone.union(left.map(\.itemID))
         if !copies.isEmpty { poster.removeExtensionCopies(ofItems: copies) }
+        if !summaries.isEmpty { poster.removeExtensionSummaries(of: summaries) }
     }
 
     /// The feed was forgotten (``FeedManager/onCleared``: the vault locked, was held or wiped), or the app lock covers the app: no

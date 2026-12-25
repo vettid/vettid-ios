@@ -126,7 +126,8 @@ public enum WakeContent {
             return WakeBuild(
                 notifications: [
                     WakeNotification(
-                        identifier: PushPayload.extensionSummaryIdentifier(category), category: category, title: category.publicTitle
+                        identifier: PushPayload.extensionSummaryIdentifier(category), category: category, title: category.publicTitle,
+                        summary: true
                     )
                 ],
                 notified: notified
@@ -177,14 +178,16 @@ public enum WakeContent {
         let n = shown.count
         let messages = shown.allSatisfy { $0.item.kind == "message.received" }
         guard messages else {
-            return WakeNotification(identifier: id, category: category, title: WakeStrings.summaryMixed(n))
+            return WakeNotification(identifier: id, category: category, title: WakeStrings.summaryMixed(n), summary: true)
         }
         let ids = Set(shown.compactMap(\.item.connectionID))
         if ids.count == 1, shown.allSatisfy({ $0.item.connectionID != nil }), let id1 = ids.first,
            let name = names.connections[id1]?.displayName, let isolated = AccountNames.isolateOrNull(name) {
-            return WakeNotification(identifier: id, category: category, title: WakeStrings.summaryMessagesFrom(n, isolated), names: true)
+            return WakeNotification(
+                identifier: id, category: category, title: WakeStrings.summaryMessagesFrom(n, isolated), names: true, summary: true
+            )
         }
-        return WakeNotification(identifier: id, category: category, title: WakeStrings.summaryMessages(n))
+        return WakeNotification(identifier: id, category: category, title: WakeStrings.summaryMessages(n), summary: true)
     }
 
     // MARK: The vault's own notices

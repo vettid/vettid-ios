@@ -202,6 +202,22 @@ public final class SystemNotificationPoster: NotificationPoster {
         }
     }
 
+    public func removeExtensionSummaries(of categories: Set<NotifyCategory>) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let ids = Self.extensionSummaries(of: categories, await center.delivered())
+            if !ids.isEmpty { center.removeDelivered(ids) }
+        }
+    }
+
+    /// The identifiers of the extension's summaries of [categories] among [delivered]: marked as the extension's, with the category.
+    nonisolated static func extensionSummaries(of categories: Set<NotifyCategory>, _ delivered: [(String, [AnyHashable: Any])]) -> [String] {
+        let raw = Set(categories.map(\.rawValue))
+        return delivered.filter { d in
+            PushPayload.isExtensions(d.1) && (d.1[PushPayload.summaryKey] as? String).map(raw.contains) == true
+        }.map(\.0)
+    }
+
     /// The identifiers of the extension's notifications of [itemIDs] among [delivered]: marked as the extension's and keyed to one of
     /// the items (the app's own notification of an item carries the key but not the mark).
     nonisolated static func extensionCopies(of itemIDs: Set<String>, _ delivered: [(String, [AnyHashable: Any])]) -> [String] {

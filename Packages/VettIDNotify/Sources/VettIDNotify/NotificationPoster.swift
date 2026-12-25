@@ -16,6 +16,10 @@ public protocol NotificationPoster: AnyObject {
     /// Removes the extension's delivered notifications of [itemIDs], found by the extension's mark and the item's key (their
     /// identifiers are the system's); the app's own notifications and other items' stay.
     func removeExtensionCopies(ofItems itemIDs: Set<String>)
+
+    /// Removes the extension's delivered summaries of [categories], found by the extension's mark and the summary's category
+    /// (``PushPayload/summaryKey``): a summary that is a wake's main content has the system's identifier.
+    func removeExtensionSummaries(of categories: Set<NotifyCategory>)
 }
 
 extension NotificationPoster {

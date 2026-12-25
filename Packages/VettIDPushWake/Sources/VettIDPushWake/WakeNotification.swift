@@ -23,6 +23,9 @@ public struct WakeNotification: Equatable, Sendable, CustomStringConvertible, Cu
     /// What the app judges the item's screen by while it is in front (ids, never names): the item's kind, `ref` and connection, as the
     /// app's notifier would find the item's target. Set only with the item, so only when it names; a request carries them in `request`.
     public var item: ItemMark?
+    /// A summary of several items of this category: marked so that the app removes it once the category has no unread item, also
+    /// when it is the wake's main content (whose identifier is the system's). It names no item.
+    public var summary: Bool
 
     public struct ItemMark: Equatable, Sendable {
         public var kind: String
@@ -38,9 +41,10 @@ public struct WakeNotification: Equatable, Sendable, CustomStringConvertible, Cu
 
     public init(
         identifier: String, category: NotifyCategory, title: String, body: String? = nil, names: Bool = false, itemID: String? = nil,
-        request: RequestMark? = nil, item: ItemMark? = nil
+        request: RequestMark? = nil, item: ItemMark? = nil, summary: Bool = false
     ) {
         self.identifier = identifier
+        self.summary = summary
         self.category = category
         self.title = title
         self.body = body
@@ -63,6 +67,7 @@ public struct WakeNotification: Equatable, Sendable, CustomStringConvertible, Cu
         var info: [AnyHashable: Any] = [PushPayload.extensionKey: true]
         if names { info[PushPayload.namesKey] = true }
         if let itemID { info[PushPayload.itemKey] = itemID }
+        if summary { info[PushPayload.summaryKey] = category.rawValue }
         if let r = request {
             info[PushPayload.kindKey] = r.kind
             info[PushPayload.refKey] = r.ref

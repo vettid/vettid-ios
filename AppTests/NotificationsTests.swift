@@ -178,6 +178,7 @@ struct NotificationsTests {
         func remove(_ ids: [String]) {}
         func removeLeftovers() {}
         func removeExtensionCopies(ofItems itemIDs: Set<String>) {}
+        func removeExtensionSummaries(of categories: Set<NotifyCategory>) {}
     }
 
     /// The screen in front, as the notifier reads it.
