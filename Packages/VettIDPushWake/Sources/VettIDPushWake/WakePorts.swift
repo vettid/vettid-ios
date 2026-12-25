@@ -6,9 +6,11 @@ public protocol WakeNotificationCenter: Sendable {
     /// The identifiers of the delivered notifications that carry names or message text (``PushPayload/namesKey``).
     func deliveredWithNames() async -> [String]
     func removeDelivered(_ identifiers: [String])
-    /// Adds [notification] next to the wake's own, by its identifier (one of the same identifier is replaced).
-    /// Returns whether the center took it.
-    func add(_ notification: WakeNotification) async -> Bool
+    /// Submits [notification] to be added next to the wake's own, by its identifier (one of the same identifier is replaced), and
+    /// returns at once, without waiting for the system. [completion] is called once, from any thread, possibly before this returns,
+    /// with whether the center took it. The caller submits inside a coordinated section (IOS-PLAN §6.9: what may carry names is
+    /// handed over inside the file coordination) and waits for the completion outside it.
+    func submit(_ notification: WakeNotification, completion: @escaping @Sendable (Bool) -> Void)
 }
 
 /// The clocks the cover is judged by (IOS-PLAN §6.6, §6.9): the wall clock for an expiry, and the system's continuous clock with
