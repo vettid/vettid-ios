@@ -89,5 +89,29 @@ import VettIDData
         c.state = .stale
         #expect(!labels(c, call: true).contains("Call"))
     }
+
+    /// Out of reach (`stale`), the page still opens the chat, to read it, and offers no call; not for a pending or blocked
+    /// connection or a service.
+    @Test func outOfReachKeepsTheChatAndNoCall() {
+        func labels(_ c: ConnectionInfo) -> [String] {
+            var a = DetailActions()
+            a.onCall = {}
+            a.onVideoCall = {}
+            a.onMessage = {}
+            return ConnectionDetailScreen(state: ConnectionDetailState(connectionID: c.id), actions: a).pill(c).map(\.label)
+        }
+        var c = ConnectionInfo(id: "c1", name: "", state: .stale)
+        c.firstName = "Ada"
+        let stale = labels(c)
+        #expect(stale.first?.hasPrefix("Message") == true)
+        #expect(!stale.contains("Call") && !stale.contains("Video call"))
+        for state in [ConnectionState.pending, .blocked] {
+            c.state = state
+            #expect(!labels(c).contains { $0.hasPrefix("Message") }, "\(state)")
+        }
+        c.state = .stale
+        c.isService = true
+        #expect(!labels(c).contains { $0.hasPrefix("Message") })
+    }
 }
 #endif

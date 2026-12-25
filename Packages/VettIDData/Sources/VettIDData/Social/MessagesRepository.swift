@@ -7,7 +7,8 @@ import VettIDVault
 /// memory only, read from the vault, which keeps them. Mirrors vettid-android `MessagesRepository`.
 @MainActor
 public protocol MessagesRepository: AnyObject, Observable, Sendable {
-    /// One entry per active connection, with messages or not, newest conversation first.
+    /// One entry per active connection, with messages or not, and per one out of reach that has messages, newest conversation
+    /// first.
     var conversations: [ConversationSummary] { get }
 
     /// The messages with one connection, oldest first (the vault's order), as loaded and as they arrive.
@@ -16,7 +17,7 @@ public protocol MessagesRepository: AnyObject, Observable, Sendable {
     /// Whether older messages than those loaded remain in the vault (`next_before`, §10.5.2).
     func olderAvailable(_ connectionID: String) -> Bool
 
-    /// Reloads every active connection's conversation (its newest page).
+    /// Reloads the conversation (its newest page) of every person who is active or out of reach, the active ones first.
     func refreshConversations() async throws
 
     /// Reloads one conversation's newest page (§10.5.2), keeping older pages already loaded that it joins.

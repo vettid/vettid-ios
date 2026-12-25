@@ -44,6 +44,18 @@ import VettIDMessages
         #expect(Composer.note(Self.state(.blocked), name: "Ada Lovelace") == inactive)
     }
 
+    /// An empty chat opened from the page of someone out of reach says only that there are no messages yet: no "Say hello", and
+    /// nothing at all over a failed read (its notice says so).
+    @Test func anEmptyChatOutOfReachIsNotSayHello() {
+        var stale = Self.state(.stale, messages: [])
+        stale.loading = false
+        #expect(ConversationBody.phase(stale) == .empty && ConversationBody.emptyOutOfReach(stale))
+        for other in [ConnectionState.active, .blocked] { #expect(!ConversationBody.emptyOutOfReach(Self.state(other, messages: []))) }
+        var failed = stale
+        failed.loadError = .network
+        #expect(ConversationBody.phase(failed) == .failed)
+    }
+
     /// With `relay_held` on an active connection the composer stays and the line goes above it; stale wins when both apply.
     @Test func theHeldLineStandsAboveTheComposer() {
         let held = Self.state(.active, held: true)

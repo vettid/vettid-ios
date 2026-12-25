@@ -92,6 +92,19 @@ enum Samples {
         #expect(m.state.error == .noResponse && m.state.conversations.count == 1 && !m.state.loading)
     }
 
+    /// A chat out of reach that keeps failing keeps the error up at each refresh, with the chats listed.
+    @Test func theErrorStaysWhileAChatOutOfReachKeepsFailing() async {
+        fake.connections = [Samples.connection("c1"), Samples.connection("s1", state: .stale)]
+        fake.byConnection = ["c1": [Samples.message("m1", at: 100)], "s1": [Samples.message("m2", in: "s1", at: 50)]]
+        let m = await model()
+        for _ in 0..<2 {
+            fake.fail["refreshConversations"] = VaultFailure(.network)
+            m.refresh()
+            await m.settle()
+            #expect(m.state.error == .network && m.state.conversations.map(\.id) == ["c1", "s1"])
+        }
+    }
+
     /// Reads that overlap: only the latest one's answer is shown.
     @Test func onlyTheLatestReadIsShown() async {
         let m = await model()

@@ -118,12 +118,13 @@ public struct ConnectionDetailScreen: View {
         .accessibilityIdentifier("connection_detail")
     }
 
-    /// Message (once the messages are there; never for a service, which has no conversation), favourite, History, remove.
+    /// Message (once the messages are there; for a person who is active or out of reach, never for a service, which has no conversation), favourite, History, remove.
     func pill(_ c: ConnectionInfo) -> [PillAction] {
         // The connection's own name, as vettid-android's pill (its name from the shown connection).
         let named = AccountNames.isolateOrNull(c.displayName) ?? ConnectStrings.nameNotShared
         var list: [PillAction] = []
-        if let onMessage = actions.onMessage, c.state == .active, !c.isService {
+        // Out of reach, the chat is there to read (nothing can be sent in it); there is no call.
+        if let onMessage = actions.onMessage, c.hasChat {
             list.append(PillAction(.messages, label: ConnectStrings.detailMessage(named), action: onMessage))
         }
         // A service can't call (ANDROID-PLAN 0.1.90): the button is simply absent, as for the vaults without calls.

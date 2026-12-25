@@ -103,7 +103,7 @@ import VettIDUI
         }
     }
 
-    /// The message action only once the messages are there (IOS-PLAN §8 I2.2), and only for an active connection;
+    /// The message action only once the messages are there (IOS-PLAN §8 I2.2), and only for an active or out-of-reach (`stale`) connection;
     /// favourite and remove always.
     @Test func thePillOffersWhatTheAppHas() {
         let c = Self.connection("c1", favorite: true)
@@ -117,7 +117,13 @@ import VettIDUI
         #expect(withMessages.pill(c).first?.label == "Message \u{2068}Ada Lovelace\u{2069}")
         var stale = c
         stale.state = .stale
-        #expect(withMessages.pill(stale).count == 2)
+        #expect(withMessages.pill(stale).count == 3, "out of reach: the chat stays")
+        var pending = c
+        pending.state = .pending
+        #expect(withMessages.pill(pending).count == 2)
+        var blocked = c
+        blocked.state = .blocked
+        #expect(withMessages.pill(blocked).count == 2)
     }
 
     /// The connection is gone (removed here, or unknown to the vault): the screen closes.

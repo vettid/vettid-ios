@@ -105,6 +105,11 @@ public struct ConnectionInfo: Equatable, Sendable, Identifiable {
         self.state = state
     }
 
+    /// There is a chat to read: a person (never a service, which has no conversation) who is active or out of reach (`stale`).
+    /// The vault answers `message.list` in any connection state, so what was said before stays readable; nothing can be sent
+    /// to someone out of reach. Mirrors vettid-android `ConnectionInfo.hasChat`.
+    public var hasChat: Bool { !isService && (state == .active || state == .stale) }
+
     /// "First Last" from the names on the peer's account; nil before they arrived (§10.8).
     public var accountName: String? { AccountNames.full(firstName, lastName) }
 
