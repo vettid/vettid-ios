@@ -138,6 +138,24 @@ import Testing
         #expect(clock.asked == [BannerChoices.wait])
     }
 
+    /// Its wait runs out with the scene not active: the app's own notification goes, as before phase P; the extension's, a push,
+    /// gets the usual options and its ask, when kept, no in-app banner (IOS-PLAN §4.12: there a push must show).
+    @Test(arguments: [false, true]) func aLaterAskWhoseWaitRunsOutInTheBackground(_ fromExtension: Bool) async {
+        let b = banner()
+        await firstAsk(b, inApp: false)
+        b.itemsChanged(Self.batch(2))
+        var n = Self.later()
+        n.fromExtension = fromExtension
+        let note = n
+        let task = Task { await b.choices.answer(note, blocked: { false }, active: { false }) }
+        await clock.waitForAsks(1)
+        clock.pass(BannerChoices.wait)
+        #expect(await task.value == (fromExtension ? .usual : .remove))
+        laterAsk(b)
+        await settle()
+        #expect((b.choices.choices["auth:a2"] == .system) == fromExtension, "the system banner is kept only for the push")
+    }
+
     // MARK: - None of its batch posted
 
     /// Before phase P the batch's notification went when the app went to the background. Back in front, the later ask's
