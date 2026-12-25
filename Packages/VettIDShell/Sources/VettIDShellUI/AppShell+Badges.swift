@@ -7,12 +7,13 @@ import VettIDUI
 
 extension AppShell {
     /// The drawer's counts (vettid-android `ShellBadges`): the open approvals, the same count as the approvals indicator's
-    /// (ANDROID-PLAN §4 "The approvals indicator" 8), the conversations with unread messages, the open votes not yet voted on.
+    /// (ANDROID-PLAN §4 "The approvals indicator" 8), the conversations with unread messages (never a service's: Messages
+    /// does not list services, IOS-PLAN §4.13), the open votes not yet voted on.
     /// Devices & agents has none: what a device asks for waits in Approvals.
     var badges: [TopLevelDestination: Int] {
         [
             .approvals: openApprovals.count,
-            .messages: messages?.conversations.count { $0.unread > 0 } ?? 0,
+            .messages: messages?.conversations.count { $0.unread > 0 && !$0.connection.isService } ?? 0,
             .votes: votes?.entry.badge ?? 0,
         ]
     }

@@ -29,14 +29,15 @@ import VettIDUI
     }
 
     func shell(
-        gated: Bool = false, calls: ShellCalls? = nil, withApprovals: Bool = true, approvals own: FakeApprovals? = nil
+        gated: Bool = false, calls: ShellCalls? = nil, withApprovals: Bool = true, approvals own: FakeApprovals? = nil,
+        messages: FakeMessages? = nil
     ) -> AppShell {
         let gate = OwnerCheckGate(gated: gated, warning: false, holdOff: false, notices: [], presenceUnrecorded: false)
         return AppShell(
             account: repo, vault: repo, ownerChecks: repo, credential: repo, profiles: repo, appLock: StillAppLock(),
             model: model, gate: gate, now: Date(), version: AppVersion(name: "2.0.0", build: 1), installedFrom: .apple,
             promptReason: "Unlock VettID", connections: connections, connectionRequests: connections,
-            approvals: withApprovals ? (own ?? approvals) : nil, votes: votes, calls: calls
+            messages: messages, approvals: withApprovals ? (own ?? approvals) : nil, votes: votes, calls: calls
         ) {}
     }
 
@@ -60,6 +61,21 @@ import VettIDUI
         #expect(shell(gated: true).approvalsIndicator(locked: false) == nil)
         #expect(shell().approvalsIndicator(locked: true) == nil)
         #expect(shell().approvalsIndicator(locked: false) != nil)
+    }
+
+    /// The Messages badge counts the conversations with unread messages, never a service's (Messages does not list services),
+    /// as vettid-android's `ShellViewModel`.
+    @Test func theMessagesBadgeCountsNoService() {
+        let messages = FakeMessages()
+        var service = ConnectionInfo(id: "svc", name: "", state: .active)
+        service.isService = true
+        messages.connections = [ConnectionInfo(id: "c1", name: "", state: .active), service]
+        messages.byConnection = [
+            "c1": [MessageInfo(connectionID: "c1", messageID: "m1", outgoing: false, text: "Hi", sentAt: Date(), read: false)],
+            "svc": [MessageInfo(connectionID: "svc", messageID: "m2", outgoing: false, text: "Hi", sentAt: Date(), read: false)],
+        ]
+        #expect(messages.conversations.allSatisfy { $0.unread == 1 })
+        #expect(shell(messages: messages).badges[.messages] == 1)
     }
 
     /// An open vote is the Votes badge's, never an approval.
