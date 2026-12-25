@@ -121,7 +121,7 @@ struct NotificationWiringSourceTests {
             "feed.onWaitingAsk = { [weak notifier, weak self] in self?.replay($0, notifier) }",
             "guard let posting = notifier?.replayed(item) else { return }",
             "arrivals.replaying(kind: item.kind, ref: item.ref, itemID: item.itemID, posting: posting)",
-            "itemID: id, laterAsk: mark.laterAsk, postedAt: postedAt, posting: current",
+            "itemID: id, laterAsk: mark.laterAsk, postedAt: postedAt, posting: current, fromExtension: extern != nil",
             "arrivals.choices.owed.bannersShow = { [weak self] in self?.bannersAllowed }",
             "if reason != .hold { arrivals.forget() }",
             "feed.onReplayBarrier = { [weak self] in self?.arrivals.replayBarrier($0) }",
