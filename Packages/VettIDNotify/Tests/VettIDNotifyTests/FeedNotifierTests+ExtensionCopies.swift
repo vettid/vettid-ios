@@ -61,6 +61,22 @@ extension FeedNotifierTests {
         #expect(ContinuousClock.now - started < .seconds(1), "answered without waiting for the bound")
     }
 
+    /// A `vote.result` read while its votes list is still being read: the hide answers at once, without waiting for the read or the bound.
+    @Test func aVoteResultReadDuringItsListReadIsHiddenAtOnce() async {
+        let w = World()
+        w.votesGated = true
+        w.voteWait = .seconds(30)
+        w.arrive(unread("v1", kind: "vote.result"))
+        await until { w.votesRelease != nil }
+        let hide = Task { await w.notifier.hides(itemID: "v1", kind: "vote.result", ref: "m1", connectionID: "c1", wait: .seconds(5)) }
+        try? await Task.sleep(for: .milliseconds(50))
+        let started = ContinuousClock.now
+        w.notifier.itemsChanged([unread("v1", kind: "vote.result", status: "read")])
+        #expect(await hide.value)
+        #expect(ContinuousClock.now - started < .seconds(1), "answered before the read ended")
+        w.releaseVotes()
+    }
+
     /// A removal during one hide's wait does not hide a later notification of the item, once it arrives again.
     @Test func aRemovalDuringAnEarlierWaitDoesNotHideALaterOne() async {
         let w = World()
