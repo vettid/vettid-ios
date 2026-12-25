@@ -60,7 +60,7 @@ struct PushWiringSourceTests {
             "let hidden = await notifier?.hides(itemID: id, kind: kind, ref: ref, connectionID: connection) ?? false",
             "if hidden { return [] }",
             "return await present(request, id: id, level: level, posting: nil, extern: notification.request.identifier)",
-            "posted: { [weak self] in extern != nil || (current != nil && self?.posting(id) == current) }",
+            "extern != nil ? self?.notifier?.leftUnread(id) != true : (current != nil && self?.posting(id) == current)",
         ])
         try pinned("App/Composition/AppPushSnapshot.swift", [
             "notifications.alreadyNotified = { [weak self] itemID in await self?.alreadyNotified(itemID) ?? false }",

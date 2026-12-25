@@ -8,7 +8,7 @@ import VettIDVault
 extension FeedNotifierTests.World {
     /// The extension's ledger's answer (after a while when slow).
     func ledgerAnswer(_ id: String) async -> Bool {
-        if delaysLedger || slowLedger.contains(id) { try? await Task.sleep(for: .milliseconds(200)) }
+        if delaysLedger || slowLedger.contains(id) { try? await Task.sleep(for: ledgerDelay) }
         return notified.contains(id)
     }
 }
@@ -165,16 +165,20 @@ extension FeedNotifierTests {
         await settle { w.poster.shown.count == 1 }
     }
 
-    /// An arrival dropped meanwhile (the feed forgotten) ends the wait at once.
+    /// An arrival dropped meanwhile (the feed forgotten) ends the wait at once, and the extension's notification is hidden: nothing
+    /// names the item after a lock.
     @Test func theWaitEndsWhenTheArrivalIsDropped() async {
         let w = World()
         w.lookup = true
         w.delaysLedger = true
+        w.ledgerDelay = .seconds(30)
         w.arrive(item("m1"))
-        let waiting = Task { await hidesAfterWait(w, "m1") }
-        await settle()
+        let waiting = Task { await hidesAfterWait(w, "m1", wait: .seconds(30)) }
+        for _ in 0..<200 where w.notifier.hiding.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
+        let started = ContinuousClock.now
         w.notifier.cleared()
-        #expect(await waiting.value == false)
+        #expect(await waiting.value == true)
+        #expect(ContinuousClock.now - started < .seconds(5), "returned before the ledger answered")
     }
 
     /// An item read, archived or deleted removes the extension's notification of it (its identifier is not the app's), and its

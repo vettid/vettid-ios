@@ -32,8 +32,10 @@ import VettIDVault
 
         /// The extension's delivered notifications by item (arbitrary identifiers, as the system assigns).
         var extensionCopies: [String: String] = [:]
-        func removeExtensionCopy(ofItem itemID: String) {
-            if let id = extensionCopies.removeValue(forKey: itemID) { log.append("remove:\(id)") }
+        func removeExtensionCopies(ofItems itemIDs: Set<String>) {
+            for itemID in itemIDs.sorted() {
+                if let id = extensionCopies.removeValue(forKey: itemID) { log.append("remove:\(id)") }
+            }
         }
     }
 
@@ -76,6 +78,8 @@ import VettIDVault
             alreadyNotified: lookup ? { [unowned self] id in await ledgerAnswer(id) } as @MainActor (String) async -> Bool : nil
         )
         var (notified, lookup, delaysLedger, slowLedger) = (Set<String>(), false, false, Set<String>()) // ledger, asked, slow, slow ones
+        /// How long a slow ledger answer takes.
+        var ledgerDelay = Duration.milliseconds(200)
 
         func refreshVotes() async -> Bool {
             votesRead += 1

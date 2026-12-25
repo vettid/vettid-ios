@@ -351,7 +351,9 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         )
         let answer = await arrivals.choices.answer(
             note, blocked: requestBlocked, active: { UIApplication.shared.applicationState == .active },
-            posted: { [weak self] in extern != nil || (current != nil && self?.posting(id) == current) }
+            posted: { [weak self] in
+                extern != nil ? self?.notifier?.leftUnread(id) != true : (current != nil && self?.posting(id) == current)
+            }
         )
         if answer == .remove, let current { notifier?.remove(id, posting: current) }
         if answer == .remove, let extern { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [extern]) }
