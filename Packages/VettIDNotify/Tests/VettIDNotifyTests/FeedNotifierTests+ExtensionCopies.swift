@@ -145,5 +145,24 @@ extension FeedNotifierTests {
         #expect(await w.notifier.hides(itemID: "f1", kind: "message.received", ref: "m1", connectionID: "c1"))
         #expect(w.notifier.hides([PushPayload.itemKey: "f1"]))
         #expect(await w.notifier.hides(itemID: "f2", kind: "message.received", ref: "m1", connectionID: "c1") == false)
+        // Deleted on another device: gone from the list, a late copy is hidden too, until the item is listed again.
+        w.notifier.itemsChanged([unread("f1", status: "read")])
+        #expect(w.notifier.hides([PushPayload.itemKey: "f2"]))
+        w.notifier.itemsChanged([unread("f1", status: "read"), unread("f2")])
+        #expect(!w.notifier.hides([PushPayload.itemKey: "f2"]))
+    }
+
+    /// The first add was taken before the second arrival, then the update in place is rejected: the first notification shows, so the
+    /// extension's copy stays hidden.
+    @Test func aRejectedUpdateOfAnAddThatStoodStillHides() async {
+        let w = World()
+        w.poster.held = true
+        w.arrive(unread("v1", kind: "vote.result"))
+        await until { w.poster.answers.count == 1 }
+        w.poster.answers[0](true)
+        w.arrive(unread("v1", kind: "vote.result"))
+        await until { w.poster.answers.count == 2 }
+        w.poster.answers[1](false)
+        #expect(await w.notifier.hides(itemID: "v1", kind: "vote.result", ref: "m1", connectionID: "c1", wait: .milliseconds(50)))
     }
 }
