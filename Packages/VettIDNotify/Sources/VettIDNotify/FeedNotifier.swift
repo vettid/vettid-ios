@@ -276,8 +276,8 @@ public final class FeedNotifier {
     /// extension's. At the bound, what is known then decides: an item whose ledger answer is not in is not counted as posted (the
     /// extension's notification shows unless the screen in front already shows the item); an item whose alerting add is still
     /// unanswered is not counted as posted either, so the extension's notification shows: a late-rejected alerting add then cannot
-    /// leave no banner at all (chosen; not in the spec). An update in place and a passive post other than a `vote.result`'s count as posted at once; a `vote.result`'s passive
-    /// add is waited for like an alerting one.
+    /// leave no banner at all (chosen; not in the spec). An update in place and a passive post other than a `vote.result`'s
+    /// count as posted at once; a `vote.result`'s passive add is waited for like an alerting one.
     public func hides(
         itemID: String?, kind: String?, ref: String?, connectionID: String?, wait: Duration = FeedNotifier.defaultHideWait
     ) async -> Bool {

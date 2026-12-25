@@ -11,7 +11,8 @@ extension FeedNotifierTests {
     }
 
     /// An alerting add still under way when a passive notification of the item is posted in its place: the add's answer is not the
-    /// passive posting's, so it sets no mark for the banner and does not hold up a hide ask (nor does the passive add's own, which is not a `vote.result`'s).
+    /// passive posting's, so it sets no mark for the banner and does not hold up a hide ask (nor does the passive add's own,
+    /// which is not a `vote.result`'s).
     @Test func anOlderAddsAnswerIsNotTakenForAPassivePostings() async {
         let w = World()
         w.poster.held = true
