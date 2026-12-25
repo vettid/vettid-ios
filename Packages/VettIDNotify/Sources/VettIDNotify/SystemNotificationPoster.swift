@@ -194,18 +194,20 @@ public final class SystemNotificationPoster: NotificationPoster {
         }
     }
 
-    public func removeExtensionCopy(ofItem itemID: String) {
+    public func removeExtensionCopies(ofItems itemIDs: Set<String>) {
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let ids = Self.extensionCopies(of: itemID, await center.delivered())
+            let ids = Self.extensionCopies(of: itemIDs, await center.delivered())
             if !ids.isEmpty { center.removeDelivered(ids) }
         }
     }
 
-    /// The identifiers of the extension's notifications of [itemID] among [delivered]: marked as the extension's and keyed to the item
-    /// (the app's own notification of it carries the key but not the mark).
-    nonisolated static func extensionCopies(of itemID: String, _ delivered: [(String, [AnyHashable: Any])]) -> [String] {
-        delivered.filter { PushPayload.isExtensions($0.1) && $0.1[PushPayload.itemKey] as? String == itemID }.map(\.0)
+    /// The identifiers of the extension's notifications of [itemIDs] among [delivered]: marked as the extension's and keyed to one of
+    /// the items (the app's own notification of an item carries the key but not the mark).
+    nonisolated static func extensionCopies(of itemIDs: Set<String>, _ delivered: [(String, [AnyHashable: Any])]) -> [String] {
+        delivered.filter { d in
+            PushPayload.isExtensions(d.1) && (d.1[PushPayload.itemKey] as? String).map(itemIDs.contains) == true
+        }.map(\.0)
     }
 
     /// The feed item notifications among [delivered] (identifier, `userInfo`), and any other that carries names or message text

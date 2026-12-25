@@ -32,8 +32,10 @@ import VettIDVault
 
         /// The extension's delivered notifications by item (arbitrary identifiers, as the system assigns).
         var extensionCopies: [String: String] = [:]
-        func removeExtensionCopy(ofItem itemID: String) {
-            if let id = extensionCopies.removeValue(forKey: itemID) { log.append("remove:\(id)") }
+        func removeExtensionCopies(ofItems itemIDs: Set<String>) {
+            for itemID in itemIDs.sorted() {
+                if let id = extensionCopies.removeValue(forKey: itemID) { log.append("remove:\(id)") }
+            }
         }
     }
 

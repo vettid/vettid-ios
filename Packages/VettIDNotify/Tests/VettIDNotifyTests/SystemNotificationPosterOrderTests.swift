@@ -101,7 +101,7 @@ extension SystemNotificationPosterOrderTests {
             ("apns-assigned-2", [PushPayload.extensionKey: true, PushPayload.itemKey: "v2"]),
             ("unmarked", [PushPayload.itemKey: "v1"]),
         ]
-        p.removeExtensionCopy(ofItem: "v1")
+        p.removeExtensionCopies(ofItems: ["v1"])
         for _ in 0..<5 { await Task.yield() }
         #expect(c.removedDelivered == ["apns-assigned-1"])
     }
