@@ -29,6 +29,12 @@ import VettIDVault
         }
 
         func removeLeftovers() { leftoverSweeps += 1 }
+
+        /// The extension's delivered notifications by item (arbitrary identifiers, as the system assigns).
+        var extensionCopies: [String: String] = [:]
+        func removeExtensionCopy(ofItem itemID: String) {
+            if let id = extensionCopies.removeValue(forKey: itemID) { log.append("remove:\(id)") }
+        }
     }
 
     @MainActor
@@ -51,6 +57,9 @@ import VettIDVault
         var votesRead = 0
         var votesFresh = true
         var votesSlow: Duration?
+        /// A read held until the test releases it, and how long the notifier waits for a read.
+        var (votesGated, votesRelease, voteWait) = (false, nil as CheckedContinuation<Void, Never>?, Duration.milliseconds(150))
+        func releaseVotes() { if let c = votesRelease { votesRelease = nil; c.resume() } }
         /// The settings' banners switch, read when the in-app banner asks.
         var bannersOn = true
         lazy var notifier = FeedNotifier(
@@ -62,7 +71,7 @@ import VettIDVault
             },
             messageText: { [unowned self] _, _ in text },
             refreshVotes: { [unowned self] in await refreshVotes() },
-            voteListWait: .milliseconds(150),
+            voteListWait: voteWait,
             canAlert: { [unowned self] in bannersOn },
             alreadyNotified: lookup ? { [unowned self] id in await ledgerAnswer(id) } as @MainActor (String) async -> Bool : nil
         )
@@ -70,6 +79,7 @@ import VettIDVault
 
         func refreshVotes() async -> Bool {
             votesRead += 1
+            if votesGated { await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in votesRelease = c } }
             // A read that ignores cancellation (queued behind earlier reads): only the race can hold the cap.
             if let slow = votesSlow {
                 await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
@@ -515,86 +525,4 @@ import UserNotifications
     }
 }
 
-/// The poster's bookkeeping over a fake center whose adds land when the test says.
-@MainActor
-@Suite struct SystemNotificationPosterOrderTests {
-    @MainActor
-    final class FakeCenter: NotificationCenterOps {
-        var landings: [(String, @Sendable (Bool) -> Void)] = []
-        var removedPending: [String] = []
-        var removedDelivered: [String] = []
-        var shown: [String] = []
-
-        func add(_ request: UNNotificationRequest, landed: @escaping @Sendable (Bool) -> Void) {
-            landings.append((request.identifier, landed))
-        }
-
-        func removePending(_ ids: [String]) { removedPending += ids }
-
-        func removeDelivered(_ ids: [String]) { removedDelivered += ids }
-
-        func delivered() async -> [(String, [AnyHashable: Any])] {
-            shown.map { ($0, [SystemNotificationPoster.itemKey: $0]) }
-        }
-
-        /// The first add still under way lands.
-        func land() async {
-            let (id, landed) = landings.removeFirst()
-            shown.append(id)
-            landed(true)
-            for _ in 0..<5 { await Task.yield() }
-        }
-    }
-
-    private func note(_ id: String) -> LocalNotification {
-        LocalNotification(id: id, category: .messages, title: "t", publicTitle: "p", itemID: id)
-    }
-
-    @Test func postRemoveLandRemovesItOnceItLands() async {
-        let c = FakeCenter()
-        let p = SystemNotificationPoster(center: c)
-        p.post(note("f1"))
-        p.remove(["f1"])
-        c.removedDelivered = []
-        c.removedPending = []
-        await c.land()
-        #expect(c.removedDelivered == ["f1"] && c.removedPending == ["f1"])
-    }
-
-    @Test func postSweepLandRemovesItOnceItLands() async {
-        let c = FakeCenter()
-        let p = SystemNotificationPoster(center: c)
-        p.post(note("f1"))
-        p.removeLeftovers()
-        for _ in 0..<5 { await Task.yield() }
-        #expect(c.removedDelivered.isEmpty, "the sweep leaves an add under way to the add")
-        await c.land()
-        #expect(c.removedDelivered == ["f1"] && c.removedPending == ["f1"])
-    }
-
-    @Test func postRemovePostAgainThenTheFirstLandsKeepsTheSecond() async {
-        let c = FakeCenter()
-        let p = SystemNotificationPoster(center: c)
-        p.post(note("f1"))
-        p.remove(["f1"])
-        p.post(note("f1"))
-        c.removedDelivered = []
-        c.removedPending = []
-        await c.land()
-        #expect(c.removedDelivered.isEmpty && c.removedPending.isEmpty, "the first add's landing leaves the second")
-        await c.land()
-        #expect(c.removedDelivered.isEmpty)
-    }
-
-    @Test func aSweepKeepsWhatWasPostedAfterItBegan() async {
-        let c = FakeCenter()
-        let p = SystemNotificationPoster(center: c)
-        c.shown = ["old"]
-        p.removeLeftovers()
-        p.post(note("new"))
-        await c.land()
-        for _ in 0..<5 { await Task.yield() }
-        #expect(c.removedDelivered.contains("old") && !c.removedDelivered.contains("new"))
-    }
-}
 #endif

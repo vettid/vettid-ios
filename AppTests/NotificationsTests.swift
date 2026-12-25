@@ -177,6 +177,7 @@ struct NotificationsTests {
         func post(_ n: LocalNotification, added: @escaping @MainActor (Bool) -> Void) { added(true) }
         func remove(_ ids: [String]) {}
         func removeLeftovers() {}
+        func removeExtensionCopy(ofItem itemID: String) {}
     }
 
     /// The screen in front, as the notifier reads it.
