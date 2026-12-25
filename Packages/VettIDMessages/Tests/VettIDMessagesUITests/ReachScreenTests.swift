@@ -56,6 +56,24 @@ import VettIDMessages
         #expect(Composer.note(both, name: "Ada")?.contains("is out of reach") == true)
     }
 
+    /// The held line shows only above a composer on an active connection: a blocked or pending one, or a service (no composer,
+    /// also one the vault refused), shows no line, though the vault says `relay_held` and a message is not confirmed.
+    @Test func theHeldLineNeverShowsWithoutAnActiveComposer() {
+        for s in [ConnectionState.blocked, .pending] {
+            let st = Self.state(s, held: true)
+            #expect(st.reachLine == .held)
+            #expect(Composer.heldLine(st, name: "Ada") == nil)
+        }
+        var service = Self.state(.active, held: true)
+        service.connection?.isService = true
+        #expect(service.reachLine == .held && service.noComposer)
+        #expect(Composer.heldLine(service, name: "Ada") == nil)
+        var forbidden = Self.state(.active, held: true)
+        forbidden.serviceForbidden = true
+        #expect(forbidden.reachLine == .held && forbidden.noComposer)
+        #expect(Composer.heldLine(forbidden, name: "Ada") == nil)
+    }
+
     /// The line appearing at the end of the chat scrolls to the end; one that appears while the member has scrolled up, or one
     /// that goes, does not.
     @Test func theLineScrollsToTheEndOnlyAtTheEnd() {

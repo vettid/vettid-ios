@@ -296,7 +296,7 @@ import VettIDMedia
 
     @Test func theBubbleSaysEachStateAndReason() {
         func s(_ state: AttachmentState, _ reason: String? = nil, out: Bool) -> PhotoStatus? {
-            PhotoStatus.of(AttachmentInfo(attID: "a", state: state, reason: reason), outgoing: out)
+            PhotoStatus.of(AttachmentInfo(attID: "a", state: state, reason: reason), outgoing: out, reach: .reachable)
         }
         #expect(s(.preparing, out: true) == PhotoStatus(.sending) && s(.sending, out: true) == PhotoStatus(.sending))
         #expect(s(.delivered, out: true) == PhotoStatus(.delivered) && s(.fetching, out: false) == PhotoStatus(.receiving))
