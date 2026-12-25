@@ -52,6 +52,8 @@ public final class FeedNotifier {
     /// The unread items and the ids of the other items of the last ``itemsChanged(_:)``, to tell what left since.
     private var lastActive: [String: FeedItem] = [:]
     private var lastInactive = Set<String>()
+    /// The latest items that left the list (deleted), at most 256: a late extension notification of one is not shown.
+    private var deleted: [String] = []
     /// The item notifications this process posted that may still show.
     private(set) var posted = Set<String>()
     /// Each posted notification's posting, numbered in order: a notification replaced in place gets a new one.
@@ -325,7 +327,7 @@ public final class FeedNotifier {
         guard let id = itemID else { return false }
         if countingPosted, posted.contains(id), !notKnownShown.contains(id) { return true }
         // Already listed as read, archived or deleted: a late extension copy of it is not shown.
-        if lastInactive.contains(id) { return true }
+        if lastInactive.contains(id) || deleted.contains(id) { return true }
         switch visible() {
         case nil: return false
         case .notifications: return true
@@ -337,11 +339,6 @@ public final class FeedNotifier {
             return FeedKinds.target(item) == t
         }
     }
-
-    /// Whether this process's notification [id] may still show: posted, and not removed since (its item read, archived or
-    /// deleted, the feed cleared, or the app answered it with no presentation). Read when a request's notification ends its
-    /// wait (IOS-PLAN 0.1.95 §4.12).
-    public func isPosted(_ id: String) -> Bool { posted.contains(id) }
 
     /// The posting of this process's notification [id] while it may still show (``isPosted(_:)``): a notification replaced in
     /// place since has another.
@@ -359,13 +356,6 @@ public final class FeedNotifier {
         postedAt[id] = nil
         forget([id])
         poster.remove([id])
-    }
-
-    /// Removes the notification [id] only while it is still [posting]: an answer for a notification replaced in place since
-    /// leaves the new one.
-    public func remove(_ id: String, posting: Int) {
-        guard self.posting(id) == posting else { return }
-        remove(id)
     }
 
     /// Whether the latest arrival of [itemID] got an alerting notification (a banner and a sound while the app is open), and
@@ -529,6 +519,9 @@ public final class FeedNotifier {
         let inactive = Set(items.filter { $0.status != FeedManager.statusActive }.map(\.itemID))
         var left = items.filter { inactive.contains($0.itemID) && !lastInactive.contains($0.itemID) }
         left += lastActive.values.filter { !active.contains($0.itemID) && !inactive.contains($0.itemID) }
+        let listed = Set(items.map(\.itemID))
+        let deletedNow = Set(lastActive.keys).union(lastInactive).subtracting(listed)
+        deleted = Array((deleted.filter { !listed.contains($0) } + deletedNow.sorted()).suffix(256))
         lastActive = Dictionary(activeItems.map { ($0.itemID, $0) }, uniquingKeysWith: { _, new in new })
         lastInactive = inactive
         let gone = posted.subtracting(active)
