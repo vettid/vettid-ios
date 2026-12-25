@@ -211,7 +211,9 @@ public final class SystemNotificationPoster: NotificationPoster {
     }
 
     /// The identifiers of the extension's summaries of [categories] among [delivered]: marked as the extension's, with the category.
-    nonisolated static func extensionSummaries(of categories: Set<NotifyCategory>, _ delivered: [(String, [AnyHashable: Any])]) -> [String] {
+    nonisolated static func extensionSummaries(
+        of categories: Set<NotifyCategory>, _ delivered: [(String, [AnyHashable: Any])]
+    ) -> [String] {
         let raw = Set(categories.map(\.rawValue))
         return delivered.filter { d in
             PushPayload.isExtensions(d.1) && (d.1[PushPayload.summaryKey] as? String).map(raw.contains) == true
