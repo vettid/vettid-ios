@@ -82,6 +82,13 @@ public final class FeedNotifier {
     /// The items whose alerting notification is being added to the center, and the banner's asks waiting for the answer.
     private var adding: [String: Int] = [:]
     private var adds = 0
+    /// The items whose passive (list only) notification is being added to the center, by the add's number: not a banner for the
+    /// in-app banner to ask about, but until the center answers it is not known to stand, so the extension's notification of the
+    /// item is not hidden past the bound for it.
+    private var addingPassive: [String: Int] = [:]
+    /// How many times each item with a votes list read under way was removed (read, archived, deleted, or the feed forgotten) since
+    /// the read began: a read that ends after one posts nothing.
+    private var removals: [String: Int] = [:]
     /// How many votes list reads (and the posts after them) are under way for a `vote.result`, by item: the item's notification is
     /// not posted yet, but will be.
     private var reading: [String: Int] = [:]
@@ -227,9 +234,14 @@ public final class FeedNotifier {
         let refresh = refreshVotes
         let wait = voteListWait
         reading[item.itemID, default: 0] += 1
+        let removedBefore = removals[item.itemID, default: 0]
         Task { [weak self] in
             let fresh = await Self.within(wait, refresh)
-            self?.deliver(item, votesFresh: fresh, replay: replay)
+            // The item may have been read, archived or deleted, or the feed forgotten, while the list was read: no notification
+            // is posted for it then.
+            if let self, self.removals[item.itemID, default: 0] == removedBefore {
+                self.deliver(item, votesFresh: fresh, replay: replay)
+            }
             self?.readEnded(item.itemID)
         }
         return nil
@@ -237,7 +249,7 @@ public final class FeedNotifier {
 
     /// A `vote.result`'s list read ended and its notification was posted, or dropped.
     private func readEnded(_ id: String) {
-        if let n = reading[id], n > 1 { reading[id] = n - 1 } else { reading[id] = nil }
+        if let n = reading[id], n > 1 { reading[id] = n - 1 } else { reading[id] = nil; removals[id] = nil }
         resolveDecision(id)
     }
 
@@ -278,14 +290,14 @@ public final class FeedNotifier {
             }
         }
         // At the bound an add still unanswered is not known to stand: only the screen in front hides then.
-        let unanswered = itemID.map { adding[$0] != nil } ?? false
+        let unanswered = itemID.map { adding[$0] != nil || addingPassive[$0] != nil } ?? false
         return hidesNow(itemID: itemID, kind: kind, ref: ref, connectionID: connectionID, countingPosted: !unanswered)
     }
 
     /// Whether [id]'s arrival waits for the ledger's answer, or its `vote.result` for its list read, or its notification is being
     /// added to the center (posted only once it stands).
     private func awaitingOutcome(_ id: String) -> Bool {
-        adding[id] != nil || (!posted.contains(id) && (reading[id] != nil || asking.contains { $0.item.itemID == id }))
+        adding[id] != nil || addingPassive[id] != nil || (!posted.contains(id) && (reading[id] != nil || asking.contains { $0.item.itemID == id }))
     }
 
     /// Returns when [id]'s arrival is decided (posted, skipped or dropped), or after [wait].
@@ -368,11 +380,12 @@ public final class FeedNotifier {
 
     /// The center answered the add of [id]'s alerting notification.
     /// Only the current add of the item counts: an earlier one that ends after a re-arrival started another changes nothing.
-    private func addEnded(_ id: String, generation: Int, _ stands: Bool) {
+    private func addEnded(_ id: String, kind: String, generation: Int, _ stands: Bool) {
         guard adding[id] == generation else { return }
         adding[id] = nil
         // The add failed: nothing of this process shows, so the extension's notification of the item must not be hidden.
         if !stands { posted.remove(id) }
+        if stands { removeExtensionCopy(id, kind: kind) }
         defer { resolveDecision(id) }
         if let asking = waiters.removeValue(forKey: id), !asking.isEmpty {
             for w in asking { w.resume(returning: stands) }
@@ -381,10 +394,29 @@ public final class FeedNotifier {
         }
     }
 
+    /// The center answered the add of [id]'s passive notification (the current one only). A rejected add leaves nothing of this
+    /// process showing; the extension's notification, held back while the add was unanswered, then shows if it is still waiting.
+    private func passiveAddEnded(_ id: String, kind: String, generation: Int, _ stands: Bool) {
+        guard addingPassive[id] == generation else { return }
+        addingPassive[id] = nil
+        if !stands { posted.remove(id) } else { removeExtensionCopy(id, kind: kind) }
+        resolveDecision(id)
+    }
+
+    /// Once the center took this process's notification of a `vote.result`, the extension's notification of the same item (its
+    /// delivered notification under ``PushPayload/extensionItemIdentifier(_:)``) goes: one that showed past the hide bound, while the
+    /// add was unanswered, must not stay next to the app's own. Only this item's copy; the category's summary is left (it holds other
+    /// items). Other kinds are left as they were (chosen; not in the spec).
+    private func removeExtensionCopy(_ id: String, kind: String) {
+        guard kind == "vote.result" else { return }
+        poster.remove([PushPayload.extensionItemIdentifier(id)])
+    }
+
     private func forget(_ ids: some Sequence<String>) {
         for id in ids {
             alerted.remove(id)
             adding[id] = nil
+            addingPassive[id] = nil
             for w in waiters.removeValue(forKey: id) ?? [] { w.resume(returning: false) }
             resolveDecision(id)
         }
@@ -451,15 +483,16 @@ public final class FeedNotifier {
         let alerting = !n.update && category.level != .passive
         if alerting { alerted.remove(item.itemID) } else { forget([item.itemID]) }
         let posting = postingCount
-        guard alerting else {
-            poster.post(n)
-            return posting
-        }
         let id = item.itemID
         adds += 1
         let generation = adds
+        guard alerting else {
+            addingPassive[id] = generation
+            poster.post(n) { [weak self] ok in self?.passiveAddEnded(id, kind: item.kind, generation: generation, ok) }
+            return posting
+        }
         adding[id] = generation
-        poster.post(n) { [weak self] ok in self?.addEnded(id, generation: generation, ok) }
+        poster.post(n) { [weak self] ok in self?.addEnded(id, kind: item.kind, generation: generation, ok) }
         return posting
     }
 
@@ -469,7 +502,8 @@ public final class FeedNotifier {
     public func itemsChanged(_ items: [FeedItem]) {
         let activeItems = items.filter { $0.status == FeedManager.statusActive }
         let active = Set(activeItems.map(\.itemID))
-        forget(alerted.union(adding.keys).union(waiters.keys).filter { !active.contains($0) })
+        forget(alerted.union(adding.keys).union(addingPassive.keys).union(waiters.keys).filter { !active.contains($0) })
+        for id in reading.keys where !active.contains(id) { removals[id, default: 0] += 1 }
         let droppedAsks = asking.filter { !active.contains($0.item.itemID) }.map(\.item.itemID)
         asking.removeAll { !active.contains($0.item.itemID) }
         for id in droppedAsks {
@@ -510,7 +544,8 @@ public final class FeedNotifier {
         }
         let all = posted.sorted()
         posted = []
-        forget(alerted.union(adding.keys).union(waiters.keys))
+        forget(alerted.union(adding.keys).union(addingPassive.keys).union(waiters.keys))
+        for id in reading.keys { removals[id, default: 0] += 1 }
         if !all.isEmpty { poster.remove(all) }
         poster.removeLeftovers()
     }
