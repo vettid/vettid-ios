@@ -85,11 +85,10 @@ extension ConnectionsManager {
     /// ``refresh()`` reads both), and nothing is raised to the member: it is a read nobody asked for (``quietOps``).
     private func rereadAuthenticationOnce(at g: Int) async {
         let asked = Set(connections.map(\.id))
-        let started = eventSeq
         guard let read = try? await readConnections(quietOps) else { return }
         await keyRereadHook?()
         guard read.states != nil, read.authFailure == nil, g == generation else { return }
-        take(read, asked: asked, started: started)
+        take(read, asked: asked)
     }
 
     /// A request event (`connection.request.pending` / `.outgoing`): shown at once; an event never takes back what a
@@ -132,12 +131,13 @@ extension ConnectionsManager {
 
     private func activateIfStale(_ id: String) { setState(id, from: .stale, to: .active) }
 
-    /// The state an event set, shown at once and kept over a list read that was asked before the event (``take(_:asked:started:)``).
+    /// The state an event set: recorded whatever is held (also before the first list after an unlock), and kept over a read
+    /// asked before the event (``marked(_:started:)``). The row changes at once only if it is there with the state expected.
     private func setState(_ id: String, from: ConnectionState, to: ConnectionState) {
+        eventSeq += 1
+        eventMarks[id] = EventMark(to: to, seq: eventSeq)
         guard let i = connections.firstIndex(where: { $0.id == id }), connections[i].state == from else { return }
         connections[i].state = to
-        eventSeq += 1
-        eventMarks[id] = EventMark(from: from, to: to, seq: eventSeq)
     }
 
     /// A new connection: the request it came from ([request], §10.4 `pending_id`) is done with.

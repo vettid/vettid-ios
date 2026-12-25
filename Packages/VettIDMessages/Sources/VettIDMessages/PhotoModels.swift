@@ -91,7 +91,7 @@ public struct PhotoStatus: Equatable, Sendable {
     ///
     /// [reach]: on a connection that is `stale` or held, `preparing` and `sending` show "Not confirmed"; `delivered` and
     /// `failed` keep their own text (VAULT-MESSAGING 0.100.30 §10.4).
-    public static func of(_ a: AttachmentInfo, outgoing: Bool, reach: ConnectionReach = .reachable) -> PhotoStatus? {
+    public static func of(_ a: AttachmentInfo, outgoing: Bool, reach: ConnectionReach) -> PhotoStatus? {
         let reason = a.reason ?? ""
         switch a.state {
         case .preparing, .sending: return PhotoStatus(outgoing && reach != .reachable ? .notConfirmed : .sending)

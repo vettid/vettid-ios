@@ -148,7 +148,7 @@ struct MessageList: View {
 
     /// An outgoing message's state: read, delivered, "Not confirmed" (no receipt on a connection that is `stale` or held) or
     /// sent; nil for an incoming one. The rule is ``MessageStatus``.
-    static func status(_ m: MessageInfo, reach: ConnectionReach = .reachable) -> String? {
+    static func status(_ m: MessageInfo, reach: ConnectionReach) -> String? {
         guard let s = MessageStatus.of(m, reach: reach) else { return nil }
         switch s {
         case .read: return MessagesStrings.statusRead
