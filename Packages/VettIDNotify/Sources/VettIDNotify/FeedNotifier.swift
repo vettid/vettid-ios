@@ -51,9 +51,9 @@ public final class FeedNotifier {
     private var decisionCount = 0
     /// The unread items and the ids of the other items of the last ``itemsChanged(_:)``, to tell what left since.
     private var lastActive: [String: FeedItem] = [:]
-    private var lastInactive = Set<String>()
+    private(set) var lastInactive = Set<String>()
     /// The latest items that left the list (deleted), at most 256: a late extension notification of one is not shown.
-    private var deleted: [String] = []
+    private(set) var deleted: [String] = []
     /// The item notifications this process posted that may still show.
     private(set) var posted = Set<String>()
     /// Each posted notification's posting, numbered in order: a notification replaced in place gets a new one.
@@ -77,10 +77,10 @@ public final class FeedNotifier {
     /// The posted items whose notification may or may not show (a rejected update in place of an add not known to stand): kept in
     /// ``posted``, so that a read or a deletion still removes it, but not counted to hide the extension's notification of the item.
     private var notKnownShown = Set<String>()
-    /// The ``hides(itemID:kind:ref:connectionID:wait:)`` calls under way, by item, and the items among them read, archived or deleted,
-    /// or whose feed was forgotten, meanwhile: the extension's notification of such an item is hidden (it would otherwise be listed
-    /// after the removal of its copies has passed it by).
-    private var hiding: [Int: String] = [:]
+    /// The ``hides(itemID:kind:ref:connectionID:wait:)`` calls under way, by item, and those during which the feed was forgotten or the
+    /// app lock covered the app: the extension's notification is hidden then, as one of an item read or deleted meanwhile is
+    /// (``leftUnread(_:)``); it would otherwise be listed after the removal of the item notifications has passed it by.
+    private(set) var hiding: [Int: String] = [:]
     private var goneWhileHiding = Set<Int>()
     private var hideCount = 0
     /// How many times each item with a read under way was removed (or the feed forgotten) since it began; a read ending after one posts nothing.
@@ -288,12 +288,12 @@ public final class FeedNotifier {
             }
             // The ledger's answer, then the add of the notification the app posts: both within the one bound.
             let deadline = ContinuousClock.now.advanced(by: wait)
-            while !goneWhileHiding.contains(call), awaitingOutcome(id) {
+            while !goneWhileHiding.contains(call), !leftUnread(id), awaitingOutcome(id) {
                 let left = deadline - ContinuousClock.now
                 guard left > .zero else { break }
                 await decided(id, within: left)
             }
-            // Read, archived or deleted on any device, or the feed forgotten, during the wait: nothing names the item any more.
+            // The feed forgotten, or the app covered, during the wait: nothing names the item any more.
             if goneWhileHiding.contains(call) { return true }
         }
         // At the bound an add still unanswered is not known to stand: only the screen in front hides then.
@@ -327,7 +327,7 @@ public final class FeedNotifier {
         guard let id = itemID else { return false }
         if countingPosted, posted.contains(id), !notKnownShown.contains(id) { return true }
         // Already listed as read, archived or deleted: a late extension copy of it is not shown.
-        if lastInactive.contains(id) || deleted.contains(id) { return true }
+        if leftUnread(id) { return true }
         switch visible() {
         case nil: return false
         case .notifications: return true
@@ -495,16 +495,15 @@ public final class FeedNotifier {
     }
 
     /// The feed's items now (``FeedManager/onItems``): those read, archived or deleted here or on another device go, the
-    /// notification service extension's notification of each included (its item's, found by the extension's mark and the item's key
-    /// since its identifier is the system's, its extras', and the summary of its category once no unread item of the category is left:
-    /// a summary holds several items and says nothing of which, so it stays while any is unread). The extension's notification of
-    /// such an item still waiting for ``hides(itemID:kind:ref:connectionID:wait:)`` is hidden.
+    /// notification service extension's notifications of each included: its item's, found by the extension's mark and the item's key
+    /// since its identifier is the system's; its extras'; and the summary of its category posted as an extra, once no unread item of the
+    /// category is left (a summary holds several items and says nothing of which, so it stays while any is unread). A summary that is
+    /// a wake's main content keeps the system's identifier and carries no item key: it is not found here, and goes when the app leaves
+    /// the front or the vault locks. A hide still waiting on such an item ends at once, and hides (``leftUnread(_:)``).
     public func itemsChanged(_ items: [FeedItem]) {
         let activeItems = items.filter { $0.status == FeedManager.statusActive }
         let active = Set(activeItems.map(\.itemID))
-        let goneNow = hiding.filter { !active.contains($0.value) }
-        goneWhileHiding.formUnion(goneNow.keys)
-        Set(goneNow.values).forEach(resolveDecision)
+        Set(hiding.values).filter { !active.contains($0) }.forEach(resolveDecision)
         forget(alerted.union(adding.keys).union(addingPassive.keys).union(waiters.keys).filter { !active.contains($0) })
         for id in reading.keys where !active.contains(id) { removals[id, default: 0] += 1 }
         let droppedAsks = asking.filter { !active.contains($0.item.itemID) }.map(\.item.itemID)
@@ -543,9 +542,16 @@ public final class FeedNotifier {
         if !copies.isEmpty { poster.removeExtensionCopies(ofItems: copies) }
     }
 
-    /// The feed was forgotten (``FeedManager/onCleared``: the vault locked, was held or wiped): no notification names
-    /// anything any more.
-    public func cleared() {
+    /// The feed was forgotten (``FeedManager/onCleared``: the vault locked, was held or wiped), or the app lock covers the app: no
+    /// notification names anything any more, an extension notification whose hide is under way included.
+    public func cleared() { forgetAll(hidingWaits: true) }
+
+    /// The app left the foreground (owner decision of 2026-11-02): every item notification goes, as at a lock, so that
+    /// nothing naming anyone outlives the open session; nothing is posted until it is active again. An extension notification
+    /// whose hide is under way gets the usual options (IOS-PLAN §4.12: in the background a push must show).
+    public func backgrounded() { forgetAll(hidingWaits: false) }
+
+    private func forgetAll(hidingWaits: Bool) {
         let waiting = asking.map(\.item.itemID)
         asking = []
         for id in waiting {
@@ -556,17 +562,17 @@ public final class FeedNotifier {
         posted = []
         passiveUnconfirmed = []
         notKnownShown = []
-        goneWhileHiding.formUnion(hiding.keys)
+        if hidingWaits {
+            goneWhileHiding.formUnion(hiding.keys)
+            // The items listed before a lock (published empty first) were not deleted.
+            deleted = []
+        }
         Set(hiding.values).forEach(resolveDecision)
         forget(alerted.union(adding.keys).union(addingPassive.keys).union(waiters.keys))
         for id in reading.keys { removals[id, default: 0] += 1 }
         if !all.isEmpty { poster.remove(all) }
         poster.removeLeftovers()
     }
-
-    /// The app left the foreground (owner decision of 2026-11-02): every item notification goes, as at a lock, so that
-    /// nothing naming anyone outlives the open session; nothing is posted until it is active again.
-    public func backgrounded() { cleared() }
 
     /// The member chose what notifications show. A narrower choice (names and text to names, anything to nothing) removes
     /// the item notifications already showing, which show more than it allows; the next ones follow the choice.

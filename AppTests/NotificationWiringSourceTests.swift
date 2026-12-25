@@ -127,7 +127,7 @@ struct NotificationWiringSourceTests {
             "feed.onReplayBarrier = { [weak self] in self?.arrivals.replayBarrier($0) }",
             "let answer = await arrivals.choices.answer(",
             "note, blocked: requestBlocked, active: { UIApplication.shared.applicationState == .active },",
-            "posted: { [weak self] in extern != nil || (current != nil && self?.posting(id) == current) }",
+            "extern != nil ? self?.notifier?.leftUnread(id) != true : (current != nil && self?.posting(id) == current)",
             "posting = { [weak notifier] in notifier?.posting($0) }",
             "if answer == .remove, let current { notifier?.remove(id, posting: current) }",
             "presented: { [weak self] in self?.presentedOver() ?? true },",

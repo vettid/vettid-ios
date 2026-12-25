@@ -48,4 +48,7 @@ extension FeedNotifier {
         guard self.posting(id) == posting else { return }
         remove(id)
     }
+
+    /// Whether the feed lists [id] as read, archived or (lately) deleted: an extension notification of it no longer stands.
+    public func leftUnread(_ id: String) -> Bool { lastInactive.contains(id) || deleted.contains(id) }
 }
