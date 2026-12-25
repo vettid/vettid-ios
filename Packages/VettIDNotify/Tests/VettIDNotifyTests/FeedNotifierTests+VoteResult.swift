@@ -14,10 +14,9 @@ extension FeedNotifierTests {
         FeedItem(itemID: id, seq: 1, kind: "vote.result", at: "2026-10-09T12:00:00Z", status: "active", connectionID: "c1", ref: "p1")
     }
 
+    /// The extension's delivered notification of [id], under an identifier the system assigned.
     private func extensionCopy(_ w: World, _ id: String = "v1") {
-        w.poster.shown[PushPayload.extensionItemIdentifier(id)] = LocalNotification(
-            id: PushPayload.extensionItemIdentifier(id), category: .activity, title: "t", publicTitle: "p", itemID: id
-        )
+        w.poster.extensionCopies[id] = "apns-\(id)"
     }
 
     private func settle(_ until: @MainActor () -> Bool) async {
@@ -64,34 +63,83 @@ extension FeedNotifierTests {
         #expect(!hidden, "the bound passed before the read ended")
         await settle { w.poster.shown["v1"] != nil }
         #expect(w.poster.shown["v1"] != nil)
-        #expect(w.poster.shown[PushPayload.extensionItemIdentifier("v1")] == nil, "the extension's copy was removed")
-        #expect(w.poster.log.contains("remove:vettid.item.v1"))
+        #expect(w.poster.extensionCopies["v1"] == nil, "the extension's copy was removed")
+        #expect(w.poster.log.contains("remove:apns-v1"))
         // A rejected add leaves the extension's copy.
         let r = World()
         r.poster.takes = false
         extensionCopy(r)
         r.arrive(result())
         await settle { r.poster.shown["v1"] != nil }
-        #expect(r.poster.shown[PushPayload.extensionItemIdentifier("v1")] != nil)
+        #expect(r.poster.extensionCopies["v1"] != nil)
+    }
+
+    /// Holds a `vote.result`'s read until the item is removed by [remove], then lets it end; returns once the read and its posting ended.
+    private func removedDuringRead(_ remove: (World) -> Void) async -> World {
+        let w = World()
+        w.votesGated = true
+        w.voteWait = .seconds(30)
+        w.arrive(result())
+        await settle { w.votesRelease != nil }
+        remove(w)
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            w.notifier.readEndedHook = { [unowned w] _ in
+                w.notifier.readEndedHook = nil
+                c.resume()
+            }
+            w.releaseVotes()
+        }
+        return w
     }
 
     /// An item read or deleted while its votes list is read is not posted.
     @Test(arguments: [true, false]) func anItemRemovedDuringTheReadIsNotPosted(_ read: Bool) async {
-        let w = World()
-        w.votesSlow = .milliseconds(200)
-        w.arrive(result())
-        try? await Task.sleep(for: .milliseconds(30))
-        w.notifier.itemsChanged(read ? [FeedItem(
-            itemID: "v1", seq: 1, kind: "vote.result", at: "2026-10-09T12:00:00Z", status: "read", connectionID: "c1", ref: "p1"
-        )] : [])
-        try? await Task.sleep(for: .milliseconds(500))
+        let w = await removedDuringRead { w in
+            w.notifier.itemsChanged(read ? [FeedItem(
+                itemID: "v1", seq: 1, kind: "vote.result", at: "2026-10-09T12:00:00Z", status: "read", connectionID: "c1", ref: "p1"
+            )] : [])
+        }
         #expect(w.poster.shown["v1"] == nil)
         #expect(!w.poster.log.contains("post:v1"))
         // A later arrival of the same item posts again.
-        w.votesSlow = nil
+        w.votesGated = false
         w.arrive(result())
         await settle { w.poster.shown["v1"] != nil }
         #expect(w.poster.shown["v1"] != nil)
+    }
+
+    /// The feed forgotten (the vault locked, or the app left the front) while the list is read: nothing is posted after it.
+    @Test func aFeedForgottenDuringTheReadPostsNothing() async {
+        let w = await removedDuringRead { $0.notifier.cleared() }
+        #expect(w.poster.shown["v1"] == nil)
+        #expect(!w.poster.log.contains("post:v1"))
+    }
+
+    /// Two passive adds of one item: the older one's answer does not touch the newer posting.
+    @Test func anOlderPassiveAddsAnswerLeavesTheNewerPosting() async {
+        let w = World()
+        w.poster.held = true
+        w.arrive(result())
+        await settle { w.poster.answers.count == 1 }
+        w.arrive(result())
+        await settle { w.poster.answers.count == 2 }
+        w.poster.answers[0](false)
+        #expect(w.notifier.isPosted("v1"), "the older add's rejection is not the newer posting's")
+        let held = await w.notifier.hides(itemID: "v1", kind: "vote.result", ref: "p1", connectionID: "c1", wait: .milliseconds(100))
+        #expect(!held, "the newer add is still unanswered: not counted as posted at the bound")
+    }
+
+    /// A rejected update in place leaves the item posted: the notification it was to update still stands.
+    @Test func aRejectedUpdateInPlaceKeepsTheItemPosted() async {
+        let w = World()
+        w.arrive(result())
+        await settle { w.poster.shown["v1"] != nil }
+        w.poster.takes = false
+        w.arrive(result())
+        await settle { w.poster.log.filter { $0 == "post:v1" }.count == 2 }
+        #expect(w.notifier.isPosted("v1"))
+        w.notifier.itemsChanged([])
+        #expect(w.poster.shown["v1"] == nil, "the item's read still removes the app's own")
     }
 
     /// A passive update in place of a request (a batch's later ask) is not waited for: its own willPresent may hold its add for 2 s.

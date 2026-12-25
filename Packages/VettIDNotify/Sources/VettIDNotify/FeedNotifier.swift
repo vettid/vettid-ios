@@ -14,6 +14,11 @@ public protocol NotificationPoster: AnyObject {
     /// Removes every feed item notification still showing, whoever posted it (a process that ended with the vault open
     /// leaves them behind). Notifications that are not a feed item's are kept.
     func removeLeftovers()
+
+    /// Removes the notification service extension's delivered notification of the feed item [itemID], found by the extension's mark
+    /// and the item's key (its identifier is not the item's: the system assigns the push's own). The app's own notification of the
+    /// item, and other items' notifications, stay.
+    func removeExtensionCopy(ofItem itemID: String)
 }
 
 extension NotificationPoster {
@@ -46,6 +51,8 @@ public final class FeedNotifier {
     /// after a `vote.result` item arrived.
     private let refreshVotes: @MainActor () async -> Bool
     private let voteListWait: Duration
+    /// Told when a `vote.result`'s read and the posting after it ended (tests wait on it instead of on time).
+    var readEndedHook: (@MainActor (String) -> Void)?
     /// Whether the notification service extension already notified the item (its ledger of HMACs, IOS-PLAN §6.9; PUSH-GATEWAY §11.2
     /// step 5): such an item is not posted again by an arrival (a replay of a waiting ask is posted all the same). Asked off the
     /// main actor and bounded in time by the caller; none: every item posts.
@@ -251,6 +258,7 @@ public final class FeedNotifier {
     private func readEnded(_ id: String) {
         if let n = reading[id], n > 1 { reading[id] = n - 1 } else { reading[id] = nil; removals[id] = nil }
         resolveDecision(id)
+        readEndedHook?(id)
     }
 
     /// How long ``hides(itemID:kind:ref:connectionID:wait:)`` waits for the extension's ledger on an item (the notification center's
@@ -398,22 +406,23 @@ public final class FeedNotifier {
 
     /// The center answered the add of [id]'s passive notification (the current one only). A rejected add leaves nothing of this
     /// process showing; the extension's notification, held back while the add was unanswered, then shows if it is still waiting.
-    private func passiveAddEnded(_ id: String, kind: String, generation: Int, _ stands: Bool) {
+    /// A rejected update in place leaves the item posted: the notification it was to update still stands.
+    private func passiveAddEnded(_ id: String, kind: String, generation: Int, update: Bool, _ stands: Bool) {
         guard addingPassive[id] == generation else { return }
         addingPassive[id] = nil
-        if !stands { posted.remove(id) } else { removeExtensionCopy(id, kind: kind) }
+        if !stands, !update { posted.remove(id) } else if stands { removeExtensionCopy(id, kind: kind) }
         resolveDecision(id)
     }
 
-    /// Once the center took this process's notification of a `vote.result`, the extension's notification of the same item (its
-    /// delivered notification under ``PushPayload/extensionItemIdentifier(_:)``) goes: one that showed past the hide bound, while the
-    /// add was unanswered, must not stay next to the app's own. Only this item's copy; the category's summary is left (it holds other
-    /// items). Other kinds are left as they were (chosen; not in the spec).
+    /// Once the center took this process's notification of a `vote.result`, the extension's notification of the same item goes (the
+    /// poster finds it among the delivered ones by the extension's mark and the item's key: a wake's main content keeps the push's own
+    /// identifier, which the system assigns): one that showed past the hide bound, while the add was unanswered, must not stay next to
+    /// the app's own. Only this item's copy; the category's summary is left (it holds other items). Other kinds are left as they were (chosen; not in the spec).
     /// The window is narrow: at the hide bound the extension's copy is delivered, and if the app's add is accepted before the center has
     /// stored that copy, the removal finds nothing and the copy stays; rare, and left as it is.
     private func removeExtensionCopy(_ id: String, kind: String) {
         guard kind == "vote.result" else { return }
-        poster.remove([PushPayload.extensionItemIdentifier(id)])
+        poster.removeExtensionCopy(ofItem: id)
     }
 
     private func forget(_ ids: some Sequence<String>) {
@@ -496,7 +505,7 @@ public final class FeedNotifier {
             // the one banner per request (IOS-PLAN §4.12) (chosen; not in the spec).
             if item.kind == "vote.result" {
                 addingPassive[id] = generation
-                poster.post(n) { [weak self] ok in self?.passiveAddEnded(id, kind: item.kind, generation: generation, ok) }
+                poster.post(n) { [weak self] ok in self?.passiveAddEnded(id, kind: item.kind, generation: generation, update: n.update, ok) }
             } else {
                 poster.post(n)
             }

@@ -29,6 +29,12 @@ import VettIDVault
         }
 
         func removeLeftovers() { leftoverSweeps += 1 }
+
+        /// The extension's delivered notifications by item (arbitrary identifiers, as the system assigns).
+        var extensionCopies: [String: String] = [:]
+        func removeExtensionCopy(ofItem itemID: String) {
+            if let id = extensionCopies.removeValue(forKey: itemID) { log.append("remove:\(id)") }
+        }
     }
 
     @MainActor
@@ -51,6 +57,14 @@ import VettIDVault
         var votesRead = 0
         var votesFresh = true
         var votesSlow: Duration?
+        /// A read held until the test releases it, and how long the notifier waits for a read.
+        var votesGated = false
+        var votesRelease: CheckedContinuation<Void, Never>?
+        var voteWait = Duration.milliseconds(150)
+        func releaseVotes() {
+            votesRelease?.resume()
+            votesRelease = nil
+        }
         /// The settings' banners switch, read when the in-app banner asks.
         var bannersOn = true
         lazy var notifier = FeedNotifier(
@@ -62,7 +76,7 @@ import VettIDVault
             },
             messageText: { [unowned self] _, _ in text },
             refreshVotes: { [unowned self] in await refreshVotes() },
-            voteListWait: .milliseconds(150),
+            voteListWait: voteWait,
             canAlert: { [unowned self] in bannersOn },
             alreadyNotified: lookup ? { [unowned self] id in await ledgerAnswer(id) } as @MainActor (String) async -> Bool : nil
         )
@@ -70,6 +84,7 @@ import VettIDVault
 
         func refreshVotes() async -> Bool {
             votesRead += 1
+            if votesGated { await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in votesRelease = c } }
             // A read that ignores cancellation (queued behind earlier reads): only the race can hold the cap.
             if let slow = votesSlow {
                 await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
@@ -533,8 +548,10 @@ import UserNotifications
 
         func removeDelivered(_ ids: [String]) { removedDelivered += ids }
 
+        var extras: [(String, [AnyHashable: Any])] = []
+
         func delivered() async -> [(String, [AnyHashable: Any])] {
-            shown.map { ($0, [SystemNotificationPoster.itemKey: $0]) }
+            shown.map { ($0, [SystemNotificationPoster.itemKey: $0]) } + extras
         }
 
         /// The first add still under way lands.
@@ -584,6 +601,22 @@ import UserNotifications
         #expect(c.removedDelivered.isEmpty && c.removedPending.isEmpty, "the first add's landing leaves the second")
         await c.land()
         #expect(c.removedDelivered.isEmpty)
+    }
+
+    /// The extension's copy of an item is found by its mark and the item's key, whatever its identifier; the app's own notification of
+    /// the item and other items' copies stay.
+    @Test func theExtensionsCopyIsFoundByItsMarkAndTheItemKey() async {
+        let c = FakeCenter()
+        let p = SystemNotificationPoster(center: c)
+        c.shown = ["v1"]
+        c.extras = [
+            ("apns-assigned-1", [PushPayload.extensionKey: true, PushPayload.itemKey: "v1"]),
+            ("apns-assigned-2", [PushPayload.extensionKey: true, PushPayload.itemKey: "v2"]),
+            ("unmarked", [PushPayload.itemKey: "v1"]),
+        ]
+        p.removeExtensionCopy(ofItem: "v1")
+        for _ in 0..<5 { await Task.yield() }
+        #expect(c.removedDelivered == ["apns-assigned-1"])
     }
 
     @Test func aSweepKeepsWhatWasPostedAfterItBegan() async {
