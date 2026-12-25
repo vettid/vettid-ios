@@ -103,17 +103,18 @@ public final class MessagesManager: MessagesRepository {
         pendingReceipts.removeAll { $0.connectionID == connectionID }
     }
 
-    /// The connections whose chats are read: the active ones, then those out of reach (`stale`), so that a chat out of reach
-    /// never delays the others. Never a service, a pending or a blocked connection.
-    private func chatIDs() -> [String] {
+    /// The connections whose chats are read: the active ones, then those out of reach (`stale`) from [outOfReachFrom] on, so
+    /// that a chat out of reach never delays the others. Never a service, a pending or a blocked connection.
+    func chatIDs() -> (ids: [String], outOfReachFrom: Int) {
         let chats = connections().filter(\.hasChat)
-        return (chats.filter { $0.state == .active } + chats.filter { $0.state != .active }).map(\.id)
+        let active = chats.filter { $0.state == .active }
+        return ((active + chats.filter { $0.state != .active }).map(\.id), active.count)
     }
 
     /// The newest page of every active connection and every one out of reach, read only over the session already open;
     /// failures are left for the screens to retry.
     func refreshConversationsQuietly() async {
-        try? await loadNewest(of: chatIDs(), quietly: true)
+        try? await loadNewest(of: chatIDs().ids, quietly: true)
     }
 
     /// How many conversations' newest pages are read at once (chosen; not in the spec: vettid-android reads them one
@@ -124,8 +125,11 @@ public final class MessagesManager: MessagesRepository {
     /// is thrown once the ones under way ended, cancelled with it (of the failures that came before the others were cancelled, the
     /// one first in the list's order), unless [quietly]:
     /// then failures are left for the screens to retry. A cancellation of the caller is thrown.
-    private func loadNewest(of ids: [String], quietly: Bool) async throws {
+    /// A failed read of [ids] from [alongsideFrom] on (the chats out of reach) neither cancels nor stops the others: it is thrown
+    /// once every read has ended, unless an earlier one failed.
+    private func loadNewest(of ids: [String], quietly: Bool, alongsideFrom: Int = .max) async throws {
         var failure: ReadFailure?
+        var stopping = false
         let read: @MainActor @Sendable (Int) async -> ReadFailure? = { [self] i in await readNewest(ids[i], i, quietly) }
         await withTaskGroup(of: ReadFailure?.self) { group in
             var next = 0
@@ -138,11 +142,14 @@ public final class MessagesManager: MessagesRepository {
                 if let done {
                     // A read cancelled because another failed is no failure of its own.
                     if !(done.error is CancellationError), failure.map({ done.index < $0.index }) ?? true { failure = done }
-                    if !quietly { group.cancelAll() }
+                    if !quietly, done.index < alongsideFrom {
+                        stopping = true
+                        group.cancelAll()
+                    }
                 }
-                // A quiet refresh tries every conversation, whatever failed; a read stops the ones not yet started at its
-                // first failure.
-                if next < ids.count, quietly || failure == nil {
+                // A quiet refresh tries every conversation, whatever failed; a read stops the ones not yet started at the
+                // first failure of an active chat.
+                if next < ids.count, quietly || !stopping {
                     let i = next
                     group.addTask { await read(i) }
                     next += 1
@@ -184,7 +191,8 @@ public final class MessagesManager: MessagesRepository {
         if connections().isEmpty { try await refreshConnections() }
         // One run for the active chats and those out of reach, the active ones first: the call returns, and so clears the
         // screen's error, only when every one of them was read, not after the active ones alone.
-        try await loadNewest(of: chatIDs(), quietly: false)
+        let chats = chatIDs()
+        try await loadNewest(of: chats.ids, quietly: false, alongsideFrom: chats.outOfReachFrom)
     }
 
     public func load(_ connectionID: String) async throws { try await load(connectionID, quietly: false, fresh: false) }
