@@ -79,6 +79,22 @@ extension FeedNotifierTests {
         w.releaseVotes()
     }
 
+    /// A lock while a `vote.result`'s votes list is still being read: the hide answers at once, hidden.
+    @Test func aLockDuringAVoteResultsListReadHidesAtOnce() async {
+        let w = World()
+        w.votesGated = true
+        w.voteWait = .seconds(30)
+        w.arrive(unread("v1", kind: "vote.result"))
+        await until { w.votesRelease != nil }
+        let hide = Task { await w.notifier.hides(itemID: "v1", kind: "vote.result", ref: "m1", connectionID: "c1", wait: .seconds(30)) }
+        await until { !w.notifier.hiding.isEmpty }
+        let started = ContinuousClock.now
+        w.notifier.cleared()
+        #expect(await hide.value)
+        #expect(ContinuousClock.now - started < .seconds(5), "answered before the read ended")
+        w.releaseVotes()
+    }
+
     private func hideF1(_ w: World, wait: Duration = .seconds(5)) async -> Bool {
         await w.notifier.hides(itemID: "f1", kind: "message.received", ref: "m1", connectionID: "c1", wait: wait)
     }
