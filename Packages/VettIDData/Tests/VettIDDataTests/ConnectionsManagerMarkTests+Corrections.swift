@@ -94,7 +94,10 @@ extension ConnectionsManagerTests {
         var opening: TestDeferred<Void>?
         var asking = false
         let ops = ops, now = now
-        let m = ConnectionsManager(ops: { asking = true; try await opening?.value(); return ops }, now: { now })
+        // The event's own re-read cannot open a session, so only the read asked before it speaks.
+        let m = ConnectionsManager(
+            ops: { asking = true; try await opening?.value(); return ops }, quietOps: { throw URLError(.notConnectedToInternet) }, now: { now }
+        )
         let gate = TestDeferred<Void>()
         opening = gate
         let asked = Task { try await m.refresh() }
