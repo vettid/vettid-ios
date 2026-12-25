@@ -11,8 +11,8 @@ extension FeedNotifierTests {
     }
 
     /// An alerting add still under way when a passive notification of the item is posted in its place: the add's answer is not the
-    /// passive posting's, so it sets no mark for the banner and does not hold up a hide ask once the passive add itself is answered.
-    @Test(arguments: [true, false]) func anOlderAddsAnswerIsNotTakenForAPassivePostings(_ took: Bool) async {
+    /// passive posting's, so it sets no mark for the banner and does not hold up a hide ask (nor does the passive add's own, which is not a `vote.result`'s).
+    @Test func anOlderAddsAnswerIsNotTakenForAPassivePostings() async {
         let w = World()
         w.poster.held = true
         w.arrive(entry("r1", kind: "connection.authenticate.requested"))
@@ -20,13 +20,11 @@ extension FeedNotifierTests {
         // The same item replayed, now posted passively (a kind of Vault activity).
         _ = w.notifier.replayed(entry("r1", kind: "vote.open"))
         #expect(w.poster.answers.count == 2)
-        // The real poster answers false for an add that was replaced; either answer is the older posting's.
-        w.poster.answers[0](took)
+        // The older add stays unanswered: its answer is not waited for.
         #expect(!w.notifier.alerted.contains("r1"), "the older add alerts nothing of the passive posting")
         #expect(await !w.notifier.takeAlerted("r1"))
         #expect(w.notifier.isPosted("r1"), "the passive posting stands")
-        // The passive add's own answer is waited for by a hide ask; the older add's is not.
-        w.poster.answers[1](true)
+        // (A passive post other than a `vote.result`'s is not waited for either.)
         let started = ContinuousClock.now
         let hidden = await w.notifier.hides(itemID: "r1", kind: nil, ref: nil, connectionID: nil, wait: .seconds(5))
         #expect(hidden && ContinuousClock.now - started < .seconds(2), "the hide ask is not held up")

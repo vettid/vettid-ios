@@ -6,6 +6,10 @@ import VettIDVault
 
 /// A `vote.result` while the app is in front: the extension's notification of the item and the app's own (PUSH-GATEWAY §11.2).
 extension FeedNotifierTests {
+    private func entry(_ id: String, kind: String) -> FeedItem {
+        FeedItem(itemID: id, seq: 1, kind: kind, at: "2026-10-09T12:00:00Z", status: "active", connectionID: "c1", ref: "p1")
+    }
+
     private func result(_ id: String = "v1") -> FeedItem {
         FeedItem(itemID: id, seq: 1, kind: "vote.result", at: "2026-10-09T12:00:00Z", status: "active", connectionID: "c1", ref: "p1")
     }
@@ -39,6 +43,15 @@ extension FeedNotifierTests {
         await settle { !w2.poster.answers.isEmpty }
         let bounded = await w2.notifier.hides(itemID: "v1", kind: "vote.result", ref: "p1", connectionID: "c1", wait: .milliseconds(100))
         #expect(bounded == false)
+        // An accepted passive add during the wait: hidden.
+        let w3 = World()
+        w3.poster.held = true
+        w3.arrive(result())
+        await settle { !w3.poster.answers.isEmpty }
+        let accepted = Task { await w3.notifier.hides(itemID: "v1", kind: "vote.result", ref: "p1", connectionID: "c1", wait: .seconds(5)) }
+        try? await Task.sleep(for: .milliseconds(100))
+        w3.poster.answers[0](true)
+        #expect(await accepted.value == true)
     }
 
     /// A read longer than the hide bound lets the extension's copy show; once the app's own notification is accepted, that copy goes.
@@ -79,5 +92,29 @@ extension FeedNotifierTests {
         w.arrive(result())
         await settle { w.poster.shown["v1"] != nil }
         #expect(w.poster.shown["v1"] != nil)
+    }
+
+    /// A passive update in place of a request (a batch's later ask) is not waited for: its own willPresent may hold its add for 2 s.
+    @Test func aPassiveRequestUpdateIsNotWaitedFor() async {
+        let w = World()
+        w.poster.held = true
+        w.arrive(entry("r1", kind: "connection.authenticate.requested"))
+        w.arrive(entry("r1", kind: "connection.authenticate.requested"))
+        #expect(w.poster.answers.count == 2)
+        let started = ContinuousClock.now
+        let hidden = await w.notifier.hides(itemID: "r1", kind: nil, ref: nil, connectionID: nil, wait: .seconds(5))
+        #expect(hidden && ContinuousClock.now - started < .seconds(2), "not held up by the update's unanswered add")
+    }
+
+    /// An older passive add's rejection does not take away the alerting posting that replaced it.
+    @Test func aStalePassiveAnswerDoesNotTouchALaterAlertingPosting() async {
+        let w = World()
+        w.poster.held = true
+        w.arrive(result())
+        await settle { !w.poster.answers.isEmpty }
+        _ = w.notifier.replayed(entry("v1", kind: "connection.authenticate.requested"))
+        #expect(w.poster.answers.count == 2)
+        w.poster.answers[0](false)
+        #expect(w.notifier.isPosted("v1"), "the alerting posting stays")
     }
 }

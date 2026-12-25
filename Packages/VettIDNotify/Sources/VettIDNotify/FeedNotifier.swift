@@ -276,7 +276,8 @@ public final class FeedNotifier {
     /// extension's. At the bound, what is known then decides: an item whose ledger answer is not in is not counted as posted (the
     /// extension's notification shows unless the screen in front already shows the item); an item whose alerting add is still
     /// unanswered is not counted as posted either, so the extension's notification shows: a late-rejected alerting add then cannot
-    /// leave no banner at all (chosen; not in the spec). An update in place and a passive post count as posted at once.
+    /// leave no banner at all (chosen; not in the spec). An update in place and a passive post other than a `vote.result`'s count as posted at once; a `vote.result`'s passive
+    /// add is waited for like an alerting one.
     public func hides(
         itemID: String?, kind: String?, ref: String?, connectionID: String?, wait: Duration = FeedNotifier.defaultHideWait
     ) async -> Bool {
@@ -408,6 +409,8 @@ public final class FeedNotifier {
     /// delivered notification under ``PushPayload/extensionItemIdentifier(_:)``) goes: one that showed past the hide bound, while the
     /// add was unanswered, must not stay next to the app's own. Only this item's copy; the category's summary is left (it holds other
     /// items). Other kinds are left as they were (chosen; not in the spec).
+    /// The window is narrow: at the hide bound the extension's copy is delivered, and if the app's add is accepted before the center has
+    /// stored that copy, the removal finds nothing and the copy stays; rare, and left as it is.
     private func removeExtensionCopy(_ id: String, kind: String) {
         guard kind == "vote.result" else { return }
         poster.remove([PushPayload.extensionItemIdentifier(id)])
@@ -488,10 +491,19 @@ public final class FeedNotifier {
         adds += 1
         let generation = adds
         guard alerting else {
-            addingPassive[id] = generation
-            poster.post(n) { [weak self] ok in self?.passiveAddEnded(id, kind: item.kind, generation: generation, ok) }
+            // Only a `vote.result`'s passive add is tracked: another passive post (an update in place of a batch's later ask) has its
+            // own willPresent waiting up to 2 s, so its add stays unanswered and would hold up the extension's request copy past
+            // the one banner per request (IOS-PLAN §4.12) (chosen; not in the spec).
+            if item.kind == "vote.result" {
+                addingPassive[id] = generation
+                poster.post(n) { [weak self] ok in self?.passiveAddEnded(id, kind: item.kind, generation: generation, ok) }
+            } else {
+                poster.post(n)
+            }
             return posting
         }
+        // An older passive add of the item no longer speaks for it: its answer must not touch this posting.
+        addingPassive[id] = nil
         adding[id] = generation
         poster.post(n) { [weak self] ok in self?.addEnded(id, kind: item.kind, generation: generation, ok) }
         return posting
