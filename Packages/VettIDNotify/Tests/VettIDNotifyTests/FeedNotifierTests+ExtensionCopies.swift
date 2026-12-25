@@ -47,9 +47,11 @@ extension FeedNotifierTests {
         w.lookup = true
         w.delaysLedger = true
         w.notified = ["f1"]
+        if what != 2 { w.ledgerDelay = .seconds(30) }
+        w.notifier.itemsChanged([unread("f1")])
         w.arrive(unread("f1"))
-        let hide = Task { await w.notifier.hides(itemID: "f1", kind: "message.received", ref: "m1", connectionID: "c1", wait: .seconds(5)) }
-        try? await Task.sleep(for: .milliseconds(50))
+        let hide = Task { await hideF1(w, wait: what == 2 ? .seconds(5) : .seconds(30)) }
+        await until { !w.notifier.hiding.isEmpty }
         switch what {
         case 0: w.notifier.itemsChanged([unread("f1", status: "read")])
         case 1: w.notifier.cleared()
@@ -58,7 +60,7 @@ extension FeedNotifierTests {
         let started = ContinuousClock.now
         let hidden = await hide.value
         #expect(hidden == (what != 2))
-        #expect(ContinuousClock.now - started < .seconds(1), "answered without waiting for the bound")
+        #expect(what == 2 || ContinuousClock.now - started < .seconds(5), "answered without waiting for the ledger or the bound")
     }
 
     /// A `vote.result` read while its votes list is still being read: the hide answers at once, without waiting for the read or the bound.
@@ -68,35 +70,69 @@ extension FeedNotifierTests {
         w.voteWait = .seconds(30)
         w.arrive(unread("v1", kind: "vote.result"))
         await until { w.votesRelease != nil }
-        let hide = Task { await w.notifier.hides(itemID: "v1", kind: "vote.result", ref: "m1", connectionID: "c1", wait: .seconds(5)) }
-        try? await Task.sleep(for: .milliseconds(50))
+        let hide = Task { await w.notifier.hides(itemID: "v1", kind: "vote.result", ref: "m1", connectionID: "c1", wait: .seconds(30)) }
+        await until { !w.notifier.hiding.isEmpty }
         let started = ContinuousClock.now
         w.notifier.itemsChanged([unread("v1", kind: "vote.result", status: "read")])
         #expect(await hide.value)
-        #expect(ContinuousClock.now - started < .seconds(1), "answered before the read ended")
+        #expect(ContinuousClock.now - started < .seconds(5), "answered before the read ended")
         w.releaseVotes()
     }
 
-    private func hideF1(_ w: World) async -> Bool {
-        await w.notifier.hides(itemID: "f1", kind: "message.received", ref: "m1", connectionID: "c1", wait: .seconds(5))
+    private func hideF1(_ w: World, wait: Duration = .seconds(5)) async -> Bool {
+        await w.notifier.hides(itemID: "f1", kind: "message.received", ref: "m1", connectionID: "c1", wait: wait)
     }
 
-    /// A removal during one hide's wait does not hide a later notification of the item, once it arrives again.
-    @Test func aRemovalDuringAnEarlierWaitDoesNotHideALaterOne() async {
+    /// A lock during one hide's wait does not hide a later notification of the item, after the unlock: and the items listed before
+    /// the lock (the feed publishes an empty list first) are not taken as deleted.
+    @Test func aLockDuringAnEarlierWaitDoesNotHideALaterOne() async {
         let w = World()
         w.lookup = true
         w.delaysLedger = true
         w.notified = ["f1"]
+        w.notifier.itemsChanged([unread("f1")])
         w.arrive(unread("f1"))
         let first = Task { await hideF1(w) }
-        try? await Task.sleep(for: .milliseconds(50))
+        await until { !w.notifier.hiding.isEmpty }
+        // The lock, as the feed tells it.
         w.notifier.itemsChanged([])
+        w.notifier.cleared()
+        #expect(await first.value)
+        // Unlocked: the extension's notification of the still unread item, before the first list, shows.
+        #expect(w.notifier.hides([PushPayload.itemKey: "f1"]) == false)
         // As the feed does: the item is listed before its arrival is told.
         w.notifier.itemsChanged([unread("f1")])
         w.arrive(unread("f1"))
-        let later = Task { await hideF1(w) }
-        #expect(await first.value)
-        #expect(await later.value == false, "unread, notified by the extension only: it shows")
+        #expect(await hideF1(w) == false, "unread, notified by the extension only: it shows")
+    }
+
+    /// The app leaves the front during the wait: the extension's notification of an unread item gets the usual options (in the
+    /// background a push must show), answered at once.
+    @Test func goingToTheBackgroundDuringTheWaitShowsTheExtensionsNotification() async {
+        let w = World()
+        w.lookup = true
+        w.delaysLedger = true
+        w.ledgerDelay = .seconds(30)
+        w.notified = ["f1"]
+        w.notifier.itemsChanged([unread("f1")])
+        w.arrive(unread("f1"))
+        let hide = Task { await hideF1(w, wait: .seconds(30)) }
+        await until { !w.notifier.hiding.isEmpty }
+        let started = ContinuousClock.now
+        w.notifier.backgrounded()
+        #expect(await hide.value == false)
+        #expect(ContinuousClock.now - started < .seconds(5), "answered at once")
+    }
+
+    /// At most the latest 256 items that left the list are kept for late copies.
+    @Test func theDeletedItemsKeptAreCapped() {
+        let w = World()
+        let ids = (0..<300).map { String(format: "d%03d", $0) }
+        w.notifier.itemsChanged(ids.map { unread($0) })
+        w.notifier.itemsChanged([])
+        #expect(w.notifier.deleted.count == 256)
+        #expect(!w.notifier.leftUnread("d000") && w.notifier.leftUnread("d299") && w.notifier.leftUnread("d044"))
+        #expect(!w.notifier.leftUnread("d043"))
     }
 
     /// Two arrivals of a `vote.result` before the first add is answered. The poster answers the overtaken first add as not taken

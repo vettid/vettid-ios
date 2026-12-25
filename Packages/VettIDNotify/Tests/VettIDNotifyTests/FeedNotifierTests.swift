@@ -78,6 +78,8 @@ import VettIDVault
             alreadyNotified: lookup ? { [unowned self] id in await ledgerAnswer(id) } as @MainActor (String) async -> Bool : nil
         )
         var (notified, lookup, delaysLedger, slowLedger) = (Set<String>(), false, false, Set<String>()) // ledger, asked, slow, slow ones
+        /// How long a slow ledger answer takes.
+        var ledgerDelay = Duration.milliseconds(200)
 
         func refreshVotes() async -> Bool {
             votesRead += 1
