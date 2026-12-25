@@ -126,8 +126,8 @@ import Testing
 
     // MARK: - A wait that ends in []
 
-    /// A wait that ends in `[]` (the scene inactive before phase P) records no choice: the entry, coming 3 s later with the
-    /// scene active, is judged as new and gets the in-app banner.
+    /// A wait of the app's own notification that ends in `[]` (the scene inactive) records no choice: the entry, coming 3 s
+    /// later with the scene active, is judged as new and gets the in-app banner.
     @Test func aWaitThatEndedInNothingRecordsNoChoice() async {
         final class Flag: @unchecked Sendable { var on = true }
         let active = Flag()
@@ -145,6 +145,71 @@ import Testing
         b.update(entries: [Self.a], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:a1")
         #expect(await Self.answer(b, Self.note("a1", connection: "c1")) == .inApp)
+    }
+
+    /// The extension's notification (a push) whose wait ends with the scene not active gets the usual options, kept as the system
+    /// banner, so the entry coming later gets no in-app banner (IOS-PLAN §4.12: there a push must show).
+    @Test func theExtensionsNotificationWhoseWaitEndsInactiveShows() async {
+        let b = banner()
+        b.update(entries: [], mayShow: true, text: { $0.key })
+        b.arrived(kind: Self.signin, ref: "a1", itemID: "item-a")
+        var n = Self.note("a1", connection: "c1")
+        n.fromExtension = true
+        let note = n
+        let task = Task { await Self.answer(b, note, active: { false }) }
+        await clock.waitForAsks(1)
+        b.update(entries: [], mayShow: false, text: { $0.key })
+        clock.pass(BannerChoices.wait)
+        #expect(await task.value == .usual)
+        #expect(b.choices.choices["auth:a1"] == .system)
+        b.update(entries: [Self.a], mayShow: true, text: { $0.key })
+        #expect(b.current == nil, "its push showed: no in-app banner as well")
+    }
+
+    /// The extension's notification still goes when its wait ends blocked (a lock), ended or no longer posted, the scene not active.
+    @Test(arguments: [0, 1, 2]) func theExtensionsNotificationStillGoesBlockedEndedOrRemoved(_ why: Int) async {
+        final class Flag: @unchecked Sendable { var on = false }
+        let blocked = Flag(), posted = Flag()
+        posted.on = true
+        let b = banner()
+        b.update(entries: [], mayShow: true, text: { $0.key })
+        b.arrived(kind: Self.signin, ref: "a1", itemID: "item-a")
+        var n = Self.note("a1", connection: "c1")
+        n.fromExtension = true
+        let note = n
+        let task = Task {
+            await b.choices.answer(note, blocked: { blocked.on }, active: { false }, posted: { posted.on })
+        }
+        await clock.waitForAsks(1)
+        switch why {
+        case 0: blocked.on = true
+        case 1:
+            // Answered on another device: listed, then gone while the list stays loaded.
+            b.update(entries: [Self.a], mayShow: false, text: { $0.key })
+            b.update(entries: [], mayShow: false, text: { $0.key })
+        default: posted.on = false
+        }
+        clock.pass(BannerChoices.wait)
+        #expect(await task.value == .remove, "case \(why)")
+    }
+
+    /// The extension's notification whose wait ends inactive while the iPhone's settings show no banner: no system banner was
+    /// delivered, so its system choice is released and the entry, when it comes, gets its in-app banner.
+    @Test func theExtensionsNotificationWithBannersOffLeavesTheRequestOwed() async {
+        let b = banner()
+        b.choices.owed.bannersShow = { false }
+        b.update(entries: [], mayShow: true, text: { $0.key })
+        b.arrived(kind: Self.signin, ref: "a1", itemID: "item-a")
+        var n = Self.note("a1", connection: "c1")
+        n.fromExtension = true
+        let note = n
+        let task = Task { await Self.answer(b, note, active: { false }) }
+        await clock.waitForAsks(1)
+        clock.pass(BannerChoices.wait)
+        _ = await task.value
+        #expect(b.choices.choices["auth:a1"] == nil, "released: no banner was delivered")
+        b.update(entries: [Self.a], mayShow: true, text: { $0.key })
+        #expect(b.current?.arrival.key == "auth:a1")
     }
 
     /// The wait ends in `[]` with the scene inactive, and the entry comes while it is still inactive, with no other gate
