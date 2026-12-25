@@ -155,6 +155,9 @@ struct ConversationBody: View {
         ListPhase.of(loading: state.loading, empty: state.messages.isEmpty && state.calls.isEmpty, failed: state.loadError != nil)
     }
 
+    /// An empty chat with someone out of reach (the connection is `stale`): it only says there are no messages yet.
+    static func emptyOutOfReach(_ state: ConversationState) -> Bool { state.connection?.state == .stale }
+
     /// Whether a failed read offers "Try again": not when the connection is gone (`not_found`), which reading again cannot
     /// change; "OK" then leaves the conversation.
     static func retries(_ error: FailureKind) -> Bool { error != .notFound }
@@ -175,6 +178,13 @@ struct ConversationBody: View {
                 .accessibilityIdentifier("conversation_loading")
         } else if phase == .failed, let error = state.loadError {
             ScrollView { Self.loadFailure(error, actions: actions).padding(Spacing.xl) }
+        } else if phase == .empty, Self.emptyOutOfReach(state) {
+            // Opened from the page of someone out of reach, to read: no "Say hello", where nothing can be sent.
+            Text(MessagesStrings.previewNone)
+                .vettIDFont(.bodyMedium)
+                .foregroundStyle(colors.onSurfaceVariant)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier("conversation_empty_out_of_reach")
         } else if phase == .empty {
             EmptyState(icon: .messages, title: MessagesStrings.conversationEmptyTitle, message: MessagesStrings.conversationEmptyBody(name))
                 .accessibilityIdentifier("conversation_empty")
