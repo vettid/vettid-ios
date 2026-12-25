@@ -72,7 +72,7 @@ public enum PhotoProblem: Equatable, Sendable, CaseIterable {
 /// each with the connection's name where [withName]. Mirrors vettid-android `PhotoStatus`.
 public struct PhotoStatus: Equatable, Sendable {
     public enum Text: Equatable, Sendable, CaseIterable {
-        case sending, delivered, receiving
+        case sending, notConfirmed, delivered, receiving
         case notSentBubble, peerNoPhotos, unconfirmed, notDelivered
         case inFull, inRate, inType, inWithdrawn, inNever
     }
@@ -88,10 +88,13 @@ public struct PhotoStatus: Equatable, Sendable {
     }
 
     /// [a]'s state and reason as the bubble says them; nil for a stored incoming photo (nothing to say).
-    public static func of(_ a: AttachmentInfo, outgoing: Bool) -> PhotoStatus? {
+    ///
+    /// [reach]: on a connection that is `stale` or held, `preparing` and `sending` show "Not confirmed"; `delivered` and
+    /// `failed` keep their own text (VAULT-MESSAGING 0.100.30 §10.4).
+    public static func of(_ a: AttachmentInfo, outgoing: Bool, reach: ConnectionReach) -> PhotoStatus? {
         let reason = a.reason ?? ""
         switch a.state {
-        case .preparing, .sending: return PhotoStatus(.sending)
+        case .preparing, .sending: return PhotoStatus(outgoing && reach != .reachable ? .notConfirmed : .sending)
         case .delivered: return PhotoStatus(.delivered)
         case .fetching: return PhotoStatus(.receiving)
         case .stored, .unknown: return nil

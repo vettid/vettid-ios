@@ -119,14 +119,25 @@ extension ConnectionsManager {
         // VAULT-MESSAGING 0.88.7 §3.4.1 "Stale is not final": the peer's rekey or reconnect makes a stale connection
         // active again; shown at once, before the list read below says so (the vault's list is authoritative).
         case "rekeyed", "reconnected": activateIfStale(conn)
+        // The connection became `stale` (VAULT-MESSAGING §10.4 "Messages on a `stale` connection"): shown at once too, so the
+        // member's messages stop showing "Sent" before, or without, the list read that follows.
+        case "stale": markStale(conn)
         default: break
         }
         Task { [weak self] in try? await self?.refresh(quietly: true) }
     }
 
-    private func activateIfStale(_ id: String) {
-        guard let i = connections.firstIndex(where: { $0.id == id }), connections[i].state == .stale else { return }
-        connections[i].state = .active
+    private func markStale(_ id: String) { setState(id, from: .active, to: .stale) }
+
+    private func activateIfStale(_ id: String) { setState(id, from: .stale, to: .active) }
+
+    /// The state an event set: recorded whatever is held (also before the first list after an unlock), and kept over a read
+    /// asked before the event (``marked(_:started:)``). The row changes at once only if it is there with the state expected.
+    private func setState(_ id: String, from: ConnectionState, to: ConnectionState) {
+        eventSeq += 1
+        eventMarks[id] = EventMark(to: to, seq: eventSeq)
+        guard let i = connections.firstIndex(where: { $0.id == id }), connections[i].state == from else { return }
+        connections[i].state = to
     }
 
     /// A new connection: the request it came from ([request], §10.4 `pending_id`) is done with.

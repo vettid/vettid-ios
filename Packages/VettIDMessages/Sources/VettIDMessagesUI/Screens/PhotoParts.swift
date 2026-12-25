@@ -102,7 +102,8 @@ func photoStatusText(_ s: PhotoStatus, _ name: String) -> String {
 /// The lines that name nobody.
 private func plainStatusText(_ t: PhotoStatus.Text) -> String {
     let texts: [PhotoStatus.Text: String] = [
-        .sending: MessagesStrings.photoSending, .delivered: MessagesStrings.photoDelivered,
+        .sending: MessagesStrings.photoSending, .notConfirmed: MessagesStrings.statusNotConfirmed,
+        .delivered: MessagesStrings.photoDelivered,
         .receiving: MessagesStrings.photoReceiving, .notSentBubble: MessagesStrings.photoNotSentBubble,
         .unconfirmed: MessagesStrings.photoUnconfirmed, .notDelivered: MessagesStrings.photoNotDelivered,
         .inFull: MessagesStrings.photoInFull, .inType: MessagesStrings.photoInType, .inNever: MessagesStrings.photoInNever,
@@ -160,6 +161,7 @@ struct PhotoBubble: View {
     let message: MessageInfo
     let name: String
     let generation: Int
+    let reach: ConnectionReach
     let actions: PhotoActions
     let onDelete: @MainActor () -> Void
     @State private var thumb: UIImage?
@@ -178,12 +180,26 @@ struct PhotoBubble: View {
     /// The caption as the bubble shows it (§10.8): cleaned, each line isolated; "" when nothing shows.
     private var caption: String { AuthContext.bubble(message.text) }
 
+    /// The line under the bubble, as the bubble shows it (and says it aloud) for the connection's [reach].
+    static func statusLine(_ message: MessageInfo, name: String, reach: ConnectionReach) -> (status: PhotoStatus, text: String)? {
+        guard let a = message.attachment, let status = PhotoStatus.of(a, outgoing: message.outgoing, reach: reach) else { return nil }
+        return (status, photoStatusText(status, name))
+    }
+
+    /// What the picture says aloud: who, the caption and the line under it (the visible line is hidden from the accessibility tree).
+    static func pictureLabel(_ message: MessageInfo, name: String, reach: ConnectionReach) -> String {
+        let head = message.outgoing ? MessagesStrings.photoCdOut : MessagesStrings.photoCdIn(name)
+        let text = statusLine(message, name: name, reach: reach)?.text
+        return photoLabel(head, AccountNames.cleanedMessage(message.text), text)
+    }
+
     var body: some View {
         if let a = message.attachment {
-            let status = PhotoStatus.of(a, outgoing: message.outgoing)
-            let statusText = status.map { photoStatusText($0, name) }
+            let line = Self.statusLine(message, name: name, reach: reach)
+            let status = line?.status
+            let statusText = line?.text
             VStack(alignment: message.outgoing ? .trailing : .leading, spacing: Spacing.xxs) {
-                picture(a, statusText)
+                picture(a)
                 if !caption.isEmpty {
                     Text(caption).vettIDFont(.bodyLarge).accessibilityHidden(true)
                 }
@@ -202,9 +218,8 @@ struct PhotoBubble: View {
         }
     }
 
-    private func picture(_ a: AttachmentInfo, _ statusText: String?) -> some View {
-        let head = message.outgoing ? MessagesStrings.photoCdOut : MessagesStrings.photoCdIn(name)
-        return Button { actions.onOpen(message.messageID) } label: {
+    private func picture(_ a: AttachmentInfo) -> some View {
+        Button { actions.onOpen(message.messageID) } label: {
             ZStack {
                 colors.surfaceContainerHighest.color
                 if let thumb {
@@ -219,7 +234,7 @@ struct PhotoBubble: View {
         .buttonStyle(.plain)
         .disabled(!a.viewable)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(photoLabel(head, AccountNames.cleanedMessage(message.text), statusText))
+        .accessibilityLabel(Self.pictureLabel(message, name: name, reach: reach))
         .accessibilityAddTraits(a.viewable ? .isButton : [])
         .accessibilityIdentifier("photo_\(message.messageID)")
         .accessibilityValue(thumb == nil ? "" : "shown")

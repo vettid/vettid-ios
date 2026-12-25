@@ -76,6 +76,9 @@ public struct ConversationScreen: View {
                         .padding(.horizontal, Spacing.gutter).padding(.vertical, Spacing.s)
                         .accessibilityIdentifier("conversation_error")
                 }
+                if let held = Composer.heldLine(state, name: isolated) {
+                    HeldLine(text: held)
+                }
                 Composer(state: state, name: isolated, actions: actions)
             }
         } actions: {
@@ -192,8 +195,17 @@ struct Composer: View {
     /// What stands in place of the composer; nil: the composer.
     static func note(_ state: ConversationState, name: String) -> String? {
         if state.noComposer { return ServiceTexts.forbidden }
-        if state.connection != nil && !state.active { return MessagesStrings.inactive(name) }
+        if state.connection != nil && !state.active {
+            return state.reachLine == .outOfReach ? MessagesStrings.outOfReach(name) : MessagesStrings.inactive(name)
+        }
         return nil
+    }
+
+    /// The `relay_held` line above the composer, which stays (a connection that is `stale` shows the other line, in place of
+    /// the composer). It shows only above a composer on an active connection; other inactive states keep their usual text.
+    /// Neither case should occur: a block ends the connection's waiting messages, and a service has no chat.
+    static func heldLine(_ state: ConversationState, name: String) -> String? {
+        state.reachLine == .held && !state.noComposer && state.active ? MessagesStrings.held(name) : nil
     }
 
     var body: some View {
@@ -209,7 +221,7 @@ struct Composer: View {
             }
             .accessibilityIdentifier("service_forbidden")
         } else if state.connection != nil && !state.active {
-            Text(MessagesStrings.inactive(name))
+            Text(Self.note(state, name: name) ?? "")
                 .vettIDFont(.bodyMedium)
                 .foregroundStyle(colors.onSurfaceVariant)
                 .multilineTextAlignment(.center)
@@ -268,6 +280,19 @@ struct Composer: View {
         .disabled(!state.canSend)
         .accessibilityLabel(MessagesStrings.send)
         .accessibilityIdentifier("send")
+    }
+}
+
+/// The `relay_held` line, just above the composer.
+struct HeldLine: View {
+    @Environment(\.vettIDColors) private var colors
+    let text: String
+
+    var body: some View {
+        Text(text).vettIDFont(.bodyMedium).foregroundStyle(colors.onSurfaceVariant)
+            .multilineTextAlignment(.center).frame(maxWidth: .infinity)
+            .padding(.horizontal, Spacing.gutter).padding(.vertical, Spacing.s)
+            .accessibilityIdentifier("conversation_relay_held")
     }
 }
 #endif

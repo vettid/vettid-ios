@@ -37,6 +37,19 @@ public final class ConnectionsManager: ConnectionsRepository, ConnectionRequests
     /// Bumped whenever the connections read from the open vault are dropped: a list read before is not published (chosen;
     /// not in the spec).
     @ObservationIgnored var generation = 0
+    /// Counts the events that set a connection's state (`stale`, `rekeyed`, `reconnected`).
+    @ObservationIgnored var eventSeq = 0
+    /// The state each connection's last such event set, and that event's ``eventSeq``, whatever is held (also before the first
+    /// list after an unlock). It is kept over any read (the list or one connection) that started before the event: such a read
+    /// answers what the vault said before, whenever it arrives. A read that started at or after the event is taken as it is,
+    /// and, when it says active or stale, replaces the mark's state: an older read that lands after it then takes its state
+    /// and not the event's. Any other state (blocked, pending) is taken as read. The mark stays until the connection or the
+    /// open vault is forgotten (chosen; not in the spec; the same rules as vettid-android `withLaterState`).
+    @ObservationIgnored var eventMarks: [String: EventMark] = [:]
+    struct EventMark {
+        var to: ConnectionState
+        let seq: Int
+    }
     /// The same for the requests (``forgetRequests()``), apart from the connections'. Today the requests are dropped only
     /// with everything else (``forgetOpenVault()`` advances both), so the two move together; apart, a later drop of the
     /// requests alone would keep a read of the connections on its way.
@@ -107,6 +120,7 @@ public final class ConnectionsManager: ConnectionsRepository, ConnectionRequests
     public func forgetOpenVault(keepingAuthentication: Bool = false) {
         generation += 1
         connections = []
+        eventMarks = [:]
         if !keepingAuthentication { authentication = [:] }
         forgetRequests()
         onForgetAll()
@@ -175,18 +189,22 @@ public final class ConnectionsManager: ConnectionsRepository, ConnectionRequests
         var connections: [Connection]
         var states: [AuthenticationState]?
         var authFailure: Error?
+        /// The ``eventSeq`` when the calls were really sent (after the session opened), so that a read asked after an event
+        /// is not counted as older than it.
+        var started = 0
     }
 
     func readConnections(_ o: @MainActor () async throws -> any ConnectionOps) async throws -> ConnectionRead {
         let api = try await o()
+        let started = eventSeq
         let connections = try await api.connectionList()
         do {
             let states = VaultJSON.objects(try await api.authenticateList(), "states").compactMap(ConnectionParser.authState)
-            return ConnectionRead(connections: connections, states: states)
+            return ConnectionRead(connections: connections, states: states, started: started)
         } catch is VaultOpError {
-            return ConnectionRead(connections: connections, states: nil)
+            return ConnectionRead(connections: connections, states: nil, started: started)
         } catch {
-            return ConnectionRead(connections: connections, states: nil, authFailure: error)
+            return ConnectionRead(connections: connections, states: nil, authFailure: error, started: started)
         }
     }
 
@@ -196,8 +214,10 @@ public final class ConnectionsManager: ConnectionsRepository, ConnectionRequests
     /// `connection.authenticate.result`, §10.4, so a list read cannot say whether the last verdict was a key change;
     /// without the carry-over every re-read would silently drop a warning the member MUST be shown). States the list does
     /// not name are kept, except those of connections that went.
+    /// A read that started (``ConnectionRead/started``) before a state event does not undo it.
     func take(_ read: ConnectionRead, asked: Set<String>) {
-        let next = read.connections.filter { $0.kind == "connection" }.map(ConnectionParser.connection)
+        var next = read.connections.filter { $0.kind == "connection" }.map(ConnectionParser.connection)
+        for i in next.indices { next[i] = marked(next[i], started: read.started) }
         let kept = Set(next.map(\.id))
         // A connection read while the list was on its way (``connection(_:)``) stays; one the vault no longer lists that
         // was known when the list was asked for (removed on another device) goes, and takes its conversation with it.
@@ -220,14 +240,34 @@ public final class ConnectionsManager: ConnectionsRepository, ConnectionRequests
         }
         for id in gone {
             authentication[id] = nil
+            eventMarks[id] = nil
             onForget(id)
         }
     }
 
     public func connection(_ id: String) async throws -> ConnectionInfo {
         let g = generation
-        let c = ConnectionParser.connection(try await guarded { try await ops().connectionGet(id) })
+        let c = try await guarded {
+            let o = try await ops()
+            let started = eventSeq
+            return marked(ConnectionParser.connection(try await o.connectionGet(id)), started: started)
+        }
         if g == generation { replace(c, addIfMissing: true) }
+        return c
+    }
+
+    /// [c] as read by a read that [started] at that ``eventSeq``, the count taken when the calls were sent. A read that
+    /// started before the connection's last state event has the state from before it: it gets the event's state. One that
+    /// started at or after it is taken as it is, and its state (active or stale) becomes the mark's, for a still older read
+    /// that lands later. Only active and stale are an event's business: any other state is taken as read.
+    func marked(_ c: ConnectionInfo, started: Int) -> ConnectionInfo {
+        guard let mark = eventMarks[c.id], c.state == .active || c.state == .stale else { return c }
+        if mark.seq <= started {
+            eventMarks[c.id] = EventMark(to: c.state, seq: mark.seq)
+            return c
+        }
+        var c = c
+        c.state = mark.to
         return c
     }
 
@@ -325,7 +365,8 @@ public final class ConnectionsManager: ConnectionsRepository, ConnectionRequests
                 version = try await o.connectionGet(id).version
                 _ = try await o.connectionUpdate(id, version: version, change: change)
             }
-            replace(ConnectionParser.connection(try await o.connectionGet(id)))
+            let started = eventSeq
+            replace(marked(ConnectionParser.connection(try await o.connectionGet(id)), started: started))
         }
     }
 
@@ -337,6 +378,7 @@ public final class ConnectionsManager: ConnectionsRepository, ConnectionRequests
     func forget(_ id: String) {
         connections.removeAll { $0.id == id }
         authentication[id] = nil
+        eventMarks[id] = nil
         onForget(id)
     }
 

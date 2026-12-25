@@ -32,7 +32,7 @@ import VettIDUI
             .appendingPathComponent("Sources/VettIDMessagesUI/Resources/Localizable.xcstrings")
         let doc = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         let keys = try #require((doc["strings"] as? [String: Any])?.keys)
-        #expect(keys.count == 113)
+        #expect(keys.count == 116)
         let missing = "\u{0}missing"
         for key in keys {
             let text = Bundle.module.localizedString(forKey: key, value: missing, table: nil)
@@ -193,10 +193,10 @@ import VettIDUI
 
     /// An outgoing message says read, delivered or sent; an incoming one nothing.
     @Test func aBubbleSaysItsState() {
-        #expect(MessageList.status(Self.message("m", outgoing: true)) == "Sent")
-        #expect(MessageList.status(Self.message("m", outgoing: true, delivered: true)) == "Delivered")
-        #expect(MessageList.status(Self.message("m", outgoing: true, read: true, delivered: true)) == "Read")
-        #expect(MessageList.status(Self.message("m", read: true)) == nil)
+        #expect(MessageList.status(Self.message("m", outgoing: true), reach: .reachable) == "Sent")
+        #expect(MessageList.status(Self.message("m", outgoing: true, delivered: true), reach: .reachable) == "Delivered")
+        #expect(MessageList.status(Self.message("m", outgoing: true, read: true, delivered: true), reach: .reachable) == "Read")
+        #expect(MessageList.status(Self.message("m", read: true), reach: .reachable) == nil)
     }
 
     /// Only the link rule's ranges are tappable (VAULT-MESSAGING §10.5 "Links"): other schemes stay text, and the text

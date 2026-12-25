@@ -29,6 +29,10 @@ public struct Connection: Sendable {
     public let asks: ConnectionAsks?
     /// `peer_kind` (VAULT-MESSAGING 0.69.0 §6.4 "Service connections"): `"service"` for a service, nil for a person.
     public let peerKind: String?
+    /// `relay_held` (VAULT-MESSAGING 0.90.0 §3.4.2 RK14, §10.4): present while the vault holds deposits to this connection
+    /// (`{since: "<ts>"}`). Only its presence counts: any value but null is held, whatever its type, and an odd one never
+    /// makes the row fail to read.
+    public let relayHeld: Bool
 
     /// A `<connection>` object; nil without its `id` or `state`.
     public static func of(_ o: JsonObject) -> Connection? {
@@ -41,8 +45,14 @@ public struct Connection: Sendable {
             lastActiveAt: VaultJSON.string(o, "last_active_at"), version: VaultJSON.int(o, "version") ?? 0,
             alias: VaultJSON.string(o, "alias"), note: VaultJSON.string(o, "note"), tags: VaultJSON.strings(o, "tags"),
             favorite: VaultJSON.bool(o, "favorite") ?? false, archived: VaultJSON.bool(o, "archived") ?? false, asks: asks,
-            peerKind: VaultJSON.string(o, "peer_kind")
+            peerKind: VaultJSON.string(o, "peer_kind"), relayHeld: relayHeld(o)
         )
+    }
+
+    private static func relayHeld(_ o: JsonObject) -> Bool {
+        guard let v = o["relay_held"] else { return false }
+        if case .null = v { return false }
+        return true
     }
 }
 

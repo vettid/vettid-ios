@@ -95,6 +95,9 @@ public struct ConnectionInfo: Equatable, Sendable, Identifiable {
     public var asks: AskState?
     /// The connection is a service (`peer_kind: "service"`, VAULT-MESSAGING 0.69.0 §6.4), as its invitation declared.
     public var isService = false
+    /// The vault holds deposits to this connection (`relay_held`, VAULT-MESSAGING 0.90.0 §3.4.2 RK14, §10.4): only its
+    /// presence counts. Refetched at `connection.changed`, whose `version` does not change for it.
+    public var relayHeld = false
 
     public init(id: String, name: String, state: ConnectionState) {
         self.id = id
