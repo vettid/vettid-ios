@@ -155,7 +155,7 @@ import VettIDRelay
         f.center.setOnAdd { _ = out.handOver(nil) }
         await f.processor.run(out)
         #expect(out.content == nil && f.center.added.count == 1)
-        #expect(try handledCount(f) == 1, "only the check notice, which was added, is recorded")
+        #expect(try handledCount(f) == 0, "nothing is recorded once the deadline's fallback was handed over")
         let later = await f.wake()
         #expect(later.content?.identifier == "vettid.vault.locked", "the lock notice comes on a later wake")
     }

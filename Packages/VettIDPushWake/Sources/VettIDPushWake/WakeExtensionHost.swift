@@ -61,14 +61,10 @@ struct SystemWakeCenter: WakeNotificationCenter {
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: identifiers)
     }
 
-    func add(_ notification: WakeNotification) async -> Bool {
+    func submit(_ notification: WakeNotification, completion: @escaping @Sendable (Bool) -> Void) {
         let request = UNNotificationRequest(identifier: notification.identifier, content: notification.content(), trigger: nil)
-        do {
-            try await UNUserNotificationCenter.current().add(request)
-            return true
-        } catch {
-            return false
-        }
+        // The completion-handler form returns at once: the add is submitted to the system inside the caller's section.
+        UNUserNotificationCenter.current().add(request, withCompletionHandler: { @Sendable error in completion(error == nil) })
     }
 }
 
