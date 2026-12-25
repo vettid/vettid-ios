@@ -15,9 +15,8 @@ public protocol NotificationPoster: AnyObject {
     /// leaves them behind). Notifications that are not a feed item's are kept.
     func removeLeftovers()
 
-    /// Removes the notification service extension's delivered notification of the feed item [itemID], found by the extension's mark
-    /// and the item's key (its identifier is not the item's: the system assigns the push's own). The app's own notification of the
-    /// item, and other items' notifications, stay.
+    /// Removes the extension's delivered notification of [itemID], found by the extension's mark and the item's key (its identifier
+    /// is the system's); the app's own notification and other items' stay.
     func removeExtensionCopy(ofItem itemID: String)
 }
 
@@ -51,7 +50,6 @@ public final class FeedNotifier {
     /// after a `vote.result` item arrived.
     private let refreshVotes: @MainActor () async -> Bool
     private let voteListWait: Duration
-    /// Told when a `vote.result`'s read and the posting after it ended (tests wait on it instead of on time).
     var readEndedHook: (@MainActor (String) -> Void)?
     /// Whether the notification service extension already notified the item (its ledger of HMACs, IOS-PLAN §6.9; PUSH-GATEWAY §11.2
     /// step 5): such an item is not posted again by an arrival (a replay of a waiting ask is posted all the same). Asked off the
@@ -89,12 +87,10 @@ public final class FeedNotifier {
     /// The items whose alerting notification is being added to the center, and the banner's asks waiting for the answer.
     private var adding: [String: Int] = [:]
     private var adds = 0
-    /// The items whose passive (list only) notification is being added to the center, by the add's number: not a banner for the
-    /// in-app banner to ask about, but until the center answers it is not known to stand, so the extension's notification of the
-    /// item is not hidden past the bound for it.
+    /// The items whose `vote.result` passive (list only) notification is being added, by the add's number: until the center answers
+    /// it is not known to stand, so the extension's notification is not hidden past the bound for it.
     private var addingPassive: [String: Int] = [:]
-    /// How many times each item with a votes list read under way was removed (read, archived, deleted, or the feed forgotten) since
-    /// the read began: a read that ends after one posts nothing.
+    /// How many times each item with a read under way was removed (or the feed forgotten) since it began; a read ending after one posts nothing.
     private var removals: [String: Int] = [:]
     /// How many votes list reads (and the posts after them) are under way for a `vote.result`, by item: the item's notification is
     /// not posted yet, but will be.
@@ -406,7 +402,7 @@ public final class FeedNotifier {
 
     /// The center answered the add of [id]'s passive notification (the current one only). A rejected add leaves nothing of this
     /// process showing; the extension's notification, held back while the add was unanswered, then shows if it is still waiting.
-    /// A rejected update in place leaves the item posted: the notification it was to update still stands.
+    /// A rejected update in place leaves the item posted (the first notification stands).
     private func passiveAddEnded(_ id: String, kind: String, generation: Int, update: Bool, _ stands: Bool) {
         guard addingPassive[id] == generation else { return }
         addingPassive[id] = nil
@@ -414,12 +410,10 @@ public final class FeedNotifier {
         resolveDecision(id)
     }
 
-    /// Once the center took this process's notification of a `vote.result`, the extension's notification of the same item goes (the
-    /// poster finds it among the delivered ones by the extension's mark and the item's key: a wake's main content keeps the push's own
-    /// identifier, which the system assigns): one that showed past the hide bound, while the add was unanswered, must not stay next to
-    /// the app's own. Only this item's copy; the category's summary is left (it holds other items). Other kinds are left as they were (chosen; not in the spec).
-    /// The window is narrow: at the hide bound the extension's copy is delivered, and if the app's add is accepted before the center has
-    /// stored that copy, the removal finds nothing and the copy stays; rare, and left as it is.
+    /// Once the center took this process's notification of a `vote.result`, the extension's notification of the item goes (the poster
+    /// finds it by the extension's mark and the item's key: a wake's main content keeps the identifier the system assigned): one that
+    /// showed past the hide bound must not stay next to the app's own. The summary stays. Only a `vote.result` (chosen; not in the spec).
+    /// Narrow window: an add accepted before the center stored the extension's copy leaves it.
     private func removeExtensionCopy(_ id: String, kind: String) {
         guard kind == "vote.result" else { return }
         poster.removeExtensionCopy(ofItem: id)
@@ -500,12 +494,11 @@ public final class FeedNotifier {
         adds += 1
         let generation = adds
         guard alerting else {
-            // Only a `vote.result`'s passive add is tracked: another passive post (an update in place of a batch's later ask) has its
-            // own willPresent waiting up to 2 s, so its add stays unanswered and would hold up the extension's request copy past
-            // the one banner per request (IOS-PLAN §4.12) (chosen; not in the spec).
+            // Only a `vote.result`'s passive add is tracked: an update in place of a batch's later ask has its own willPresent waiting
+            // up to 2 s, and its unanswered add would hold up the extension's copy (IOS-PLAN §4.12) (chosen; not in the spec).
             if item.kind == "vote.result" {
                 addingPassive[id] = generation
-                poster.post(n) { [weak self] ok in self?.passiveAddEnded(id, kind: item.kind, generation: generation, update: n.update, ok) }
+                poster.post(n) { [weak self] in self?.passiveAddEnded(id, kind: item.kind, generation: generation, update: n.update, $0) }
             } else {
                 poster.post(n)
             }
