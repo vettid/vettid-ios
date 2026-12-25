@@ -108,6 +108,28 @@ extension ConnectionsManagerTests {
         #expect(m.connections.map(\.state) == [.active])
     }
 
+    /// The same for one connection's read (``ConnectionsManager/connection(_:)``): its count is taken after the session opened,
+    /// so a read whose session opened after an event is not older than it, and what it says stands.
+    @Test func aConnectionReadSentAfterAnEventIsNotOlderThanIt() async throws {
+        var opening: TestDeferred<Void>?
+        var asking = false
+        let ops = ops, now = now
+        let m = ConnectionsManager(
+            ops: { asking = true; try await opening?.value(); return ops },
+            quietOps: { throw URLError(.notConnectedToInternet) },
+            now: { now }
+        )
+        let gate = TestDeferred<Void>()
+        opening = gate
+        let asked = Task { try await m.connection("c1") }
+        #expect(await eventually { asking })
+        ops.connections = [Self.connection("c1")]
+        m.onEvent(event("connection.event", #"{"connection_id":"c1","event":"stale"}"#))
+        gate.complete(())
+        let read = try await asked.value
+        #expect(read.state == .active && m.connections.map(\.state) == [.active])
+    }
+
     /// The favorite star's read of the connection, asked before a `stale` event and answering `active` after it, is stale in the
     /// list.
     @Test func theFavoriteReadAskedBeforeTheStaleEventDoesNotUndoIt() async throws {
