@@ -27,7 +27,7 @@ public final class FakeMessages: MessagesRepository {
     }
 
     public var conversations: [ConversationSummary] {
-        connections.filter { $0.state == .active }
+        connections.filter { $0.state == .active || !messages($0.id).isEmpty }
             .map { c in
                 let list = messages(c.id)
                 return ConversationSummary(connection: c, last: list.last, unread: list.count { !$0.outgoing && !$0.read })

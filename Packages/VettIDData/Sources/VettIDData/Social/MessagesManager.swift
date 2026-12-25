@@ -103,10 +103,17 @@ public final class MessagesManager: MessagesRepository {
         pendingReceipts.removeAll { $0.connectionID == connectionID }
     }
 
-    /// The newest page of every active connection, read only over the session already open; failures are left for the
-    /// screens to retry.
+    /// The connections whose chats are read: the active ones, then those out of reach (`stale`), so that a chat out of reach
+    /// never delays the others. Never a service, a pending or a blocked connection.
+    private func chatIDs() -> [String] {
+        let chats = connections().filter(\.hasChat)
+        return (chats.filter { $0.state == .active } + chats.filter { $0.state != .active }).map(\.id)
+    }
+
+    /// The newest page of every active connection and every one out of reach, read only over the session already open;
+    /// failures are left for the screens to retry.
     func refreshConversationsQuietly() async {
-        try? await loadNewest(of: connections().filter { $0.state == .active }.map(\.id), quietly: true)
+        try? await loadNewest(of: chatIDs(), quietly: true)
     }
 
     /// How many conversations' newest pages are read at once (chosen; not in the spec: vettid-android reads them one
@@ -175,7 +182,9 @@ public final class MessagesManager: MessagesRepository {
 
     public func refreshConversations() async throws {
         if connections().isEmpty { try await refreshConnections() }
-        try await loadNewest(of: connections().filter { $0.state == .active }.map(\.id), quietly: false)
+        // One run for the active chats and those out of reach, the active ones first: the call returns, and so clears the
+        // screen's error, only when every one of them was read, not after the active ones alone.
+        try await loadNewest(of: chatIDs(), quietly: false)
     }
 
     public func load(_ connectionID: String) async throws { try await load(connectionID, quietly: false, fresh: false) }
