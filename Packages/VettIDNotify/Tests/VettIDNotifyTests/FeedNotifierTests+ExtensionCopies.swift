@@ -91,16 +91,18 @@ extension FeedNotifierTests {
         let first = Task { await hideF1(w) }
         try? await Task.sleep(for: .milliseconds(50))
         w.notifier.itemsChanged([])
-        w.arrive(unread("f1"))
+        // As the feed does: the item is listed before its arrival is told.
         w.notifier.itemsChanged([unread("f1")])
+        w.arrive(unread("f1"))
         let later = Task { await hideF1(w) }
         #expect(await first.value)
         #expect(await later.value == false, "unread, notified by the extension only: it shows")
     }
 
-    /// Two arrivals of a `vote.result` before the first add is answered, both adds rejected: nothing of the app shows, so the item is
-    /// not counted as posted and the extension's notification is not hidden.
-    @Test(arguments: [false, true]) func twoRejectedPassiveAddsLeaveTheItemUnposted(_ newerFirst: Bool) async {
+    /// Two arrivals of a `vote.result` before the first add is answered. The poster answers the overtaken first add as not taken
+    /// whatever the center did, and the update in place is rejected: the first may show or not. The item stays posted, so a read
+    /// removes it, but the extension's notification is not hidden for it.
+    @Test(arguments: [false, true]) func aRejectedUpdateOfAnUnansweredAddKeepsTheItemForRemoval(_ newerFirst: Bool) async {
         let w = World()
         w.poster.held = true
         w.arrive(unread("v1", kind: "vote.result"))
@@ -114,26 +116,34 @@ extension FeedNotifierTests {
             w.poster.answers[0](false)
             w.poster.answers[1](false)
         }
-        #expect(!w.notifier.isPosted("v1"))
         #expect(await w.notifier.hides(itemID: "v1", kind: "vote.result", ref: "m1", connectionID: "c1", wait: .milliseconds(50)) == false)
+        w.notifier.itemsChanged([unread("v1", kind: "vote.result", status: "read")])
+        #expect(w.poster.log.contains("remove:v1"), "read on another device: the app's notification, if it shows, goes")
     }
 
-    /// The first add stood, the update in place behind it was rejected: the first notification shows, so the item stays posted, in
-    /// either order of the answers.
-    @Test(arguments: [false, true]) func aRejectedUpdateOfAnAddThatStoodKeepsTheItemPosted(_ newerFirst: Bool) async {
+    /// The update in place after it is accepted: the item is counted to hide the extension's notification again.
+    @Test func anAcceptedUpdateAfterThatHidesTheExtensionsCopyAgain() async {
         let w = World()
         w.poster.held = true
         w.arrive(unread("v1", kind: "vote.result"))
         await until { w.poster.answers.count == 1 }
         w.arrive(unread("v1", kind: "vote.result"))
         await until { w.poster.answers.count == 2 }
-        if newerFirst {
-            w.poster.answers[1](false)
-            w.poster.answers[0](true)
-        } else {
-            w.poster.answers[0](true)
-            w.poster.answers[1](false)
-        }
-        #expect(w.notifier.isPosted("v1"))
+        w.poster.answers[0](false)
+        w.poster.answers[1](false)
+        w.arrive(unread("v1", kind: "vote.result"))
+        await until { w.poster.answers.count == 3 }
+        w.poster.answers[2](true)
+        #expect(await w.notifier.hides(itemID: "v1", kind: "vote.result", ref: "m1", connectionID: "c1", wait: .milliseconds(50)))
+    }
+
+    /// An extension copy that arrives after its item is already listed as read (its push was late) is hidden; one of an unread item
+    /// the app did not post shows.
+    @Test func aLateCopyOfAnItemAlreadyReadIsHidden() async {
+        let w = World()
+        w.notifier.itemsChanged([unread("f1", status: "read"), unread("f2")])
+        #expect(await w.notifier.hides(itemID: "f1", kind: "message.received", ref: "m1", connectionID: "c1"))
+        #expect(w.notifier.hides([PushPayload.itemKey: "f1"]))
+        #expect(await w.notifier.hides(itemID: "f2", kind: "message.received", ref: "m1", connectionID: "c1") == false)
     }
 }
