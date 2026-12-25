@@ -77,6 +77,10 @@ extension FeedNotifierTests {
         w.releaseVotes()
     }
 
+    private func hideF1(_ w: World) async -> Bool {
+        await w.notifier.hides(itemID: "f1", kind: "message.received", ref: "m1", connectionID: "c1", wait: .seconds(5))
+    }
+
     /// A removal during one hide's wait does not hide a later notification of the item, once it arrives again.
     @Test func aRemovalDuringAnEarlierWaitDoesNotHideALaterOne() async {
         let w = World()
@@ -84,12 +88,12 @@ extension FeedNotifierTests {
         w.delaysLedger = true
         w.notified = ["f1"]
         w.arrive(unread("f1"))
-        let first = Task { await w.notifier.hides(itemID: "f1", kind: "message.received", ref: "m1", connectionID: "c1", wait: .seconds(5)) }
+        let first = Task { await hideF1(w) }
         try? await Task.sleep(for: .milliseconds(50))
         w.notifier.itemsChanged([])
         w.arrive(unread("f1"))
         w.notifier.itemsChanged([unread("f1")])
-        let later = Task { await w.notifier.hides(itemID: "f1", kind: "message.received", ref: "m1", connectionID: "c1", wait: .seconds(5)) }
+        let later = Task { await hideF1(w) }
         #expect(await first.value)
         #expect(await later.value == false, "unread, notified by the extension only: it shows")
     }

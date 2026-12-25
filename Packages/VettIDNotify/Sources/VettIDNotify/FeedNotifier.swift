@@ -2,28 +2,6 @@ import Foundation
 import VettIDData
 import VettIDVault
 
-/// Posts and removes ``LocalNotification``s (``SystemNotificationPoster`` on the iPhone; a list in tests).
-@MainActor
-public protocol NotificationPoster: AnyObject {
-    /// Posts [n]; [added] is told once whether the center took it and it still stands (not removed while it was added).
-    func post(_ n: LocalNotification, added: @escaping @MainActor (Bool) -> Void)
-
-    /// Removes the notifications [ids], delivered or pending.
-    func remove(_ ids: [String])
-
-    /// Removes every feed item notification still showing, whoever posted it (a process that ended with the vault open
-    /// leaves them behind). Notifications that are not a feed item's are kept.
-    func removeLeftovers()
-
-    /// Removes the extension's delivered notifications of [itemIDs], found by the extension's mark and the item's key (their
-    /// identifiers are the system's); the app's own notifications and other items' stay.
-    func removeExtensionCopies(ofItems itemIDs: Set<String>)
-}
-
-extension NotificationPoster {
-    func post(_ n: LocalNotification) { post(n, added: { _ in }) }
-}
-
 /// Turns the feed into notifications (ANDROID-PLAN §4 Notification modes 7 and 8; IOS-PLAN §6.7). One per item, updated in
 /// place for a batch without alerting again, removed when the item is read, archived or deleted on any device; every item
 /// notification is removed when the feed is forgotten (the vault locked, was held or wiped). Only arrivals notify (a live
@@ -467,32 +445,6 @@ public final class FeedNotifier {
         }
     }
 
-    /// [work]'s answer, or false when it takes longer than [wait]. The first of the two wins and the caller does not wait
-    /// for the other: a read queued behind earlier reads (or one that ignores cancellation) cannot hold the cap past [wait].
-    private static func within(_ wait: Duration, _ work: @escaping @MainActor () async -> Bool) async -> Bool {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-            let race = Race(continuation)
-            Task { @MainActor in race.finish(await work()) }
-            Task { @MainActor in
-                try? await Task.sleep(for: wait)
-                race.finish(false)
-            }
-        }
-    }
-
-    /// A continuation resumed once, by whichever answer comes first.
-    @MainActor
-    private final class Race {
-        private var continuation: CheckedContinuation<Bool, Never>?
-
-        init(_ continuation: CheckedContinuation<Bool, Never>) { self.continuation = continuation }
-
-        func finish(_ answer: Bool) {
-            continuation?.resume(returning: answer)
-            continuation = nil
-        }
-    }
-
     /// Returns the posting made (nil: none).
     @discardableResult
     private func deliver(_ item: FeedItem, votesFresh: Bool, replay: Bool) -> Int? {
@@ -629,14 +581,6 @@ public final class FeedNotifier {
         let before = shownWith
         shownWith = p
         if Self.rank(p) < Self.rank(before) { cleared() }
-    }
-
-    private static func rank(_ p: NotificationPreviews) -> Int {
-        switch p {
-        case .nothing: 0
-        case .names: 1
-        case .namesAndText: 2
-        }
     }
 
     private func notifiable(_ item: FeedItem) -> Bool {
