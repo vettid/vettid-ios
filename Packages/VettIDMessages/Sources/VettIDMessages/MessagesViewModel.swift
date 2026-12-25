@@ -55,6 +55,9 @@ public final class MessagesViewModel {
     private var local = MessagesState()
     /// Counts the reads started: only the latest one's answer is applied.
     @ObservationIgnored private var reads = 0
+    /// The error shown came while a chat was not loaded: it goes once every chat is (a later page, the quiet refresh), as
+    /// vettid-android's. One that came with every chat loaded stays until the next read.
+    private var errorWhileUnloaded = false
 
     /// [ownerChecks]: a list refused because the daily check was due reads again by itself once a check passes, as
     /// vettid-android's.
@@ -79,6 +82,7 @@ public final class MessagesViewModel {
 
     public var state: MessagesState {
         var s = local
+        if errorWhileUnloaded, messages.allChatsLoaded { s.error = nil }
         let all = messages.conversations.filter { !$0.connection.isService }
         s.conversations = all.filter { (!s.unreadOnly || $0.unread > 0) && $0.matches(s.query) }
         s.noConnections = !all.contains { $0.connection.state == .active }
@@ -103,6 +107,7 @@ public final class MessagesViewModel {
             guard let self, read == reads else { return }
             local.loading = false
             local.error = failure
+            errorWhileUnloaded = failure != nil && !messages.allChatsLoaded
         }
     }
 

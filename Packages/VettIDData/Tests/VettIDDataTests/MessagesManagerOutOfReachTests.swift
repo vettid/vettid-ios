@@ -105,4 +105,57 @@ import VettIDDataTesting
         ops.failingLists = []
         try await m.refreshConversations()
     }
+
+    /// An active chat and eight out of reach, every one stored.
+    func many() -> [ConnectionInfo] {
+        store(["a1"] + (1...8).map { "s\($0)" })
+        return [ConnectionInfo(id: "a1", name: "", state: .active)] + (1...8).map { ConnectionInfo(id: "s\($0)", name: "", state: .stale) }
+    }
+
+    /// The failures every chat would meet: held, offline, signed out, paused, no answer, a lock pending.
+    nonisolated static let everyChat: [VaultFailure] = [
+        VaultFailure(.ownerCheckRequired), VaultFailure(.network), VaultFailure(.offline), VaultFailure(.unauthorized),
+        VaultFailure(.servicePaused), VaultFailure(.noResponse), VaultFailure(.other, code: VaultManager.codeLockPending),
+    ]
+
+    /// A chat out of reach failing as every chat would: the chats out of reach not yet started are not read (each could take
+    /// 90 s with no answer), and the failure is thrown. The active chat is taken in.
+    @Test(arguments: everyChat) func aFailureEveryChatWouldMeetStopsTheChatsOutOfReach(_ failure: VaultFailure) async throws {
+        let m = manager(many())
+        ops.failingWith = Dictionary(uniqueKeysWithValues: (1...8).map { ("s\($0)", failure) })
+        let thrown = await #expect(throws: VaultFailure.self) { try await m.refreshConversations() }
+        #expect(thrown?.kind == failure.kind && thrown?.code == failure.code)
+        #expect(ops.calls.count < 9, "the reads after the failure were not started")
+        #expect(m.messages("a1").count == 1)
+    }
+
+    /// Any other failure of a chat out of reach (a vault restarting for its update fails the first only) stops nothing: every
+    /// chat is read, and the failure is thrown at the end.
+    @Test(arguments: [VaultFailure(.vaultUnavailable), VaultFailure(.other)])
+    func anOtherFailureOutOfReachStopsNothing(_ failure: VaultFailure) async throws {
+        let m = manager(many())
+        ops.failingWith = ["s1": failure]
+        await #expect(throws: VaultFailure.self) { try await m.refreshConversations() }
+        #expect(ops.calls.count == 9)
+        #expect((2...8).allSatisfy { m.messages("s\($0)").count == 1 })
+    }
+
+    /// A chat out of reach with no answer cancels no active chat still being read: that one is taken in.
+    @Test func aFailureEveryChatWouldMeetCancelsNoActiveRead() async throws {
+        let m = manager(many())
+        ops.listDelay = .milliseconds(150)
+        ops.slowLists = ["a1"]
+        ops.failingWith = ["s1": VaultFailure(.noResponse)]
+        let thrown = await #expect(throws: VaultFailure.self) { try await m.refreshConversations() }
+        #expect(thrown?.kind == .noResponse)
+        #expect(m.messages("a1").count == 1, "the active chat was read to its end")
+    }
+
+    /// An active chat and one out of reach both failing: the active one's failure is thrown.
+    @Test func anActiveChatsFailureIsThrownBeforeOneOutOfReach() async throws {
+        let m = manager(many())
+        ops.failingWith = ["a1": VaultFailure(.other), "s1": VaultFailure(.noResponse)]
+        let thrown = await #expect(throws: VaultFailure.self) { try await m.refreshConversations() }
+        #expect(thrown?.kind == .other)
+    }
 }

@@ -40,6 +40,12 @@ final class FakeMessageOps: MessageOps {
         get { lock.withLock { slow } }
         set { lock.withLock { slow = newValue } }
     }
+    /// The connections whose `message.list` always fails with the given failure (checked before ``failingLists``).
+    var failingWith: [String: VaultFailure] {
+        get { lock.withLock { failingWithBy } }
+        set { lock.withLock { failingWithBy = newValue } }
+    }
+    private var failingWithBy: [String: VaultFailure] = [:]
     private var failing: Set<String> = []
     private var slow: Set<String> = []
     /// A wait cut short by a cancellation fails as the transport does, with `URLError(.cancelled)`.
@@ -82,6 +88,7 @@ final class FakeMessageOps: MessageOps {
             listingPeak = max(listingPeak, listing)
         }
         defer { lock.withLock { listing -= 1 } }
+        if let f = failingWith[connectionID] { throw f }
         if failingLists.contains(connectionID) { throw Self.error("message.list", "bad_request") }
         if let d = listDelay, slowLists.isEmpty || slowLists.contains(connectionID) {
             do {

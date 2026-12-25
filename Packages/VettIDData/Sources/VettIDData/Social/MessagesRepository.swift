@@ -11,6 +11,9 @@ public protocol MessagesRepository: AnyObject, Observable, Sendable {
     /// first.
     var conversations: [ConversationSummary] { get }
 
+    /// Whether the newest page of every chat (active, or out of reach) is loaded.
+    var allChatsLoaded: Bool { get }
+
     /// The messages with one connection, oldest first (the vault's order), as loaded and as they arrive.
     func messages(_ connectionID: String) -> [MessageInfo]
 
