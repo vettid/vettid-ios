@@ -165,7 +165,8 @@ extension FeedNotifierTests {
         await settle { w.poster.shown.count == 1 }
     }
 
-    /// An arrival dropped meanwhile (the feed forgotten) ends the wait at once.
+    /// An arrival dropped meanwhile (the feed forgotten) ends the wait at once, and the extension's notification is hidden: nothing
+    /// names the item after a lock.
     @Test func theWaitEndsWhenTheArrivalIsDropped() async {
         let w = World()
         w.lookup = true
@@ -173,8 +174,10 @@ extension FeedNotifierTests {
         w.arrive(item("m1"))
         let waiting = Task { await hidesAfterWait(w, "m1") }
         await settle()
+        let started = ContinuousClock.now
         w.notifier.cleared()
-        #expect(await waiting.value == false)
+        #expect(await waiting.value == true)
+        #expect(ContinuousClock.now - started < .milliseconds(150), "returned before the ledger answered")
     }
 
     /// An item read, archived or deleted removes the extension's notification of it (its identifier is not the app's), and its

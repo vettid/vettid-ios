@@ -94,6 +94,9 @@ public final class FeedNotifier {
     /// The items posted passively of which no add is known to stand yet: a rejected update in place of such an item leaves nothing of
     /// this process showing (the add it updated may have been rejected too, its answer overtaken).
     private var passiveUnconfirmed = Set<String>()
+    /// The items dropped from ``posted`` that way while an overtaken add of theirs was still unanswered: if that add stands after all,
+    /// the item is posted again.
+    private var passiveDropped = Set<String>()
     /// The ``hides(itemID:kind:ref:connectionID:wait:)`` calls under way, by item, and the items among them read, archived or deleted,
     /// or whose feed was forgotten, meanwhile: the extension's notification of such an item is hidden (it would otherwise be listed
     /// after the removal of its copies has passed it by).
@@ -371,6 +374,7 @@ public final class FeedNotifier {
     public func remove(_ id: String) {
         posted.remove(id)
         passiveUnconfirmed.remove(id)
+        passiveDropped.remove(id)
         postings[id] = nil
         postedAt[id] = nil
         forget([id])
@@ -427,14 +431,19 @@ public final class FeedNotifier {
     /// before the first add was answered, both rejected), nothing shows and the item is no longer counted as posted.
     private func passiveAddEnded(_ id: String, kind: String, generation: Int, update: Bool, _ stands: Bool) {
         // Any add of the item that stands, an overtaken one included, shows a notification of it.
-        if stands, posted.contains(id) { passiveUnconfirmed.remove(id) }
+        if stands, posted.contains(id) {
+            passiveUnconfirmed.remove(id)
+        } else if stands, passiveDropped.remove(id) != nil {
+            posted.insert(id)
+            removeExtensionCopy(id, kind: kind)
+        }
         guard addingPassive[id] == generation else { return }
         addingPassive[id] = nil
         if stands {
             removeExtensionCopy(id, kind: kind)
         } else if !update || passiveUnconfirmed.contains(id) {
             posted.remove(id)
-            passiveUnconfirmed.remove(id)
+            if passiveUnconfirmed.remove(id) != nil, update { passiveDropped.insert(id) }
         }
         resolveDecision(id)
     }
@@ -506,6 +515,7 @@ public final class FeedNotifier {
         }
         n.update = posted.contains(item.itemID)
         posted.insert(item.itemID)
+        passiveDropped.remove(item.itemID)
         postingCount += 1
         postings[item.itemID] = postingCount
         postedAt[item.itemID] = Date()
@@ -572,6 +582,7 @@ public final class FeedNotifier {
         let gone = posted.subtracting(active)
         posted.subtract(gone)
         passiveUnconfirmed.subtract(gone)
+        passiveDropped = passiveDropped.filter(active.contains)
         var ids = gone.sorted()
         let stillActive = Set(activeItems.compactMap { NotificationMapping.category($0) })
         for item in left {
@@ -599,6 +610,7 @@ public final class FeedNotifier {
         let all = posted.sorted()
         posted = []
         passiveUnconfirmed = []
+        passiveDropped = []
         goneWhileHiding.formUnion(hiding.keys)
         Set(hiding.values).forEach(resolveDecision)
         forget(alerted.union(adding.keys).union(addingPassive.keys).union(waiters.keys))
