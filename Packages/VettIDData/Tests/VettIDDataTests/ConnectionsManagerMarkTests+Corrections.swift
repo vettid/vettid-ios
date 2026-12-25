@@ -92,12 +92,13 @@ extension ConnectionsManagerTests {
     /// older than it, and what it says (the vault's word after the event) stands.
     @Test func aReadSentAfterAnEventIsNotOlderThanIt() async throws {
         var opening: TestDeferred<Void>?
+        var asking = false
         let ops = ops, now = now
-        let m = ConnectionsManager(ops: { try await opening?.value(); return ops }, now: { now })
+        let m = ConnectionsManager(ops: { asking = true; try await opening?.value(); return ops }, now: { now })
         let gate = TestDeferred<Void>()
         opening = gate
         let asked = Task { try await m.refresh() }
-        await Task.yield()
+        #expect(await eventually { asking })
         ops.connections = [Self.connection("c1")]
         m.onEvent(event("connection.event", #"{"connection_id":"c1","event":"stale"}"#))
         gate.complete(())
