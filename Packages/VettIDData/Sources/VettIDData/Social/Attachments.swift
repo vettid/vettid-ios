@@ -155,6 +155,13 @@ public final class AttachmentManager: AttachmentsRepository {
         return FetchedPhoto(bytes: got.bytes.copy(), type: got.type)
     }
 
+    /// The conversation was deleted: its thumbnails and photos in memory go (zeroized), except those of [kept] (message ids).
+    public func dropConversation(_ connectionID: String, kept: Set<String>) {
+        let stay = Set(kept.map { key(connectionID, $0) })
+        let mine = key(connectionID, "")
+        for cache in [thumbs.removeIf, photos.removeIf] { cache { $0.hasPrefix(mine) && !stay.contains($0) } }
+    }
+
     public func clear() {
         cleared += 1
         thumbs.clear()

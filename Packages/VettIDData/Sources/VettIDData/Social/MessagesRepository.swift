@@ -39,6 +39,23 @@ public protocol MessagesRepository: AnyObject, Observable, Sendable {
 
     /// Deletes a message on this vault only (the connection keeps its copy).
     func delete(_ connectionID: String, messageID: String) async throws
+
+    /// Whether the conversation's newest page was read since the vault opened: before that, other messages may exist unknown here.
+    func isLoaded(_ connectionID: String) -> Bool
+
+    /// What the member has seen of a conversation now, to ask whether to delete it: the messages held up to the last of
+    /// [shown] (those the chat displayed). Nil when none was, or while the conversation is not ``isLoaded(_:)``. With
+    /// ``SeenConversation/notShown`` there is one to look at first: nothing can be deleted before.
+    func seen(_ connectionID: String, shown: Set<String>) -> SeenConversation?
+
+    /// The chat displays the messages [ids] (other keys do no harm).
+    func displayed(_ connectionID: String, ids: some Collection<String>)
+
+    /// Deletes the conversation on this vault only, up to the last message the member had seen (`message.delete` with
+    /// `through`, VAULT-MESSAGING 0.101.4 §7.5), older ones never loaded included; what came after it, or was not seen, stays.
+    /// On a failure nothing is dropped from this phone; when it cannot be told what was seen (`conflict`), nothing is deleted
+    /// and the conversation shows what the vault has.
+    func deleteConversation(_ seen: SeenConversation) async throws
 }
 
 /// The limits of `message.send` (§10.5).
@@ -57,6 +74,7 @@ public protocol MessageOps: Sendable {
     func messagePage(_ connectionID: String, limit: Int?, before: String?) async throws -> MessagePage
     func messageRead(_ connectionID: String, messageID: String) async throws
     func messageDelete(_ connectionID: String, messageID: String) async throws
+    func conversationDelete(_ connectionID: String, through: String) async throws
 }
 
 extension VaultApi: MessageOps {}

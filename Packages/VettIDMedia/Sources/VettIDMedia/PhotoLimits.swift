@@ -114,6 +114,12 @@ public final class MemoryCache<Key: Hashable & Sendable, Value: AnyObject>: @unc
         if let v { onEvict(v) }
     }
 
+    /// Drops every entry whose key [which] picks (``onEvict`` zeroes what it can).
+    public func removeIf(_ which: (Key) -> Bool) {
+        let keys: [Key] = lock.withLock { order.filter(which) }
+        keys.forEach(remove)
+    }
+
     /// Drops everything (``onEvict`` zeroes what it can).
     public func clear() {
         let all: [Value] = lock.withLock {
