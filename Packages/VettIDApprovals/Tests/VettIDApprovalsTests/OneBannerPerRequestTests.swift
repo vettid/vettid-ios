@@ -51,10 +51,10 @@ import Testing
     static func entry(_ ref: String) -> PendingApproval { Samples.auth(ref, conn: "c1", purpose: .signin) }
 
     /// [ref]'s notification waits its 2 s and runs out with no entry: the usual options.
-    func ranOut(_ b: ArrivalBanner, _ ref: String) async {
+    func ranOut(_ b: ArrivalBanner, _ ref: String) async throws {
         let asked = clock.asked.count
         let task = Task { await Self.answer(b, Self.note(ref, connection: "c1")) }
-        await clock.waitForAsks(asked + 1)
+        try await clock.waitForAsks(asked + 1)
         clock.pass(BannerChoices.wait)
         #expect(await task.value == .usual, "\(ref)")
     }
@@ -73,13 +73,13 @@ import Testing
     /// The notification's wait ran out with no entry: the request got the system banner, and the choice is kept by its key
     /// with no entry yet. The entry, listed later where the banner could show, gets no in-app banner, and its notification,
     /// presented again, keeps the usual options with no second wait.
-    @Test func aLateEntryAfterTheWaitRanOutGetsNoBannerAndItsNotificationKeepsTheUsualOptions() async {
+    @Test func aLateEntryAfterTheWaitRanOutGetsNoBannerAndItsNotificationKeepsTheUsualOptions() async throws {
         let b = banner()
         b.update(entries: [], mayShow: true, text: { $0.key })
         #expect(b.choices.gatesOpen == true)
         let note = Self.note("a1", connection: "c1")
         let task = Task { await Self.answer(b, note) }
-        await clock.waitForAsks(1)
+        try await clock.waitForAsks(1)
         #expect(clock.asked == [BannerChoices.wait])
         clock.pass(BannerChoices.wait)
         #expect(await task.value == .usual)
@@ -98,10 +98,10 @@ import Testing
 
     /// After 257 waits that ran out with no entry, the 1st `ref`'s choice was dropped, but its system banner is still known as
     /// delivered by its own key (kept for 512 keys): its entry gets no in-app banner, nor does the 2nd's, whose choice is kept.
-    @Test func after257WaitsNeitherTheFirstNorTheSecondGetsABanner() async {
+    @Test func after257WaitsNeitherTheFirstNorTheSecondGetsABanner() async throws {
         let b = banner()
         b.update(entries: [], mayShow: true, text: { $0.key })
-        for i in 1...257 { await ranOut(b, "x\(i)") }
+        for i in 1...257 { try await ranOut(b, "x\(i)") }
         #expect(b.choices.choices["auth:x1"] == nil && b.choices.choices["auth:x2"] == .system, "the 1st's choice dropped")
         await comes(b, "x1")
         #expect(b.current == nil, "delivered by its own key")
@@ -112,13 +112,13 @@ import Testing
 
     /// After 256 such waits, one of their entries coming and one more wait, the 1st `ref`'s choice is still kept: a choice
     /// whose entry came no longer counts toward the 256.
-    @Test func aChoiceWhoseEntryCameIsNotCountedTowardTheCap() async {
+    @Test func aChoiceWhoseEntryCameIsNotCountedTowardTheCap() async throws {
         let b = banner()
         b.update(entries: [], mayShow: true, text: { $0.key })
-        for i in 1...256 { await ranOut(b, "x\(i)") }
+        for i in 1...256 { try await ranOut(b, "x\(i)") }
         await comes(b, "x2")
         #expect(b.current == nil, "the 2nd's entry: its choice kept")
-        await ranOut(b, "x257")
+        try await ranOut(b, "x257")
         await comes(b, "x1", open: ["x2"])
         #expect(b.current == nil, "the 1st's entry still gets none")
         #expect(await Self.answer(b, Self.note("x1", connection: "c1")) == .usual)
@@ -128,14 +128,14 @@ import Testing
 
     /// A wait of the app's own notification that ends in `[]` (the scene inactive) records no choice: the entry, coming 3 s
     /// later with the scene active, is judged as new and gets the in-app banner.
-    @Test func aWaitThatEndedInNothingRecordsNoChoice() async {
+    @Test func aWaitThatEndedInNothingRecordsNoChoice() async throws {
         final class Flag: @unchecked Sendable { var on = true }
         let active = Flag()
         let b = banner()
         b.update(entries: [], mayShow: true, text: { $0.key })
         b.arrived(kind: Self.signin, ref: "a1", itemID: "item-a")
         let task = Task { await Self.answer(b, Self.note("a1", connection: "c1"), active: { active.on }) }
-        await clock.waitForAsks(1)
+        try await clock.waitForAsks(1)
         active.on = false
         b.update(entries: [], mayShow: false, text: { $0.key })
         clock.pass(BannerChoices.wait)
@@ -149,7 +149,7 @@ import Testing
 
     /// The extension's notification (a push) whose wait ends with the scene not active gets the usual options, kept as the system
     /// banner, so the entry coming later gets no in-app banner (IOS-PLAN §4.12: there a push must show).
-    @Test func theExtensionsNotificationWhoseWaitEndsInactiveShows() async {
+    @Test func theExtensionsNotificationWhoseWaitEndsInactiveShows() async throws {
         let b = banner()
         b.update(entries: [], mayShow: true, text: { $0.key })
         b.arrived(kind: Self.signin, ref: "a1", itemID: "item-a")
@@ -157,7 +157,7 @@ import Testing
         n.fromExtension = true
         let note = n
         let task = Task { await Self.answer(b, note, active: { false }) }
-        await clock.waitForAsks(1)
+        try await clock.waitForAsks(1)
         b.update(entries: [], mayShow: false, text: { $0.key })
         clock.pass(BannerChoices.wait)
         #expect(await task.value == .usual)
@@ -167,7 +167,7 @@ import Testing
     }
 
     /// The extension's notification still goes when its wait ends blocked (a lock), ended or no longer posted, the scene not active.
-    @Test(arguments: [0, 1, 2]) func theExtensionsNotificationStillGoesBlockedEndedOrRemoved(_ why: Int) async {
+    @Test(arguments: [0, 1, 2]) func theExtensionsNotificationStillGoesBlockedEndedOrRemoved(_ why: Int) async throws {
         final class Flag: @unchecked Sendable { var on = false }
         let blocked = Flag(), posted = Flag()
         posted.on = true
@@ -180,7 +180,7 @@ import Testing
         let task = Task {
             await b.choices.answer(note, blocked: { blocked.on }, active: { false }, posted: { posted.on })
         }
-        await clock.waitForAsks(1)
+        try await clock.waitForAsks(1)
         switch why {
         case 0: blocked.on = true
         case 1:
@@ -195,7 +195,7 @@ import Testing
 
     /// The extension's notification whose wait ends inactive while the iPhone's settings show no banner: no system banner was
     /// delivered, so its system choice is released and the entry, when it comes, gets its in-app banner.
-    @Test func theExtensionsNotificationWithBannersOffLeavesTheRequestOwed() async {
+    @Test func theExtensionsNotificationWithBannersOffLeavesTheRequestOwed() async throws {
         let b = banner()
         b.choices.owed.bannersShow = { false }
         b.update(entries: [], mayShow: true, text: { $0.key })
@@ -204,7 +204,7 @@ import Testing
         n.fromExtension = true
         let note = n
         let task = Task { await Self.answer(b, note, active: { false }) }
-        await clock.waitForAsks(1)
+        try await clock.waitForAsks(1)
         clock.pass(BannerChoices.wait)
         _ = await task.value
         #expect(b.choices.choices["auth:a1"] == nil, "released: no banner was delivered")
@@ -216,7 +216,7 @@ import Testing
     /// closed: the arrival is not used up, and its in-app banner shows when the scene is active again. With another gate
     /// closed it gets the system banner as it is kept; no banner was delivered for it, so it is still due its in-app banner,
     /// which shows when the gates open.
-    @Test func anEntryKeptWhileOnlyInactiveShowsOnReturn() async {
+    @Test func anEntryKeptWhileOnlyInactiveShowsOnReturn() async throws {
         for other in [false, true] {
             final class Flag: @unchecked Sendable { var on = true }
             let active = Flag()
@@ -225,7 +225,7 @@ import Testing
             b.arrived(kind: Self.signin, ref: "a1", itemID: "item-a")
             let waits = clock.asked(BannerChoices.wait)
             let task = Task { await Self.answer(b, Self.note("a1", connection: "c1"), active: { active.on }) }
-            #expect(await clock.waitForAsks(waits + 1, of: BannerChoices.wait))
+            try await clock.waitForAsks(waits + 1, of: BannerChoices.wait)
             active.on = false
             b.update(entries: [], mayShow: false, onlyInactive: !other, text: { $0.key })
             clock.pass(BannerChoices.wait)
@@ -273,7 +273,7 @@ import Testing
     /// While A's in-app banner shows, B arrives and its notification shows a banner: B gets the usual options (its system
     /// banner may cover A's View), A's banner stays, A stays in the open list (the indicator and the Approvals list), and
     /// A's notification keeps `[.list, .sound]`, also after A's banner closed by its time.
-    @Test func aSecondRequestWhileABannerShowsGetsTheUsualOptionsAndTheFirstKeepsItsBannerAndItsPlace() async {
+    @Test func aSecondRequestWhileABannerShowsGetsTheUsualOptionsAndTheFirstKeepsItsBannerAndItsPlace() async throws {
         let b = banner()
         b.arrived(kind: Self.signin, ref: "a1", itemID: "item-a")
         b.update(entries: [Self.a], mayShow: true, text: { $0.key })
@@ -290,7 +290,7 @@ import Testing
         #expect(b.choices.choices == ["auth:a1": .inApp, "auth:b1": .system])
         #expect(await Self.answer(b, Self.note("a1", connection: "c1")) == .inApp, "A keeps its sound and the list only")
 
-        await clock.waitForAsks(1)
+        try await clock.waitForAsks(1)
         clock.pass(ArrivalBanner.shortDuration)
         for _ in 0..<2_000 where b.current != nil { await Task.yield() }
         #expect(b.current == nil)

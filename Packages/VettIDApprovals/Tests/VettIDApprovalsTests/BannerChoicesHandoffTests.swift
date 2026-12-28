@@ -48,11 +48,11 @@ import Testing
 
     /// A wait answered by its entry's choice, and the vault locked before the answer is handed over: none, removed. The
     /// choice made as the entry was kept stays; nothing more is recorded.
-    @Test func aLockBetweenTheWaitsEndAndTheHandoffRemovesIt() async {
+    @Test func aLockBetweenTheWaitsEndAndTheHandoffRemovesIt() async throws {
         let c = choices()
         let blocked = Flag()
         let task = Task { await c.answer(Self.note(), blocked: { blocked.on }, active: { true }) }
-        await clock.waitForAsks(1)
+        try await clock.waitForAsks(1)
         c.choose("auth:a1", .inApp)
         blocked.on = true
         #expect(await task.value == .remove)
@@ -79,11 +79,11 @@ import Testing
     /// A wait that ran out (the system banner kept for the request), and the notification replaced before the answer is
     /// handed over: none, and the system choice that presentation made is undone, so the request can still get its in-app
     /// banner.
-    @Test func anAbandonedHandoffReleasesItsChoice() async {
+    @Test func anAbandonedHandoffReleasesItsChoice() async throws {
         let c = choices()
         let reads = Reads(2)
         let task = Task { await c.answer(Self.note(), blocked: { false }, active: { true }, posted: { reads.posted() }) }
-        await clock.waitForAsks(1)
+        try await clock.waitForAsks(1)
         clock.pass(BannerChoices.wait)
         #expect(await task.value == .remove)
         #expect(c.choices["auth:a1"] == nil, "the choice is released")
@@ -93,10 +93,10 @@ import Testing
     /// A system choice made by an abandoned presentation that another notification of the request was also answered by,
     /// before that one showed its banner: no banner was shown yet, so it is released (at worst a second banner, never none);
     /// the other still shows its system banner.
-    @Test func anUndeliveredChoiceIsReleasedThoughAnotherWaitedForIt() async {
+    @Test func anUndeliveredChoiceIsReleasedThoughAnotherWaitedForIt() async throws {
         let c = choices()
         let other = Task { await answer(c, Self.note()) }
-        await clock.waitForAsks(1)
+        try await clock.waitForAsks(1)
         c.gatesOpen = false
         let reads = Reads(1)
         #expect(await c.answer(Self.note(), blocked: { false }, active: { true }, posted: { reads.posted() }) == .remove)
@@ -107,7 +107,7 @@ import Testing
 
     /// A count's wait past its deadline is settled as the count is taken (its system choice moves to the ask), and its
     /// notification is replaced before the handoff: the ask's reservation is released, and it can get its in-app banner.
-    @Test func anAbandonedCountsReservationIsReleasedAtItsAsk() async {
+    @Test func anAbandonedCountsReservationIsReleasedAtItsAsk() async throws {
         let stuck = BannerChoicesWaitTests.StuckTimer()
         let c = stuck.choices()
         c.laterSeen(Self.change(2...2))
@@ -115,7 +115,7 @@ import Testing
         let task = Task {
             await c.answer(Self.later(2, update: false), blocked: { false }, active: { true }, posted: { reads.posted() })
         }
-        #expect(await waitUntil { c.waitingKeys > 0 })
+        try #require(await waitUntil { c.waitingKeys > 0 }, "the wait began")
         stuck.instant.withLock { $0 = stuck.base.advanced(by: BannerChoices.wait) }
         c.laterTaken(Self.change(2...2), banner: "auth:a2")
         stuck.release.open()
@@ -126,13 +126,13 @@ import Testing
 
     /// Two notifications of one request wait, the wait runs out (the system choice), and both are replaced before their
     /// handoffs: no banner was shown, so the choice is released.
-    @Test func twoAbandonedWaitersReleaseTheChoice() async {
+    @Test func twoAbandonedWaitersReleaseTheChoice() async throws {
         let c = choices()
         let first = Reads(2)
         let second = Reads(2)
         let a = Task { await c.answer(Self.note(), blocked: { false }, active: { true }, posted: { first.posted() }) }
         let b = Task { await c.answer(Self.note(), blocked: { false }, active: { true }, posted: { second.posted() }) }
-        await clock.waitForAsks(2)
+        try await clock.waitForAsks(2)
         clock.pass(BannerChoices.wait)
         let answers = [await a.value, await b.value]
         #expect(answers == [.remove, .remove])
@@ -147,7 +147,7 @@ import Testing
         let reads = Reads(2)
         let a = Task { await c.answer(Self.note(), blocked: { false }, active: { true }, posted: { reads.posted() }) }
         defer { a.cancel() }
-        try #require(await clock.waitForAsks(1, of: BannerChoices.wait), "the first notification waits for its entry")
+        try await clock.waitForAsks(1, of: BannerChoices.wait)
         clock.pass(BannerChoices.wait)
         try #require(await waitUntil { c.choices["auth:a1"] != nil }, "its wait ran out: the system choice")
         #expect(await answerNow(c, Self.note()) == .usual, "its system banner")
@@ -237,7 +237,7 @@ import Testing
     /// Two counts linked to one ask: count 2's notification waits with its claim not delivered, count 3's showed its system
     /// banner; count 2 is taken first, then count 3, and count 2's presentation is abandoned: a banner was delivered for the
     /// ask, whose choice stays.
-    @Test func linksMeetingAtOneAskKeepItsDeliveredMark() async {
+    @Test func linksMeetingAtOneAskKeepItsDeliveredMark() async throws {
         let c = choices()
         c.laterSeen(Self.change(2...2))
         c.laterSeen(Self.change(3...3))
@@ -246,7 +246,7 @@ import Testing
         let first = Task {
             await c.answer(Self.later(2, update: false), blocked: { false }, active: { true }, posted: { reads.posted() })
         }
-        await clock.waitForAsks(2)
+        try await clock.waitForAsks(2)
         c.choose("later:batch-1#2", .system)
         c.laterTaken(Self.change(2...2), banner: "auth:a2")
         c.laterTaken(Self.change(3...3), banner: "auth:a2")
@@ -274,12 +274,12 @@ import Testing
 
     /// The wait of an update in place has passed its deadline, its timer not run yet, when its count is taken with an ask: it
     /// ran out before the take, with no ask known, so the list only, and no choice for the ask.
-    @Test func aWaitPastItsDeadlineIsDecidedBeforeTheTake() async {
+    @Test func aWaitPastItsDeadlineIsDecidedBeforeTheTake() async throws {
         let stuck = BannerChoicesWaitTests.StuckTimer()
         let c = stuck.choices()
         c.laterSeen(Self.change(2...2))
         let task = Task { await answer(c, Self.later(2, update: true)) }
-        #expect(await waitUntil { c.waitingKeys > 0 })
+        try #require(await waitUntil { c.waitingKeys > 0 }, "the wait began")
         stuck.instant.withLock { $0 = stuck.base.advanced(by: BannerChoices.wait) }
         c.laterTaken(Self.change(2...2), banner: "auth:a2")
         stuck.release.open()
@@ -328,11 +328,11 @@ import Testing
 
     /// An update in place waiting while its count is taken with an ask whose banner is still being decided: its wait runs out,
     /// the ask gets the system banner, and the update stays list only.
-    @Test func anUpdateWhoseAskIsKnownWhenItRunsOutStaysListOnly() async {
+    @Test func anUpdateWhoseAskIsKnownWhenItRunsOutStaysListOnly() async throws {
         let c = choices()
         c.laterSeen(Self.change(2...2))
         let task = Task { await answer(c, Self.later(2, update: true)) }
-        await clock.waitForAsks(1)
+        try await clock.waitForAsks(1)
         c.laterTaken(Self.change(2...2), banner: "auth:a2")
         clock.pass(BannerChoices.wait)
         #expect(await task.value == .usual, "list only")

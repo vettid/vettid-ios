@@ -11,6 +11,13 @@ func waitUntil(_ done: () -> Bool) async -> Bool {
     return done()
 }
 
+/// Thrown by a test clock's wait for sleeps to be asked when they did not come in 10 s of real time: [what] names the asks
+/// awaited and the count that came.
+struct ClockAsksMissed: Error, CustomStringConvertible {
+    let what: String
+    var description: String { "the clock's asks did not come: \(what)" }
+}
+
 /// Sleepers parked on continuations, each resumed once: by the test (``resume(where:)``) or by its cancellation, which
 /// throws `CancellationError`. A sleeper is never resumed by polling, so one left parked at a test's end costs nothing; it is
 /// cancelled when the set goes.
