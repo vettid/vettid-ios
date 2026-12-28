@@ -43,10 +43,10 @@ import Testing
     }
 
     /// Starts the answer, and waits until it waits for its entry.
-    func waiting(_ c: BannerChoices, _ n: Note) async -> Task<BannerChoices.Answer, Never> {
+    func waiting(_ c: BannerChoices, _ n: Note) async throws -> Task<BannerChoices.Answer, Never> {
         let asked = clock.asked.count
         let task = Task { await answer(c, n) }
-        await clock.waitForAsks(asked + 1)
+        try await clock.waitForAsks(asked + 1)
         return task
     }
 
@@ -101,46 +101,46 @@ import Testing
 
     // MARK: - A notification before its entry
 
-    @Test func anEntryWithinTwoSecondsGivesTheInAppChoice() async {
+    @Test func anEntryWithinTwoSecondsGivesTheInAppChoice() async throws {
         let c = choices()
-        let task = await waiting(c, note())
+        let task = try await waiting(c, note())
         #expect(clock.asked == [BannerChoices.wait])
         c.choose("auth:a1", .inApp)
         #expect(await task.value == .inApp)
     }
 
-    @Test func noEntryByTwoSecondsGivesTheUsualOptionsAndNoBannerLater() async {
+    @Test func noEntryByTwoSecondsGivesTheUsualOptionsAndNoBannerLater() async throws {
         let c = choices()
-        let task = await waiting(c, note())
+        let task = try await waiting(c, note())
         clock.pass(BannerChoices.wait)
         #expect(await task.value == .usual)
         #expect(c.choose("auth:a1", .inApp) == .system, "the entry, when it comes, gets no in-app banner")
     }
 
     /// The entry and the deadline in the same moment: answered once (a second resume would trap).
-    @Test func theEntryAndTheDeadlineTogetherAnswerOnce() async {
+    @Test func theEntryAndTheDeadlineTogetherAnswerOnce() async throws {
         let c = choices()
-        let task = await waiting(c, note())
+        let task = try await waiting(c, note())
         clock.pass(BannerChoices.wait)
         c.choose("auth:a1", .inApp)
         #expect(await task.value == .inApp)
         for _ in 0..<50 { await Task.yield() }
     }
 
-    @Test func twoNotificationsOfOneRequestBothWaitAndBothAreAnswered() async {
+    @Test func twoNotificationsOfOneRequestBothWaitAndBothAreAnswered() async throws {
         let c = choices()
-        let one = await waiting(c, note())
-        let two = await waiting(c, note())
+        let one = try await waiting(c, note())
+        let two = try await waiting(c, note())
         c.choose("auth:a1", .inApp)
         let answers = [await one.value, await two.value]
         #expect(answers == [.inApp, .inApp])
     }
 
-    @Test func aWaitThatEndsUnderALockHoldOrTheAppLockIsRemoved() async {
+    @Test func aWaitThatEndsUnderALockHoldOrTheAppLockIsRemoved() async throws {
         for choice in [BannerChoices.Choice.inApp, nil] {
             let c = choices()
             state.blocked = false
-            let task = await waiting(c, note())
+            let task = try await waiting(c, note())
             state.blocked = true
             if let choice { c.choose("auth:a1", choice) } else { clock.pass(BannerChoices.wait) }
             #expect(await task.value == .remove, "entry listed: \(choice != nil)")
@@ -148,9 +148,9 @@ import Testing
     }
 
     /// A wait that runs out with no entry and the scene no longer active: removed, with no choice recorded.
-    @Test func aWaitThatEndsWithTheSceneInactiveAndNoEntryIsRemoved() async {
+    @Test func aWaitThatEndsWithTheSceneInactiveAndNoEntryIsRemoved() async throws {
         let c = choices()
-        let task = await waiting(c, note())
+        let task = try await waiting(c, note())
         state.active = false
         clock.pass(BannerChoices.wait)
         #expect(await task.value == .remove)
@@ -160,9 +160,9 @@ import Testing
     /// The scene went inactive during the wait (Control Center, a system alert, the app switcher) and the entry was kept
     /// then, where no in-app banner could show: the system banner chosen as it was kept answers, the usual options, so the
     /// request still gets a banner (chosen; not in the spec).
-    @Test func anEntryKeptDuringTheWaitWithTheSceneInactiveGetsTheUsualOptions() async {
+    @Test func anEntryKeptDuringTheWaitWithTheSceneInactiveGetsTheUsualOptions() async throws {
         let c = choices()
-        let task = await waiting(c, note())
+        let task = try await waiting(c, note())
         state.active = false
         c.gatesOpen = false
         c.listed([Self.auth("a1")], forgets: 0)
@@ -170,11 +170,11 @@ import Testing
         #expect(await task.value == .usual)
     }
 
-    @Test func aWaitThatEndsAfterTheRequestExpiredIsRemoved() async {
+    @Test func aWaitThatEndsAfterTheRequestExpiredIsRemoved() async throws {
         let now = State()
         let c = BannerChoices(now: { now.now }, sleep: { [clock] in try await clock.sleep($0) })
         c.gatesOpen = true
-        let task = await waiting(c, note())
+        let task = try await waiting(c, note())
         c.listed([Self.auth("a1", exp: Self.t.addingTimeInterval(1))], forgets: 0)
         now.now = Self.t.addingTimeInterval(2)
         clock.pass(BannerChoices.wait)
@@ -287,10 +287,10 @@ import Testing
         #expect(await answer(c, note("m1", kind: "message.received")) == .usual)
     }
 
-    @Test func sessionAndHeldDeviceRequestsWait() async {
+    @Test func sessionAndHeldDeviceRequestsWait() async throws {
         let c = choices()
         for kind in ["device.session.pending", "approval.pending"] {
-            let task = await waiting(c, note("d1", kind: kind))
+            let task = try await waiting(c, note("d1", kind: kind))
             c.choose("device:\(kind):d1", .inApp)
             #expect(await task.value == .inApp)
         }

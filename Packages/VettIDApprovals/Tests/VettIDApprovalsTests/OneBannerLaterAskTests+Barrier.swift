@@ -209,10 +209,10 @@ extension OneBannerLaterAskTests {
     // MARK: - What is kept as delivered
 
     /// A wipe or a vault lock forgets the delivered marks with the ledger.
-    @Test func forgettingTheLedgerForgetsWhatWasDelivered() async {
+    @Test func forgettingTheLedgerForgetsWhatWasDelivered() async throws {
         let b = banner(bannersShow: { true })
         b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
-        #expect(await ranOut(b, "a1") == .usual)
+        #expect(try await ranOut(b, "a1") == .usual)
         b.update(entries: [Self.a1], mayShow: false, text: { $0.key })
         #expect(b.choices.isDelivered("auth:a1") && b.dueKeys.isEmpty)
         b.forget()
@@ -252,7 +252,7 @@ extension OneBannerLaterAskTests {
     }
 
     /// The 3 s won the race: a settings result published after them is not credited, and the ask stays owed.
-    @Test func aSettingsResultAfterTheThreeSecondsIsNotCredited() async {
+    @Test func aSettingsResultAfterTheThreeSecondsIsNotCredited() async throws {
         final class Settings: @unchecked Sendable { var shows: Bool? }
         let settings = Settings(), clock = clock, never = TestGate()
         defer { never.open() }
@@ -264,7 +264,7 @@ extension OneBannerLaterAskTests {
         let task = Task {
             await b.choices.answer(Note(kind: Self.signin, ref: "a1", connectionID: "c1"), blocked: { false }, active: { true })
         }
-        guard started(await clock.waitForAsks(1, of: BannerChoices.owedLimit), task, "the settings wait") else { return }
+        try await clock.waitForAsks(1, of: BannerChoices.owedLimit)
         clock.pass(BannerChoices.owedLimit)
         settings.shows = true
         #expect(await task.value == .usual)
