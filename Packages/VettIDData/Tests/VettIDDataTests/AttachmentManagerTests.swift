@@ -234,6 +234,21 @@ final class FakeAttachmentOps: AttachmentOps {
         #expect(ops.calls == ["thumb:M5"])
     }
 
+    /// A conversation's delete drops the thumbnails and photos in memory of what went, and keeps those of what stays and of other
+    /// conversations (VAULT-MESSAGING 0.101.4 §7.5).
+    @Test func aDeletedConversationsPhotosGoFromMemoryExceptWhatStays() async throws {
+        for id in ["M1", "M2"] { _ = try await m.thumbnail("c1", messageID: id) }
+        _ = try await m.thumbnail("c2", messageID: "M1")
+        try ops.serve(Self.png)
+        _ = try await m.photo("c1", messageID: "M1")
+        m.dropConversation("c1", kept: ["M2"])
+        #expect(m.cachedThumbnail("c1", messageID: "M1") == nil && m.cachedThumbnail("c1", messageID: "M2") != nil)
+        #expect(m.cachedThumbnail("c2", messageID: "M1") != nil)
+        #expect(m.photos.count == 0)
+        m.dropConversation("c1", kept: [])
+        #expect(m.cachedThumbnail("c1", messageID: "M2") == nil && m.cachedThumbnail("c2", messageID: "M1") != nil)
+    }
+
     @Test func aThumbnailFromMessageNewIsKeptInMemory() throws {
         let b64 = Base64s.encodeStd(Self.thumb)
         let view = #"{"att_id":"A3","kind":"photo","size":10,"width":320,"height":240,"state":"fetching","thumb":"\#(b64)"}"#

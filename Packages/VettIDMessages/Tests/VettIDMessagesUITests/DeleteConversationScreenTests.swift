@@ -8,6 +8,9 @@ import VettIDMessages
 import VettIDUI
 @testable import VettIDMessagesUI
 
+// Expected texts and fixtures stay on one line each.
+// swiftlint:disable line_length
+
 /// A message's own outcome as its line, and the chat's "Delete conversation" (owner-approved 2026-12-28, Ground Control #35969):
 /// the texts word for word, and which rows count as displayed. Mirrors vettid-android `MessageOutcomeScreenTest` and the screen
 /// parts of `DeleteConversationTest`.
@@ -91,4 +94,5 @@ import VettIDUI
         #expect(window.rootViewController?.view != nil)
     }
 }
+// swiftlint:enable line_length
 #endif

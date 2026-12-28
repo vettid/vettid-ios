@@ -31,7 +31,10 @@ extension DataStrings {
     static func feedDeliveryUnconfirmedMany(_ count: Int, _ name: String) -> String {
         String(
             localized: "data_feed_delivery_unconfirmed_many",
-            defaultValue: "\(count) messages to \(name) may not have been delivered: they were sent, but VettID couldn't confirm they arrived.",
+            defaultValue: """
+                \(count) messages to \(name) may not have been delivered: they were sent, \
+                but VettID couldn't confirm they arrived.
+                """,
             bundle: .module
         )
     }
