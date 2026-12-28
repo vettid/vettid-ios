@@ -33,8 +33,10 @@ import Testing
         func pass(_ d: Duration = .seconds(10)) { sleepers.resume { $0 == d } }
 
         /// Waits until [n] sleeps were asked, for up to 10 s of real time (a count of yields runs out under a loaded run, and a
-        /// ``pass(_:)`` before its sleep began would then leave that sleep waiting for ever).
-        func waitForAsks(_ n: Int) async {
+        /// ``pass(_:)`` before its sleep began would then leave that sleep waiting for ever), and says whether they were: a test
+        /// that goes on past a wait that failed should check it, rather than await a sleep that is never passed.
+        @discardableResult
+        func waitForAsks(_ n: Int) async -> Bool {
             await waitUntil { self.asked.count >= n }
         }
 

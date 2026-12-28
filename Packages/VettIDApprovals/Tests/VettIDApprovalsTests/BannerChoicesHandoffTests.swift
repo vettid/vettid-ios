@@ -140,15 +140,17 @@ import Testing
     }
 
     /// A wait ran out (the system choice), another notification of the request then shows that system banner, and the first
-    /// is replaced before its handoff: a banner was shown for the choice, which is kept.
-    @Test func aBannerShownFromTheChoiceKeepsIt() async {
+    /// is replaced before its handoff: a banner was shown for the choice, which is kept. Each wait is checked: past one that
+    /// failed, the test ends (its waits cancelled) instead of awaiting a sleep never passed.
+    @Test func aBannerShownFromTheChoiceKeepsIt() async throws {
         let c = choices()
         let reads = Reads(2)
         let a = Task { await c.answer(Self.note(), blocked: { false }, active: { true }, posted: { reads.posted() }) }
-        await clock.waitForAsks(1)
+        defer { a.cancel() }
+        try #require(await clock.waitForAsks(1, of: BannerChoices.wait), "the first notification waits for its entry")
         clock.pass(BannerChoices.wait)
-        #expect(await waitUntil { c.choices["auth:a1"] != nil })
-        #expect(await answer(c, Self.note()) == .usual, "its system banner")
+        try #require(await waitUntil { c.choices["auth:a1"] != nil }, "its wait ran out: the system choice")
+        #expect(await answerNow(c, Self.note()) == .usual, "its system banner")
         #expect(await a.value == .remove)
         #expect(c.choices["auth:a1"] == .system)
     }
