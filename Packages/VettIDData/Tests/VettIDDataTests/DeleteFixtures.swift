@@ -67,6 +67,8 @@ final class DeleteVault: MessageOps {
     }
 
     func messageDelete(_ connectionID: String, messageID: String) async throws {
+        await Task.yield()
+        try Task.checkCancellation() // as a request does
         guard vault.contains(where: { $0.messageID == messageID }) else { throw Self.notFound() }
         vault.removeAll { $0.messageID == messageID }
     }

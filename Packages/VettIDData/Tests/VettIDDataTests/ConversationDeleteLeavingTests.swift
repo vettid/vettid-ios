@@ -25,6 +25,7 @@ import VettIDDataTesting
         vault[keyPath: hook] = {
             reached.on = true
             while !release.on { await Task.yield() }
+            try Task.checkCancellation() // as a request does
         }
         let asker = Task { try await self.m.deleteConversation(seen) }
         while !reached.on { await Task.yield() }
