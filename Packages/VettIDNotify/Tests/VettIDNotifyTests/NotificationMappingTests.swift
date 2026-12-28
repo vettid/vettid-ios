@@ -12,7 +12,10 @@ import VettIDVault
     }
 
     private let expected: [NotifyCategory: [String]] = [
-        .messages: ["message.received", "message.attachment_failed", "message.attachment_refused"],
+        .messages: [
+            "message.not_delivered", "message.delivery_unconfirmed", "message.received", "message.attachment_failed",
+            "message.attachment_refused",
+        ],
         .requests: [
             "connection.request", "connection.authenticate.requested", "grant.request", "share.pending", "critical-secret.use.request",
             "device.pair.pending", "device.session.pending", "approval.pending", "action.request", "intro.request", "location.request",

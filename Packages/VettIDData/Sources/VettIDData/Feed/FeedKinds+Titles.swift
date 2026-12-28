@@ -73,12 +73,26 @@ public extension FeedKinds {
         return connectionName(item, names)
     }
 
-    /// The connection's "First Last" or the request's sender, cleaned and bidi-isolated (VAULT-MESSAGING §10.8; mirrors
-    /// vettid-android #220); nil when neither is known or nothing is left of it.
+    /// The connection's "First Last" or the request's sender, or for a connection that is gone the name an undelivered item
+    /// carries (``undelivered``), cleaned and bidi-isolated (VAULT-MESSAGING §10.8; mirrors vettid-android #220); nil when
+    /// none is known or nothing is left of it.
     private static func knownName(_ item: FeedItem, _ names: FeedNames) -> String? {
         let c = item.connectionID.flatMap { names.connections[$0] }
         let sender = FeedAsks.approvalKey(item.kind, ref: item.ref).flatMap { names.approvals[$0] }.flatMap(senderOf)
-        return [c?.accountName, c?.name, sender].lazy.compactMap { AccountNames.isolateOrNull($0) }.first
+        let own = undelivered.contains(item.kind) ? item.connectionName : nil
+        return [c?.accountName, c?.name, sender, own].lazy.compactMap { AccountNames.isolateOrNull($0) }.first
+    }
+
+    /// (§8.3) One message, or the item's `count` of them (from 2). The name is the one the item carries, as it was when the
+    /// vault dropped the message, not the connection's name now; without it, "a connection" (owner decision #8099 a). The
+    /// two forms are two texts, not a plural: some languages count 21 as "one", and the text for one message has no number.
+    private static func undeliveredTitle(_ item: FeedItem) -> String {
+        let name = AccountNames.isolateOrNull(item.connectionName) ?? DataStrings.feedAConnectionInline
+        let lost = item.kind == notDelivered
+        guard let n = item.count, n > 1 else {
+            return lost ? DataStrings.feedNotDeliveredOne(name) : DataStrings.feedDeliveryUnconfirmedOne(name)
+        }
+        return lost ? DataStrings.feedNotDeliveredMany(n, name) : DataStrings.feedDeliveryUnconfirmedMany(n, name)
     }
 
     private static func senderOf(_ a: PendingApproval) -> String? {
@@ -117,7 +131,8 @@ public extension FeedKinds {
     /// The row's second line: the batch's "3 things", a guide's first line, a signer change, the event's second line of
     /// IOS-PLAN §4.1, or the item's name; nil for none.
     static func supporting(_ item: FeedItem, _ names: FeedNames) -> String? {
-        if let n = item.count, n > 1 { return DataStrings.feedThings(n) }
+        // An undelivered item's title has its count.
+        if let n = item.count, n > 1 { return undelivered.contains(item.kind) ? nil : DataStrings.feedThings(n) }
         switch item.kind {
         case "guide":
             guard let body = item.body, !body.isEmpty else { return nil }
@@ -206,6 +221,7 @@ public extension FeedKinds {
         case "message.attachment_failed": return DataStrings.feedPhotoFailed(who())
         case "message.attachment_refused": return DataStrings.feedPhotoRefused(who())
         case "call.missed": return DataStrings.feedCallMissed(who())
+        case notDelivered, deliveryUnconfirmed: return undeliveredTitle(item)
         default: return nil
         }
     }

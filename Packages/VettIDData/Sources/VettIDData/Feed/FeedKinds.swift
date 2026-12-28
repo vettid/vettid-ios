@@ -88,7 +88,19 @@ public enum FeedKinds {
         "recovery.generation_closed",
         // VAULT-MESSAGING 0.81.0 §10.19.7 (ANDROID-PLAN 0.1.102 "Votes"): each carries `connection_id` with `ref` = `proposal_id`.
         "vote.open", "vote.closing", "vote.result", "vote.problem",
+        // VAULT-MESSAGING 0.101.4 §8.3 "The member's notice", §10.9: messages of the member's that didn't arrive, or may not have.
+        notDelivered, deliveryUnconfirmed,
     ]
+
+    static let notDelivered = "message.not_delivered"
+    static let deliveryUnconfirmed = "message.delivery_unconfirmed"
+
+    /// (§8.3) `count` messages to a connection, whose name the item carries itself (`connection_name`).
+    public static let undelivered: Set<String> = [notDelivered, deliveryUnconfirmed]
+
+    /// The items whose title is the owner's whole sentence: a notification carries it as its text, under the plain title "New
+    /// activity in VettID".
+    public static func isSentence(_ kind: String) -> Bool { undelivered.contains(kind) }
 
     /// Feed kinds the app neither lists nor notifies (IOS-PLAN §4.1, de-duplication): one recovery raises one
     /// notification, `recovery.completed`, and a PIN change is History only. Their audit entries show in History; the feed
@@ -134,7 +146,8 @@ public enum FeedKinds {
         case "connection.request.peer_declined": return c.map { .connection($0) } ?? .connections
         case "connection.added", "connection.stale", "connection.active_again", "connection.asks_paused":
             return c.map { .connection($0) } ?? .sheet
-        case "message.received", "call.missed", "message.attachment_failed", "message.attachment_refused":
+        case "message.received", "call.missed", "message.attachment_failed", "message.attachment_refused",
+            notDelivered, deliveryUnconfirmed:
             return c.map { .conversation($0) } ?? .sheet
         case "grant.shared", "grant.revoked": return c.map { .sharedWithYou($0) } ?? .sheet
         case "share.rate_limited":
