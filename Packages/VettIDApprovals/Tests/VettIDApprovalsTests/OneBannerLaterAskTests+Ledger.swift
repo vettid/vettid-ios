@@ -10,9 +10,9 @@ extension OneBannerLaterAskTests {
 
     /// The app lock comes up (``ArrivalBanner/reset()``, as the app's cover does) and the list is dropped with the vault: the
     /// ask stays due, and shows once the list is back with it.
-    @Test func aDueAskOutlivesTheAppLockAndTheDroppedList() async {
+    @Test func aDueAskOutlivesTheAppLockAndTheDroppedList() async throws {
         let b = banner()
-        guard await releasedAtTheHandoff(b) else { return }
+        guard try await releasedAtTheHandoff(b) else { return }
         b.reset()
         b.update(entries: [], mayShow: true, forgets: 1, loaded: false, text: { $0.key })
         #expect(b.dueKeys == ["auth:a1"], "a list not read back is not read as answered")
@@ -21,9 +21,9 @@ extension OneBannerLaterAskTests {
     }
 
     /// The feed cleared (a lock or a hold): the ask stays due, and goes when the list comes back without it.
-    @Test func aDueAskOutlivesAClearedFeedUntilTheListIsBackWithoutIt() async {
+    @Test func aDueAskOutlivesAClearedFeedUntilTheListIsBackWithoutIt() async throws {
         let b = banner()
-        guard await releasedAtTheHandoff(b) else { return }
+        guard try await releasedAtTheHandoff(b) else { return }
         b.feedCleared()
         b.update(entries: [], mayShow: true, forgets: 1, loaded: false, text: { $0.key })
         #expect(b.dueKeys == ["auth:a1"])
@@ -33,9 +33,9 @@ extension OneBannerLaterAskTests {
 
     /// A hold keeps the list unavailable through many updates (the shell's gates change, the feed moves): the ask stays due
     /// however many pass, and shows once the list is back with it (IOS-PLAN 0.1.96 §4.12: a hold keeps what is owed).
-    @Test func aDueAskOutlivesManyUpdatesWhileTheListIsUnavailable() async {
+    @Test func aDueAskOutlivesManyUpdatesWhileTheListIsUnavailable() async throws {
         let b = banner()
-        guard await releasedAtTheHandoff(b) else { return }
+        guard try await releasedAtTheHandoff(b) else { return }
         b.feedCleared()
         for _ in 0..<3 { b.update(entries: [], mayShow: true, forgets: 1, loaded: false, text: { $0.key }) }
         #expect(b.dueKeys == ["auth:a1"], "an unavailable list prunes nothing")
@@ -44,18 +44,18 @@ extension OneBannerLaterAskTests {
     }
 
     /// The list read back empty is a known list: what it no longer holds was answered or expired.
-    @Test func aLoadedEmptyListPrunesTheLedger() async {
+    @Test func aLoadedEmptyListPrunesTheLedger() async throws {
         let b = banner()
-        guard await releasedAtTheHandoff(b) else { return }
+        guard try await releasedAtTheHandoff(b) else { return }
         b.feedCleared()
         b.update(entries: [], mayShow: false, forgets: 1, text: { $0.key })
         #expect(b.dueKeys.isEmpty)
     }
 
     /// A wipe (``ArrivalBanner/forget()``): nothing stays due.
-    @Test func aWipeForgetsTheLedger() async {
+    @Test func aWipeForgetsTheLedger() async throws {
         let b = banner()
-        guard await releasedAtTheHandoff(b) else { return }
+        guard try await releasedAtTheHandoff(b) else { return }
         b.forget()
         #expect(b.dueKeys.isEmpty)
         b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
@@ -81,14 +81,14 @@ extension OneBannerLaterAskTests {
 
     /// Two due (no `exp`: the older first); View on the first opens it, asking for no update. The request's screen closes the gates, and on the return
     /// the second shows.
-    @Test func viewOnOneBannerLeavesTheNextForTheReturn() async {
+    @Test func viewOnOneBannerLeavesTheNextForTheReturn() async throws {
         let b = banner()
         b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
         b.arrived(kind: Self.signin, ref: "b1", itemID: "i2")
         b.update(entries: [Self.a1, Self.b1], mayShow: false, text: { $0.key })
         b.update(entries: [Self.a1, Self.b1], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:a1")
-        await arm(b, arms: 1)
+        try await arm(b, arms: 1)
         let revision = b.revision
         b.view()
         #expect(taps.approvalKey == "auth:a1" && b.current == nil && b.revision == revision)
@@ -114,11 +114,11 @@ extension OneBannerLaterAskTests {
 
     /// A notification waiting in `willPresent` for its entry, which comes where no banner can show: its answer (the list only)
     /// delivers no banner, the ask stays due, and the handoff asks the shell for an update.
-    @Test func theHandoffOfADueAsksNotificationAsksForAnUpdate() async {
+    @Test func theHandoffOfADueAsksNotificationAsksForAnUpdate() async throws {
         let b = banner()
         b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
         let task = Task { await answer(b, Note(kind: Self.signin, ref: "a1", connectionID: "c1")) }
-        guard started(await clock.waitForAsks(1, of: BannerChoices.wait), task, "the wait began") else { return }
+        try await clock.waitForAsks(1, of: BannerChoices.wait)
         let revision = b.revision
         b.update(entries: [Self.a1], mayShow: false, text: { $0.key })
         #expect(b.revision == revision)
@@ -128,18 +128,18 @@ extension OneBannerLaterAskTests {
 
     /// A notifier read past its limit is no longer in flight: the shell is asked for an update, the ask shows, and the read's
     /// late answer changes nothing.
-    @Test func aNotifierReadPastItsLimitLetsTheAskShow() async {
+    @Test func aNotifierReadPastItsLimitLetsTheAskShow() async throws {
         let gate = TestGate()
         let b = heldBanner(gate)
         b.arrived(kind: Self.signin, ref: "b1", itemID: "i2")
         b.update(entries: [Self.b1], mayShow: true, text: { $0.key })
         b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
         b.update(entries: [Self.b1, Self.a1], mayShow: true, text: { $0.key })
-        await runOut(b)
+        try await runOut(b)
         b.update(entries: [Self.b1, Self.a1], mayShow: true, text: { $0.key })
         #expect(b.current == nil, "the read is in flight")
         let revision = b.revision
-        #expect(await clock.waitForAsks(1, of: ArrivalBanner.readLimit))
+        try await clock.waitForAsks(1, of: ArrivalBanner.readLimit)
         clock.pass(ArrivalBanner.readLimit)
         #expect(await waitUntil { b.revision > revision }, "the read's limit")
         b.update(entries: [Self.b1, Self.a1], mayShow: true, text: { $0.key })
@@ -151,17 +151,17 @@ extension OneBannerLaterAskTests {
 
     /// A presentation over the shell that the shell does not see (any sheet, not only the account's): its end asks for an
     /// update, and the ask due shows.
-    @Test func theEndOfAnyPresentationAsksForAnUpdate() async {
+    @Test func theEndOfAnyPresentationAsksForAnUpdate() async throws {
         let sheet = Flag()
         let b = banner(sheet: sheet)
-        guard await releasedAtTheHandoff(b) else { return }
+        guard try await releasedAtTheHandoff(b) else { return }
         sheet.on = true
         b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
         #expect(b.current == nil)
-        #expect(await clock.waitForAsks(1, of: ArrivalBanner.presentationPoll))
+        try await clock.waitForAsks(1, of: ArrivalBanner.presentationPoll)
         let revision = b.revision
         clock.pass(ArrivalBanner.presentationPoll)
-        #expect(await clock.waitForAsks(2, of: ArrivalBanner.presentationPoll), "read again while it is up")
+        try await clock.waitForAsks(2, of: ArrivalBanner.presentationPoll)
         #expect(b.revision == revision)
         sheet.on = false
         clock.pass(ArrivalBanner.presentationPoll)
@@ -174,7 +174,7 @@ extension OneBannerLaterAskTests {
 
     /// A count that grew by two with two new time-critical asks, taken where no banner can show: both are owed, and show
     /// the older first (no `exp`: ties by arrival).
-    @Test func aBatchsOtherCriticalAskIsDueItsBanner() async {
+    @Test func aBatchsOtherCriticalAskIsDueItsBanner() async throws {
         let b = await firstAskClosed()
         let a3 = Samples.auth("a3", conn: "c1", at: Samples.t0.addingTimeInterval(1), purpose: .signin)
         b.itemsChanged(Self.batch(3))
@@ -182,7 +182,7 @@ extension OneBannerLaterAskTests {
         #expect(b.dueKeys == ["auth:a2", "auth:a3"])
         b.update(entries: [Self.a1, Self.a2, a3], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:a2")
-        await runOut(b)
+        try await runOut(b)
         b.update(entries: [Self.a1, Self.a2, a3], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:a3")
     }
@@ -230,18 +230,19 @@ extension OneBannerLaterAskTests {
     // MARK: - The presentation's re-read stops
 
     /// A banner with an ask due under a sheet, the sheet's re-read under way. False when a step failed.
-    func watched(_ b: ArrivalBanner, _ sheet: Flag) async -> Bool {
-        guard await releasedAtTheHandoff(b) else { return false }
+    func watched(_ b: ArrivalBanner, _ sheet: Flag) async throws -> Bool {
+        guard try await releasedAtTheHandoff(b) else { return false }
         sheet.on = true
         b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
-        return await clock.waitForAsks(1, of: ArrivalBanner.presentationPoll) && b.watchingPresentation
+        try await clock.waitForAsks(1, of: ArrivalBanner.presentationPoll)
+        return b.watchingPresentation
     }
 
     /// The re-read stops with nothing due: the ask left the list.
-    @Test func theReReadStopsWithNothingDue() async {
+    @Test func theReReadStopsWithNothingDue() async throws {
         let sheet = Flag()
         let b = banner(sheet: sheet)
-        guard await watched(b, sheet) else {
+        guard try await watched(b, sheet) else {
             Issue.record("watched")
             return
         }
@@ -253,10 +254,10 @@ extension OneBannerLaterAskTests {
     }
 
     /// The re-read stops once the sheet closes.
-    @Test func theReReadStopsWhenTheSheetCloses() async {
+    @Test func theReReadStopsWhenTheSheetCloses() async throws {
         let sheet = Flag()
         let b = banner(sheet: sheet)
-        guard await watched(b, sheet) else {
+        guard try await watched(b, sheet) else {
             Issue.record("watched")
             return
         }
@@ -268,10 +269,10 @@ extension OneBannerLaterAskTests {
     }
 
     /// The re-read stops when an update finds the scene not active.
-    @Test func theReReadStopsWhenTheSceneIsNotActive() async {
+    @Test func theReReadStopsWhenTheSceneIsNotActive() async throws {
         let sheet = Flag()
         let b = banner(sheet: sheet)
-        guard await watched(b, sheet) else {
+        guard try await watched(b, sheet) else {
             Issue.record("watched")
             return
         }
@@ -283,10 +284,10 @@ extension OneBannerLaterAskTests {
     }
 
     /// The re-read stops at a reset (the app lock's cover, the background).
-    @Test func theReReadStopsAtAReset() async {
+    @Test func theReReadStopsAtAReset() async throws {
         let sheet = Flag()
         let b = banner(sheet: sheet)
-        guard await watched(b, sheet) else {
+        guard try await watched(b, sheet) else {
             Issue.record("watched")
             return
         }
@@ -298,11 +299,11 @@ extension OneBannerLaterAskTests {
     }
 
     /// The re-read stops when the app lock covers the app, read live at its next tick.
-    @Test func theReReadStopsUnderTheAppLock() async {
+    @Test func theReReadStopsUnderTheAppLock() async throws {
         let sheet = Flag()
         let locked = Flag()
         let b = banner(sheet: sheet, locked: locked)
-        guard await watched(b, sheet) else {
+        guard try await watched(b, sheet) else {
             Issue.record("watched")
             return
         }

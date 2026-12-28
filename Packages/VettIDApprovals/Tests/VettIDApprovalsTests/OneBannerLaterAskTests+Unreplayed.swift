@@ -9,7 +9,7 @@ import Testing
 extension OneBannerLaterAskTests {
     /// The feed's full read after the pass failed: nothing is replayed, and the listed ask's owed banner shows once the
     /// barrier is down. A good retry then replays it (notifications off: named, its posting showing none): no second banner.
-    @Test func aFailedFeedReadWithAGoodListThenAGoodRetryGivesExactlyOneBanner() async {
+    @Test func aFailedFeedReadWithAGoodListThenAGoodRetryGivesExactlyOneBanner() async throws {
         let b = banner()
         b.replayBarrier(true)
         b.waitingList(["auth:a1"])
@@ -19,7 +19,7 @@ extension OneBannerLaterAskTests {
         b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:a1", "owed, with no replayed item")
         #expect(b.current?.arrival.itemID == "")
-        await timesOut(b)
+        try await timesOut(b)
         b.waitingList(["auth:a1"])
         b.waitingAsk(kind: Self.signin, ref: "a1", itemID: "i1")
         let revision = b.revision
@@ -48,14 +48,14 @@ extension OneBannerLaterAskTests {
     }
 
     /// Notifications on: the owed banner showed after the failed read, and the retry's replay then gets no system banner.
-    @Test func aFailedFeedReadThenARetryWithNotificationsOnGivesNoSecondBanner() async {
+    @Test func aFailedFeedReadThenARetryWithNotificationsOnGivesNoSecondBanner() async throws {
         let b = banner()
         b.replayBarrier(true)
         b.waitingList(["auth:a1"])
         b.replayBarrier(false)
         b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:a1")
-        await timesOut(b)
+        try await timesOut(b)
         b.waitingAsk(kind: Self.signin, ref: "a1", itemID: "i1")
         alerting.withLock { _ = $0.insert("i1") }
         b.replaying(kind: Self.signin, ref: "a1", itemID: "i1")
@@ -68,7 +68,7 @@ extension OneBannerLaterAskTests {
 
     /// A batch's later ask a2 under the check, the first ask a1 still open: the replay names a1 by the batch's item, and a2,
     /// named by nothing, is owed too. Each gets its own banner, a2's with no item.
-    @Test func aBatchsLaterAskUnderTheCheckWithTheFirstOpenIsOwed() async {
+    @Test func aBatchsLaterAskUnderTheCheckWithTheFirstOpenIsOwed() async throws {
         let b = banner()
         b.replayBarrier(true)
         b.waitingList(["auth:a1", "auth:a2"])
@@ -77,7 +77,7 @@ extension OneBannerLaterAskTests {
         b.update(entries: [Self.a1, Self.a2], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:a1" && b.current?.arrival.itemID == "batch-1")
         #expect(b.dueKeys == ["auth:a2"])
-        await timesOut(b)
+        try await timesOut(b)
         b.update(entries: [Self.a1, Self.a2], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:a2" && b.current?.arrival.itemID == "")
     }
@@ -93,7 +93,7 @@ extension OneBannerLaterAskTests {
     }
 
     /// An ask that arrived live during the window, or before the check, was decided at its arrival: the list does not owe it.
-    @Test func anAskThatArrivedHereIsNotOwedByTheList() async {
+    @Test func anAskThatArrivedHereIsNotOwedByTheList() async throws {
         let b = banner()
         b.arrived(kind: Self.signin, ref: "b1", itemID: "ib")
         b.update(entries: [Self.b1], mayShow: false, text: { $0.key })
@@ -102,7 +102,7 @@ extension OneBannerLaterAskTests {
         b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
         b.update(entries: [Self.a1, Self.b1], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:a1", "live, during the window")
-        await timesOut(b)
+        try await timesOut(b)
         b.waitingList(["auth:a1", "auth:b1"])
         b.replayBarrier(false)
         b.update(entries: [Self.a1, Self.b1], mayShow: true, text: { $0.key })
@@ -185,7 +185,7 @@ extension OneBannerLaterAskTests {
     }
 
     /// A queued owed ask with no item takes its item once the replay names it.
-    @Test func aQueuedKeyOnlyAskTakesItsItemWhenNamed() async {
+    @Test func aQueuedKeyOnlyAskTakesItsItemWhenNamed() async throws {
         let b = banner()
         b.replayBarrier(true)
         b.waitingList(["auth:a1", "auth:a2"])
@@ -193,7 +193,7 @@ extension OneBannerLaterAskTests {
         b.update(entries: [Self.a1, Self.a2], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:a1" && b.dueKeys == ["auth:a2"])
         b.waitingAsk(kind: Self.signin, ref: "a2", itemID: "i2")
-        await timesOut(b)
+        try await timesOut(b)
         b.update(entries: [Self.a1, Self.a2], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:a2" && b.current?.arrival.itemID == "i2")
     }
@@ -248,7 +248,7 @@ extension OneBannerLaterAskTests {
 
     /// One held item with two open asks of its connection: both wait, its item may cover either. Released, the replay names
     /// its own ask; the other, dropped from the hold, is owed. A wipe forgets what is held.
-    @Test func aHeldItemHoldsItsConnectionsAsksUntilReleased() async {
+    @Test func aHeldItemHoldsItsConnectionsAsksUntilReleased() async throws {
         let b = banner()
         b.replayBarrier(true)
         b.waitingList(["auth:a1", "auth:a2", "auth:b1"])
@@ -256,7 +256,7 @@ extension OneBannerLaterAskTests {
         b.replayBarrier(false)
         b.update(entries: [Self.a1, Self.a2, Self.b1], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:b1" && b.dueKeys.isEmpty, "c1's asks wait; c2's does not")
-        await timesOut(b)
+        try await timesOut(b)
         b.heldReplays(HeldReplays())
         b.waitingAsk(kind: Self.signin, ref: "a1", itemID: "i1")
         b.update(entries: [Self.a1, Self.a2, Self.b1], mayShow: true, text: { $0.key })
@@ -310,13 +310,13 @@ extension OneBannerLaterAskTests {
     }
 
     /// View on an owed ask with no item opens it by its key alone.
-    @Test func viewOnAnOwedAskWithNoItemOpensItByItsKey() async {
+    @Test func viewOnAnOwedAskWithNoItemOpensItByItsKey() async throws {
         let b = banner()
         b.replayBarrier(true)
         b.waitingList(["auth:a2"])
         b.replayBarrier(false)
         b.update(entries: [Self.a2], mayShow: true, text: { $0.key })
-        await arm(b, arms: 1)
+        try await arm(b, arms: 1)
         b.view()
         #expect(taps.keyOnly && taps.approvalKey == "auth:a2")
         #expect(b.current == nil)

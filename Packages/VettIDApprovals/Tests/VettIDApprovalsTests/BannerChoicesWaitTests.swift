@@ -49,7 +49,7 @@ import Testing
 
     /// The deadline is fixed as the wait is registered, on the monotonic clock: time that passes before its timer starts does
     /// not lengthen it.
-    @Test func theDeadlineIsFixedWhenTheWaitIsRegistered() async {
+    @Test func theDeadlineIsFixedWhenTheWaitIsRegistered() async throws {
         let base = ContinuousClock.now
         let instant = OSAllocatedUnfairLock(initialState: base)
         let deadlines = OSAllocatedUnfairLock(initialState: [ContinuousClock.Instant]())
@@ -60,7 +60,7 @@ import Testing
         })
         c.gatesOpen = true
         let task = Task { await answer(c, Self.note()) }
-        #expect(await waitUntil { c.waitingKeys > 0 })
+        try #require(await waitUntil { c.waitingKeys > 0 }, "the wait began")
         instant.withLock { $0 = base.advanced(by: .seconds(5)) }
         #expect(await waitUntil { !deadlines.withLock { $0.isEmpty } })
         #expect(deadlines.withLock { $0 } == [base.advanced(by: BannerChoices.wait)])
@@ -70,10 +70,10 @@ import Testing
 
     /// A call cancelled during its wait ends at once and records nothing: no choice for its key (its entry, when it comes, is
     /// judged as new), and nothing left waiting.
-    @Test func aCancelledWaitRecordsNothing() async {
+    @Test func aCancelledWaitRecordsNothing() async throws {
         let c = choices()
         let task = Task { await answer(c, Self.note()) }
-        await clock.waitForAsks(1)
+        try await clock.waitForAsks(1)
         task.cancel()
         await settle()
         clock.pass(BannerChoices.wait)
@@ -85,7 +85,7 @@ import Testing
 
     /// A call cancelled during its wait reads the gates before any fallback: under the lock, the app lock, a hold or a due
     /// check, or with its notification gone, none and removed, never banner options. It still records nothing.
-    @Test func aCancelledWaitReadsTheGatesFirst() async {
+    @Test func aCancelledWaitReadsTheGatesFirst() async throws {
         for gate in ["blocked", "gone"] {
             let c = choices()
             let blocked = Flag()
@@ -95,7 +95,7 @@ import Testing
             let task = Task {
                 await c.answer(Self.note(), blocked: { blocked.on }, active: { true }, posted: { posted.on })
             }
-            #expect(await clock.waitForAsks(waits + 1, of: BannerChoices.wait))
+            try await clock.waitForAsks(waits + 1, of: BannerChoices.wait)
             if gate == "blocked" { blocked.on = true } else { posted.on = false }
             task.cancel()
             #expect(await task.value == .remove, "\(gate)")
@@ -105,7 +105,7 @@ import Testing
     }
 
     /// The same for a batch's later ask waiting for its ask: a cancellation under the lock removes it.
-    @Test func aCancelledLaterAsksWaitReadsTheGatesFirst() async {
+    @Test func aCancelledLaterAsksWaitReadsTheGatesFirst() async throws {
         let c = choices()
         let blocked = Flag()
         blocked.on = false
@@ -113,7 +113,7 @@ import Testing
         let task = Task {
             await c.answer(Self.note(item: "batch-1", laterAsk: 2), blocked: { blocked.on }, active: { true })
         }
-        await clock.waitForAsks(1)
+        try await clock.waitForAsks(1)
         blocked.on = true
         task.cancel()
         #expect(await task.value == .remove)
@@ -140,11 +140,11 @@ import Testing
 
     /// The deadline passed, its timer not run yet: an entry kept then comes after the wait ran out. Its choice is the system
     /// banner, the notification gets the usual options, and the in-app one is refused.
-    @Test func aChoiceAfterThePendingDeadlineLosesToTheTimeout() async {
+    @Test func aChoiceAfterThePendingDeadlineLosesToTheTimeout() async throws {
         let stuck = StuckTimer()
         let c = stuck.choices()
         let task = Task { await answer(c, Self.note()) }
-        #expect(await waitUntil { c.waitingKeys > 0 })
+        try #require(await waitUntil { c.waitingKeys > 0 }, "the wait began")
         stuck.instant.withLock { $0 = stuck.base.advanced(by: BannerChoices.wait) }
         #expect(c.choose("auth:a1", .inApp) == .system)
         #expect(await task.value == .usual)
@@ -152,11 +152,11 @@ import Testing
     }
 
     /// Before the deadline the entry's choice wins, and answers the wait.
-    @Test func aChoiceBeforeThePendingDeadlineAnswersTheWait() async {
+    @Test func aChoiceBeforeThePendingDeadlineAnswersTheWait() async throws {
         let stuck = StuckTimer()
         let c = stuck.choices()
         let task = Task { await answer(c, Self.note()) }
-        #expect(await waitUntil { c.waitingKeys > 0 })
+        try #require(await waitUntil { c.waitingKeys > 0 }, "the wait began")
         stuck.instant.withLock { $0 = stuck.base.advanced(by: .milliseconds(1_999)) }
         #expect(c.choose("auth:a1", .inApp) == .inApp)
         #expect(await task.value == .inApp)
@@ -165,12 +165,12 @@ import Testing
 
     /// The timeout's choice is made as the timer ends the wait, not later when the caller runs: by the time the wait has left
     /// its key, the system banner is recorded.
-    @Test func theTimeoutsChoiceIsMadeAsTheWaitEnds() async {
+    @Test func theTimeoutsChoiceIsMadeAsTheWaitEnds() async throws {
         let c = choices()
         let task = Task { await answer(c, Self.note()) }
-        await clock.waitForAsks(1)
+        try await clock.waitForAsks(1)
         clock.pass(BannerChoices.wait)
-        #expect(await waitUntil { c.waitingKeys == 0 })
+        try #require(await waitUntil { c.waitingKeys == 0 }, "the wait ended")
         #expect(c.choices["auth:a1"] == .system)
         #expect(c.choose("auth:a1", .inApp) == .system)
         #expect(await task.value == .usual)
@@ -178,17 +178,17 @@ import Testing
 
     /// No key is left with an empty list of waiters: after a wait runs out, one with no choice made (its notification gone),
     /// after one moves to a later ask's key, and after a later ask is kept with none waiting.
-    @Test func noEmptyWaiterListIsKept() async {
+    @Test func noEmptyWaiterListIsKept() async throws {
         let c = choices()
         let first = Task { await answer(c, Self.note()) }
-        await clock.waitForAsks(1)
+        try await clock.waitForAsks(1)
         clock.pass(BannerChoices.wait)
         _ = await first.value
         #expect(c.waitingKeys == 0, "after a wait ran out")
         let posted = Flag()
         posted.on = true
         let gone = Task { await answer(c, Self.note("a9"), posted: { posted.on }) }
-        await clock.waitForAsks(2)
+        try await clock.waitForAsks(2)
         posted.on = false
         clock.pass(BannerChoices.wait)
         #expect(await gone.value == .remove)
@@ -197,7 +197,7 @@ import Testing
         #expect(c.waitingKeys == 0, "a later ask kept with none waiting")
         c.laterSeen(LaterChange(itemID: "batch-1", count: 3))
         let later = Task { await answer(c, Self.note(item: "batch-1", laterAsk: 3)) }
-        await clock.waitForAsks(3)
+        try await clock.waitForAsks(3)
         c.laterTaken(LaterChange(itemID: "batch-1", count: 3), banner: "auth:a3")
         #expect(c.waitingKeys == 1, "moved to the ask's key")
         clock.pass(BannerChoices.wait)
@@ -206,11 +206,11 @@ import Testing
     }
 
     /// A notification removed during its wait (its item read, the feed cleared) is no longer posted: none, and no choice.
-    @Test func aNotificationRemovedDuringItsWaitGetsNoneAndRecordsNothing() async {
+    @Test func aNotificationRemovedDuringItsWaitGetsNoneAndRecordsNothing() async throws {
         let c = choices()
         let posted = Flag()
         let task = Task { await answer(c, Self.note(), posted: { posted.on }) }
-        await clock.waitForAsks(1)
+        try await clock.waitForAsks(1)
         posted.on = false
         clock.pass(BannerChoices.wait)
         #expect(await task.value == .remove)
@@ -248,7 +248,7 @@ import Testing
     /// The feed cleared (a lock, a hold, a wipe): the batch changes, their claims and the keys known as answered or expired go.
     /// A change seen before is then not waited for (the item is first seen at its count when it comes back), a claim made
     /// before answers nothing, and a key answered before is judged again.
-    @Test func aClearedFeedForgetsTheChangesTheClaimsAndTheEndedKeys() async {
+    @Test func aClearedFeedForgetsTheChangesTheClaimsAndTheEndedKeys() async throws {
         let c = choices()
         c.listed([Self.auth("a1"), Self.auth("a9")], forgets: 0)
         c.listed([Self.auth("a1")], forgets: 0)
@@ -256,7 +256,7 @@ import Testing
         c.laterSeen(LaterChange(itemID: "batch-1", count: 2))
         c.laterSeen(LaterChange(itemID: "batch-2", count: 2))
         let ran = Task { await answer(c, Self.note(item: "batch-2", laterAsk: 2)) }
-        await clock.waitForAsks(1)
+        try await clock.waitForAsks(1)
         clock.pass(BannerChoices.wait)
         #expect(await ran.value == .usual, "its wait ran out: a claim")
         #expect(await answerNow(c, Self.note("a9")) == .remove, "known as answered")
