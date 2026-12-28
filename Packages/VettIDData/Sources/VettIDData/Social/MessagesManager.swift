@@ -346,6 +346,11 @@ public final class MessagesManager: MessagesRepository {
 
     /// `message.delete`; a message the vault no longer holds is already deleted (chosen; not in the spec).
     public func delete(_ connectionID: String, messageID: String) async throws {
+        // The manager's own task: the chat closing does not end a confirmed delete.
+        try await Task { @MainActor in try await self.runDelete(connectionID, messageID: messageID) }.value
+    }
+
+    private func runDelete(_ connectionID: String, messageID: String) async throws {
         let g = mark(connectionID)
         do {
             try await guarded { try await ops().messageDelete(connectionID, messageID: messageID) }

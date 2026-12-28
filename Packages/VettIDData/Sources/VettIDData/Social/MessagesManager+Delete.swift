@@ -46,6 +46,11 @@ extension MessagesManager {
     /// no list could be read): once the member has looked at what is new in it, the next try goes through unless it changed
     /// again.
     public func deleteConversation(_ seen: SeenConversation) async throws {
+        // The manager's own task: the chat closing (and its view model going) does not end a confirmed delete.
+        try await Task { @MainActor in try await self.runDeleteConversation(seen) }.value
+    }
+
+    private func runDeleteConversation(_ seen: SeenConversation) async throws {
         let id = seen.connectionID
         if seen.notShown != nil { throw VaultFailure(.conflict) }
         for _ in 0..<Self.deleteTries {

@@ -112,6 +112,7 @@ public struct ConversationRoute: View {
         a.onAskDelete = { m.askDelete($0) }
         a.onConfirmDelete = { m.confirmDelete() }
         a.onDisplayed = { m.onDisplayed($0) }
+        a.onCovered = { m.setCovered($0) }
         a.onLookedAt = { m.onLookedAt($0) }
         a.onDeleteAll = { m.askDeleteAll() }
         a.onConfirmDeleteAll = { m.confirmDeleteAll() }

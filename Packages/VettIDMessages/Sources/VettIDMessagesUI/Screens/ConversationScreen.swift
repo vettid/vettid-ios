@@ -15,6 +15,8 @@ public struct ConversationActions {
     public var onConfirmDelete: @MainActor () -> Void = {}
     /// The rows on the screen now, by key (a message's is its id): what the member has seen of the conversation.
     public var onDisplayed: @MainActor ([String]) -> Void = { _ in }
+    /// The app lock, the owner check or a full cover is over the app (true), or not any more.
+    public var onCovered: @MainActor (Bool) -> Void = { _ in }
     /// The list has scrolled to ``ConversationState/lookAt``.
     public var onLookedAt: @MainActor (String) -> Void = { _ in }
     /// The menu's "Delete conversation", and the answers to its question.
@@ -50,6 +52,7 @@ public struct ConversationActions {
 /// Mirrors vettid-android `ConversationScreen`.
 public struct ConversationScreen: View {
     @Environment(\.vettIDCovered) private var covered
+    @Environment(\.vettIDLocked) private var locked
     let state: ConversationState
     let actions: ConversationActions
 
@@ -133,6 +136,7 @@ public struct ConversationScreen: View {
             }
         }
         // On the screen, not its body: the body swaps loading, empty and the list, and would lose track of being shown.
+        .onChange(of: covered || locked, initial: true) { _, now in actions.onCovered(now) }
         .announcesArrivals(state, name: isolated, covered: photoCover)
         .accessibilityIdentifier("conversation_screen")
     }

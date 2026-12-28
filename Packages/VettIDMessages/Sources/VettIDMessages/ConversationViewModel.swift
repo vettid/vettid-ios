@@ -178,7 +178,11 @@ public final class ConversationViewModel {
     private var displayedKeys: Set<String> = []
     /// The rows last laid out while the chat could not be seen.
     @ObservationIgnored private var displayedWhileHidden: [String]?
-    var local: ConversationState
+    /// The app lock, the owner check or a full cover is over the app (the screen tells).
+    @ObservationIgnored private var appCovered = false
+    var local: ConversationState {
+        didSet { reportHeldDisplayed() }
+    }
 
     /// [attachments]: the photos of the conversation (VAULT-MESSAGING §10.5.1); nil offers none.
     public init(
@@ -298,6 +302,18 @@ public final class ConversationViewModel {
         shown = on
         reportHeldDisplayed()
         markRead()
+    }
+
+    /// The app lock, the owner check or another full cover is over the app, or not any more.
+    public func setCovered(_ on: Bool) {
+        appCovered = on
+        reportHeldDisplayed()
+    }
+
+    /// Rows can be seen: the screen is shown, the app in the foreground, and nothing covers it (the app lock, the owner check,
+    /// the camera, the prepared photos, a call). The same covers keep ``ConversationArrivals`` quiet.
+    private var seeable: Bool {
+        shown && foreground && !appCovered && !local.capturing && local.photoDraft == nil && local.callAvailability != .inCall
     }
 
     /// The app came to the foreground or left it.
@@ -424,7 +440,7 @@ public final class ConversationViewModel {
     /// Rows the chat laid out while it was covered (a photo, a pushed screen) or the app in the background: they count only once
     /// the member can see them again.
     public func onDisplayed(_ keys: some Collection<String>) {
-        guard shown, foreground else {
+        guard seeable else {
             displayedWhileHidden = Array(keys)
             return
         }
@@ -436,7 +452,7 @@ public final class ConversationViewModel {
     /// The chat can be seen again: the rows it lays out are on screen now (the layout does not report them again while it is
     /// unchanged).
     private func reportHeldDisplayed() {
-        guard shown, foreground, let keys = displayedWhileHidden else { return }
+        guard seeable, let keys = displayedWhileHidden else { return }
         onDisplayed(keys)
     }
 

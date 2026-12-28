@@ -300,6 +300,24 @@ final class FakeAttachmentOps: AttachmentOps {
         #expect(sent.messages.isEmpty && m.cachedThumbnail("c1", messageID: "M1") == nil)
     }
 
+    /// A photo or thumbnail fetched while the conversation is deleted is not kept; another conversation's is.
+    @Test func aFetchUnderWayDuringAConversationsDeleteKeepsNothing() async throws {
+        let gate = TestDeferred<Void>()
+        ops.gate = gate
+        try ops.serve(Self.png)
+        let fetching = Task { try await m.photo("c1", messageID: "M6") }
+        let thumbing = Task { try await m.thumbnail("c1", messageID: "M7") }
+        let other = Task { try await m.thumbnail("c2", messageID: "M7") }
+        #expect(await eventually { ops.calls.contains("fetch:B9") && ops.calls.contains("thumb:M7") })
+        m.dropConversation("c1", kept: [])
+        gate.complete()
+        #expect(await failure { try await fetching.value }?.code == AttachmentManager.codeUnavailable)
+        #expect(await failure { try await thumbing.value }?.code == AttachmentManager.codeUnavailable)
+        _ = try await other.value
+        #expect(m.photos.count == 0 && m.thumbs.count == 1)
+        #expect(m.cachedThumbnail("c1", messageID: "M7") == nil && m.cachedThumbnail("c2", messageID: "M7") != nil)
+    }
+
     /// Leaving the conversation while its photo uploads (abandon, then the upload's answer): the vault, still open, is
     /// asked to discard the upload at once, and nothing is sent with it.
     @Test func anUploadAbandonedOnItsWayIsDiscarded() async {
