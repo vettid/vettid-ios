@@ -12,8 +12,9 @@ import VettIDVault
 public final class AttachmentManager: AttachmentsRepository {
     public private(set) var available = false
     public private(set) var cleared = 0
-    /// How often a conversation's memory was dropped by a delete: a fetch begun before is not kept.
+    /// How often a message's memory was dropped by a delete: a fetch begun before is not kept. [flying]: the fetches under way.
     @ObservationIgnored var drops: [String: Int] = [:]
+    @ObservationIgnored var flying: [String: Int] = [:]
 
     @ObservationIgnored let ops: @MainActor () async throws -> any AttachmentOps
     @ObservationIgnored let quietOps: @MainActor () async throws -> any AttachmentOps
@@ -129,10 +130,13 @@ public final class AttachmentManager: AttachmentsRepository {
 
     public func thumbnail(_ connectionID: String, messageID: String) async throws -> [UInt8] {
         if let t = thumbs.get(key(connectionID, messageID)) { return t.copy() }
-        let mark = cleared, dropped = drops[connectionID, default: 0]
+        let k = key(connectionID, messageID)
+        let mark = cleared, dropped = drops[k, default: 0]
+        flying[k, default: 0] += 1
+        defer { flying[k, default: 1] -= 1; if flying[k] == 0 { flying[k] = nil } }
         var t = try await guarded { try await ops().attachmentThumb(connectionID, messageID: messageID) }
         // Fetched across a clear (a lock or the hold meanwhile): nothing of it is kept or shown.
-        guard mark == cleared, dropped == drops[connectionID, default: 0] else {
+        guard mark == cleared, dropped == drops[k, default: 0] else {
             Bytes.wipe(&t)
             throw VaultFailure(.other, code: Self.codeUnavailable)
         }
@@ -144,12 +148,14 @@ public final class AttachmentManager: AttachmentsRepository {
     public func photo(_ connectionID: String, messageID: String) async throws -> FetchedPhoto {
         let k = key(connectionID, messageID)
         if let p = photos.get(k) { return FetchedPhoto(bytes: p.bytes.copy(), type: p.type) }
-        let mark = cleared, dropped = drops[connectionID, default: 0]
+        let mark = cleared, dropped = drops[k, default: 0]
+        flying[k, default: 0] += 1
+        defer { flying[k, default: 1] -= 1; if flying[k] == 0 { flying[k] = nil } }
         await fetches.acquire()
         defer { fetches.release() }
         let got = try await fetch(connectionID, messageID)
         // Fetched across a clear (a lock or the hold meanwhile): nothing of it is kept or shown.
-        guard mark == cleared, dropped == drops[connectionID, default: 0] else {
+        guard mark == cleared, dropped == drops[k, default: 0] else {
             got.wipe()
             throw VaultFailure(.other, code: Self.codeUnavailable)
         }
@@ -159,9 +165,10 @@ public final class AttachmentManager: AttachmentsRepository {
 
     /// The conversation was deleted: its thumbnails and photos in memory go (zeroized), except those of [kept] (message ids).
     public func dropConversation(_ connectionID: String, kept: Set<String>) {
-        drops[connectionID, default: 0] += 1 // a fetch under way for this conversation is not kept
         let stay = Set(kept.map { key(connectionID, $0) })
         let mine = key(connectionID, "")
+        // A fetch under way for a message that goes is not kept; one for a message that stays is.
+        for k in flying.keys where k.hasPrefix(mine) && !stay.contains(k) { drops[k, default: 0] += 1 }
         for cache in [thumbs.removeIf, photos.removeIf] { cache { $0.hasPrefix(mine) && !stay.contains($0) } }
     }
 

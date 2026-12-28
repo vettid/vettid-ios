@@ -88,4 +88,12 @@ import VettIDDataTesting
         for _ in 0..<2_000 where vault.held.contains("b") { await Task.yield() }
         #expect(vault.held == "ac" && ids() == "ac")
     }
+
+    /// A single message's delete drops its photo from memory (what stays is kept), as a conversation's does.
+    @Test func aSingleDeleteDropsItsPhotosFromMemoryKeepingTheOthers() async throws {
+        store("abc")
+        try await m.load("c1")
+        try await m.delete("c1", messageID: "b")
+        #expect(box.kept?.id == "c1" && box.kept?.ids == ["a", "c"])
+    }
 }

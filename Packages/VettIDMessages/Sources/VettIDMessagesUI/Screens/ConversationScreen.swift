@@ -16,7 +16,7 @@ public struct ConversationActions {
     /// The rows on the screen now, by key (a message's is its id): what the member has seen of the conversation.
     public var onDisplayed: @MainActor ([String]) -> Void = { _ in }
     /// The app lock, the owner check or a full cover is over the app (true), or not any more.
-    public var onCovered: @MainActor (Bool) -> Void = { _ in }
+    public var onCovered: @MainActor (_ covered: Bool, _ overlaid: Bool) -> Void = { _, _ in }
     /// The list has scrolled to ``ConversationState/lookAt``.
     public var onLookedAt: @MainActor (String) -> Void = { _ in }
     /// The menu's "Delete conversation", and the answers to its question.
@@ -53,6 +53,8 @@ public struct ConversationActions {
 public struct ConversationScreen: View {
     @Environment(\.vettIDCovered) private var covered
     @Environment(\.vettIDLocked) private var locked
+    @Environment(\.vettIDOverlaid) private var overlaid
+    @Environment(\.vettIDCallScreenShown) private var callScreen
     let state: ConversationState
     let actions: ConversationActions
 
@@ -136,7 +138,9 @@ public struct ConversationScreen: View {
             }
         }
         // On the screen, not its body: the body swaps loading, empty and the list, and would lose track of being shown.
-        .onChange(of: covered || locked, initial: true) { _, now in actions.onCovered(now) }
+        .onChange(of: Covers(app: covered || locked, over: overlaid || callScreen), initial: true) { _, now in
+            actions.onCovered(now.app, now.over)
+        }
         .announcesArrivals(state, name: isolated, covered: photoCover)
         .accessibilityIdentifier("conversation_screen")
     }

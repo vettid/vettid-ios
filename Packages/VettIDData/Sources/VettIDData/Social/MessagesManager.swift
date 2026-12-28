@@ -358,6 +358,8 @@ public final class MessagesManager: MessagesRepository {
         guard holds(g, connectionID) else { return }
         deletes[connectionID, default: 0] += 1 // a page asked for before this must not bring it back
         byConnection[connectionID]?.removeAll { $0.messageID == messageID }
+        // Its photo and thumbnail leave memory, a fetch on its way keeps nothing; the others stay.
+        conversationDeleted(connectionID, Set(messages(connectionID).map(\.messageID)))
         // The oldest loaded one: the next of its page is that now (nothing lies between them but what was deleted here).
         guard let page = oldestPage[connectionID]?.filter({ $0 != messageID }), !page.isEmpty else { return }
         oldestPage[connectionID] = page

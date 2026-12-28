@@ -178,8 +178,13 @@ public final class ConversationViewModel {
     private var displayedKeys: Set<String> = []
     /// The rows last laid out while the chat could not be seen.
     @ObservationIgnored private var displayedWhileHidden: [String]?
+    /// Rows reported while the chat could be seen, counted once the update that laid them out is over.
+    @ObservationIgnored private var staged: [String] = []
+    @ObservationIgnored private var stagedTask: Task<Void, Never>?
     /// The app lock, the owner check or a full cover is over the app (the screen tells).
     @ObservationIgnored private var appCovered = false
+    /// The member's own daily check or the call window is over the app.
+    @ObservationIgnored private var overlaid = false
     var local: ConversationState {
         didSet { reportHeldDisplayed() }
     }
@@ -305,15 +310,16 @@ public final class ConversationViewModel {
     }
 
     /// The app lock, the owner check or another full cover is over the app, or not any more.
-    public func setCovered(_ on: Bool) {
+    public func setCovered(_ on: Bool, overlaid over: Bool = false) {
         appCovered = on
+        overlaid = over
         reportHeldDisplayed()
     }
 
     /// Rows can be seen: the screen is shown, the app in the foreground, and nothing covers it (the app lock, the owner check,
     /// the camera, the prepared photos, a call). The same covers keep ``ConversationArrivals`` quiet.
     private var seeable: Bool {
-        shown && foreground && !appCovered && !local.capturing && local.photoDraft == nil && local.callAvailability != .inCall
+        shown && foreground && !appCovered && !overlaid && !local.capturing && local.photoDraft == nil && local.callAvailability != .inCall
     }
 
     /// The app came to the foreground or left it.
@@ -445,6 +451,24 @@ public final class ConversationViewModel {
             return
         }
         displayedWhileHidden = nil
+        // Not yet: a cover that arrives in the same update as the layout (the daily check, the lock) is told after the rows,
+        // and rows laid out in that update were not seen. They count once the update is over and nothing covers the chat.
+        staged.append(contentsOf: keys)
+        guard stagedTask == nil else { return }
+        stagedTask = work.launch { [weak self] in
+            await Task.yield()
+            self?.countStaged()
+        }
+    }
+
+    private func countStaged() {
+        stagedTask = nil
+        let keys = staged
+        staged = []
+        guard seeable else {
+            displayedWhileHidden = keys
+            return
+        }
         if !displayedKeys.isSuperset(of: keys) { displayedKeys.formUnion(keys) }
         messages.displayed(connectionID, ids: keys)
     }

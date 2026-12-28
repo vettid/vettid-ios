@@ -33,14 +33,16 @@ import VettIDDataTesting
     func ids(_ r: ClosedRange<Int>) -> [String] { r.map { "m\($0)" } }
 
     /// The chat displayed these messages, then the question is asked and answered.
-    func ask(_ m: ConversationViewModel, displayed: [String]) {
+    func ask(_ m: ConversationViewModel, displayed: [String]) async {
         m.onDisplayed(displayed)
+        await m.settle()
         m.askDeleteAll()
     }
 
     @Test func theQuestionAndTheDelete() async {
         let m = await open(1...3)
         m.onDisplayed(ids(1...3))
+        await m.settle()
         #expect(m.state.canDeleteAll)
         m.askDeleteAll()
         #expect(m.state.deletingAll != nil, "nothing yet")
@@ -60,22 +62,26 @@ import VettIDDataTesting
         let m = await open(1...3)
         m.setShown(false)
         m.onDisplayed(ids(1...3))
+        await m.settle()
         m.askDeleteAll()
         #expect(m.state.deletingAll == nil, "nothing displayed while covered")
         m.setShown(true)
+        await m.settle()
         m.askDeleteAll()
         #expect(m.state.deletingAll?.seen == Set(ids(1...3)))
         m.cancelDeleteAll()
         m.setForeground(false)
         m.onDisplayed(ids(1...3))
+        await m.settle()
         m.setForeground(true)
+        await m.settle()
         m.askDeleteAll()
         #expect(m.state.deletingAll != nil)
     }
 
     @Test func cancelDoesNothing() async {
         let m = await open(1...3)
-        ask(m, displayed: ids(1...3))
+        await ask(m, displayed: ids(1...3))
         m.cancelDeleteAll()
         #expect(m.state.deletingAll == nil)
         m.confirmDeleteAll() // with no question open
@@ -86,7 +92,7 @@ import VettIDDataTesting
 
     @Test func aMessageThatArrivesWhileTheDialogIsOpenIsNotInIt() async {
         let m = await open(1...3)
-        ask(m, displayed: ids(1...3))
+        await ask(m, displayed: ids(1...3))
         messages.byConnection["c1", default: []].append(Self.note(4))
         m.confirmDeleteAll()
         await m.settle()
@@ -98,6 +104,7 @@ import VettIDDataTesting
     @Test func seenIsWhatTheChatDisplayed() async {
         let m = await open(1...60)
         m.onDisplayed(ids(51...60))
+        await m.settle()
         messages.byConnection["c1", default: []].append(Self.note(61)) // held by the app, and not on the screen yet
         m.askDeleteAll()
         m.confirmDeleteAll()
@@ -110,11 +117,13 @@ import VettIDDataTesting
     @Test func noMenuBeforeAMessageWasDisplayed() async {
         let m = await open(1...3)
         m.onDisplayed(["day-1", "call-1"])
+        await m.settle()
         #expect(m.state.messages.count == 3)
         #expect(!m.state.canDeleteAll)
         m.askDeleteAll()
         #expect(m.state.deletingAll == nil, "no question without a menu")
         m.onDisplayed(["m2"])
+        await m.settle()
         #expect(m.state.canDeleteAll)
         m.askDeleteAll()
         #expect(m.state.deletingAll?.seen == ["m1", "m2"], "m3 is held and was not displayed")
@@ -124,6 +133,7 @@ import VettIDDataTesting
         #expect(held == ["m3"])
         #expect(!m.state.canDeleteAll)
         m.onDisplayed(["m3"])
+        await m.settle()
         #expect(m.state.canDeleteAll)
     }
 
@@ -132,6 +142,7 @@ import VettIDDataTesting
         messages.unread = ["c1"]
         let m = await open(1...1)
         m.onDisplayed(["m1"])
+        await m.settle()
         #expect(!m.state.canDeleteAll)
         messages.unread = []
         #expect(m.state.canDeleteAll)
@@ -140,7 +151,7 @@ import VettIDDataTesting
     @Test func aFailureKeepsEverythingAndSaysSo() async {
         let m = await open(1...3)
         messages.fail["deleteConversation"] = VaultFailure(.noResponse)
-        ask(m, displayed: ids(1...3))
+        await ask(m, displayed: ids(1...3))
         m.confirmDeleteAll()
         await m.settle()
         #expect(m.state.error == .noResponse)
@@ -155,6 +166,7 @@ import VettIDDataTesting
     @Test func anEmptyChatHasNoMenu() async {
         let m = await open([Int]())
         m.onDisplayed(["day-1"])
+        await m.settle()
         #expect(!m.state.canDeleteAll)
     }
 
@@ -162,6 +174,7 @@ import VettIDDataTesting
     @Test func aMessagePutAboveIsLookedAtFirst() async {
         let m = await open(Array(1...60).filter { $0 != 30 })
         m.onDisplayed(ids(51...60))
+        await m.settle()
         messages.above = ["m30"]
         messages.byConnection["c1"] = (1...60).map(Self.note)
         m.askDeleteAll()
@@ -169,6 +182,7 @@ import VettIDDataTesting
         #expect(m.state.error == .conflict && m.state.lookAt == "m30")
         // The chat scrolled to it and it was displayed.
         m.onDisplayed(["m30"])
+        await m.settle()
         m.onLookedAt("m30")
         #expect(messages.above.isEmpty)
         #expect(m.state.lookAt == nil, "the scroll was once")
@@ -184,6 +198,7 @@ import VettIDDataTesting
     @Test func afterAConflictTheChatGoesToWhatIsNew() async {
         let m = await open(Array(1...60).filter { $0 != 30 })
         m.onDisplayed(ids(51...60))
+        await m.settle()
         messages.fail["deleteConversation"] = VaultFailure(.conflict)
         m.askDeleteAll()
         messages.above = ["m30"]

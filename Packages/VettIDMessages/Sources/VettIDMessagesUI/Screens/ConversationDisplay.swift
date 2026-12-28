@@ -55,4 +55,11 @@ struct ConversationMenu: View {
         .accessibilityIdentifier("conversation_more")
     }
 }
+
+/// What covers the conversation: the lock, the vault cover or the daily check past its deadline (`app`); the member's own daily
+/// check or the call window (`over`).
+struct Covers: Equatable {
+    var app: Bool
+    var over: Bool
+}
 #endif
