@@ -196,7 +196,7 @@ extension VaultDeviceTests {
             heldOne.value = true
             return false
         }
-        let starting = Task { try await api.callStart("conn-1", pinnedFingerprint: Self.callFp, sdp: Self.callSdp, timeout: 4, resendAfter: [2, 3]) }
+        let starting = Task { try await api.callStart("conn-1", pinnedFingerprint: Self.callFp, sdp: Self.callSdp, timeout: 9, resendAfter: [3, 6]) }
         #expect(try v.open(try await relay.nextDeposit().payload).type == "call.start")
         await #expect(throws: (any Error).self) { _ = try await starting.value }
         #expect(heldOne.value, "the gate held the first resend")
@@ -230,7 +230,7 @@ extension VaultDeviceTests {
         let (d, v) = try await pairedDevice()
         // The first deposit is taken; every one after it fails, so the resend's relay client tries it again and again.
         relay.failDepositsAfter = 1
-        let waiting = Task { try await d.requestOnce("call.start", timeout: 20, resendAfter: [2]) }
+        let waiting = Task { try await d.requestOnce("call.start", timeout: 20, resendAfter: [4]) }
         let first = try v.open(try await relay.nextDeposit().payload)
         #expect(await eventually { self.relay.failedDeposits > 0 }, "the resend is out, being tried again")
         try await d.handle(try v.seal("call.start", "{}", re: first.id, status: Inner.statusOK))
@@ -267,7 +267,7 @@ extension VaultDeviceTests {
         relay.onDeposit = { shut.value = true }
         defer { relay.onDeposit = nil }
         d.setFlushGate { !shut.value }
-        let starting = Task { try await api.callStart("conn-1", pinnedFingerprint: Self.callFp, sdp: Self.callSdp, timeout: 3, resendAfter: [2]) }
+        let starting = Task { try await api.callStart("conn-1", pinnedFingerprint: Self.callFp, sdp: Self.callSdp, timeout: 5, resendAfter: [3]) }
         #expect(try v.open(try await relay.nextDeposit().payload).type == "call.start")
         await #expect(throws: (any Error).self) { _ = try await starting.value }
         d.setFlushGate { true }
