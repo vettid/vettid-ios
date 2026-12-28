@@ -15,7 +15,7 @@ enum DisplayedRows {
         return frames.filter { _, f in
             let visible = min(f.maxY, viewport) - max(f.minY, 0)
             return visible > 0 && visible * 2 >= min(f.height, viewport)
-        }.map(\.key)
+        }.map(\.key).sorted() // in a fixed order: a change of the keys alone is what the list reports
     }
 
     /// The name of the scroll view's coordinate space.
