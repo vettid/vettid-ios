@@ -95,7 +95,7 @@ struct FeedRow: View {
                 Text(FeedKinds.title(item, names))
                     .vettIDFont(.bodyLarge, weight: unread ? .semibold : .regular)
                     .foregroundStyle(attention ? red.onContainer : lineColor)
-                    .lineLimit(2)
+                    .lineLimit(Self.titleLineLimit(item))
             }
             if let line = FeedKinds.supporting(item, names) {
                 ServiceRowLine(service: place == .supporting) {
@@ -142,6 +142,10 @@ struct FeedRow: View {
     /// The second line's lines in the list (owner decision of 2026-10-20, IOS-PLAN 0.1.14): up to 3 for an urgent item
     /// (the rollback warning, a failed recovery attempt), 1 for the others; the detail sheet shows it in full.
     static func lineLimit(_ item: FeedItem) -> Int { FeedKinds.urgent(item) ? 3 : 1 }
+
+    /// The title's lines in the list: 2, but the storage items' whole sentences (VAULT-MESSAGING 0.101.4 §7.5) are never
+    /// cut, whatever the text size (nil: no limit). Mirrors vettid-android `titleMaxLines`.
+    static func titleLineLimit(_ item: FeedItem) -> Int? { FeedKinds.isStorage(item.kind) ? nil : 2 }
 
     /// "Unread, Important" and the like, for VoiceOver.
     static func stateText(_ item: FeedItem, unread: Bool) -> String {

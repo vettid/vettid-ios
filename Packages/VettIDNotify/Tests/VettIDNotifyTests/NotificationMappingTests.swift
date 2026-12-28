@@ -36,6 +36,9 @@ import VettIDVault
             "vote.open", "vote.closing", "vote.result", "vote.problem",
             // VAULT-MESSAGING 0.87.0 §6.3.1 "An app from before release 29": its "Vault activity" category, at `high`.
             "device.update_needed",
+            // VAULT-MESSAGING 0.101.4 §7.5: the storage limit's items are about the vault, not messages: Vault activity.
+            "storage.warning", "storage.full", "storage.conversation_warning", "storage.conversation_full",
+            "storage.connection_refused", "connection.suspended_storage",
         ],
     ]
 

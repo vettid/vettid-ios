@@ -73,6 +73,14 @@ public enum NotificationContent {
         _ item: FeedItem, category: NotifyCategory, previews: NotificationPreviews, names: FeedNames, messageText: String? = nil
     ) -> LocalNotification {
         let newer = NotificationMapping.needsNewerApp(item) ? NotifyStrings.newerApp : nil
+        // The storage limit's items (VAULT-MESSAGING 0.101.4 §7.5) are whole sentences: a title shows one line, so the
+        // sentence is the text and the title the plain "New activity in VettID". Mirrors vettid-android #530.
+        if previews != .nothing && FeedKinds.isStorage(item.kind) {
+            return LocalNotification(
+                id: item.itemID, category: category, title: NotifyStrings.publicActivity, body: FeedKinds.title(item, names),
+                publicTitle: category.publicTitle, itemID: item.itemID, names: true
+            )
+        }
         switch previews {
         case .nothing:
             return LocalNotification(

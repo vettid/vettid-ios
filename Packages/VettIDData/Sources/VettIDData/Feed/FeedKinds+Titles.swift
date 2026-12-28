@@ -107,8 +107,8 @@ public extension FeedKinds {
     /// The row's title. [details] false (a notification with names only, ANDROID-PLAN §4 Notification modes 8): the
     /// connection's or device's name and the kind only, no item names or tags.
     static func title(_ item: FeedItem, _ names: FeedNames, details: Bool = true) -> String {
-        if let t = connectionTitle(item, names) ?? askTitle(item, names, details: details) ?? deviceTitle(item, names)
-            ?? checkTitle(item) ?? laterTitle(item, names) ?? eventTitle(item, names, details: details) {
+        if let t = storageTitle(item, names) ?? connectionTitle(item, names) ?? askTitle(item, names, details: details)
+            ?? deviceTitle(item, names) ?? checkTitle(item) ?? laterTitle(item, names) ?? eventTitle(item, names, details: details) {
             return t
         }
         return item.kind.hasPrefix("leash.") ? DataStrings.feedLeash : DataStrings.feedUnknown(item.kind)
@@ -187,6 +187,24 @@ public extension FeedKinds {
         case .vettid: DataStrings.signerVettid
         case .development: DataStrings.signerDevelopment
         case nil: DataStrings.signerOther
+        }
+    }
+
+    /// The storage limit's sentences (§7.5). The item carries no name of its own (§10.9: `connection_name` is only on the
+    /// undelivered-message kinds), so the connection's name comes from the list, else "A connection" at the start of a
+    /// sentence and "a connection" inside it.
+    private static func storageTitle(_ item: FeedItem, _ names: FeedNames) -> String? {
+        let known = knownName(item, names)
+        let start = { known ?? DataStrings.feedNameNotShared }
+        let inside = { known ?? DataStrings.feedAConnectionInline }
+        switch item.kind {
+        case "storage.warning": return DataStrings.feedStorageWarning
+        case "storage.full": return DataStrings.feedStorageFull
+        case "storage.conversation_warning": return DataStrings.feedStorageConversationWarning(start())
+        case "storage.conversation_full": return DataStrings.feedStorageConversationFull(start(), inside())
+        case "storage.connection_refused": return DataStrings.feedStorageConnectionRefused
+        case "connection.suspended_storage": return DataStrings.feedConnectionSuspendedStorage(inside())
+        default: return nil
         }
     }
 
