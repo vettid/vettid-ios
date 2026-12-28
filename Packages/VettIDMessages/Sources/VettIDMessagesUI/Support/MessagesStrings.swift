@@ -105,6 +105,11 @@ enum MessagesStrings {
         String(localized: "messages_status_not_confirmed", defaultValue: "Not confirmed", bundle: .module)
     }
 
+    /// (VAULT-MESSAGING 0.101.4 §8.3) One neutral text, whatever the reason: the sender is never told why.
+    static var statusNotDelivered: String {
+        String(localized: "messages_status_not_delivered", defaultValue: "Couldn't be delivered", bundle: .module)
+    }
+
     /// The line of a `stale` connection while a message shows "Not confirmed" (VAULT-MESSAGING 0.100.30 §10.4). [name] is the
     /// connection's name, isolated.
     static func outOfReach(_ name: String) -> String {
@@ -164,6 +169,23 @@ enum MessagesStrings {
         String(
             localized: "messages_delete_body",
             defaultValue: "It is removed from your vault only; \(name) keeps their copy.",
+            bundle: .module
+        )
+    }
+
+    /// The chat's ⋯ menu and its question (owner-approved 2026-12-28, Ground Control #35969): "More options" is the menu button's label.
+    static var more: String { String(localized: "messages_more", defaultValue: "More options", bundle: .module) }
+
+    static var deleteAll: String { String(localized: "messages_delete_all", defaultValue: "Delete conversation", bundle: .module) }
+
+    static var deleteAllTitle: String {
+        String(localized: "messages_delete_all_title", defaultValue: "Delete this conversation?", bundle: .module)
+    }
+
+    static func deleteAllBody(_ name: String) -> String {
+        String(
+            localized: "messages_delete_all_body",
+            defaultValue: "All messages and photos are removed from your vault only; \(name) keeps their copy. This can't be undone.",
             bundle: .module
         )
     }

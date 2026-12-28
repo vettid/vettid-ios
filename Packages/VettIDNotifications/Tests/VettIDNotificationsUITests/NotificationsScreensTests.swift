@@ -96,6 +96,13 @@ import VettIDVault
         _ = host(FeedDetailSheet(item: rollback, names: FeedNames(), gone: false))
     }
 
+    /// A whole sentence of the owner's (messages not delivered) is never cut in a row; the other titles keep two lines.
+    @Test func anUndeliveredItemsSentenceIsNeverCutInARow() {
+        for kind in FeedKinds.undelivered { #expect(FeedRow.titleLines(Self.item("u", kind)) == nil, "\(kind)") }
+        #expect(FeedRow.titleLines(Self.item("m")) == 2)
+        #expect(FeedRow.titleLines(Self.item("x", "storage.other")) == 2, "a newer vault's kind")
+    }
+
     /// The give-up vote item (VAULT-MESSAGING 0.83.6 §10.19.6 step 4; owner decision a, 2026-11-06): its sheet has the title
     /// of its own and a line that asks nothing of the member.
     @Test func theGiveUpVoteItemHasItsOwnTitleAndDetailInTheSheet() {

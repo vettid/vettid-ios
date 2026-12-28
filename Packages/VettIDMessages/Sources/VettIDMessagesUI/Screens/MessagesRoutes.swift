@@ -111,6 +111,11 @@ public struct ConversationRoute: View {
         a.onSend = { m.send() }
         a.onAskDelete = { m.askDelete($0) }
         a.onConfirmDelete = { m.confirmDelete() }
+        a.onDisplayed = { m.onDisplayed($0) }
+        a.onLookedAt = { m.onLookedAt($0) }
+        a.onDeleteAll = { m.askDeleteAll() }
+        a.onConfirmDeleteAll = { m.confirmDeleteAll() }
+        a.onCancelDeleteAll = { m.cancelDeleteAll() }
         a.onDismissError = { m.dismissError() }
         a.onRetry = { m.retryLoad() }
         a.onLoadOlder = { m.loadOlder() }

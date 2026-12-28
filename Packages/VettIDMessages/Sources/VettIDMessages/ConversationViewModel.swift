@@ -67,6 +67,14 @@ public struct ConversationState: Equatable, Sendable, CustomStringConvertible, C
     public var tooLong = false
     /// The message the member asked to delete: confirmed first.
     public var deleting: MessageInfo?
+    /// "Delete this conversation?" is open: what the member had seen when it opened, all that may go.
+    public var deletingAll: SeenConversation?
+    /// The conversation is being deleted: not asked for again meanwhile.
+    public var deleteRunning = false
+    /// The conversation is loaded, and one of its messages was displayed: only then could anything be deleted.
+    public var deletable = false
+    /// A message the member has to see before the conversation can be deleted: the chat scrolls to it, once.
+    public var lookAt: String?
     /// Why the conversation could not be read: said with "Try again", and never "Say hello" in its place.
     public var loadError: FailureKind?
     public var error: FailureKind?
@@ -116,6 +124,9 @@ public struct ConversationState: Equatable, Sendable, CustomStringConvertible, C
     /// can still be opened from a notification or a link), or the vault refused a message to one.
     public var noComposer: Bool { serviceForbidden || connection?.isService == true }
 
+    /// The menu with "Delete conversation": only while there is something to delete that the member has seen.
+    public var canDeleteAll: Bool { deletable && !deleteRunning }
+
     public var canSend: Bool {
         active && !noComposer && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !sending && !tooLong
     }
@@ -162,6 +173,9 @@ public final class ConversationViewModel {
     /// A `markRead` is under way; [markAgain]: unread messages changed meanwhile.
     @ObservationIgnored private var marking = false
     @ObservationIgnored private var markAgain = false
+    /// The rows the chat has displayed since it opened, by key (a message's is its id): what comes after the last message of them
+    /// was never seen.
+    private var displayedKeys: Set<String> = []
     var local: ConversationState
 
     /// [attachments]: the photos of the conversation (VAULT-MESSAGING §10.5.1); nil offers none.
@@ -199,6 +213,7 @@ public final class ConversationViewModel {
         s.messages = messages.messages(connectionID)
         s.connection = connections.connections.first { $0.id == connectionID } ?? local.connection
         s.olderAvailable = messages.olderAvailable(connectionID)
+        s.deletable = messages.isLoaded(connectionID) && s.messages.contains { displayedKeys.contains($0.messageID) }
         return s
     }
 
@@ -397,6 +412,49 @@ public final class ConversationViewModel {
                 try await messages.delete(id, messageID: m.messageID)
             } catch {
                 self?.local.error = failureKind(error)
+            }
+        }
+    }
+
+    /// The chat displays the rows [keys] now (a message's key is its id; calls and day lines have others).
+    public func onDisplayed(_ keys: some Collection<String>) {
+        if !displayedKeys.isSuperset(of: keys) { displayedKeys.formUnion(keys) }
+        messages.displayed(connectionID, ids: keys)
+    }
+
+    /// "Delete conversation": what the member has seen up to now is fixed here, before they decide. When a message came in
+    /// above what they saw, there is no question yet: the chat says that it changed and goes to that message.
+    public func askDeleteAll() {
+        guard state.canDeleteAll, let seen = messages.seen(connectionID, shown: displayedKeys) else { return }
+        if let notShown = seen.notShown {
+            local.error = .conflict
+            local.lookAt = notShown
+        } else {
+            local.deletingAll = seen
+        }
+    }
+
+    /// The chat has scrolled to ``ConversationState/lookAt``.
+    public func onLookedAt(_ id: String) { if local.lookAt == id { local.lookAt = nil } }
+
+    public func cancelDeleteAll() { local.deletingAll = nil }
+
+    public func confirmDeleteAll() {
+        guard let seen = local.deletingAll else { return }
+        local.deletingAll = nil
+        local.deleteRunning = true
+        local.error = nil
+        let (messages, id) = (messages, connectionID)
+        work.launch { [weak self] in
+            do {
+                try await messages.deleteConversation(seen)
+                self?.local.deleteRunning = false
+            } catch {
+                guard let self else { return }
+                let kind = failureKind(error)
+                local.deleteRunning = false
+                local.error = kind
+                local.lookAt = kind == .conflict ? messages.seen(id, shown: displayedKeys)?.notShown : nil
             }
         }
     }

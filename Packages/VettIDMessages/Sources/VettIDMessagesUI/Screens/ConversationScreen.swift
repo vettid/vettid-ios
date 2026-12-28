@@ -13,6 +13,14 @@ public struct ConversationActions {
     /// Asks to delete a message (nil: never mind).
     public var onAskDelete: @MainActor (MessageInfo?) -> Void = { _ in }
     public var onConfirmDelete: @MainActor () -> Void = {}
+    /// The rows on the screen now, by key (a message's is its id): what the member has seen of the conversation.
+    public var onDisplayed: @MainActor ([String]) -> Void = { _ in }
+    /// The list has scrolled to ``ConversationState/lookAt``.
+    public var onLookedAt: @MainActor (String) -> Void = { _ in }
+    /// The menu's "Delete conversation", and the answers to its question.
+    public var onDeleteAll: @MainActor () -> Void = {}
+    public var onConfirmDeleteAll: @MainActor () -> Void = {}
+    public var onCancelDeleteAll: @MainActor () -> Void = {}
     public var onDismissError: @MainActor () -> Void = {}
     /// Reads the conversation again, after its read failed.
     public var onRetry: @MainActor () -> Void = {}
@@ -92,6 +100,7 @@ public struct ConversationScreen: View {
             }
             IconButton(.info, label: MessagesStrings.details(isolated), action: actions.onDetails)
                 .accessibilityIdentifier("conversation_details")
+            if state.canDeleteAll { ConversationMenu(onDeleteAll: actions.onDeleteAll) }
         }
         .confirmDialog(
             isPresented: Binding(get: { state.deleting != nil }, set: { if !$0 { actions.onAskDelete(nil) } }),
@@ -100,6 +109,14 @@ public struct ConversationScreen: View {
             confirmLabel: MessagesStrings.deleteConfirm,
             destructive: true,
             onConfirm: actions.onConfirmDelete
+        )
+        .confirmDialog(
+            isPresented: Binding(get: { state.deletingAll != nil }, set: { if !$0 { actions.onCancelDeleteAll() } }),
+            title: MessagesStrings.deleteAllTitle,
+            message: MessagesStrings.deleteAllBody(isolated),
+            confirmLabel: MessagesStrings.deleteConfirm,
+            destructive: true,
+            onConfirm: actions.onConfirmDeleteAll
         )
         .confirmDialog(
             isPresented: Binding(get: { state.link != nil }, set: { if !$0 { actions.onDismissLink() } }),
