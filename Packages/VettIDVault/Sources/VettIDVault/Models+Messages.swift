@@ -17,6 +17,9 @@ public struct Message: Sendable {
     public let delivered: Bool
     public let read: Bool
     public let attachment: JsonObject?
+    /// (VAULT-MESSAGING 0.101.4 §8.3 "Each message's outcome") What became of an outgoing text message without a receipt:
+    /// `not_delivered`, `refused` or `not_confirmed`; nil otherwise, and kept as the vault sent it (a newer vault may add values).
+    public var outcome: String?
 
     /// A `<message.new body>`; nil without its `connection_id`, `message_id`, `direction`, `text` or `sent_at`.
     public static func of(_ o: JsonObject) -> Message? {
@@ -26,7 +29,7 @@ public struct Message: Sendable {
         return Message(
             connectionID: conn, messageID: id, direction: dir, text: text, sentAt: sentAt,
             delivered: VaultJSON.bool(o, "delivered") ?? false, read: VaultJSON.bool(o, "read") ?? false,
-            attachment: VaultJSON.obj(o, "attachment")
+            attachment: VaultJSON.obj(o, "attachment"), outcome: VaultJSON.nonEmpty(o, "outcome")
         )
     }
 }
