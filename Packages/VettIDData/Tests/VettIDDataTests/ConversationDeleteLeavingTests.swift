@@ -96,4 +96,15 @@ import VettIDDataTesting
         try await m.delete("c1", messageID: "b")
         #expect(box.kept?.id == "c1" && box.kept?.ids == ["a", "c"])
     }
+
+    /// A single delete that failed or was refused keeps the message, and its photo and thumbnail stay in memory.
+    @Test func aFailedSingleDeleteKeepsThePhotosInMemory() async throws {
+        store("abc")
+        try await m.load("c1")
+        vault.failDelete = VaultFailure(.noResponse)
+        await failsWith(.noResponse) { try await m.delete("c1", messageID: "b") }
+        vault.failDelete = VaultFailure(.rejected)
+        await failsWith(.rejected) { try await m.delete("c1", messageID: "b") }
+        #expect(box.kept == nil && ids() == "abc")
+    }
 }

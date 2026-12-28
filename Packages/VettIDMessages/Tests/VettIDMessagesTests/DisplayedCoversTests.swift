@@ -57,6 +57,20 @@ import VettIDDataTesting
         #expect(m.state.canDeleteAll, "counted once the cover is gone")
     }
 
+    /// Rows staged, the cover comes, a newer layout is reported under it, the cover goes: only the newer rows count.
+    @Test func aNewerHiddenLayoutWinsOverOneStagedBeforeTheCover() async {
+        let m = await open()
+        m.onDisplayed(["m3"]) // staged: the old layout
+        m.setCovered(true)
+        m.onDisplayed(["m1"]) // laid out under the cover, before the staged turn: the new one
+        await m.settle()
+        #expect(!m.state.canDeleteAll)
+        m.setCovered(false)
+        await m.settle()
+        m.askDeleteAll()
+        #expect(m.state.deletingAll?.seen == ["m1"], "m3 was not on screen any more")
+    }
+
     @Test func theCamera() async { await check("camera", { $0.startCapture() }, { $0.stopCapture() }) }
     @Test func thePreparedPhotos() async {
         await check("photos", { $0.local.photoDraft = PhotoDraft(preparing: true) }, { $0.local.photoDraft = nil })

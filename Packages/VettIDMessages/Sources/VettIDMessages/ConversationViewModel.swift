@@ -317,7 +317,7 @@ public final class ConversationViewModel {
     }
 
     /// Rows can be seen: the screen is shown, the app in the foreground, and nothing covers it (the app lock, the owner check,
-    /// the camera, the prepared photos, a call). The same covers keep ``ConversationArrivals`` quiet.
+    /// the camera, the prepared photos, a call). ``ConversationArrivals`` checks most of these (not the member's own daily check or the call window).
     private var seeable: Bool {
         shown && foreground && !appCovered && !overlaid && !local.capturing && local.photoDraft == nil && local.callAvailability != .inCall
     }
@@ -447,6 +447,8 @@ public final class ConversationViewModel {
     /// the member can see them again.
     public func onDisplayed(_ keys: some Collection<String>) {
         guard seeable else {
+            // The newer layout wins over one staged before the cover came.
+            staged = []
             displayedWhileHidden = Array(keys)
             return
         }
@@ -456,6 +458,9 @@ public final class ConversationViewModel {
         staged.append(contentsOf: keys)
         guard stagedTask == nil else { return }
         stagedTask = work.launch { [weak self] in
+            // One turn: every cover comes straight from observable state read in a view body (`vettIDLocked`, `vettIDCovered`,
+            // `vettIDOverlaid`, `vettIDCallScreenShown`), so it reaches this model in the update that brings it. A cover set from
+            // an `onChange` would come one update late, and this turn would not be enough.
             await Task.yield()
             self?.countStaged()
         }
@@ -465,6 +470,7 @@ public final class ConversationViewModel {
         stagedTask = nil
         let keys = staged
         staged = []
+        guard !keys.isEmpty else { return }
         guard seeable else {
             displayedWhileHidden = keys
             return

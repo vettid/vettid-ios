@@ -133,7 +133,7 @@ public final class AttachmentManager: AttachmentsRepository {
         let k = key(connectionID, messageID)
         let mark = cleared, dropped = drops[k, default: 0]
         flying[k, default: 0] += 1
-        defer { flying[k, default: 1] -= 1; if flying[k] == 0 { flying[k] = nil } }
+        defer { flying[k, default: 1] -= 1; if flying[k] == 0 { flying[k] = nil; drops[k] = nil } }
         var t = try await guarded { try await ops().attachmentThumb(connectionID, messageID: messageID) }
         // Fetched across a clear (a lock or the hold meanwhile): nothing of it is kept or shown.
         guard mark == cleared, dropped == drops[k, default: 0] else {
@@ -150,7 +150,7 @@ public final class AttachmentManager: AttachmentsRepository {
         if let p = photos.get(k) { return FetchedPhoto(bytes: p.bytes.copy(), type: p.type) }
         let mark = cleared, dropped = drops[k, default: 0]
         flying[k, default: 0] += 1
-        defer { flying[k, default: 1] -= 1; if flying[k] == 0 { flying[k] = nil } }
+        defer { flying[k, default: 1] -= 1; if flying[k] == 0 { flying[k] = nil; drops[k] = nil } }
         await fetches.acquire()
         defer { fetches.release() }
         let got = try await fetch(connectionID, messageID)

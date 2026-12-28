@@ -22,6 +22,8 @@ final class DeleteVault: MessageOps {
     /// Run after the vault deleted, before its answer arrives.
     var onDeleted: @MainActor () async throws -> Void = {}
     /// Run after a page was read, before it is handed over (the page is on its way).
+    /// Fails a single message's delete.
+    var failDelete: VaultFailure?
     var onPage: @MainActor () async -> Void = {}
 
     static let pageSize = 3
@@ -69,6 +71,7 @@ final class DeleteVault: MessageOps {
     func messageDelete(_ connectionID: String, messageID: String) async throws {
         await Task.yield()
         try Task.checkCancellation() // as a request does
+        if let failDelete { throw failDelete }
         guard vault.contains(where: { $0.messageID == messageID }) else { throw Self.notFound() }
         vault.removeAll { $0.messageID == messageID }
     }

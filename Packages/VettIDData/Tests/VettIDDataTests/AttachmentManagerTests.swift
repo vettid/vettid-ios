@@ -334,6 +334,7 @@ final class FakeAttachmentOps: AttachmentOps {
         #expect(await failure { try await gone.value }?.code == AttachmentManager.codeUnavailable)
         #expect(m.cachedThumbnail("c1", messageID: "M7") != nil && m.photos.count == 1)
         #expect(m.cachedThumbnail("c1", messageID: "M8") == nil)
+        #expect(m.drops.isEmpty && m.flying.isEmpty, "nothing is left of the counts once the fetches ended")
     }
 
     /// Leaving the conversation while its photo uploads (abandon, then the upload's answer): the vault, still open, is
