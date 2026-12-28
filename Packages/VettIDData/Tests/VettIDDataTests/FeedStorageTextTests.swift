@@ -79,6 +79,13 @@ import VettIDVault
         #expect(t.hasSuffix("\u{2069}'s conversation is almost at its limit. Delete it or some of its messages to make room."))
     }
 
+    /// A whole sentence stands alone: none of the six gets a second line, with or without its connection's name.
+    @Test func noStorageItemHasASecondLine() {
+        for kind in FeedKinds.storage {
+            for names in [Self.sam, Self.unnamed, FeedNames()] { #expect(FeedKinds.supporting(Self.item(kind, "c1", "c1"), names) == nil, "\(kind)") }
+        }
+    }
+
     @Test func unknownKindsAreUnchangedAndNotStorage() {
         #expect(title(Self.item("storage.other", nil)) == "Activity: storage.other")
         #expect(!FeedKinds.isStorage("storage.other") && !FeedKinds.isKnown("storage.other"))
