@@ -176,6 +176,8 @@ public final class ConversationViewModel {
     /// The rows the chat has displayed since it opened, by key (a message's is its id): what comes after the last message of them
     /// was never seen.
     private var displayedKeys: Set<String> = []
+    /// The rows last laid out while the chat could not be seen.
+    @ObservationIgnored private var displayedWhileHidden: [String]?
     var local: ConversationState
 
     /// [attachments]: the photos of the conversation (VAULT-MESSAGING §10.5.1); nil offers none.
@@ -294,12 +296,14 @@ public final class ConversationViewModel {
     /// them while its view model lives).
     public func setShown(_ on: Bool) {
         shown = on
+        reportHeldDisplayed()
         markRead()
     }
 
     /// The app came to the foreground or left it.
     public func setForeground(_ on: Bool) {
         foreground = on
+        reportHeldDisplayed()
         markRead()
     }
 
@@ -417,9 +421,23 @@ public final class ConversationViewModel {
     }
 
     /// The chat displays the rows [keys] now (a message's key is its id; calls and day lines have others).
+    /// Rows the chat laid out while it was covered (a photo, a pushed screen) or the app in the background: they count only once
+    /// the member can see them again.
     public func onDisplayed(_ keys: some Collection<String>) {
+        guard shown, foreground else {
+            displayedWhileHidden = Array(keys)
+            return
+        }
+        displayedWhileHidden = nil
         if !displayedKeys.isSuperset(of: keys) { displayedKeys.formUnion(keys) }
         messages.displayed(connectionID, ids: keys)
+    }
+
+    /// The chat can be seen again: the rows it lays out are on screen now (the layout does not report them again while it is
+    /// unchanged).
+    private func reportHeldDisplayed() {
+        guard shown, foreground, let keys = displayedWhileHidden else { return }
+        onDisplayed(keys)
     }
 
     /// "Delete conversation": what the member has seen up to now is fixed here, before they decide. When a message came in

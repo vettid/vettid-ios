@@ -54,6 +54,8 @@ extension MessagesManager {
                 let vault = try await readDown(id, held: seen.seen, oldest: seen.oldestLoaded, g, quietly: false)
                 let cut = ConversationCut.through(vault, seen)
                 if cut >= 0 {
+                    // A lock (or a lock and unlock) during the read: nothing is sent from what the old session read.
+                    guard holds(g, id) else { throw VaultFailure(.other, code: Self.codeDropped) }
                     let through = vault.messages[cut].messageID
                     try await guarded { try await ops().conversationDelete(id, through: through) }
                 }

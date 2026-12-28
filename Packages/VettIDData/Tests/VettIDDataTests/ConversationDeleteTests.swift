@@ -330,6 +330,21 @@ import VettIDDataTesting
         #expect(m.seen("c1", shown: ["d"])?.seen == ["v", "w", "d"])
     }
 
+    /// A lock (or a lock and unlock) while the list is read: nothing is sent from what the old session read, and nothing goes.
+    @Test func aLockDuringTheReadSendsNoDelete() async throws {
+        store("abc")
+        try await m.load("c1")
+        let seen = try seenAll("abc")
+        vault.onRead = {
+            vault.onRead = {}
+            m.forgetOpenVault()
+        }
+        await #expect(throws: VaultFailure.self) { try await m.deleteConversation(seen) }
+        #expect(vault.deletes.isEmpty)
+        #expect(vaultIDs() == "abc")
+        #expect("\(seen)" == "SeenConversation(seen: 3, oldestLoaded: false, notShown: false)", "no ids in a description")
+    }
+
     /// An older page that comes while the dialog is open, or while the list is read, is deleted: it leaves the screen too.
     @Test func anOlderPageThatCameMeanwhileGoesFromTheScreenToo() async throws {
         for duringTheRead in [false, true] {

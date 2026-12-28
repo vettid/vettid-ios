@@ -21,6 +21,16 @@ public struct SeenConversation: Equatable, Sendable {
     }
 }
 
+/// Message ids never reach a log: only the counts.
+extension SeenConversation: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    public var description: String {
+        "SeenConversation(seen: \(seen.count), oldestLoaded: \(oldestLoaded != nil), notShown: \(notShown != nil))"
+    }
+
+    public var debugDescription: String { description }
+    public var customMirror: Mirror { Mirror(self, children: [:]) }
+}
+
 /// Consecutive messages of one conversation as `message.list` gave them, oldest first, to its newest; [nextBefore]: older
 /// ones remain.
 struct ReadDown: Equatable {

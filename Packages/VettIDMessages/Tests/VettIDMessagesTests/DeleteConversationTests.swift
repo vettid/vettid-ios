@@ -23,6 +23,7 @@ import VettIDDataTesting
     func open(_ ids: some Sequence<Int>) async -> ConversationViewModel {
         messages.byConnection = ["c1": ids.map(Self.note)]
         let m = ConversationViewModel(connectionID: "c1", messages: messages, connections: connections)
+        m.setShown(true)
         await m.settle()
         return m
     }
@@ -51,6 +52,25 @@ import VettIDDataTesting
         #expect(held.isEmpty)
         // Nothing is left to delete: no menu.
         #expect(!m.state.canDeleteAll)
+    }
+
+    /// Rows laid out while the chat is covered or the app is in the background are not seen yet; they count once it can be
+    /// seen again, without a new layout.
+    @Test func rowsLaidOutWhileHiddenCountOnceShown() async {
+        let m = await open(1...3)
+        m.setShown(false)
+        m.onDisplayed(ids(1...3))
+        m.askDeleteAll()
+        #expect(m.state.deletingAll == nil, "nothing displayed while covered")
+        m.setShown(true)
+        m.askDeleteAll()
+        #expect(m.state.deletingAll?.seen == Set(ids(1...3)))
+        m.cancelDeleteAll()
+        m.setForeground(false)
+        m.onDisplayed(ids(1...3))
+        m.setForeground(true)
+        m.askDeleteAll()
+        #expect(m.state.deletingAll != nil)
     }
 
     @Test func cancelDoesNothing() async {
