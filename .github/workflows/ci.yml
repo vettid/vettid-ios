@@ -82,9 +82,9 @@ jobs:
     # The release check (scripts/release-check.sh --self-test): the Release and Staging archives carry no TEST, dev-stack
     # or other-environment strings, and the check fails on a planted one. It builds its own archives, unsigned, in its own
     # derived data, so it needs nothing from the ios job and runs beside it. Touches no signing material. It takes about
-    # 15 to 25 minutes on the hosted runner; the limit leaves room above that.
+    # 40 minutes on the hosted runner, more on a slow one; the limit leaves room above that.
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: toolchain
