@@ -379,6 +379,7 @@ import VettIDVault
     @Test func iconsComeFromHistorysCategories() {
         #expect(FeedCategories.of("guide") == .other && FeedCategories.of("credential.alarm") == .security)
         #expect(FeedCategories.of("message.received") == .messages && FeedCategories.of("recovery.attempt") == .security)
+        #expect(FeedCategories.of("storage.full") == .items && FeedCategories.of("storage.conversation_full") == .items)
         #expect(FeedCategories.of("owner_check.failed") == .vaultAccess && FeedCategories.of("grant.request") == .items)
     }
 }

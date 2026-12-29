@@ -88,7 +88,19 @@ public enum FeedKinds {
         "recovery.generation_closed",
         // VAULT-MESSAGING 0.81.0 §10.19.7 (ANDROID-PLAN 0.1.102 "Votes"): each carries `connection_id` with `ref` = `proposal_id`.
         "vote.open", "vote.closing", "vote.result", "vote.problem",
+        // VAULT-MESSAGING 0.101.4 §7.5, §10.9: the storage limit's items (owner-approved 2026-12-27).
+        "storage.warning", "storage.full", "storage.conversation_warning", "storage.conversation_full",
+        "storage.connection_refused", "connection.suspended_storage",
     ]
+
+    /// The storage limit's items (§7.5): whole sentences of the owner's, so a row shows them in full (never cut to two lines)
+    /// and a notification carries them as its text. Mirrors vettid-android `FeedKinds.STORAGE`.
+    public static let storage: Set<String> = [
+        "storage.warning", "storage.full", "storage.conversation_warning", "storage.conversation_full",
+        "storage.connection_refused", "connection.suspended_storage",
+    ]
+
+    public static func isStorage(_ kind: String) -> Bool { storage.contains(kind) }
 
     /// Feed kinds the app neither lists nor notifies (IOS-PLAN §4.1, de-duplication): one recovery raises one
     /// notification, `recovery.completed`, and a PIN change is History only. Their audit entries show in History; the feed
@@ -156,6 +168,10 @@ public enum FeedKinds {
         case "vote.open", "vote.closing", "vote.result", "vote.problem":
             guard let c, let ref, !ref.isEmpty else { return .voteList }
             return .vote(connectionID: c, proposalID: ref)
+        // §7.5: the vault's room is made in the conversations and connections; one conversation's, in that conversation.
+        case "storage.warning", "storage.full", "storage.connection_refused": return .connections
+        case "storage.conversation_warning", "storage.conversation_full": return c.map { .conversation($0) } ?? .sheet
+        case "connection.suspended_storage": return c.map { .connection($0) } ?? .sheet
         default: return .sheet
         }
     }

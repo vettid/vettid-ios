@@ -2055,6 +2055,72 @@
         }
       }
     },
+    "data_feed_storage_warning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your vault is almost full. To make room, delete old conversations or remove connections you no longer use."
+          }
+        }
+      }
+    },
+    "data_feed_storage_full": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your vault is full. New messages can't be received until you delete old conversations or remove connections you no longer use."
+          }
+        }
+      }
+    },
+    "data_feed_storage_conversation_warning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@'s conversation is almost at its limit. Delete it or some of its messages to make room."
+          }
+        }
+      }
+    },
+    "data_feed_storage_conversation_full": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@'s conversation has reached its limit. New messages from %@ can't be received until you delete it or some of its messages. If that isn't enough, remove %@, or wait a few days."
+          }
+        }
+      }
+    },
+    "data_feed_storage_connection_refused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A new connection could not be added because your vault is full. Delete old conversations or remove connections you no longer use."
+          }
+        }
+      }
+    },
+    "data_feed_connection_suspended_storage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The connection with %@ is paused: your vault had no room to store their new key. Make room, remove %@, then connect again."
+          }
+        }
+      }
+    },
     "data_feed_signer_from_to": {
       "extractionState": "manual",
       "localizations": {
