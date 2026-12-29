@@ -309,6 +309,20 @@ final class FakeMessageOps: MessageOps {
         #expect(dropped.count == 1 && dropped[0].0 == "c1" && dropped[0].1 == ["m2"], "m1 goes, m2 stays")
     }
 
+    /// A newest page read again that no longer has a message (deleted on another device): its photo leaves memory, the others stay.
+    @Test func aReloadWithoutADeletedMessageDropsItsPhoto() async throws {
+        ops.stored["c1"] = [FakeMessageOps.message("c1", "m1"), FakeMessageOps.message("c1", "m2"), FakeMessageOps.message("c1", "m3")]
+        let m = manager()
+        try await m.load("c1")
+        var dropped: [(String, Set<String>)] = []
+        m.conversationDeleted = { dropped.append(($0, $1)) }
+        try await m.load("c1")
+        #expect(dropped.isEmpty, "nothing went")
+        ops.stored["c1"] = [FakeMessageOps.message("c1", "m1"), FakeMessageOps.message("c1", "m3")]
+        try await m.load("c1")
+        #expect(dropped.count == 1 && dropped[0].1 == ["m1", "m3"])
+    }
+
     /// `message.delete` is local to this vault; one already gone is deleted (chosen; not in the spec).
     @Test func deletingRemovesTheMessage() async throws {
         store("c1", 3)

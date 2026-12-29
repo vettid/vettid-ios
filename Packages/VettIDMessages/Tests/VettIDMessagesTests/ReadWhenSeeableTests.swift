@@ -84,6 +84,7 @@ import VettIDDataTesting
         slow.release()
         for _ in 0..<20 { await Task.yield() }
         #expect(slow.started == 1, "nothing more under the cover")
+        #expect(slow.byConnection["c1"]?.allSatisfy { !$0.read } == true, "the cover during the wait stopped the mark")
         m.setCovered(false)
         #expect(await eventually { slow.started == 2 })
         slow.release()
@@ -140,4 +141,41 @@ import VettIDDataTesting
         await m.settle()
         #expect(marks == 2 && m.state.messages.allSatisfy { $0.read }, "a cover going retries")
     }
+
+    /// A cover that went while a mark was under way, and that mark then fails: it is tried once more.
+    @Test func aMarkThatFailsAfterACoverWentIsTriedAgain() async {
+        let slow = SlowReads()
+        slow.connections = connections.connections
+        slow.byConnection = ["c1": [Samples.message("m1")]]
+        let m = ConversationViewModel(connectionID: "c1", messages: slow, connections: connections)
+        await m.settle()
+        m.setShown(true)
+        #expect(await eventually { slow.started == 1 })
+        m.setCovered(true)
+        m.setCovered(false)
+        slow.failNext = true
+        slow.release()
+        #expect(await eventually { slow.started == 2 }, "tried once more")
+        slow.release()
+        await m.settle()
+        #expect(slow.byConnection["c1"]?.allSatisfy { $0.read } == true)
+    }
+
+    /// The app lock is read live: it covers in the update that brings the app to the front, before the screen tells.
+    @Test func theLiveLockHoldsTheMark() async {
+        let locked = Flag()
+        let m = ConversationViewModel(connectionID: "c1", messages: messages, connections: connections, isLocked: { locked.on })
+        await m.settle()
+        locked.on = true
+        messages.byConnection["c1"] = [Samples.message("m1")]
+        m.setShown(true)
+        await m.settle()
+        #expect(marks == 0)
+        locked.on = false
+        m.setCovered(false)
+        await m.settle()
+        #expect(marks == 1)
+    }
 }
+
+@MainActor private final class Flag { var on = false }

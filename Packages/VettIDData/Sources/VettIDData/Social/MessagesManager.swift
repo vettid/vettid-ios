@@ -273,6 +273,9 @@ public final class MessagesManager: MessagesRepository {
         let start = fresh ? MessagePaging() : paging[connectionID] ?? MessagePaging()
         let merged = MessagePages.newest(list, nextBefore: page.nextBefore, current: messages(connectionID), paging: start, known: known)
         write(connectionID, merged, list, later: paging[connectionID] != nil)
+        // Messages deleted on another device are gone from the list: their photos and thumbnails leave memory, the others stay.
+        let kept = Set(merged.messages.map(\.messageID))
+        if !known.isSubset(of: kept) { conversationDeleted(connectionID, kept) }
         return true
     }
 
