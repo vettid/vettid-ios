@@ -282,6 +282,33 @@ final class FakeMessageOps: MessageOps {
         #expect(await kind { try await m.markRead("c1") } == .retry)
     }
 
+    /// The chat asks again before each message: once it cannot be seen, the rest stays unread and nothing more is sent.
+    @Test func markingReadStopsWhenTheChatCanNoLongerBeSeen() async throws {
+        ops.stored["c1"] = (1...20).map { FakeMessageOps.message("c1", "m\($0)") }
+        let m = manager()
+        try await m.load("c1")
+        ops.calls = []
+        var asked = 0
+        try await m.markRead("c1", while: {
+            asked += 1
+            return asked <= 3
+        })
+        #expect(ops.calls == ["read:m1", "read:m2", "read:m3"])
+        #expect(m.messages("c1").filter(\.read).map(\.messageID) == ["m1", "m2", "m3"])
+    }
+
+    /// A message the vault no longer holds (deleted on another device): its photo goes from memory, the others stay.
+    @Test func aMessageGoneFromTheVaultDropsItsPhotoWhenMarkedRead() async throws {
+        ops.stored["c1"] = [FakeMessageOps.message("c1", "m1"), FakeMessageOps.message("c1", "m2")]
+        let m = manager()
+        try await m.load("c1")
+        var dropped: [(String, Set<String>)] = []
+        m.conversationDeleted = { dropped.append(($0, $1)) }
+        ops.errors["read"] = FakeMessageOps.error("message.read", "not_found")
+        try await m.markRead("c1")
+        #expect(dropped.count == 1 && dropped[0].0 == "c1" && dropped[0].1 == ["m2"], "m1 goes, m2 stays")
+    }
+
     /// `message.delete` is local to this vault; one already gone is deleted (chosen; not in the spec).
     @Test func deletingRemovesTheMessage() async throws {
         store("c1", 3)

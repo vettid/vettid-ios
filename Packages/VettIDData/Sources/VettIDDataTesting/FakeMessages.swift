@@ -72,11 +72,11 @@ public final class FakeMessages: MessagesRepository {
         return m
     }
 
-    public func markRead(_ connectionID: String) async throws {
+    public func markRead(_ connectionID: String, while seeable: @MainActor () -> Bool) async throws {
         try call("markRead", connectionID)
         byConnection[connectionID] = messages(connectionID).map { m in
             var r = m
-            if !m.outgoing { r.read = true }
+            if !m.outgoing, seeable() { r.read = true }
             return r
         }
     }

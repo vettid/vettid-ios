@@ -188,10 +188,13 @@ public final class ConversationViewModel {
     /// The system's photo picker is open over the chat (it runs outside the app and does not tell the screen it is covered).
     @ObservationIgnored private var picking = false
     var local: ConversationState {
-        // The camera, the prepared photos or a call going on are covers: when one goes, what came meanwhile is counted.
+        // The camera, the prepared photos or a call going on are covers: when one goes, what came meanwhile is counted. Only a
+        // change of those asks for a mark (a keystroke or a history read does not retry a failed one).
         didSet {
             reportHeldDisplayed()
-            markRead()
+            let now = local
+            if oldValue.capturing != now.capturing || (oldValue.photoDraft == nil) != (now.photoDraft == nil)
+                || oldValue.callAvailability != now.callAvailability { markRead() }
         }
     }
 
@@ -360,7 +363,7 @@ public final class ConversationViewModel {
                 self?.marking = false
                 return
             }
-            try? await messages.markRead(id)
+            try? await messages.markRead(id, while: { [weak self] in self?.seeable == true })
             guard let self else { return }
             marking = false
             if markAgain {

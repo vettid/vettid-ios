@@ -40,6 +40,8 @@ struct PhotoButton: View {
     @Environment(\.vettIDCovered) private var covered
     @State private var picking = false
     @State private var picked: [PhotosPickerItem] = []
+    /// What the conversation was last told: the change and the disappearing both report, once for each state.
+    @State private var told = false
 
     var body: some View {
         Menu {
@@ -61,13 +63,25 @@ struct PhotoButton: View {
             preferredItemEncoding: .current
         )
         .closesWhenCovered { picking = false }
-        .onChange(of: picking) { _, now in actions.onPicking(now) }
-        .onDisappear { if picking { actions.onPicking(false) } }
+        .onChange(of: picking) { _, now in tell(now) }
+        .onDisappear {
+            picking = false
+            tell(false)
+        }
         .onChange(of: picked) { _, items in
             guard !items.isEmpty else { return }
             picked = []
             actions.onPicked(items.map(PickedPhotos.reader))
         }
+    }
+}
+
+extension PhotoButton {
+    /// Tells the conversation that the picker is open or closed, once for each state.
+    fileprivate func tell(_ now: Bool) {
+        guard told != now else { return }
+        told = now
+        actions.onPicking(now)
     }
 }
 

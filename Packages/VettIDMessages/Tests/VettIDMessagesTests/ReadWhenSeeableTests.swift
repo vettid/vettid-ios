@@ -90,4 +90,54 @@ import VettIDDataTesting
         await m.settle()
         #expect(slow.started == 2 && slow.byConnection["c1"]?.allSatisfy(\.read) == true)
     }
+
+    /// A cover that comes in the same turn as the showing: the launched mark is not sent; the cover going sends it once.
+    @Test func aCoverInTheTurnOfTheShowingMarksNothing() async {
+        let m = ConversationViewModel(connectionID: "c1", messages: messages, connections: connections)
+        await m.settle()
+        messages.byConnection["c1"] = [Samples.message("m1")]
+        m.setShown(true)
+        m.setCovered(true)
+        await m.settle()
+        #expect(marks == 0)
+        m.setCovered(false)
+        await m.settle()
+        #expect(marks == 1)
+    }
+
+    /// The same for the photo picker: it closes and a cover comes in one turn.
+    @Test func aCoverInTheTurnThePickerClosesMarksNothing() async {
+        let m = ConversationViewModel(connectionID: "c1", messages: messages, connections: connections)
+        await m.settle()
+        m.setPicking(true)
+        m.setShown(true)
+        messages.byConnection["c1"] = [Samples.message("m1")]
+        await m.settle()
+        #expect(marks == 0)
+        m.setPicking(false)
+        m.setCovered(true)
+        await m.settle()
+        #expect(marks == 0)
+        m.setCovered(false)
+        await m.settle()
+        #expect(marks == 1)
+    }
+
+    /// A failed mark is not tried again by a keystroke, a caption or the history: only by a cover going, an arrival or a showing.
+    @Test func aFailedMarkIsNotRetriedByTyping() async {
+        messages.byConnection["c1"] = [Samples.message("m1")]
+        messages.fail["markRead"] = VaultFailure(.network)
+        let m = ConversationViewModel(connectionID: "c1", messages: messages, connections: connections)
+        await m.settle()
+        m.setShown(true)
+        await m.settle()
+        #expect(marks == 1)
+        for text in ["a", "ab", "abc"] { m.setDraft(text) }
+        await m.settle()
+        #expect(marks == 1, "no retry on each keystroke")
+        m.startCapture()
+        m.stopCapture()
+        await m.settle()
+        #expect(marks == 2 && m.state.messages.allSatisfy { $0.read }, "a cover going retries")
+    }
 }

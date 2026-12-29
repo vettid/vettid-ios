@@ -324,7 +324,7 @@ final class SlowReads: MessagesRepository {
     func displayed(_ connectionID: String, ids: some Collection<String>) {}
     func deleteConversation(_ seen: SeenConversation) async throws {}
 
-    func markRead(_ connectionID: String) async throws {
+    func markRead(_ connectionID: String, while seeable: @MainActor () -> Bool) async throws {
         started += 1
         running += 1
         maxConcurrent = max(maxConcurrent, running)

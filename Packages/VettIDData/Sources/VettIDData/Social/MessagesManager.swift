@@ -331,12 +331,12 @@ public final class MessagesManager: MessagesRepository {
     /// `message.delete` sends no event) is dropped here and the others go on (chosen; not in the spec: vettid-android
     /// stops at it). Each read goes through [ops] again (nothing goes to a vault whose lock is pending), and none once the
     /// vault was locked or the conversation forgotten meanwhile: no read receipt is sent then.
-    public func markRead(_ connectionID: String) async throws {
+    public func markRead(_ connectionID: String, while seeable: @MainActor () -> Bool) async throws {
         let unread = messages(connectionID).filter { !$0.outgoing && !$0.read }
         guard !unread.isEmpty else { return }
         let g = mark(connectionID)
         for m in unread {
-            guard holds(g, connectionID) else { return }
+            guard holds(g, connectionID), seeable() else { return }
             do {
                 try await guarded { try await ops().messageRead(connectionID, messageID: m.messageID) }
                 if holds(g, connectionID) { patch(connectionID, m.messageID) { $0.read = true } }
