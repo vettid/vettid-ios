@@ -4,9 +4,10 @@ import VettIDData
 import VettIDDataTesting
 @testable import VettIDMessages
 
-/// Rows laid out under a cover are not seen: they count once it is gone, the same covers that keep the arrivals unannounced
-/// and unread messages unmarked (the app lock, the owner check, the camera, the prepared photos, a call, another screen, the
-/// background). A delete never goes through a message the member could not see.
+/// Rows laid out under a cover are not seen: they count once it is gone. The covers are the ones that keep the arrivals
+/// unannounced and unread messages unmarked (the app lock, the owner check, the camera, the prepared photos, the photo picker,
+/// a call, another screen, the background; ``ReadWhenSeeableTests`` has the marking). A delete never goes through a message
+/// the member could not see.
 @MainActor
 @Suite struct DisplayedCoversTests {
     let messages = FakeMessages()
@@ -75,6 +76,7 @@ import VettIDDataTesting
     @Test func thePreparedPhotos() async {
         await check("photos", { $0.local.photoDraft = PhotoDraft(preparing: true) }, { $0.local.photoDraft = nil })
     }
+    @Test func thePhotoPicker() async { await check("picker", { $0.setPicking(true) }, { $0.setPicking(false) }) }
     @Test func aCall() async {
         await check("call", { $0.local.callAvailability = .inCall }, { $0.local.callAvailability = .ready })
     }

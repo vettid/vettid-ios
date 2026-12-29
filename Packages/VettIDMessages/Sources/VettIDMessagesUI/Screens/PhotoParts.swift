@@ -23,6 +23,8 @@ public struct PhotoActions {
     /// The viewer of a message's photo.
     public var onOpen: @MainActor (String) -> Void = { _ in }
     public var thumbnail: @MainActor (String) async -> [UInt8]? = { _ in nil }
+    /// The system's photo picker opened over the chat or closed: while it is open the chat is not seen.
+    public var onPicking: @MainActor (Bool) -> Void = { _ in }
 
     public init() {}
 }
@@ -59,6 +61,8 @@ struct PhotoButton: View {
             preferredItemEncoding: .current
         )
         .closesWhenCovered { picking = false }
+        .onChange(of: picking) { _, now in actions.onPicking(now) }
+        .onDisappear { if picking { actions.onPicking(false) } }
         .onChange(of: picked) { _, items in
             guard !items.isEmpty else { return }
             picked = []

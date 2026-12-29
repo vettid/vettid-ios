@@ -185,8 +185,14 @@ public final class ConversationViewModel {
     @ObservationIgnored private var appCovered = false
     /// The member's own daily check or the call window is over the app.
     @ObservationIgnored private var overlaid = false
+    /// The system's photo picker is open over the chat (it runs outside the app and does not tell the screen it is covered).
+    @ObservationIgnored private var picking = false
     var local: ConversationState {
-        didSet { reportHeldDisplayed() }
+        // The camera, the prepared photos or a call going on are covers: when one goes, what came meanwhile is counted.
+        didSet {
+            reportHeldDisplayed()
+            markRead()
+        }
     }
 
     /// [attachments]: the photos of the conversation (VAULT-MESSAGING §10.5.1); nil offers none.
@@ -314,12 +320,21 @@ public final class ConversationViewModel {
         appCovered = on
         overlaid = over
         reportHeldDisplayed()
+        markRead()
+    }
+
+    /// The system's photo picker opened over the chat, or closed.
+    public func setPicking(_ on: Bool) {
+        picking = on
+        reportHeldDisplayed()
+        markRead()
     }
 
     /// Rows can be seen: the screen is shown, the app in the foreground, and nothing covers it (the app lock, the owner check,
-    /// the camera, the prepared photos, a call). ``ConversationArrivals`` checks most of these (not the member's own daily check or the call window).
+    /// the camera, the photo picker, the prepared photos, a call). ``ConversationArrivals`` checks most of these (not the member's own daily check or the call window).
     private var seeable: Bool {
-        shown && foreground && !appCovered && !overlaid && !local.capturing && local.photoDraft == nil && local.callAvailability != .inCall
+        shown && foreground && !appCovered && !overlaid && !picking
+            && !local.capturing && local.photoDraft == nil && local.callAvailability != .inCall
     }
 
     /// The app came to the foreground or left it.
@@ -330,13 +345,21 @@ public final class ConversationViewModel {
     }
 
     /// Marks the unread incoming messages read, one call at a time (as vettid-android's collector): unread messages that
-    /// arrive meanwhile are marked after it; a failure waits for the next arrival or showing.
+    /// arrive meanwhile are marked after it; a failure waits for the next arrival or showing. Only while the chat can be seen
+    /// (``seeable``): a message nobody could see is not "Read" to the sender. When a cover goes, what came meanwhile is marked
+    /// then (every change of a cover comes here). Messages scrolled out of view count as read once the chat is seen, as on
+    /// vettid-android.
     private func markRead() {
-        guard shown, foreground, !marking, !unreadIDs.isEmpty else { return }
+        guard seeable, !marking, !unreadIDs.isEmpty else { return }
         marking = true
         markAgain = false
         let (messages, id) = (messages, connectionID)
         work.launch { [weak self] in
+            // A cover that came after the call was decided and before it starts: nothing is marked; the cover going marks.
+            guard self?.seeable == true else {
+                self?.marking = false
+                return
+            }
             try? await messages.markRead(id)
             guard let self else { return }
             marking = false

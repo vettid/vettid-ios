@@ -184,6 +184,9 @@ extension MessagesManager {
         if deletes[id] != deleted || paging[id] != at { return false }
         let merged = MessagePages.whole(read.messages, nextBefore: read.nextBefore, current: messages(id), known: known)
         write(id, merged, read.messages, later: true)
+        // Messages deleted on another device are gone from the list: their photos and thumbnails leave memory, the others stay.
+        let kept = Set(merged.messages.map(\.messageID))
+        if !known.isSubset(of: kept) { conversationDeleted(id, kept) }
         return true
     }
 

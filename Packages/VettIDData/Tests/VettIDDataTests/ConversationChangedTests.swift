@@ -38,6 +38,39 @@ import VettIDDataTesting
         #expect(b.delivered)
     }
 
+    /// A message deleted on another device (the list read again no longer has it): its photo leaves memory, the others stay.
+    @Test func aMessageDeletedOnAnotherDeviceDropsItsPhoto() async throws {
+        store("abc")
+        try await m.load("c1")
+        box.kept = nil
+        vault.vault = vault.vault.filter { $0.messageID != "b" }
+        changed()
+        await m.settleRereads()
+        #expect(ids() == "ac")
+        let kept = try #require(box.kept)
+        #expect(kept.0 == "c1" && kept.1 == ["a", "c"])
+    }
+
+    /// A list read again that lost nothing drops nothing.
+    @Test func aChangeThatDeletedNothingDropsNoPhoto() async throws {
+        store("abc")
+        try await m.load("c1")
+        box.kept = nil
+        changed()
+        await m.settleRereads()
+        #expect(box.kept == nil)
+    }
+
+    /// The connection was removed: its photos leave memory with its messages, nothing stays.
+    @Test func aRemovedConnectionDropsItsPhotos() async throws {
+        store("abc")
+        try await m.load("c1")
+        box.kept = nil
+        m.forgetConversation("c1")
+        let kept = try #require(box.kept)
+        #expect(kept.0 == "c1" && kept.1.isEmpty)
+    }
+
     @Test func aChangeOfAConversationNotLoadedReadsNothing() async throws {
         store("abc")
         changed()
