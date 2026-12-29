@@ -93,6 +93,9 @@ import VettIDVault
             == "Your password is too weak for recovery. Recovery stays off until you change it.")
         #expect(FeedDetailSheet.secondLine(Self.item("m"), FeedNames()) == nil && FeedDetailSheet.secondLine(Self.item("g", "guide"), FeedNames()) == nil)
         #expect(FeedRow.lineLimit(rollback) == 3 && FeedRow.lineLimit(conflict) == 1 && FeedRow.lineLimit(Self.item("m")) == 1)
+        // VAULT-MESSAGING 0.101.4 §7.5: a storage item's whole sentence is never cut in a row, whatever the text size.
+        for kind in FeedKinds.storage { #expect(FeedRow.titleLines(Self.item("s", kind)) == nil, "\(kind)") }
+        #expect(FeedRow.titleLines(Self.item("m")) == 2 && FeedRow.titleLines(Self.item("o", "storage.other")) == 2)
         _ = host(FeedDetailSheet(item: rollback, names: FeedNames(), gone: false))
     }
 

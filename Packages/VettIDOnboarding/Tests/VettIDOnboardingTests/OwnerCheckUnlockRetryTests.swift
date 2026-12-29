@@ -144,20 +144,24 @@ import VettIDDataTesting
         #expect(!vm.state.submitAllowed)
     }
 
-    /// A lock that comes while the retry shows ends it (any `vault.locking` reason), as the lock flag says.
+    /// A lock that comes while the retry shows ends it (any `vault.locking` reason), as the lock flag says. The flag reaches
+    /// the screen through an observation, which `settle()` doesn't wait for: the test waits for the screen's state itself,
+    /// and the PIN and the line are checked apart from the lock, so that a failure says which.
     @Test func aLockWhileRetryingEndsTheRetry() async throws {
         let vm = try await heldScreen([.badPassword(checksLeft: 5)])
+        #expect(vm.state.pin == pin, "kept before the lock")
         vault.lockedByOwnerCheck = true
-        await vm.settle()
-        #expect(vm.state.locked && vm.state.pin.isEmpty && vm.state.unlockedWrong == nil)
+        try #require(await eventually { vm.state.locked }, "the lock flag reached the screen")
+        #expect(vm.state.pin.isEmpty, "no PIN kept once locked")
+        #expect(vm.state.unlockedWrong == nil)
         // Leaving the front while locked keeps the label; opening again keeps nothing from before.
         vault.setForeground(false)
         await vm.settle()
-        #expect(vm.state.pinKept)
+        #expect(vm.state.pinKept && vm.state.pin.isEmpty)
         vault.setForeground(true)
         vault.lockedByOwnerCheck = false
-        await vm.settle()
-        #expect(!vm.state.locked && !vm.state.pinKept)
+        try #require(await eventually { !vm.state.locked }, "the open reached the screen")
+        #expect(!vm.state.pinKept)
     }
 
     /// A failure that is not the vault's verdict on the entries keeps the retry and is said on the same screen.

@@ -90,6 +90,9 @@ public enum FeedKinds {
         "vote.open", "vote.closing", "vote.result", "vote.problem",
         // VAULT-MESSAGING 0.101.4 §8.3 "The member's notice", §10.9: messages of the member's that didn't arrive, or may not have.
         notDelivered, deliveryUnconfirmed,
+        // VAULT-MESSAGING 0.101.4 §7.5, §10.9: the storage limit's items (owner-approved 2026-12-27).
+        "storage.warning", "storage.full", "storage.conversation_warning", "storage.conversation_full",
+        "storage.connection_refused", "connection.suspended_storage",
     ]
 
     static let notDelivered = "message.not_delivered"
@@ -98,9 +101,15 @@ public enum FeedKinds {
     /// (§8.3) `count` messages to a connection, whose name the item carries itself (`connection_name`).
     public static let undelivered: Set<String> = [notDelivered, deliveryUnconfirmed]
 
-    /// The items whose title is the owner's whole sentence: a notification carries it as its text, under the plain title "New
-    /// activity in VettID".
-    public static func isSentence(_ kind: String) -> Bool { undelivered.contains(kind) }
+    /// The storage limit's items (§7.5). Mirrors vettid-android `FeedKinds.STORAGE`.
+    public static let storage: Set<String> = [
+        "storage.warning", "storage.full", "storage.conversation_warning", "storage.conversation_full",
+        "storage.connection_refused", "connection.suspended_storage",
+    ]
+
+    /// The items whose title is the owner's whole sentence (the undelivered and the storage items): a row shows it in full
+    /// (never cut to two lines), and a notification carries it as its text, under the plain title "New activity in VettID".
+    public static func isSentence(_ kind: String) -> Bool { undelivered.contains(kind) || storage.contains(kind) }
 
     /// Feed kinds the app neither lists nor notifies (IOS-PLAN §4.1, de-duplication): one recovery raises one
     /// notification, `recovery.completed`, and a PIN change is History only. Their audit entries show in History; the feed
@@ -169,6 +178,10 @@ public enum FeedKinds {
         case "vote.open", "vote.closing", "vote.result", "vote.problem":
             guard let c, let ref, !ref.isEmpty else { return .voteList }
             return .vote(connectionID: c, proposalID: ref)
+        // §7.5: the vault's room is made in the conversations and connections; one conversation's, in that conversation.
+        case "storage.warning", "storage.full", "storage.connection_refused": return .connections
+        case "storage.conversation_warning", "storage.conversation_full": return c.map { .conversation($0) } ?? .sheet
+        case "connection.suspended_storage": return c.map { .connection($0) } ?? .sheet
         default: return .sheet
         }
     }

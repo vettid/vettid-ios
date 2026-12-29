@@ -33,23 +33,29 @@ import Testing
         func pass(_ d: Duration = .seconds(10)) { sleepers.resume { $0 == d } }
 
         /// Waits until [n] sleeps were asked, for up to 10 s of real time (a count of yields runs out under a loaded run, and a
-        /// ``pass(_:)`` before its sleep began would then leave that sleep waiting for ever).
-        func waitForAsks(_ n: Int) async {
-            await waitUntil { self.asked.count >= n }
+        /// ``pass(_:)`` before its sleep began would then leave that sleep waiting for ever), and throws when they were not: a
+        /// test must end at a wait that failed, rather than await a sleep that is never passed.
+        func waitForAsks(_ n: Int) async throws {
+            guard await waitUntil({ self.asked.count >= n }) else {
+                throw ClockAsksMissed(what: "\(n) sleeps asked, \(asked.count) came")
+            }
         }
 
-        func waitForArms(_ n: Int) async {
-            await waitUntil { self.armsAsked >= n }
+        func waitForArms(_ n: Int) async throws {
+            guard await waitUntil({ self.armsAsked >= n }) else {
+                throw ClockAsksMissed(what: "\(n) arming sleeps asked, \(armsAsked) came")
+            }
         }
 
         /// The sleeps of [d] asked so far.
         func asked(_ d: Duration) -> Int { state.withLock { $0 }.filter { $0 == d }.count }
 
-        /// Waits until [n] sleeps of [d] were asked, for up to 10 s of real time, and says whether they were: a count of all
+        /// Waits until [n] sleeps of [d] were asked, for up to 10 s of real time, and throws when they were not: a count of all
         /// asks can be met by another sleep (a banner's showing time), and a ``pass(_:)`` for [d] would then come too early.
-        @discardableResult
-        func waitForAsks(_ n: Int, of d: Duration) async -> Bool {
-            await waitUntil { self.asked(d) >= n }
+        func waitForAsks(_ n: Int, of d: Duration) async throws {
+            guard await waitUntil({ self.asked(d) >= n }) else {
+                throw ClockAsksMissed(what: "\(n) sleeps of \(d) asked, \(asked(d)) came")
+            }
         }
 
         @discardableResult
@@ -78,8 +84,8 @@ import Testing
     }
 
     /// The second after a banner appears runs out.
-    func arm(_ b: ArrivalBanner, arms n: Int = 1) async {
-        await clock.waitForArms(n)
+    func arm(_ b: ArrivalBanner, arms n: Int = 1) async throws {
+        try await clock.waitForArms(n)
         clock.pass(ArrivalBanner.armDelay)
         for _ in 0..<2_000 where !b.armed { await Task.yield() }
     }
@@ -186,33 +192,33 @@ import Testing
         #expect(b.current == nil)
     }
 
-    @Test func itShowsTenSecondsAndThenGoes() async {
+    @Test func itShowsTenSecondsAndThenGoes() async throws {
         let b = banner()
         Self.arrive(b)
         b.update(entries: [Self.auth], mayShow: true, text: Self.text)
-        await clock.waitForAsks(1)
+        try await clock.waitForAsks(1)
         #expect(clock.asked == [.seconds(10)] && b.current != nil)
         clock.pass(.seconds(10))
         for _ in 0..<2_000 where b.current != nil { await Task.yield() }
         #expect(b.current == nil)
     }
 
-    @Test func itShowsLongerWhileVoiceOverOrSwitchControlRuns() async {
+    @Test func itShowsLongerWhileVoiceOverOrSwitchControlRuns() async throws {
         let b = banner(assistive: true)
         Self.arrive(b)
         b.update(entries: [Self.auth], mayShow: true, text: Self.text)
-        await clock.waitForAsks(1)
+        try await clock.waitForAsks(1)
         #expect(clock.asked == [.seconds(20)])
         #expect(ArrivalBanner.assistiveDuration > ArrivalBanner.shortDuration)
     }
 
     /// A second request whose notification shows no banner (notifications not allowed, the banner style None, none posted)
     /// replaces the banner showing (IOS-PLAN 0.1.95 §4.12).
-    @Test func aNewerBannerTakesTheEarlierOnesPlaceWithItsOwnTime() async {
+    @Test func aNewerBannerTakesTheEarlierOnesPlaceWithItsOwnTime() async throws {
         let b = banner()
         Self.arrive(b)
         b.update(entries: [Self.auth], mayShow: true, text: Self.text)
-        await clock.waitForAsks(1)
+        try await clock.waitForAsks(1)
         let second = Samples.auth("a2", conn: "c1", purpose: .approval)
         Self.arrive(b, "a2", item: "item-2")
         b.update(entries: [Self.auth, second], mayShow: true, text: Self.text)
@@ -221,22 +227,22 @@ import Testing
         b.update(entries: [Self.auth, second], mayShow: true, text: Self.text)
         #expect(b.current?.arrival.key == "auth:a2")
         #expect(b.choices.choices == ["auth:a1": .inApp, "auth:a2": .inApp])
-        await clock.waitForAsks(2)
+        try await clock.waitForAsks(2)
         // Each banner has its own ten seconds; the first one's ran out of its place when the second came.
         #expect(clock.asked == [.seconds(10), .seconds(10)] && b.current?.arrival.key == "auth:a2")
     }
 
-    @Test func viewOpensTheRequestAsANotificationTapDoes() async {
+    @Test func viewOpensTheRequestAsANotificationTapDoes() async throws {
         let b = banner()
         Self.arrive(b, item: "item-7")
         b.update(entries: [Self.auth], mayShow: true, text: Self.text)
-        await arm(b)
+        try await arm(b)
         b.view()
         #expect(taps.itemID == "item-7" && taps.approvalKey == "auth:a1" && b.current == nil)
     }
 
     /// The feed item of a batch names its first ask: View carries the banner's own ask, the later one.
-    @Test func viewForALaterAskInABatchOpensThatAsk() async {
+    @Test func viewForALaterAskInABatchOpensThatAsk() async throws {
         let b = banner(now: Self.t)
         b.itemsChanged(Self.batch(nil))
         Self.arrive(b, item: "batch-1")
@@ -244,23 +250,23 @@ import Testing
         b.dismiss()
         b.itemsChanged(Self.batch(2))
         b.update(entries: [Self.ask("a1"), Self.ask("a2")], mayShow: true, text: Self.text)
-        await arm(b, arms: 2)
+        try await arm(b, arms: 2)
         b.view()
         #expect(taps.itemID == "batch-1" && taps.approvalKey == "auth:a2")
     }
 
-    @Test func viewForAChallengeJoiningAnotherKindsBatchOpensTheChallenge() async {
+    @Test func viewForAChallengeJoiningAnotherKindsBatchOpensTheChallenge() async throws {
         let b = banner(now: Self.t)
         let grants = { (n: Int?) in [ArrivalFeedItem(itemID: "batch-g", kind: "grant.request", connectionID: "c1", count: n)] }
         b.itemsChanged(grants(nil))
         b.itemsChanged(grants(2))
         b.update(entries: [Samples.grant("g1", conn: "c1"), Self.ask("a1")], mayShow: true, text: Self.text)
-        await arm(b)
+        try await arm(b)
         b.view()
         #expect(taps.itemID == "batch-g" && taps.approvalKey == "auth:a1")
     }
 
-    @Test func viewAfterTheFirstAskWasAnsweredOpensTheLaterAskNotTheGoneOne() async {
+    @Test func viewAfterTheFirstAskWasAnsweredOpensTheLaterAskNotTheGoneOne() async throws {
         let b = banner(now: Self.t)
         b.itemsChanged(Self.batch(nil))
         Self.arrive(b, item: "batch-1")
@@ -268,12 +274,12 @@ import Testing
         b.update(entries: [], mayShow: true, text: Self.text)
         b.itemsChanged(Self.batch(2))
         b.update(entries: [Self.ask("a2")], mayShow: true, text: Self.text)
-        await arm(b, arms: 2)
+        try await arm(b, arms: 2)
         b.view()
         #expect(taps.approvalKey == "auth:a2" && taps.approvalKey != "auth:a1")
     }
 
-    @Test func aTapOnViewOrCloseBeforeASecondDoesNothingAndAfterItActs() async {
+    @Test func aTapOnViewOrCloseBeforeASecondDoesNothingAndAfterItActs() async throws {
         let b = banner()
         Self.arrive(b, item: "item-7")
         b.update(entries: [Self.auth], mayShow: true, text: Self.text)
@@ -281,23 +287,23 @@ import Testing
         b.view()
         b.close()
         #expect(taps.itemID == nil && b.current != nil, "before the second: nothing")
-        await arm(b)
+        try await arm(b)
         b.close()
         #expect(b.current == nil && taps.itemID == nil, "after it: the close button closes")
         Self.arrive(b, "a2", item: "item-8")
         b.update(entries: [Samples.auth("a2", conn: "c1", purpose: .approval)], mayShow: true, text: Self.text)
         b.view()
         #expect(taps.itemID == nil, "a new banner is disarmed again")
-        await arm(b, arms: 2)
+        try await arm(b, arms: 2)
         b.view()
         #expect(taps.itemID == "item-8" && b.current == nil)
     }
 
-    @Test func aSwapDisarmsViewAndCloseForASecondAgain() async {
+    @Test func aSwapDisarmsViewAndCloseForASecondAgain() async throws {
         let b = banner()
         Self.arrive(b)
         b.update(entries: [Self.auth], mayShow: true, text: Self.text)
-        await arm(b)
+        try await arm(b)
         let second = Samples.auth("a2", conn: "c1", purpose: .approval)
         Self.arrive(b, "a2", item: "item-2")
         b.update(entries: [Self.auth, second], mayShow: true, text: Self.text)
@@ -307,7 +313,7 @@ import Testing
         b.view()
         b.close()
         #expect(taps.itemID == nil && b.current?.arrival.key == "auth:a2")
-        await arm(b, arms: 2)
+        try await arm(b, arms: 2)
         b.view()
         #expect(taps.itemID == "item-2")
     }
@@ -418,7 +424,7 @@ import Testing
         #expect(taps.itemID == nil)
     }
 
-    @Test func aResetForgetsWhatWaitsButNotWhatWasShown() async {
+    @Test func aResetForgetsWhatWaitsButNotWhatWasShown() async throws {
         let b = banner()
         Self.arrive(b)
         b.reset()
@@ -426,7 +432,7 @@ import Testing
         #expect(b.current == nil)
         Self.arrive(b)
         b.update(entries: [Self.auth], mayShow: true, text: Self.text)
-        await arm(b)
+        try await arm(b)
         b.reset()
         Self.arrive(b)
         b.update(entries: [Self.auth], mayShow: true, text: Self.text)

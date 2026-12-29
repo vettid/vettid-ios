@@ -73,8 +73,8 @@ public enum NotificationContent {
         _ item: FeedItem, category: NotifyCategory, previews: NotificationPreviews, names: FeedNames, messageText: String? = nil
     ) -> LocalNotification {
         let newer = NotificationMapping.needsNewerApp(item) ? NotifyStrings.newerApp : nil
-        // The undelivered items are whole sentences: a title shows one line, so the sentence is the text (expandable) and the
-        // title the plain "New activity in VettID".
+        // The undelivered and the storage items (VAULT-MESSAGING 0.101.4 §7.5, §8.3) are whole sentences: a title shows one
+        // line, so the sentence is the text and the title the plain "New activity in VettID". Mirrors vettid-android #530.
         if previews != .nothing, FeedKinds.isSentence(item.kind) {
             return LocalNotification(
                 id: item.itemID, category: category, title: NotifyStrings.publicActivity, body: FeedKinds.title(item, names),

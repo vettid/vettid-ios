@@ -35,9 +35,9 @@ extension OneBannerLaterAskTests {
     }
 
     /// The banner showing runs its time out; with asks due, the shell is asked for an update.
-    func runOut(_ b: ArrivalBanner) async {
+    func runOut(_ b: ArrivalBanner) async throws {
         let revision = b.revision
-        #expect(await clock.waitForAsks(1, of: ArrivalBanner.shortDuration), "the banner's time began")
+        try await clock.waitForAsks(1, of: ArrivalBanner.shortDuration)
         clock.pass(ArrivalBanner.shortDuration)
         #expect(await waitUntil { b.current == nil })
         #expect(b.revision > revision, "the next update is asked for")
@@ -57,7 +57,7 @@ extension OneBannerLaterAskTests {
     /// The request a1's wait runs out (its system banner), its entry is kept in the turn of the handoff (used up with no
     /// banner), and the handoff finds the notification replaced: the choice is released, and nothing shows before the next
     /// update. False when a step failed.
-    func releasedAtTheHandoff(_ b: ArrivalBanner) async -> Bool {
+    func releasedAtTheHandoff(_ b: ArrivalBanner) async throws -> Bool {
         b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
         let reads = BannerChoicesHandoffTests.Reads(2) {
             #expect(b.choices.choices["auth:a1"] != nil, "the wait's system choice")
@@ -67,7 +67,7 @@ extension OneBannerLaterAskTests {
         let revision = b.revision
         let note = Note(kind: Self.signin, ref: "a1", connectionID: "c1")
         let task = Task { await b.choices.answer(note, blocked: { false }, active: { true }, posted: { reads.posted() }) }
-        guard started(await clock.waitForAsks(1, of: BannerChoices.wait), task, "the wait began") else { return false }
+        try await clock.waitForAsks(1, of: BannerChoices.wait)
         clock.pass(BannerChoices.wait)
         #expect(await task.value == .remove)
         #expect(reads.left < 0, "the handoff found it replaced")
@@ -101,9 +101,9 @@ extension OneBannerLaterAskTests {
 
     /// A single request's wait runs out, its entry is kept in the turn of the handoff, and the notification is replaced: its
     /// in-app banner shows at the next update.
-    @Test func anAbandonedRequestGetsItsInAppBannerAgain() async {
+    @Test func anAbandonedRequestGetsItsInAppBannerAgain() async throws {
         let b = banner()
-        guard await releasedAtTheHandoff(b) else { return }
+        guard try await releasedAtTheHandoff(b) else { return }
         b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:a1")
     }
@@ -111,27 +111,27 @@ extension OneBannerLaterAskTests {
     /// Two arrivals taken together: the newer one's banner shows and the older one gets the system banner, which ends its
     /// notification's wait; that notification is replaced before the handoff, and the older one's banner shows once the
     /// newer one's goes.
-    @Test func ofTwoTakenTogetherTheAbandonedOlderGetsItsInAppBanner() async {
+    @Test func ofTwoTakenTogetherTheAbandonedOlderGetsItsInAppBanner() async throws {
         let b = banner()
         b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
         b.arrived(kind: Self.signin, ref: "b1", itemID: "i2")
         let reads = BannerChoicesHandoffTests.Reads(2)
         let note = Note(kind: Self.signin, ref: "a1", connectionID: "c1")
         let task = Task { await b.choices.answer(note, blocked: { false }, active: { true }, posted: { reads.posted() }) }
-        guard started(await clock.waitForAsks(1, of: BannerChoices.wait), task, "the wait began") else { return }
+        try await clock.waitForAsks(1, of: BannerChoices.wait)
         b.update(entries: [Self.a1, Self.b1], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:b1" && b.choices.choices["auth:a1"] == .system)
         #expect(await task.value == .remove)
         b.update(entries: [Self.a1, Self.b1], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:b1", "the banner showing keeps its time")
-        await runOut(b)
+        try await runOut(b)
         b.update(entries: [Self.a1, Self.b1], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:a1")
     }
 
     /// A request arriving while another's banner shows, whose notification shows a banner (its system banner), then replaced
     /// before the handoff: its in-app banner shows once the one showing goes.
-    @Test func anAbandonedRequestWhoseNotificationHadABannerGetsItsInAppBanner() async {
+    @Test func anAbandonedRequestWhoseNotificationHadABannerGetsItsInAppBanner() async throws {
         let b = banner()
         b.arrived(kind: Self.signin, ref: "b1", itemID: "i2")
         b.update(entries: [Self.b1], mayShow: true, text: { $0.key })
@@ -141,7 +141,7 @@ extension OneBannerLaterAskTests {
         #expect(await waitUntil { b.choices.choices["auth:a1"] == .system }, "the notifier's answer: a banner shows")
         #expect(b.current?.arrival.key == "auth:b1")
         #expect(await abandon(b, "a1") == .remove)
-        await runOut(b)
+        try await runOut(b)
         b.update(entries: [Self.b1, Self.a1], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:a1")
     }
@@ -168,10 +168,10 @@ extension OneBannerLaterAskTests {
     }
 
     /// Released with a sheet up: no banner while it is up, and the in-app banner when it closes.
-    @Test func aReleaseUnderASheetShowsWhenTheSheetCloses() async {
+    @Test func aReleaseUnderASheetShowsWhenTheSheetCloses() async throws {
         let sheet = Flag()
         let b = banner(sheet: sheet)
-        guard await releasedAtTheHandoff(b) else { return }
+        guard try await releasedAtTheHandoff(b) else { return }
         sheet.on = true
         b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
         #expect(b.current == nil)
@@ -182,9 +182,9 @@ extension OneBannerLaterAskTests {
 
     /// Released with the member on the Approvals list (or a request, a flow or a call in front): no banner there, and the
     /// in-app banner on leaving it.
-    @Test func aReleaseOnTheApprovalsListShowsOnLeavingIt() async {
+    @Test func aReleaseOnTheApprovalsListShowsOnLeavingIt() async throws {
         let b = banner()
-        guard await releasedAtTheHandoff(b) else { return }
+        guard try await releasedAtTheHandoff(b) else { return }
         b.update(entries: [Self.a1], mayShow: false, text: { $0.key })
         #expect(b.current == nil)
         b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
@@ -192,9 +192,9 @@ extension OneBannerLaterAskTests {
     }
 
     /// Released with only the scene not active (Control Center pulled down): kept, and shown when the scene is active again.
-    @Test func aReleasedChoiceWhileOnlyInactiveShowsOnReturn() async {
+    @Test func aReleasedChoiceWhileOnlyInactiveShowsOnReturn() async throws {
         let b = banner()
-        guard await releasedAtTheHandoff(b) else { return }
+        guard try await releasedAtTheHandoff(b) else { return }
         b.update(entries: [Self.a1], mayShow: false, onlyInactive: true, text: { $0.key })
         #expect(b.current == nil)
         b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
@@ -202,18 +202,18 @@ extension OneBannerLaterAskTests {
     }
 
     /// Released, then answered before the next update (it left the open list): no banner.
-    @Test func aReleasedChoiceWhoseAskWasAnsweredOffersNoBanner() async {
+    @Test func aReleasedChoiceWhoseAskWasAnsweredOffersNoBanner() async throws {
         let b = banner()
-        guard await releasedAtTheHandoff(b) else { return }
+        guard try await releasedAtTheHandoff(b) else { return }
         b.update(entries: [], mayShow: true, text: { $0.key })
         #expect(b.current == nil && b.dueKeys.isEmpty)
     }
 
     /// Released, with the app lock up at the next update: no banner under it, and the in-app banner once it is unlocked.
-    @Test func aReleaseUnderTheAppLockShowsOnceUnlocked() async {
+    @Test func aReleaseUnderTheAppLockShowsOnceUnlocked() async throws {
         let locked = Flag()
         let b = banner(locked: locked)
-        guard await releasedAtTheHandoff(b) else { return }
+        guard try await releasedAtTheHandoff(b) else { return }
         locked.on = true
         b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
         #expect(b.current == nil)
@@ -238,7 +238,7 @@ extension OneBannerLaterAskTests {
 
     /// A notification of a due ask waiting in `willPresent` is in flight: the ask is not offered while it waits, and its
     /// system banner, once handed over, is delivered.
-    @Test func aDueAskWithItsNotificationWaitingIsNotOffered() async {
+    @Test func aDueAskWithItsNotificationWaitingIsNotOffered() async throws {
         let b = banner()
         b.arrived(kind: Self.signin, ref: "b1", itemID: "i2")
         b.update(entries: [Self.b1], mayShow: true, text: { $0.key })
@@ -248,8 +248,8 @@ extension OneBannerLaterAskTests {
         #expect(await waitUntil { b.choices.choices["auth:a1"] == .system }, "the notifier's answer: a banner shows")
         #expect(await abandon(b, "a1") == .remove)
         let task = Task { await answer(b, Note(kind: Self.signin, ref: "a1", connectionID: "c1")) }
-        guard started(await clock.waitForAsks(1, of: BannerChoices.wait), task, "the wait began") else { return }
-        await runOut(b)
+        try await clock.waitForAsks(1, of: BannerChoices.wait)
+        try await runOut(b)
         b.update(entries: [Self.b1, Self.a1], mayShow: true, text: { $0.key })
         #expect(b.current == nil, "in flight")
         clock.pass(BannerChoices.wait)
@@ -260,7 +260,7 @@ extension OneBannerLaterAskTests {
 
     /// Two released before one update, with no `exp`: both get their in-app banner, the older first (ties by arrival, IOS-PLAN
     /// 0.1.96 §4.12), the newer once that one goes.
-    @Test func twoReleasedBeforeOneUpdateGetTheirBannersInTurn() async {
+    @Test func twoReleasedBeforeOneUpdateGetTheirBannersInTurn() async throws {
         let b = banner()
         b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
         b.arrived(kind: Self.signin, ref: "b1", itemID: "i2")
@@ -269,7 +269,7 @@ extension OneBannerLaterAskTests {
         #expect(await abandon(b, "b1") == .remove)
         b.update(entries: [Self.a1, Self.b1], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:a1")
-        await runOut(b)
+        try await runOut(b)
         b.update(entries: [Self.a1, Self.b1], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:b1")
     }
@@ -278,7 +278,7 @@ extension OneBannerLaterAskTests {
     /// abandoned (its wait's system choice released). The read is in flight: the request is not offered meanwhile, even with
     /// nothing showing. Its answer then (the notification shows a banner) is stale and makes no choice, and the in-app
     /// banner shows at the next update.
-    @Test func aNotifierReadHeldThroughTheAbandonmentLeavesTheAskDue() async {
+    @Test func aNotifierReadHeldThroughTheAbandonmentLeavesTheAskDue() async throws {
         let gate = TestGate()
         let b = heldBanner(gate)
         b.arrived(kind: Self.signin, ref: "b1", itemID: "i2")
@@ -287,11 +287,11 @@ extension OneBannerLaterAskTests {
         let reads = BannerChoicesHandoffTests.Reads(2)
         let note = Note(kind: Self.signin, ref: "a1", connectionID: "c1")
         let task = Task { await b.choices.answer(note, blocked: { false }, active: { true }, posted: { reads.posted() }) }
-        guard started(await clock.waitForAsks(1, of: BannerChoices.wait), task, "the wait began") else { return }
+        try await clock.waitForAsks(1, of: BannerChoices.wait)
         b.update(entries: [Self.b1, Self.a1], mayShow: true, text: { $0.key })
         clock.pass(BannerChoices.wait)
         #expect(await task.value == .remove)
-        await runOut(b)
+        try await runOut(b)
         b.update(entries: [Self.b1, Self.a1], mayShow: true, text: { $0.key })
         #expect(b.current == nil, "the read is in flight")
         let revision = b.revision

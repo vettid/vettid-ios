@@ -29,6 +29,8 @@ extension AuditKinds {
         "connection.added": "history_kind_connection_added",
         "connection.removed": "history_kind_connection_removed",
         "connection.stale": "history_kind_connection_stale",
+        // VAULT-MESSAGING 0.101.4 §7.5: the storage limit (owner-approved with vettid-android #530).
+        "connection.suspended_storage": "history_kind_connection_suspended_storage",
         "connection.reconnected": "history_kind_connection_reconnected",
         "connection.blocked": "history_kind_connection_blocked",
         "connection.unblocked": "history_kind_connection_unblocked",
@@ -150,6 +152,7 @@ extension AuditKinds {
         "drop.ask_cooldown": "history_kind_drop_ask_cooldown",
         "drop.ask_pending": "history_kind_drop_ask_pending",
         "drop.ask_rate": "history_kind_drop_ask_rate",
+        "drop.full": "history_kind_drop_full",
         "drop.attachment_rate": "history_kind_drop_attachment_rate",
         "drop.attachment_malformed": "history_kind_drop_attachment_malformed",
         "drop.grant_rate_limited": "history_kind_drop_grant_rate_limited",

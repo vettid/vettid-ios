@@ -1720,6 +1720,17 @@
         }
       }
     },
+    "history_kind_connection_suspended_storage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection paused: no room in your vault"
+          }
+        }
+      }
+    },
     "history_kind_connection_reconnected": {
       "extractionState": "manual",
       "localizations": {
@@ -2519,6 +2530,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Photo refused (vault full)"
+          }
+        }
+      }
+    },
+    "history_kind_drop_full": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not received: storage limit reached"
           }
         }
       }

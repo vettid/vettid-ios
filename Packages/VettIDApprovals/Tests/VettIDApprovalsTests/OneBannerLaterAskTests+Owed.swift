@@ -20,10 +20,10 @@ extension OneBannerLaterAskTests {
     }
 
     /// [ref]'s notification, waiting for no entry: its 2 s wait runs out with the usual options, handed over.
-    func ranOut(_ b: ArrivalBanner, _ ref: String) async -> BannerChoices.Answer? {
+    func ranOut(_ b: ArrivalBanner, _ ref: String) async throws -> BannerChoices.Answer? {
         let asked = clock.asked(BannerChoices.wait)
         let task = Task { await answer(b, Note(kind: Self.signin, ref: ref, connectionID: "c1")) }
-        guard started(await clock.waitForAsks(asked + 1, of: BannerChoices.wait), task, "the wait began") else { return nil }
+        try await clock.waitForAsks(asked + 1, of: BannerChoices.wait)
         clock.pass(BannerChoices.wait)
         return await task.value
     }
@@ -31,7 +31,7 @@ extension OneBannerLaterAskTests {
     // MARK: - The order
 
     /// Two owed requests show one after the other, the soonest to expire first, though it arrived first.
-    @Test func twoOwedShowTheSoonestToExpireFirst() async {
+    @Test func twoOwedShowTheSoonestToExpireFirst() async throws {
         let b = banner()
         let soon = Self.signin("a1", exp: Samples.t0.addingTimeInterval(60))
         let later = Self.signin("b1", conn: "c2", exp: Samples.t0.addingTimeInterval(120))
@@ -40,7 +40,7 @@ extension OneBannerLaterAskTests {
         b.update(entries: [soon, later], mayShow: false, text: { $0.key })
         b.update(entries: [soon, later], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:a1", "the soonest to expire")
-        await runOut(b)
+        try await runOut(b)
         b.update(entries: [soon, later], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:b1")
     }
@@ -49,17 +49,17 @@ extension OneBannerLaterAskTests {
 
     /// A wait that runs out with the usual options while the banner style is None (or the settings' read is under way), then
     /// its entry: nothing was delivered, so the in-app banner shows.
-    @Test func aWaitRunOutWithNoBannerShowingLeavesTheRequestOwed() async {
+    @Test func aWaitRunOutWithNoBannerShowingLeavesTheRequestOwed() async throws {
         for (name, shows) in [("style None", false), ("settings unknown", nil)] as [(String, Bool?)] {
             let b = banner(bannersShow: { shows })
             b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
-            #expect(await ranOut(b, "a1") == .usual, "\(name)")
+            #expect(try await ranOut(b, "a1") == .usual, "\(name)")
             b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
             #expect(b.current?.arrival.key == "auth:a1", "\(name): owed")
         }
         let b = banner(bannersShow: { true })
         b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
-        #expect(await ranOut(b, "a1") == .usual)
+        #expect(try await ranOut(b, "a1") == .usual)
         b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
         #expect(b.current == nil && b.dueKeys.isEmpty, "a banner showing: delivered")
     }
@@ -129,14 +129,14 @@ extension OneBannerLaterAskTests {
     }
 
     /// A replay's read that never answers holds the owed banner no longer than its limit.
-    @Test func aReplaysReadThatFailsDoesNotHoldTheOwedBanner() async {
+    @Test func aReplaysReadThatFailsDoesNotHoldTheOwedBanner() async throws {
         let b = heldBanner(TestGate())
         b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
         b.update(entries: [Self.a1], mayShow: false, text: { $0.key })
         b.replaying(kind: Self.signin, ref: "a1", itemID: "i1")
         b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
         #expect(b.current == nil, "waits for the replay")
-        #expect(await clock.waitForAsks(1, of: ArrivalBanner.readLimit))
+        try await clock.waitForAsks(1, of: ArrivalBanner.readLimit)
         let revision = b.revision
         clock.pass(ArrivalBanner.readLimit)
         #expect(await waitUntil { b.revision > revision })
@@ -160,9 +160,9 @@ extension OneBannerLaterAskTests {
 
     /// Once the owed banner appeared, the request's kept choice is the in-app banner's: a later notification of its `ref`
     /// gets the list and the sound only, and a replay after a later passed check the usual options, as any replay.
-    @Test func afterTheOwedBannerALaterNotificationGetsTheListAndTheSoundOnly() async {
+    @Test func afterTheOwedBannerALaterNotificationGetsTheListAndTheSoundOnly() async throws {
         let b = banner()
-        guard await releasedAtTheHandoff(b) else { return }
+        guard try await releasedAtTheHandoff(b) else { return }
         b.update(entries: [Self.a1], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:a1", "the owed banner")
         #expect(await answerNow(b, Note(kind: Self.signin, ref: "a1", connectionID: "c1")) == .inApp)
@@ -214,13 +214,13 @@ extension OneBannerLaterAskTests {
 
     /// A replay's posting that does not reach its handoff within the limit leaves its request owed, and its late completion
     /// is discarded.
-    @Test func aReplayPastItsLimitLeavesTheRequestOwedAndItsLateReadIsDiscarded() async {
+    @Test func aReplayPastItsLimitLeavesTheRequestOwedAndItsLateReadIsDiscarded() async throws {
         let gate = TestGate()
         let b = heldBanner(gate)
         b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
         b.update(entries: [Self.a1], mayShow: false, text: { $0.key })
         b.replaying(kind: Self.signin, ref: "a1", itemID: "i1")
-        #expect(await clock.waitForAsks(1, of: ArrivalBanner.readLimit))
+        try await clock.waitForAsks(1, of: ArrivalBanner.readLimit)
         let before = b.revision
         clock.pass(ArrivalBanner.readLimit)
         #expect(await waitUntil { b.revision > before })
@@ -250,7 +250,7 @@ extension OneBannerLaterAskTests {
 
     /// A settings read still under way at the handoff is waited for; it resolves to the banner style None, so nothing was
     /// delivered and the ask stays owed.
-    @Test func aPendingSettingsReadResolvingToNoneLeavesTheAskOwed() async {
+    @Test func aPendingSettingsReadResolvingToNoneLeavesTheAskOwed() async throws {
         final class Settings: @unchecked Sendable { var shows: Bool? }
         let settings = Settings()
         let gate = TestGate()
@@ -262,7 +262,7 @@ extension OneBannerLaterAskTests {
         b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
         let asked = clock.asked(BannerChoices.wait)
         let task = Task { await answer(b, Note(kind: Self.signin, ref: "a1", connectionID: "c1")) }
-        guard started(await clock.waitForAsks(asked + 1, of: BannerChoices.wait), task, "the wait began") else { return }
+        try await clock.waitForAsks(asked + 1, of: BannerChoices.wait)
         clock.pass(BannerChoices.wait)
         await settle()
         gate.open()
@@ -272,7 +272,7 @@ extension OneBannerLaterAskTests {
     }
 
     /// A settings read still unknown when the 3 s end delivered nothing.
-    @Test func aSettingsReadStillUnknownAfterThreeSecondsDeliversNothing() async {
+    @Test func aSettingsReadStillUnknownAfterThreeSecondsDeliversNothing() async throws {
         let clock = clock
         let b = banner(bannersShow: { nil })
         // A read that ignores cancellation (awaiting a task's value): the bound holds all the same.
@@ -287,9 +287,9 @@ extension OneBannerLaterAskTests {
             done.on = true
             return a
         }
-        guard started(await clock.waitForAsks(1, of: BannerChoices.wait), task, "the wait began") else { return }
+        try await clock.waitForAsks(1, of: BannerChoices.wait)
         clock.pass(BannerChoices.wait)
-        guard started(await clock.waitForAsks(1, of: BannerChoices.owedLimit), task, "the settings wait") else { return }
+        try await clock.waitForAsks(1, of: BannerChoices.owedLimit)
         clock.pass(BannerChoices.owedLimit)
         // Bounded by the 3 s alone: a wait that also needed the read would never end, so it fails here rather than hangs.
         guard await waitUntil({ done.on }) else {
@@ -302,7 +302,7 @@ extension OneBannerLaterAskTests {
     }
 
     /// A pending settings read that resolves to banners allowed: the banner handed over was delivered, and nothing is owed.
-    @Test func aPendingSettingsReadResolvingToBannersDelivers() async {
+    @Test func aPendingSettingsReadResolvingToBannersDelivers() async throws {
         final class Settings: @unchecked Sendable { var shows: Bool? }
         let settings = Settings()
         let gate = TestGate()
@@ -314,7 +314,7 @@ extension OneBannerLaterAskTests {
         b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
         let asked = clock.asked(BannerChoices.wait)
         let task = Task { await answer(b, Note(kind: Self.signin, ref: "a1", connectionID: "c1")) }
-        guard started(await clock.waitForAsks(asked + 1, of: BannerChoices.wait), task, "the wait began") else { return }
+        try await clock.waitForAsks(asked + 1, of: BannerChoices.wait)
         clock.pass(BannerChoices.wait)
         await settle()
         gate.open()
@@ -325,9 +325,9 @@ extension OneBannerLaterAskTests {
 
     /// An owed ask whose released choice left it no reservation: the replay's system banner is delivered by the ask's own
     /// key, and no second banner follows.
-    @Test func aReplayOfAnAskWithNoReservationIsDeliveredByItsKey() async {
+    @Test func aReplayOfAnAskWithNoReservationIsDeliveredByItsKey() async throws {
         let b = banner()
-        guard await releasedAtTheHandoff(b) else { return }
+        guard try await releasedAtTheHandoff(b) else { return }
         #expect(b.dueKeys == ["auth:a1"])
         var replay = Note(kind: Self.signin, ref: "a1", connectionID: "c1")
         replay.replay = true
@@ -338,7 +338,7 @@ extension OneBannerLaterAskTests {
 
     /// An ask that got a system choice under another banner whose notification never delivered one: owed, its undelivered
     /// choice gives way to the owed banner, and a later notification of it gets the list and the sound only.
-    @Test func anOwedBannerTakesOverAnUndeliveredSystemChoice() async {
+    @Test func anOwedBannerTakesOverAnUndeliveredSystemChoice() async throws {
         let b = banner()
         b.arrived(kind: Self.signin, ref: "b1", itemID: "i2")
         b.update(entries: [Self.b1], mayShow: true, text: { $0.key })
@@ -346,7 +346,7 @@ extension OneBannerLaterAskTests {
         b.arrived(kind: Self.signin, ref: "a1", itemID: "i1")
         b.update(entries: [Self.b1, Self.a1], mayShow: true, text: { $0.key })
         #expect(await waitUntil { b.choices.choices["auth:a1"] == .system }, "its system choice")
-        await runOut(b)
+        try await runOut(b)
         b.update(entries: [Self.b1, Self.a1], mayShow: true, text: { $0.key })
         #expect(b.current?.arrival.key == "auth:a1", "the owed banner")
         #expect(await answerNow(b, Note(kind: Self.signin, ref: "a1", connectionID: "c1")) == .inApp)
