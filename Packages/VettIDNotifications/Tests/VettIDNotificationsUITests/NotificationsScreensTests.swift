@@ -94,9 +94,16 @@ import VettIDVault
         #expect(FeedDetailSheet.secondLine(Self.item("m"), FeedNames()) == nil && FeedDetailSheet.secondLine(Self.item("g", "guide"), FeedNames()) == nil)
         #expect(FeedRow.lineLimit(rollback) == 3 && FeedRow.lineLimit(conflict) == 1 && FeedRow.lineLimit(Self.item("m")) == 1)
         // VAULT-MESSAGING 0.101.4 §7.5: a storage item's whole sentence is never cut in a row, whatever the text size.
-        for kind in FeedKinds.storage { #expect(FeedRow.titleLineLimit(Self.item("s", kind)) == nil, "\(kind)") }
-        #expect(FeedRow.titleLineLimit(Self.item("m")) == 2 && FeedRow.titleLineLimit(Self.item("o", "storage.other")) == 2)
+        for kind in FeedKinds.storage { #expect(FeedRow.titleLines(Self.item("s", kind)) == nil, "\(kind)") }
+        #expect(FeedRow.titleLines(Self.item("m")) == 2 && FeedRow.titleLines(Self.item("o", "storage.other")) == 2)
         _ = host(FeedDetailSheet(item: rollback, names: FeedNames(), gone: false))
+    }
+
+    /// A whole sentence of the owner's (messages not delivered) is never cut in a row; the other titles keep two lines.
+    @Test func anUndeliveredItemsSentenceIsNeverCutInARow() {
+        for kind in FeedKinds.undelivered { #expect(FeedRow.titleLines(Self.item("u", kind)) == nil, "\(kind)") }
+        #expect(FeedRow.titleLines(Self.item("m")) == 2)
+        #expect(FeedRow.titleLines(Self.item("x", "storage.other")) == 2, "a newer vault's kind")
     }
 
     /// The give-up vote item (VAULT-MESSAGING 0.83.6 §10.19.6 step 4; owner decision a, 2026-11-06): its sheet has the title

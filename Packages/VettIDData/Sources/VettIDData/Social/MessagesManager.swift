@@ -33,6 +33,27 @@ public final class MessagesManager: MessagesRepository {
     /// `message.send`), applied when the message lands; at most ``maxPendingReceipts``, oldest dropped, gone at the lock
     /// (chosen; not in the spec: vettid-android drops them).
     @ObservationIgnored var pendingReceipts: [PendingReceipt] = []
+    /// Counts the deletes of each conversation: a page asked for before one is read again, never written.
+    @ObservationIgnored var deletes: [String: Int] = [:]
+    /// `conversation.changed` (§10.1): the conversations being read again, and of those the ones to read once more.
+    @ObservationIgnored var rereading: Set<String> = []
+    @ObservationIgnored var rereadAgain: Set<String> = []
+    /// Changed while not loaded, or not read again (the read failed): the next load reads all of it.
+    @ObservationIgnored var rereadDue: Set<String> = []
+    @ObservationIgnored var rereadTasks: [String: Task<Void, Never>] = [:]
+    /// Per conversation, the messages a later read put above one already here (``ConversationCut/movedAbove(_:oldest:now:)``),
+    /// until they are displayed or gone: not seen until then. Dropped with the messages.
+    @ObservationIgnored var above: [String: Set<String>] = [:]
+    /// Per conversation, the page that starts with its ``MessagePaging/nextBefore``, as the vault gave it: with no message
+    /// between, so that when the first is deleted here the next is the oldest loaded one. Dropped with the messages.
+    @ObservationIgnored var oldestPage: [String: [String]] = [:]
+    /// A conversation was deleted; of its messages only [kept] are left (their photos in memory go).
+    @ObservationIgnored public var conversationDeleted: @MainActor (_ connectionID: String, _ kept: Set<String>) -> Void = { _, _ in }
+    /// Messages are gone from a conversation: their feed items are read (kinds, `ref`, connection).
+    @ObservationIgnored public var feedRead: @MainActor (_ kinds: Set<String>, _ ref: String?, _ connectionID: String?) -> Void =
+        { _, _, _ in }
+    /// TEST ONLY: runs between a whole re-read and its guarded write.
+    @ObservationIgnored var rereadHook: (@MainActor () async -> Void)?
 
     struct PendingReceipt: Equatable {
         var connectionID: String
@@ -90,6 +111,10 @@ public final class MessagesManager: MessagesRepository {
         paging = [:]
         forgotten = [:] // every earlier mark is of an older generation
         pendingReceipts = []
+        rereadAgain = []
+        rereadDue = []
+        above = [:]
+        oldestPage = [:]
     }
 
     /// Forgets everything (a wipe, or a deleted vault). Nothing of the messages is on the phone, so it is the same.
@@ -100,6 +125,8 @@ public final class MessagesManager: MessagesRepository {
         forgotten[connectionID, default: 0] += 1
         byConnection[connectionID] = nil
         paging[connectionID] = nil
+        above[connectionID] = nil
+        oldestPage[connectionID] = nil
         pendingReceipts.removeAll { $0.connectionID == connectionID }
     }
 
@@ -196,7 +223,7 @@ public final class MessagesManager: MessagesRepository {
     }
 
     /// Runs [body] and turns every failure into a ``VaultFailure`` (a cancellation stays one).
-    private func guarded<T>(_ body: () async throws -> T) async throws -> T {
+    func guarded<T>(_ body: () async throws -> T) async throws -> T {
         do {
             return try await body()
         } catch {
@@ -216,18 +243,35 @@ public final class MessagesManager: MessagesRepository {
     public func load(_ connectionID: String) async throws { try await load(connectionID, quietly: false, fresh: false) }
 
     /// The newest page (§10.5.2). Older pages the member already scrolled to stay when the new page joins them
-    /// (``MessagePages/newest(_:nextBefore:current:paging:)``); [fresh] drops them first (a position the vault no longer
-    /// holds).
+    /// (``MessagePages/newest(_:nextBefore:current:paging:known:)``); [fresh] drops them first (a position the vault no longer
+    /// holds). A delete that comes while the page is on its way has it asked for again.
     private func load(_ connectionID: String, quietly: Bool, fresh: Bool) async throws {
         let g = mark(connectionID)
+        let due = rereadDue.remove(connectionID) != nil
+        do {
+            while try await loadPage(connectionID, quietly: quietly, fresh: fresh, g) == false {}
+        } catch {
+            if due, holds(g, connectionID) { rereadDue.insert(connectionID) }
+            throw error
+        }
+        // Changed before this load (the older pages held are from before it) or during it.
+        let again = holds(g, connectionID)
+            && (rereadDue.remove(connectionID) != nil || due && paging[connectionID]?.olderLoaded == true)
+        if again { onConversationChanged(connectionID) }
+    }
+
+    /// False when the conversation was deleted while the page was on its way: nothing was written.
+    private func loadPage(_ connectionID: String, quietly: Bool, fresh: Bool, _ g: Mark) async throws -> Bool {
+        let known = Set(messages(connectionID).map(\.messageID)), deleted = deletes[connectionID]
         let page = try await guarded { try await pageFitting(quietly ? quietOps : ops, connectionID, before: nil, g) }
-        guard holds(g, connectionID) else { return }
+        guard holds(g, connectionID) else { return true }
+        if deletes[connectionID] != deleted { return false }
+        // Merged here, where nothing else writes: a receipt or a message that came meanwhile is not lost.
+        let list = page.messages.map(MessageInfo.of)
         let start = fresh ? MessagePaging() : paging[connectionID] ?? MessagePaging()
-        let merged = MessagePages.newest(
-            page.messages.map(MessageInfo.of), nextBefore: page.nextBefore, current: messages(connectionID), paging: start
-        )
-        byConnection[connectionID] = merged.messages
-        paging[connectionID] = merged.paging
+        let merged = MessagePages.newest(list, nextBefore: page.nextBefore, current: messages(connectionID), paging: start, known: known)
+        write(connectionID, merged, list, later: paging[connectionID] != nil)
+        return true
     }
 
     /// The next older page, before the oldest loaded one (§10.5.2). A position the vault no longer holds (`not_found`: the
@@ -244,16 +288,16 @@ public final class MessagesManager: MessagesRepository {
         }
         // A reload may have replaced the position meanwhile: then this page is not the next one.
         guard holds(g, connectionID), paging[connectionID]?.nextBefore == before else { return }
-        let merged = MessagePages.older(page.messages.map(MessageInfo.of), nextBefore: page.nextBefore, current: messages(connectionID))
-        byConnection[connectionID] = merged.messages
-        paging[connectionID] = merged.paging
+        let list = page.messages.map(MessageInfo.of)
+        let merged = MessagePages.older(list, nextBefore: page.nextBefore, current: messages(connectionID))
+        write(connectionID, merged, list, later: false)
     }
 
     /// A page asked for with ``pageSize`` messages and, when the answer could not be sealed (`response_too_large`, §8.1),
     /// asked for again with half as many, down to one: a page of long messages still arrives (as vettid-android). Each try
     /// goes through [opener] again (nothing goes to a vault whose lock is pending), and none once the answer would no
     /// longer be taken in ([g]).
-    private func pageFitting(
+    func pageFitting(
         _ opener: @MainActor () async throws -> any MessageOps, _ connectionID: String, before: String?, _ g: Mark
     ) async throws -> MessagePage {
         var limit = Self.pageSize
@@ -302,11 +346,26 @@ public final class MessagesManager: MessagesRepository {
 
     /// `message.delete`; a message the vault no longer holds is already deleted (chosen; not in the spec).
     public func delete(_ connectionID: String, messageID: String) async throws {
+        // The manager's own task: the chat closing does not end a confirmed delete.
+        try await Task { @MainActor in try await self.runDelete(connectionID, messageID: messageID) }.value
+    }
+
+    private func runDelete(_ connectionID: String, messageID: String) async throws {
         let g = mark(connectionID)
         do {
             try await guarded { try await ops().messageDelete(connectionID, messageID: messageID) }
         } catch let f as VaultFailure where f.kind == .notFound {}
-        if holds(g, connectionID) { byConnection[connectionID]?.removeAll { $0.messageID == messageID } }
+        guard holds(g, connectionID) else { return }
+        deletes[connectionID, default: 0] += 1 // a page asked for before this must not bring it back
+        byConnection[connectionID]?.removeAll { $0.messageID == messageID }
+        // Its photo and thumbnail leave memory, a fetch on its way keeps nothing; the others stay.
+        conversationDeleted(connectionID, Set(messages(connectionID).map(\.messageID)))
+        // The oldest loaded one: the next of its page is that now (nothing lies between them but what was deleted here).
+        guard let page = oldestPage[connectionID]?.filter({ $0 != messageID }), !page.isEmpty else { return }
+        oldestPage[connectionID] = page
+        var p = paging[connectionID] ?? MessagePaging()
+        p.nextBefore = page[0]
+        paging[connectionID] = p
     }
 
     // MARK: - Events
@@ -327,6 +386,11 @@ public final class MessagesManager: MessagesRepository {
     /// device of the owner read an incoming one) and `{message.attachment}` (each change of a photo's state, §10.5.1; the
     /// message itself is unchanged).
     private func onSync(_ b: JsonObject) {
+        // (0.101.4 §8.3) Outcomes changed: read this conversation again.
+        if VaultJSON.string(b, "kind") == "conversation.changed" {
+            if let conn = VaultJSON.string(b, "connection_id") { onConversationChanged(conn) }
+            return
+        }
         guard let conn = VaultJSON.string(b, "connection_id"), let id = VaultJSON.string(b, "message_id") else { return }
         switch VaultJSON.string(b, "kind") {
         case "message.receipt":
@@ -334,6 +398,7 @@ public final class MessagesManager: MessagesRepository {
             let found = patch(conn, id) { m in
                 m.delivered = true
                 m.read = m.read || read
+                m.outcome = nil // a receipt always wins (§8.3)
             }
             if !found { keepReceipt(PendingReceipt(connectionID: conn, messageID: id, read: read)) }
         case "message.read":
@@ -359,12 +424,14 @@ public final class MessagesManager: MessagesRepository {
         var next = m
         let at = list.firstIndex { $0.messageID == m.messageID }
         if let at {
-            next.delivered = m.delivered || list[at].delivered
-            next.read = m.read || list[at].read
+            // An outcome already read is kept when this copy has none (the answer to a send); a receipt ends it.
+            next.outcome = m.outcome ?? list[at].outcome
+            next = next.over(list[at])
         }
         if m.outgoing, let p = pendingReceipts.firstIndex(where: { $0.messageID == m.messageID && $0.connectionID == m.connectionID }) {
             next.delivered = true
             next.read = next.read || pendingReceipts[p].read
+            next = next.settled()
             pendingReceipts.remove(at: p)
         }
         if let at { list[at] = next } else { list.append(next) }

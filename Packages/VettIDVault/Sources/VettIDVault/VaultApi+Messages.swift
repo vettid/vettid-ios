@@ -43,6 +43,17 @@ extension VaultApi {
         _ = try await device.op("message.read", body: b.bytes())
     }
 
+    /// `message.delete` of a whole conversation (VAULT-MESSAGING 0.101.4 §7.5 "Deleting"), up to and including the message
+    /// [through] in the vault's order; with that message gone nothing is deleted and the answer is `not_found`. No `message_id`
+    /// (it would make this a single message's delete).
+    public func conversationDelete(_ connectionID: String, through: String) async throws {
+        _ = try await device.op("message.delete", body: Self.conversationDeleteBody(connectionID, through: through))
+    }
+
+    static func conversationDeleteBody(_ connectionID: String, through: String) -> [UInt8] {
+        JsonBuilder().string("connection_id", connectionID).string("through", through).bytes()
+    }
+
     /// `message.delete`: on this vault only (the connection keeps its copy); `not_found`.
     public func messageDelete(_ connectionID: String, messageID: String) async throws {
         let b = JsonBuilder().string("connection_id", connectionID).string("message_id", messageID)

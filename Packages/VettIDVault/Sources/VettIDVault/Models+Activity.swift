@@ -16,6 +16,8 @@ public struct FeedItem: Equatable, Sendable {
     public var status: String
     public var priority: String
     public var connectionID: String?
+    /// (0.88.10 §10.9) Only on `message.not_delivered` and `message.delivery_unconfirmed`: names a connection that is gone.
+    public var connectionName: String?
     public var deviceID: String?
     public var ref: String?
     public var count: Int?
@@ -46,6 +48,7 @@ public struct FeedItem: Equatable, Sendable {
             connectionID: VaultJSON.nonEmpty(o, "connection_id"), deviceID: VaultJSON.nonEmpty(o, "device_id"),
             ref: VaultJSON.nonEmpty(o, "ref")
         )
+        i.connectionName = VaultJSON.nonEmpty(o, "connection_name")
         i.count = VaultJSON.int(o, "count").map { Int(clamping: $0) }
         i.title = VaultJSON.string(o, "title")
         i.body = VaultJSON.string(o, "body")

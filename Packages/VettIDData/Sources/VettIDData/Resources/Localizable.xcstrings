@@ -2957,6 +2957,50 @@
         }
       }
     },
+    "data_feed_not_delivered_one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 message to %@ couldn't be delivered. Send it again if it still matters."
+          }
+        }
+      }
+    },
+    "data_feed_not_delivered_many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld messages to %@ couldn't be delivered. Send it again if it still matters."
+          }
+        }
+      }
+    },
+    "data_feed_delivery_unconfirmed_one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A message to %@ may not have been delivered: it was sent, but VettID couldn't confirm it arrived."
+          }
+        }
+      }
+    },
+    "data_feed_delivery_unconfirmed_many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld messages to %@ may not have been delivered: they were sent, but VettID couldn't confirm they arrived."
+          }
+        }
+      }
+    },
     "data_vote_choice_abstain": {
       "extractionState": "manual",
       "localizations": {

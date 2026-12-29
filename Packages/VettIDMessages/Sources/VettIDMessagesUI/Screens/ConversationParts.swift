@@ -13,6 +13,9 @@ struct MessageList: View {
     @State private var trigger = OlderTrigger()
     /// The end of the list is in view (it opens there).
     @State private var atEnd = true
+    /// The height of the scroll view: what a row's frame is measured against.
+    @State private var viewport: CGFloat = 0
+    @State private var frames: [String: CGRect] = [:]
 
     static let outOfDateID = "calls_out_of_date_row"
     /// The marker at the very end of the list, below the last row and the "Calls may be out of date." row.
@@ -67,7 +70,7 @@ struct MessageList: View {
                     if state.callsNotShown { CallsNotShownLine() }
                     ForEach(Self.days(state.rows), id: \.day) { group in
                         DayDivider(MessageTimes.dayLabel(group.day))
-                        ForEach(group.rows) { r in row(r).id(r.id) }
+                        ForEach(group.rows) { r in row(r).reportsFrame(r.id).id(r.id) }
                     }
                     if state.callsOutOfDate { CallsOutOfDateLine().id(Self.outOfDateID) }
                     // Whether the member is at the end of the list (a lazy stack's rows appear and go as they scroll in and out).
@@ -77,6 +80,18 @@ struct MessageList: View {
                         .onDisappear { atEnd = false }
                 }
                 .padding(.vertical, Spacing.s)
+            }
+            .coordinateSpace(name: DisplayedRows.space)
+            .background(GeometryReader { g in Color.clear.onChange(of: g.size.height, initial: true) { _, h in viewport = h } })
+            .onPreferenceChange(RowFrames.self) { frames = $0 }
+            .onChange(of: DisplayedRows.keys(frames, viewport: viewport), initial: true) { _, keys in
+                if !keys.isEmpty { actions.onDisplayed(keys) }
+            }
+            // A message that was put above one already shown: the chat goes to it, once.
+            .onChange(of: state.lookAt) { _, id in
+                guard let id else { return }
+                withAnimation { proxy.scrollTo(id, anchor: .center) }
+                actions.onLookedAt(id)
             }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
@@ -146,8 +161,8 @@ struct MessageList: View {
         )
     }
 
-    /// An outgoing message's state: read, delivered, "Not confirmed" (no receipt on a connection that is `stale` or held) or
-    /// sent; nil for an incoming one. The rule is ``MessageStatus``.
+    /// An outgoing message's state: read, delivered, "Couldn't be delivered", "Not confirmed" (the vault's outcome, or no receipt
+    /// on a connection that is `stale` or held) or sent; nil for an incoming one. The rule is ``MessageStatus``.
     static func status(_ m: MessageInfo, reach: ConnectionReach) -> String? {
         guard let s = MessageStatus.of(m, reach: reach) else { return nil }
         switch s {
@@ -155,6 +170,7 @@ struct MessageList: View {
         case .delivered: return MessagesStrings.statusDelivered
         case .sent: return MessagesStrings.statusSent
         case .notConfirmed: return MessagesStrings.statusNotConfirmed
+        case .notDelivered: return MessagesStrings.statusNotDelivered
         }
     }
 

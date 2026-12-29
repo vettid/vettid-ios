@@ -319,6 +319,10 @@ final class SlowReads: MessagesRepository {
     func loadOlder(_ connectionID: String) async throws {}
     func send(_ connectionID: String, text: String) async throws -> MessageInfo { throw VaultFailure(.other) }
     func delete(_ connectionID: String, messageID: String) async throws {}
+    func isLoaded(_ connectionID: String) -> Bool { true }
+    func seen(_ connectionID: String, shown: Set<String>) -> SeenConversation? { nil }
+    func displayed(_ connectionID: String, ids: some Collection<String>) {}
+    func deleteConversation(_ seen: SeenConversation) async throws {}
 
     func markRead(_ connectionID: String) async throws {
         started += 1

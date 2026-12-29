@@ -26,15 +26,40 @@ enum MessagePages {
     /// The newest page ([page] oldest first, [nextBefore] as the vault answered) over [current] and its [paging]. Pages
     /// are joined by the vault's order (a message's position), never by `sent_at`, which is the sender's clock: what
     /// [current] holds before the page's first message is older, what it holds after the page's last one arrived since.
+    /// [known]: the messages held before the page was asked for: one of them that the page's range lacks was deleted, not
+    /// received meanwhile.
     static func newest(
-        _ page: [MessageInfo], nextBefore: String?, current: [MessageInfo], paging: MessagePaging
+        _ page: [MessageInfo], nextBefore: String?, current: [MessageInfo], paging: MessagePaging, known: Set<String> = []
+    ) -> PagedMessages {
+        joined(over(page, current), nextBefore: nextBefore, current: current, paging: paging, known: known)
+    }
+
+    /// Every page read again, from the newest down to the oldest loaded ([pages], oldest first), over [current]: the vault's
+    /// wins, and what arrived since ([known]: held before the first page was asked for) stays after it.
+    static func whole(_ pages: [MessageInfo], nextBefore: String?, current: [MessageInfo], known: Set<String>) -> PagedMessages {
+        let ids = Set(pages.map(\.messageID))
+        let arrived = current.filter { !ids.contains($0.messageID) && !known.contains($0.messageID) }
+        return PagedMessages(
+            messages: over(pages, current) + arrived, paging: MessagePaging(nextBefore: nextBefore, olderLoaded: true)
+        )
+    }
+
+    /// The vault's [page], each message over the copy held of it (``MessageInfo/over(_:)``).
+    private static func over(_ page: [MessageInfo], _ current: [MessageInfo]) -> [MessageInfo] {
+        let held = Dictionary(current.map { ($0.messageID, $0) }, uniquingKeysWith: { a, _ in a })
+        return page.map { $0.over(held[$0.messageID]) }
+    }
+
+    private static func joined(
+        _ page: [MessageInfo], nextBefore: String?, current: [MessageInfo], paging: MessagePaging, known: Set<String>
     ) -> PagedMessages {
         let ids = Set(page.map(\.messageID))
         let firstAt = page.first.flatMap { f in current.firstIndex { $0.messageID == f.messageID } }
         // The last position in [current] of any message of the page (one deleted meanwhile is simply not in it).
         let lastAt = current.lastIndex { ids.contains($0.messageID) }
-        guard !page.isEmpty else { return PagedMessages(messages: current, paging: MessagePaging()) }
-        let arrived = lastAt.map { Array(current[($0 + 1)...]) } ?? []
+        let after: [MessageInfo] = page.isEmpty ? current : lastAt.map { Array(current[($0 + 1)...]) } ?? []
+        let arrived = after.filter { !known.contains($0.messageID) }
+        guard !page.isEmpty else { return PagedMessages(messages: arrived, paging: MessagePaging()) }
         guard let nextBefore else {
             return PagedMessages(messages: page + arrived, paging: MessagePaging(nextBefore: nil, olderLoaded: paging.olderLoaded))
         }

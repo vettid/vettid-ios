@@ -37,7 +37,7 @@ import VettIDVault
             #expect(title(Self.item(kind, "vault")) == text, "\(kind)")
             #expect(title(Self.item(kind, "vault"), Self.sam, details: false) == text, "\(kind)")
             #expect(FeedKinds.supporting(Self.item(kind, "vault"), Self.sam) == nil, "\(kind)")
-            #expect(FeedKinds.isKnown(kind) && FeedKinds.isStorage(kind) && FeedKinds.classify(kind) == .shown, "\(kind)")
+            #expect(FeedKinds.isKnown(kind) && FeedKinds.isSentence(kind) && FeedKinds.classify(kind) == .shown, "\(kind)")
             #expect(!FeedKinds.isHistoryOnly(kind) && !FeedKinds.isAsk(kind), "\(kind)")
             #expect(FeedKinds.target(Self.item(kind, "vault")) == .connections, "\(kind)")
         }
@@ -88,7 +88,7 @@ import VettIDVault
 
     @Test func unknownKindsAreUnchangedAndNotStorage() {
         #expect(title(Self.item("storage.other", nil)) == "Activity: storage.other")
-        #expect(!FeedKinds.isStorage("storage.other") && !FeedKinds.isKnown("storage.other"))
+        #expect(!FeedKinds.isSentence("storage.other") && !FeedKinds.isKnown("storage.other"))
         #expect(FeedKinds.classify("storage.other") == .unknown)
         #expect(FeedKinds.target(Self.item("storage.other", "vault")) == .sheet)
         #expect(FeedKinds.target(Self.item("connection.added", nil, "c1")) == .connection("c1"))

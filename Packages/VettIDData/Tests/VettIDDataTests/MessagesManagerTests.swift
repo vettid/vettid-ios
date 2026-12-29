@@ -115,6 +115,7 @@ final class FakeMessageOps: MessageOps {
         if let g = readGate { try await g.value() }
     }
     func messageDelete(_ connectionID: String, messageID: String) async throws { try call("delete:\(messageID)") }
+    func conversationDelete(_ connectionID: String, through: String) async throws { try call("delete-through:\(through)") }
 }
 
 /// The messages manager over its vault calls: sending and its limits, pages and their merging, the events, reads and

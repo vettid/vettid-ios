@@ -67,6 +67,14 @@ public struct ConversationState: Equatable, Sendable, CustomStringConvertible, C
     public var tooLong = false
     /// The message the member asked to delete: confirmed first.
     public var deleting: MessageInfo?
+    /// "Delete this conversation?" is open: what the member had seen when it opened, all that may go.
+    public var deletingAll: SeenConversation?
+    /// The conversation is being deleted: not asked for again meanwhile.
+    public var deleteRunning = false
+    /// The conversation is loaded, and one of its messages was displayed: only then could anything be deleted.
+    public var deletable = false
+    /// A message the member has to see before the conversation can be deleted: the chat scrolls to it, once.
+    public var lookAt: String?
     /// Why the conversation could not be read: said with "Try again", and never "Say hello" in its place.
     public var loadError: FailureKind?
     public var error: FailureKind?
@@ -116,6 +124,9 @@ public struct ConversationState: Equatable, Sendable, CustomStringConvertible, C
     /// can still be opened from a notification or a link), or the vault refused a message to one.
     public var noComposer: Bool { serviceForbidden || connection?.isService == true }
 
+    /// The menu with "Delete conversation": only while there is something to delete that the member has seen.
+    public var canDeleteAll: Bool { deletable && !deleteRunning }
+
     public var canSend: Bool {
         active && !noComposer && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !sending && !tooLong
     }
@@ -162,7 +173,21 @@ public final class ConversationViewModel {
     /// A `markRead` is under way; [markAgain]: unread messages changed meanwhile.
     @ObservationIgnored private var marking = false
     @ObservationIgnored private var markAgain = false
-    var local: ConversationState
+    /// The rows the chat has displayed since it opened, by key (a message's is its id): what comes after the last message of them
+    /// was never seen.
+    private var displayedKeys: Set<String> = []
+    /// The rows last laid out while the chat could not be seen.
+    @ObservationIgnored private var displayedWhileHidden: [String]?
+    /// Rows reported while the chat could be seen, counted once the update that laid them out is over.
+    @ObservationIgnored private var staged: [String] = []
+    @ObservationIgnored private var stagedTask: Task<Void, Never>?
+    /// The app lock, the owner check or a full cover is over the app (the screen tells).
+    @ObservationIgnored private var appCovered = false
+    /// The member's own daily check or the call window is over the app.
+    @ObservationIgnored private var overlaid = false
+    var local: ConversationState {
+        didSet { reportHeldDisplayed() }
+    }
 
     /// [attachments]: the photos of the conversation (VAULT-MESSAGING §10.5.1); nil offers none.
     public init(
@@ -199,6 +224,7 @@ public final class ConversationViewModel {
         s.messages = messages.messages(connectionID)
         s.connection = connections.connections.first { $0.id == connectionID } ?? local.connection
         s.olderAvailable = messages.olderAvailable(connectionID)
+        s.deletable = messages.isLoaded(connectionID) && s.messages.contains { displayedKeys.contains($0.messageID) }
         return s
     }
 
@@ -279,12 +305,27 @@ public final class ConversationViewModel {
     /// them while its view model lives).
     public func setShown(_ on: Bool) {
         shown = on
+        reportHeldDisplayed()
         markRead()
+    }
+
+    /// The app lock, the owner check or another full cover is over the app, or not any more.
+    public func setCovered(_ on: Bool, overlaid over: Bool = false) {
+        appCovered = on
+        overlaid = over
+        reportHeldDisplayed()
+    }
+
+    /// Rows can be seen: the screen is shown, the app in the foreground, and nothing covers it (the app lock, the owner check,
+    /// the camera, the prepared photos, a call). ``ConversationArrivals`` checks most of these (not the member's own daily check or the call window).
+    private var seeable: Bool {
+        shown && foreground && !appCovered && !overlaid && !local.capturing && local.photoDraft == nil && local.callAvailability != .inCall
     }
 
     /// The app came to the foreground or left it.
     public func setForeground(_ on: Bool) {
         foreground = on
+        reportHeldDisplayed()
         markRead()
     }
 
@@ -397,6 +438,87 @@ public final class ConversationViewModel {
                 try await messages.delete(id, messageID: m.messageID)
             } catch {
                 self?.local.error = failureKind(error)
+            }
+        }
+    }
+
+    /// The chat displays the rows [keys] now (a message's key is its id; calls and day lines have others).
+    /// Rows the chat laid out while it was covered (a photo, a pushed screen) or the app in the background: they count only once
+    /// the member can see them again.
+    public func onDisplayed(_ keys: some Collection<String>) {
+        guard seeable else {
+            // The newer layout wins over one staged before the cover came.
+            staged = []
+            displayedWhileHidden = Array(keys)
+            return
+        }
+        displayedWhileHidden = nil
+        // Not yet: a cover that arrives in the same update as the layout (the daily check, the lock) is told after the rows,
+        // and rows laid out in that update were not seen. They count once the update is over and nothing covers the chat.
+        staged.append(contentsOf: keys)
+        guard stagedTask == nil else { return }
+        stagedTask = work.launch { [weak self] in
+            // One turn: every cover comes straight from observable state read in a view body (`vettIDLocked`, `vettIDCovered`,
+            // `vettIDOverlaid`, `vettIDCallScreenShown`), so it reaches this model in the update that brings it. A cover set from
+            // an `onChange` would come one update late, and this turn would not be enough.
+            await Task.yield()
+            self?.countStaged()
+        }
+    }
+
+    private func countStaged() {
+        stagedTask = nil
+        let keys = staged
+        staged = []
+        guard !keys.isEmpty else { return }
+        guard seeable else {
+            displayedWhileHidden = keys
+            return
+        }
+        if !displayedKeys.isSuperset(of: keys) { displayedKeys.formUnion(keys) }
+        messages.displayed(connectionID, ids: keys)
+    }
+
+    /// The chat can be seen again: the rows it lays out are on screen now (the layout does not report them again while it is
+    /// unchanged).
+    private func reportHeldDisplayed() {
+        guard seeable, let keys = displayedWhileHidden else { return }
+        onDisplayed(keys)
+    }
+
+    /// "Delete conversation": what the member has seen up to now is fixed here, before they decide. When a message came in
+    /// above what they saw, there is no question yet: the chat says that it changed and goes to that message.
+    public func askDeleteAll() {
+        guard state.canDeleteAll, let seen = messages.seen(connectionID, shown: displayedKeys) else { return }
+        if let notShown = seen.notShown {
+            local.error = .conflict
+            local.lookAt = notShown
+        } else {
+            local.deletingAll = seen
+        }
+    }
+
+    /// The chat has scrolled to ``ConversationState/lookAt``.
+    public func onLookedAt(_ id: String) { if local.lookAt == id { local.lookAt = nil } }
+
+    public func cancelDeleteAll() { local.deletingAll = nil }
+
+    public func confirmDeleteAll() {
+        guard let seen = local.deletingAll else { return }
+        local.deletingAll = nil
+        local.deleteRunning = true
+        local.error = nil
+        let (messages, id) = (messages, connectionID)
+        work.launch { [weak self] in
+            do {
+                try await messages.deleteConversation(seen)
+                self?.local.deleteRunning = false
+            } catch {
+                guard let self else { return }
+                let kind = failureKind(error)
+                local.deleteRunning = false
+                local.error = kind
+                local.lookAt = kind == .conflict ? messages.seen(id, shown: displayedKeys)?.notShown : nil
             }
         }
     }

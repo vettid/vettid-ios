@@ -234,6 +234,21 @@ final class FakeAttachmentOps: AttachmentOps {
         #expect(ops.calls == ["thumb:M5"])
     }
 
+    /// A conversation's delete drops the thumbnails and photos in memory of what went, and keeps those of what stays and of other
+    /// conversations (VAULT-MESSAGING 0.101.4 §7.5).
+    @Test func aDeletedConversationsPhotosGoFromMemoryExceptWhatStays() async throws {
+        for id in ["M1", "M2"] { _ = try await m.thumbnail("c1", messageID: id) }
+        _ = try await m.thumbnail("c2", messageID: "M1")
+        try ops.serve(Self.png)
+        _ = try await m.photo("c1", messageID: "M1")
+        m.dropConversation("c1", kept: ["M2"])
+        #expect(m.cachedThumbnail("c1", messageID: "M1") == nil && m.cachedThumbnail("c1", messageID: "M2") != nil)
+        #expect(m.cachedThumbnail("c2", messageID: "M1") != nil)
+        #expect(m.photos.count == 0)
+        m.dropConversation("c1", kept: [])
+        #expect(m.cachedThumbnail("c1", messageID: "M2") == nil && m.cachedThumbnail("c2", messageID: "M1") != nil)
+    }
+
     @Test func aThumbnailFromMessageNewIsKeptInMemory() throws {
         let b64 = Base64s.encodeStd(Self.thumb)
         let view = #"{"att_id":"A3","kind":"photo","size":10,"width":320,"height":240,"state":"fetching","thumb":"\#(b64)"}"#
@@ -283,6 +298,43 @@ final class FakeAttachmentOps: AttachmentOps {
         _ = try await sending.value
         #expect(m.photos.count == 0 && m.thumbs.count == 0)
         #expect(sent.messages.isEmpty && m.cachedThumbnail("c1", messageID: "M1") == nil)
+    }
+
+    /// A photo or thumbnail fetched while the conversation is deleted is not kept; another conversation's is.
+    @Test func aFetchUnderWayDuringAConversationsDeleteKeepsNothing() async throws {
+        let gate = TestDeferred<Void>()
+        ops.gate = gate
+        try ops.serve(Self.png)
+        let fetching = Task { try await m.photo("c1", messageID: "M6") }
+        let thumbing = Task { try await m.thumbnail("c1", messageID: "M7") }
+        let other = Task { try await m.thumbnail("c2", messageID: "M7") }
+        #expect(await eventually { ops.calls.contains("fetch:B9") && ops.calls.contains("thumb:M7") })
+        m.dropConversation("c1", kept: [])
+        gate.complete()
+        #expect(await failure { try await fetching.value }?.code == AttachmentManager.codeUnavailable)
+        #expect(await failure { try await thumbing.value }?.code == AttachmentManager.codeUnavailable)
+        _ = try await other.value
+        #expect(m.photos.count == 0 && m.thumbs.count == 1)
+        #expect(m.cachedThumbnail("c1", messageID: "M7") == nil && m.cachedThumbnail("c2", messageID: "M7") != nil)
+    }
+
+    /// A delete that leaves a message (or a refused one) does not end the fetch of its thumbnail or photo.
+    @Test func aFetchForAMessageThatStaysIsKeptAcrossTheDrop() async throws {
+        let gate = TestDeferred<Void>()
+        ops.gate = gate
+        try ops.serve(Self.png)
+        let thumbing = Task { try await m.thumbnail("c1", messageID: "M7") }
+        let fetching = Task { try await m.photo("c1", messageID: "M6") }
+        let gone = Task { try await m.thumbnail("c1", messageID: "M8") }
+        #expect(await eventually { ops.calls.contains("thumb:M7") && ops.calls.contains("fetch:B9") && ops.calls.contains("thumb:M8") })
+        m.dropConversation("c1", kept: ["M6", "M7"])
+        gate.complete()
+        _ = try await thumbing.value
+        _ = try await fetching.value
+        #expect(await failure { try await gone.value }?.code == AttachmentManager.codeUnavailable)
+        #expect(m.cachedThumbnail("c1", messageID: "M7") != nil && m.photos.count == 1)
+        #expect(m.cachedThumbnail("c1", messageID: "M8") == nil)
+        #expect(m.drops.isEmpty && m.flying.isEmpty, "nothing is left of the counts once the fetches ended")
     }
 
     /// Leaving the conversation while its photo uploads (abandon, then the upload's answer): the vault, still open, is

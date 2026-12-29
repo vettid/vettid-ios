@@ -80,6 +80,8 @@ public struct MessageInfo: Equatable, Sendable, Identifiable {
     /// Outgoing: the peer read it; incoming: this member read it (on this device or another).
     public var read: Bool
     public var attachment: AttachmentInfo?
+    /// (VAULT-MESSAGING 0.101.4 §8.3 "Each message's outcome") Only for a text message of the member's without a receipt.
+    public var outcome: MessageOutcome?
 
     public var id: String { messageID }
 
@@ -88,7 +90,7 @@ public struct MessageInfo: Equatable, Sendable, Identifiable {
 
     public init(
         connectionID: String, messageID: String, outgoing: Bool, text: String, sentAt: Date, delivered: Bool = false,
-        read: Bool = false, attachment: AttachmentInfo? = nil
+        read: Bool = false, attachment: AttachmentInfo? = nil, outcome: MessageOutcome? = nil
     ) {
         self.connectionID = connectionID
         self.messageID = messageID
@@ -98,16 +100,57 @@ public struct MessageInfo: Equatable, Sendable, Identifiable {
         self.delivered = delivered
         self.read = read
         self.attachment = attachment
+        self.outcome = outcome
+    }
+
+    /// This message as the vault just gave it, over the copy [held] on this phone: a receipt is never taken back (one may have
+    /// come while the vault's answer was on its way) and ends an outcome; without one, the vault's outcome counts, also when it
+    /// has none any more (a message sent again, §8.3).
+    func over(_ held: MessageInfo?) -> MessageInfo {
+        guard let held else { return self }
+        var m = self
+        m.delivered = delivered || held.delivered
+        m.read = read || held.read
+        return m.settled()
+    }
+
+    /// Without its outcome if a receipt came (§8.3 "A receipt always wins").
+    func settled() -> MessageInfo {
+        guard outcome != nil, delivered || read else { return self }
+        var m = self
+        m.outcome = nil
+        return m
     }
 
     /// A vault message (`message.new`, `message.list`, `message.get`); a `sent_at` that does not parse is the epoch, as
     /// vettid-android has it.
     public static func of(_ m: Message) -> MessageInfo {
-        MessageInfo(
-            connectionID: m.connectionID, messageID: m.messageID, outgoing: m.direction == "out", text: m.text,
+        let outgoing = m.direction == "out"
+        let attachment = m.attachmentView.map(AttachmentInfo.of)
+        return MessageInfo(
+            connectionID: m.connectionID, messageID: m.messageID, outgoing: outgoing, text: m.text,
             sentAt: ConnectionParser.instant(m.sentAt) ?? Date(timeIntervalSince1970: 0), delivered: m.delivered, read: m.read,
-            attachment: m.attachmentView.map(AttachmentInfo.of)
-        )
+            attachment: attachment,
+            // A photo goes by its own state (§10.5.1), and an incoming message has none.
+            outcome: outgoing && m.attachment == nil ? MessageOutcome.of(m.outcome) : nil
+        ).settled()
+    }
+}
+
+/// What became of a text message of the member's when no receipt came (VAULT-MESSAGING 0.101.4 §8.3 "Each message's
+/// outcome"). The vault's `refused` (the contact's vault had no room) is ``notDelivered`` from here on: the member is never
+/// told the reason (owner decision 2026-10-15), so nothing past the parser knows it. Mirrors vettid-android `MessageOutcome`.
+public enum MessageOutcome: Equatable, Sendable, CaseIterable {
+    case notDelivered
+    case notConfirmed
+
+    /// Nil for none, and for a value a newer vault may add.
+    public static func of(_ wire: String?) -> MessageOutcome? {
+        switch wire {
+        case "not_delivered", "refused": .notDelivered
+        case "not_confirmed": .notConfirmed
+        default: nil
+        }
     }
 }
 

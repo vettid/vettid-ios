@@ -85,4 +85,33 @@ public final class FakeMessages: MessagesRepository {
         try call("delete", connectionID)
         byConnection[connectionID]?.removeAll { $0.messageID == messageID }
     }
+
+    /// Conversations whose newest page was not read (not ``isLoaded(_:)``).
+    public var unread: Set<String> = []
+
+    public func isLoaded(_ connectionID: String) -> Bool { !unread.contains(connectionID) }
+
+    /// What each ``deleteConversation(_:)`` was asked to delete.
+    public var deletedConversations: [SeenConversation] = []
+
+    /// Messages a later read put above ones already here, not displayed since.
+    public var above: Set<String> = []
+
+    public func seen(_ connectionID: String, shown: Set<String>) -> SeenConversation? {
+        let held = messages(connectionID).map(\.messageID)
+        guard let last = held.lastIndex(where: { shown.contains($0) }), !unread.contains(connectionID) else { return nil }
+        let upTo = Array(held[...last])
+        let ids = upTo.prefix { !above.contains($0) || shown.contains($0) }
+        return SeenConversation(
+            connectionID: connectionID, seen: Set(ids), oldestLoaded: nil, notShown: ids.count < upTo.count ? upTo[ids.count] : nil
+        )
+    }
+
+    public func displayed(_ connectionID: String, ids: some Collection<String>) { above.subtract(ids) }
+
+    public func deleteConversation(_ seen: SeenConversation) async throws {
+        try call("deleteConversation", seen.connectionID)
+        deletedConversations.append(seen)
+        byConnection[seen.connectionID] = messages(seen.connectionID).filter { !seen.seen.contains($0.messageID) }
+    }
 }

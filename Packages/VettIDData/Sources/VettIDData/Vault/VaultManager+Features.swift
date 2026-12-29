@@ -99,6 +99,8 @@ extension VaultManager {
             quietOps: { try quietApi(ref) },
             onSent: { [weak messages] m in messages?.addSent(m) }
         )
+        messages.conversationDeleted = { [weak attachments] id, kept in attachments?.dropConversation(id, kept: kept) }
+        messages.feedRead = { kinds, message, id in ref.manager?.feed.markReadWhere(kinds: kinds, ref: message, connectionID: id) }
         return (messages, attachments)
     }
 

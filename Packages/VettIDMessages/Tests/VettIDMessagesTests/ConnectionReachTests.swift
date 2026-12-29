@@ -70,6 +70,56 @@ import VettIDDataTesting
         #expect(MessageStatus.of(Self.out(delivered: true), reach: .reachable) == .delivered)
     }
 
+    // MARK: the message's own outcome (VAULT-MESSAGING 0.101.4 §8.3 "What is shown")
+
+    static func outcome(_ o: MessageOutcome?, delivered: Bool = false, read: Bool = false) -> MessageInfo {
+        var m = out(delivered: delivered, read: read)
+        m.outcome = o
+        return m
+    }
+
+    /// A receipt, then the message's own outcome, then what the connection's state gives, then sent.
+    @Test func eachOutcomeAndItsPlaceInTheOrder() {
+        #expect(MessageStatus.of(Self.outcome(nil), reach: .reachable) == .sent)
+        #expect(MessageStatus.of(Self.outcome(.notDelivered), reach: .reachable) == .notDelivered)
+        #expect(MessageStatus.of(Self.outcome(.notConfirmed), reach: .reachable) == .notConfirmed)
+        // Before what the connection's state gives.
+        #expect(MessageStatus.of(Self.outcome(.notDelivered), reach: .outOfReach) == .notDelivered)
+        #expect(MessageStatus.of(Self.outcome(.notDelivered), reach: .held) == .notDelivered)
+        #expect(MessageStatus.of(Self.outcome(nil), reach: .outOfReach) == .notConfirmed)
+        // Never over a receipt.
+        for o in MessageOutcome.allCases {
+            #expect(MessageStatus.of(Self.outcome(o, delivered: true), reach: .outOfReach) == .delivered)
+            #expect(MessageStatus.of(Self.outcome(o, delivered: true, read: true), reach: .outOfReach) == .read)
+        }
+    }
+
+    /// The line speaks of messages marked "Not confirmed": it needs one, and an outcome of its own is one.
+    @Test func theLineOfAConnectionOutOfReachNeedsAMessageMarkedNotConfirmed() {
+        func line(_ o: MessageOutcome?, _ c: ConnectionInfo) -> ReachLine? {
+            var s = ConversationState(connectionID: "c1")
+            s.connection = c
+            s.messages = [Self.outcome(o)]
+            return s.reachLine
+        }
+        let stale = Self.connection(.stale), held = Self.connection(.active, held: true)
+        #expect(line(.notDelivered, stale) == nil)
+        #expect(line(.notConfirmed, stale) == .outOfReach)
+        #expect(line(.notDelivered, held) == nil)
+        #expect(line(.notConfirmed, held) == .held)
+        // On a connection that works, a message not confirmed has no line.
+        #expect(line(.notConfirmed, Self.connection(.active)) == nil)
+    }
+
+    /// §10.5.1: a photo goes by its own state and keeps its own text; it never has an outcome of its own.
+    @Test func aPhotoKeepsItsOwnText() {
+        let photo = AttachmentInfo(attID: "a1", state: .failed, reason: "undelivered")
+        #expect(PhotoStatus.of(photo, outgoing: true, reach: .reachable)?.text == .notDelivered)
+        var failed = photo
+        failed.reason = "refused"
+        #expect(PhotoStatus.of(failed, outgoing: true, reach: .reachable) == PhotoStatus.of(photo, outgoing: true, reach: .reachable))
+    }
+
     @Test func anIncomingMessageHasNoLine() {
         let m = MessageInfo(connectionID: "c1", messageID: "i", outgoing: false, text: "Hi", sentAt: Date(timeIntervalSince1970: 0))
         #expect(MessageStatus.of(m, reach: .outOfReach) == nil)

@@ -54,8 +54,9 @@ public enum NotifyCategory: String, CaseIterable, Sendable {
 /// `low`, `guide` items and the History-only kinds never notify; a kind this app does not know notifies on Vault activity
 /// from priority `normal` up. Mirrors vettid-android `NotificationMapping`.
 public enum NotificationMapping {
-    /// (VAULT-MESSAGING §10.5.1) A photo that failed or was refused is about a message too.
-    static let messages: Set<String> = ["message.received", "message.attachment_failed", "message.attachment_refused"]
+    /// (VAULT-MESSAGING §10.5.1) A photo that failed or was refused is about a message too, as are messages not delivered (§8.3).
+    static let messages: Set<String> =
+        Set(["message.received", "message.attachment_failed", "message.attachment_refused"]).union(FeedKinds.undelivered)
     static let requests: Set<String> = [
         "connection.request", "connection.authenticate.requested", "grant.request", "share.pending",
         "critical-secret.use.request", "device.pair.pending", "device.session.pending", "approval.pending",

@@ -91,6 +91,36 @@ import VettIDCrypto
         let page = MessagePage.of(try StrictJson.parseObject(#"{"messages":[{"message_id":"m0"},{"connection_id":"c1","message_id":"m1","direction":"in","text":"x","sent_at":"t"}],"next_before":""}"#))
         #expect(page.messages.map(\.messageID) == ["m1"] && page.nextBefore == nil)
     }
+    /// §10.5 (0.101.4): a conversation's delete names the connection and `through` alone, never a `message_id`.
+    @Test func aConversationsDeleteNamesTheConnectionAndThroughAlone() async throws {
+        let (d, v) = try await ops.base.pairedDevice()
+        let api = VaultApi(device: d)
+        let delete = Task { try await api.conversationDelete("c1", through: "m9") }
+        let req = try await ops.answer(v, d, "message.delete")
+        #expect(String(bytes: req.body, encoding: .utf8) == #"{"connection_id":"c1","through":"m9"}"#)
+        try await delete.value
+    }
+
+    /// §8.3 "Each message's outcome": as sent, absent when none; a value a newer vault may add is kept as it is.
+    @Test func theOutcomeIsReadAsSentAndMayBeAbsent() throws {
+        func message(_ more: String) throws -> Message {
+            try #require(Message.of(try StrictJson.parseObject(
+                #"{"connection_id":"c1","message_id":"m1","direction":"out","text":"hi","sent_at":"2026-12-27T12:00:00Z"\#(more)}"#
+            )))
+        }
+        #expect(try message("").outcome == nil)
+        #expect(try message(#","outcome":"not_confirmed""#).outcome == "not_confirmed")
+        #expect(try message(#","outcome":"later""#).outcome == "later")
+    }
+
+    /// §10.9: `connection_name` and `count` of an undelivered notice.
+    @Test func aFeedItemCarriesTheConnectionsName() throws {
+        let o = try StrictJson.parseObject(
+            #"{"item_id":"i","seq":1,"kind":"message.not_delivered","at":"2026-12-27T12:00:00Z","status":"active","priority":"normal","connection_id":"c1","connection_name":"Sam Lee","ref":"x","count":3}"#
+        )
+        let i = try #require(FeedItem.of(o))
+        #expect(i.connectionName == "Sam Lee" && i.count == 3)
+    }
 }
 
 // swiftlint:enable line_length

@@ -16,19 +16,20 @@ public enum ConnectionReach: Equatable, Sendable {
     }
 }
 
-/// What an outgoing message's line says (VAULT-MESSAGING 0.100.30 §10.4 "Messages on a `stale` connection"): with no
-/// `delivered` receipt, on a connection that is `stale` or has `relay_held`, "Not confirmed" in place of "Sent"; a receipt
-/// makes it delivered (or read), also while the connection is `stale`. The messages the vault has told as not delivered
-/// are not matched (§10.4: the notices carry a count and an inner id, not a `message_id`).
+/// What an outgoing message's line says, in the order of VAULT-MESSAGING 0.101.4 §8.3 "What is shown": a receipt (read, then
+/// delivered, also while the connection is `stale`), the message's own outcome ("Couldn't be delivered", "Not confirmed";
+/// the sender is not told the reason), what the connection's state gives (§10.4: with no receipt, on a connection that is
+/// `stale` or has `relay_held`, "Not confirmed"), then "Sent". Mirrors vettid-android `messageStatus`.
 public enum MessageStatus: Equatable, Sendable {
-    case read, delivered, sent, notConfirmed
+    case read, delivered, sent, notConfirmed, notDelivered
 
     /// Nil for an incoming message.
     public static func of(_ m: MessageInfo, reach: ConnectionReach) -> MessageStatus? {
         guard m.outgoing else { return nil }
         if m.read { return .read }
         if m.delivered { return .delivered }
-        return reach == .reachable ? .sent : .notConfirmed
+        if m.outcome == .notDelivered { return .notDelivered }
+        return m.outcome == .notConfirmed || reach != .reachable ? .notConfirmed : .sent
     }
 
     /// Whether the message is displayed as "Not confirmed": derived from the label the message shows (a message with an
