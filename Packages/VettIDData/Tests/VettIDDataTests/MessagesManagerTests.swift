@@ -272,14 +272,14 @@ final class FakeMessageOps: MessageOps {
         try await m.load("c1")
         ops.calls = []
         ops.errors["read"] = FakeMessageOps.error("message.read", "not_found")
-        try await m.markRead("c1")
+        try await m.markRead("c1", while: { true })
         #expect(ops.calls == ["read:m2", "read:m4", "read:m5"])
         #expect(m.messages("c1").map(\.messageID) == ["m1", "m3", "m4", "m5"] && m.messages("c1").allSatisfy { $0.outgoing || $0.read })
-        try await m.markRead("c1")
+        try await m.markRead("c1", while: { true })
         #expect(ops.calls.count == 3, "nothing unread: nothing sent")
         ops.errors["read"] = FakeMessageOps.error("message.read", "retry")
         m.onEvent(event("message.new", #"{"connection_id":"c1","message_id":"m6","direction":"in","text":"x","sent_at":"t"}"#))
-        #expect(await kind { try await m.markRead("c1") } == .retry)
+        #expect(await kind { try await m.markRead("c1", while: { true }) } == .retry)
     }
 
     /// The chat asks again before each message: once it cannot be seen, the rest stays unread and nothing more is sent.
@@ -305,7 +305,7 @@ final class FakeMessageOps: MessageOps {
         var dropped: [(String, Set<String>)] = []
         m.conversationDeleted = { dropped.append(($0, $1)) }
         ops.errors["read"] = FakeMessageOps.error("message.read", "not_found")
-        try await m.markRead("c1")
+        try await m.markRead("c1", while: { true })
         #expect(dropped.count == 1 && dropped[0].0 == "c1" && dropped[0].1 == ["m2"], "m1 goes, m2 stays")
     }
 
@@ -469,7 +469,7 @@ final class FakeMessageOps: MessageOps {
         let m = try await unreadThree()
         let gate = TestDeferred<Void>()
         ops.readGate = gate
-        let read = Task { try await m.markRead("c1") }
+        let read = Task { try await m.markRead("c1", while: { true }) }
         #expect(await eventually { ops.calls == ["read:m1"] })
         m.forgetOpenVault()
         gate.complete(())
@@ -482,7 +482,7 @@ final class FakeMessageOps: MessageOps {
         let m = try await unreadThree()
         let gate = TestDeferred<Void>()
         ops.readGate = gate
-        let read = Task { try await m.markRead("c1") }
+        let read = Task { try await m.markRead("c1", while: { true }) }
         #expect(await eventually { ops.calls == ["read:m1"] })
         m.forgetConversation("c1")
         gate.complete(())

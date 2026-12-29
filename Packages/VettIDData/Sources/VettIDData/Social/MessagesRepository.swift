@@ -79,8 +79,3 @@ public protocol MessageOps: Sendable {
 }
 
 extension VaultApi: MessageOps {}
-
-public extension MessagesRepository {
-    /// Marks every unread incoming message read, whatever the chat shows.
-    func markRead(_ connectionID: String) async throws { try await markRead(connectionID, while: { true }) }
-}

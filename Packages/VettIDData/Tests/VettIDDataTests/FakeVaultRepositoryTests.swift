@@ -125,7 +125,7 @@ import VettIDDataTesting
         #expect(f.conversations.map(\.id) == ["c1"] && f.conversations.first?.unread == 1 && f.olderAvailable("c1"))
         try await f.loadOlder("c1")
         #expect(f.messages("c1").map(\.messageID) == ["m1", "m2"] && !f.olderAvailable("c1"))
-        try await f.markRead("c1")
+        try await f.markRead("c1", while: { true })
         #expect(f.conversations.first?.unread == 0)
         await #expect(throws: VaultFailure.self) { try await f.send("c1", text: "") }
         let sent = try await f.send("c1", text: "hello")
