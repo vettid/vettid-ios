@@ -68,16 +68,26 @@ public struct ConversationRoute: View {
     private let attachments: (any AttachmentsRepository)?
     private let calls: ConversationCalls?
     private let host: MessagesHost
+    private let isLocked: @MainActor () -> Bool
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
+    // The covers over the app, read here too: a chat opened under one learns of it at once (the screen's own report comes
+    // before this model exists).
+    @Environment(\.vettIDCovered) private var covered
+    @Environment(\.vettIDLocked) private var locked
+    @Environment(\.vettIDOverlaid) private var overlaid
+    @Environment(\.vettIDCallScreenShown) private var callScreen
+    @Environment(\.vettIDMoveHold) private var moveHold
     @State private var model: ConversationViewModel?
 
     /// [attachments]: the photos (VAULT-MESSAGING §10.5.1); nil offers none. [calls]: the app's calls (the Call action and the
     /// call lines); nil offers none.
     public init(
         _ connectionID: String, messages: any MessagesRepository, connections: any ConnectionsRepository,
-        attachments: (any AttachmentsRepository)? = nil, calls: ConversationCalls? = nil, host: MessagesHost
+        attachments: (any AttachmentsRepository)? = nil, calls: ConversationCalls? = nil, host: MessagesHost,
+        isLocked: @escaping @MainActor () -> Bool = { false }
     ) {
+        self.isLocked = isLocked
         self.connectionID = connectionID
         self.messages = messages
         self.connections = connections
@@ -90,9 +100,11 @@ public struct ConversationRoute: View {
         ConversationScreen(state: model?.state ?? ConversationState(connectionID: connectionID), actions: actions)
             .onAppear {
                 let m = model ?? ConversationViewModel(
-                    connectionID: connectionID, messages: messages, connections: connections, attachments: attachments, calls: calls
+                    connectionID: connectionID, messages: messages, connections: connections, attachments: attachments, calls: calls,
+                    isLocked: isLocked
                 )
                 model = m
+                m.setCovered(covered || locked || moveHold, overlaid: overlaid || callScreen)
                 m.setForeground(scenePhase == .active)
                 m.setShown(true)
             }
@@ -135,6 +147,7 @@ public struct ConversationRoute: View {
         p.onPicked = { m.onPicked($0) }
         p.onShot = { m.onShot($0) }
         p.onCloseCamera = { m.stopCapture() }
+        p.onPicking = { m.setPicking($0) }
         p.onCaption = { m.setPhotoCaption($0) }
         p.onSend = { m.sendPhotos() }
         p.onCancel = { m.cancelPhotos() }

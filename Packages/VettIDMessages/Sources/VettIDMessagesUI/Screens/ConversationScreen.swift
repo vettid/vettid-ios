@@ -55,6 +55,7 @@ public struct ConversationScreen: View {
     @Environment(\.vettIDLocked) private var locked
     @Environment(\.vettIDOverlaid) private var overlaid
     @Environment(\.vettIDCallScreenShown) private var callScreen
+    @Environment(\.vettIDMoveHold) private var moveHold
     let state: ConversationState
     let actions: ConversationActions
 
@@ -138,7 +139,7 @@ public struct ConversationScreen: View {
             }
         }
         // On the screen, not its body: the body swaps loading, empty and the list, and would lose track of being shown.
-        .onChange(of: Covers(app: covered || locked, over: overlaid || callScreen), initial: true) { _, now in
+        .onChange(of: Covers(app: covered || locked || moveHold, over: overlaid || callScreen), initial: true) { _, now in
             actions.onCovered(now.app, now.over)
         }
         .announcesArrivals(state, name: isolated, covered: photoCover)

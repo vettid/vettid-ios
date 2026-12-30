@@ -34,8 +34,9 @@ public protocol MessagesRepository: AnyObject, Observable, Sendable {
     @discardableResult
     func send(_ connectionID: String, text: String) async throws -> MessageInfo
 
-    /// Marks every unread incoming message of the conversation read (the vault sends read receipts).
-    func markRead(_ connectionID: String) async throws
+    /// Marks every unread incoming message of the conversation read (the vault sends read receipts). [seeable] is asked again
+    /// before each message: once it says no, the rest is left unread (as vettid-android re-asks per message).
+    func markRead(_ connectionID: String, while seeable: @MainActor () -> Bool) async throws
 
     /// Deletes a message on this vault only (the connection keeps its copy).
     func delete(_ connectionID: String, messageID: String) async throws

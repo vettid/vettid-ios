@@ -468,7 +468,9 @@ public struct AppShell: View {
             if let messages, let connections {
                 ConversationRoute(
                     id, messages: messages, connections: connections, attachments: attachments, calls: calls?.conversation,
-                    host: messagesHost
+                    host: messagesHost,
+                    // The lock read live: it can come in the update that brings the app to the front.
+                    isLocked: { [appLock] in appLock.state == .locked || appLock.state == .pending }
                 )
             }
         case .newMessage:

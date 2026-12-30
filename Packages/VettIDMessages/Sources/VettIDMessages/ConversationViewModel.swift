@@ -185,15 +185,29 @@ public final class ConversationViewModel {
     @ObservationIgnored private var appCovered = false
     /// The member's own daily check or the call window is over the app.
     @ObservationIgnored private var overlaid = false
+    /// Whether the app lock covers the app, read live: the lock can come in the update that brings the app to the front, a
+    /// view update before the screen tells (``setCovered(_:overlaid:)``).
+    @ObservationIgnored private let isLocked: @MainActor () -> Bool
+    /// The system's photo picker is open over the chat (it runs outside the app and does not tell the screen it is covered).
+    @ObservationIgnored private var picking = false
     var local: ConversationState {
-        didSet { reportHeldDisplayed() }
+        // The camera, the prepared photos or a call going on are covers: when one goes, what came meanwhile is counted. Only a
+        // change of those asks for a mark (a keystroke or a history read does not retry a failed one).
+        didSet {
+            reportHeldDisplayed()
+            let now = local
+            if oldValue.capturing != now.capturing || (oldValue.photoDraft == nil) != (now.photoDraft == nil)
+                || oldValue.callAvailability != now.callAvailability { markRead() }
+        }
     }
 
     /// [attachments]: the photos of the conversation (VAULT-MESSAGING §10.5.1); nil offers none.
     public init(
         connectionID: String, messages: any MessagesRepository, connections: any ConnectionsRepository,
-        attachments: (any AttachmentsRepository)? = nil, calls: ConversationCalls? = nil, historyAgain: Duration = .seconds(2)
+        attachments: (any AttachmentsRepository)? = nil, calls: ConversationCalls? = nil, historyAgain: Duration = .seconds(2),
+        isLocked: @escaping @MainActor () -> Bool = { false }
     ) {
+        self.isLocked = isLocked
         self.connectionID = connectionID
         self.calls = calls
         self.historyAgain = historyAgain
@@ -314,12 +328,21 @@ public final class ConversationViewModel {
         appCovered = on
         overlaid = over
         reportHeldDisplayed()
+        markRead()
+    }
+
+    /// The system's photo picker opened over the chat, or closed.
+    public func setPicking(_ on: Bool) {
+        picking = on
+        reportHeldDisplayed()
+        markRead()
     }
 
     /// Rows can be seen: the screen is shown, the app in the foreground, and nothing covers it (the app lock, the owner check,
-    /// the camera, the prepared photos, a call). ``ConversationArrivals`` checks most of these (not the member's own daily check or the call window).
+    /// the camera, the photo picker, the prepared photos, a call). ``ConversationArrivals`` checks most of these (not the member's own daily check or the call window).
     private var seeable: Bool {
-        shown && foreground && !appCovered && !overlaid && !local.capturing && local.photoDraft == nil && local.callAvailability != .inCall
+        shown && foreground && !appCovered && !overlaid && !picking && !isLocked()
+            && !local.capturing && local.photoDraft == nil && local.callAvailability != .inCall
     }
 
     /// The app came to the foreground or left it.
@@ -330,14 +353,27 @@ public final class ConversationViewModel {
     }
 
     /// Marks the unread incoming messages read, one call at a time (as vettid-android's collector): unread messages that
-    /// arrive meanwhile are marked after it; a failure waits for the next arrival or showing.
+    /// arrive meanwhile are marked after it; a failure waits for the next arrival or showing. Only while the chat can be seen
+    /// (``seeable``): a message nobody could see is not "Read" to the sender. When a cover goes, what came meanwhile is marked
+    /// then (every change of a cover comes here). Messages scrolled out of view count as read once the chat is seen, as on
+    /// vettid-android.
     private func markRead() {
-        guard shown, foreground, !marking, !unreadIDs.isEmpty else { return }
+        guard seeable, !unreadIDs.isEmpty else { return }
+        // A mark is under way: a cover that went meanwhile may have stopped it, or it may fail; one more after it.
+        if marking {
+            markAgain = true
+            return
+        }
         marking = true
         markAgain = false
         let (messages, id) = (messages, connectionID)
         work.launch { [weak self] in
-            try? await messages.markRead(id)
+            // A cover that came after the call was decided and before it starts: nothing is marked; the cover going marks.
+            guard self?.seeable == true else {
+                self?.marking = false
+                return
+            }
+            try? await messages.markRead(id, while: { [weak self] in self?.seeable == true })
             guard let self else { return }
             marking = false
             if markAgain {

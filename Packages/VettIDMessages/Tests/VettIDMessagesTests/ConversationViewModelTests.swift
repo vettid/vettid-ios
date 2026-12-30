@@ -306,6 +306,8 @@ final class SlowReads: MessagesRepository {
     var connections: [ConnectionInfo] = []
     var allChatsLoaded = true
     var byConnection: [String: [MessageInfo]] = [:]
+    /// The next mark that is released fails after its wait.
+    var failNext = false
     private(set) var started = 0
     private(set) var maxConcurrent = 0
     @ObservationIgnored private var running = 0
@@ -324,15 +326,20 @@ final class SlowReads: MessagesRepository {
     func displayed(_ connectionID: String, ids: some Collection<String>) {}
     func deleteConversation(_ seen: SeenConversation) async throws {}
 
-    func markRead(_ connectionID: String) async throws {
+    func markRead(_ connectionID: String, while seeable: @MainActor () -> Bool) async throws {
         started += 1
         running += 1
         maxConcurrent = max(maxConcurrent, running)
         let marked = messages(connectionID).map(\.messageID)
         await withCheckedContinuation { waiting.append($0) }
+        if failNext {
+            failNext = false
+            running -= 1
+            throw VaultFailure(.network)
+        }
         byConnection[connectionID] = messages(connectionID).map { m in
             var r = m
-            if !m.outgoing, marked.contains(m.messageID) { r.read = true }
+            if !m.outgoing, marked.contains(m.messageID), seeable() { r.read = true }
             return r
         }
         running -= 1

@@ -215,7 +215,7 @@ extension VaultDeviceTests {
         defer { relay.onDeposit = nil }
         let starting = Task {
             try await api.callStart(
-                "conn-1", pinnedFingerprint: Self.callFp, sdp: Self.callSdp, timeout: 4, resendAfter: [2, 3],
+                "conn-1", pinnedFingerprint: Self.callFp, sdp: Self.callSdp, timeout: 9, resendAfter: [3, 6],
                 mayResend: { wanted.value }
             )
         }

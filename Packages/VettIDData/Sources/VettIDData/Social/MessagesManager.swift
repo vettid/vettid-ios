@@ -128,6 +128,8 @@ public final class MessagesManager: MessagesRepository {
         above[connectionID] = nil
         oldestPage[connectionID] = nil
         pendingReceipts.removeAll { $0.connectionID == connectionID }
+        // Its photos and thumbnails leave memory too, a fetch on its way keeps nothing.
+        conversationDeleted(connectionID, [])
     }
 
     /// The connections whose chats are read: the active ones, then those out of reach (`stale`), so that a chat out of reach
@@ -271,6 +273,9 @@ public final class MessagesManager: MessagesRepository {
         let start = fresh ? MessagePaging() : paging[connectionID] ?? MessagePaging()
         let merged = MessagePages.newest(list, nextBefore: page.nextBefore, current: messages(connectionID), paging: start, known: known)
         write(connectionID, merged, list, later: paging[connectionID] != nil)
+        // Messages deleted on another device are gone from the list: their photos and thumbnails leave memory, the others stay.
+        let kept = Set(merged.messages.map(\.messageID))
+        if !known.isSubset(of: kept) { conversationDeleted(connectionID, kept) }
         return true
     }
 
@@ -329,17 +334,21 @@ public final class MessagesManager: MessagesRepository {
     /// `message.delete` sends no event) is dropped here and the others go on (chosen; not in the spec: vettid-android
     /// stops at it). Each read goes through [ops] again (nothing goes to a vault whose lock is pending), and none once the
     /// vault was locked or the conversation forgotten meanwhile: no read receipt is sent then.
-    public func markRead(_ connectionID: String) async throws {
+    public func markRead(_ connectionID: String, while seeable: @MainActor () -> Bool) async throws {
         let unread = messages(connectionID).filter { !$0.outgoing && !$0.read }
         guard !unread.isEmpty else { return }
         let g = mark(connectionID)
         for m in unread {
-            guard holds(g, connectionID) else { return }
+            guard holds(g, connectionID), seeable() else { return }
             do {
                 try await guarded { try await ops().messageRead(connectionID, messageID: m.messageID) }
                 if holds(g, connectionID) { patch(connectionID, m.messageID) { $0.read = true } }
             } catch let f as VaultFailure where f.kind == .notFound {
-                if holds(g, connectionID) { byConnection[connectionID]?.removeAll { $0.messageID == m.messageID } }
+                if holds(g, connectionID) {
+                    byConnection[connectionID]?.removeAll { $0.messageID == m.messageID }
+                    // Deleted on another device: its photo and thumbnail leave memory, the others stay.
+                    conversationDeleted(connectionID, Set(messages(connectionID).map(\.messageID)))
+                }
             }
         }
     }

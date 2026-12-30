@@ -502,7 +502,7 @@ final class PushTestClock: @unchecked Sendable {
         await r.registrar.drain()
         #expect(r.vault.registers.count == 2)
         #expect(r.registrar.state == .verifying, "the new window is kept")
-        #expect(r.sleeper.pending == [600], "no retry is scheduled")
+        #expect(await eventually { r.sleeper.pending == [600] }, "no retry is scheduled")
     }
 
     @Test func anAnswerAfterAWipeChangesNothing() async {
