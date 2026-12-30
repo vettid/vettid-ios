@@ -85,19 +85,18 @@ struct VaultRecord: Codable, Sendable {
     /// When the device last queued `hs.confirm` (ms): it queues one again 12 days later while its current epoch is not
     /// its confirmed one (0.88.1, "`hs.confirm` again").
     var confirmAtMs: Int64?
-    /// The links of the vault's identity this device has followed (`identity.rotate` or a rekey's `rotations`), the oldest
-    /// first, at most ``VaultDevice/maxFollowedLinks``: so that links it already followed are skipped when they come again
-    /// (VAULT-MESSAGING §3.4.1 "A device or agent and its vault's links"), and a second, different successor of a key it
-    /// left is refused. Optional, as a state written before has none.
+    /// The links of the vault's identity this device followed since pairing (`identity.rotate` or a rekey's `rotations`),
+    /// oldest first, uncapped: links already followed are skipped when they come again, and no new link leads to a key in it
+    /// that was left (VAULT-MESSAGING §3.4.1 "A device or agent and its vault's links"). Optional: a state written before has
+    /// none.
     var followedLinks: [FollowedLink]?
-    /// Every identity key of the vault this device followed it away from (base64), uncapped: such a key never comes back.
-    var leftKeys: [String]?
 }
 
-/// One link of the vault's identity followed: `old` to `new`, both standard base64.
+/// One link of the vault's identity followed: its old and new `ik` and the KEM key it announced, standard base64.
 struct FollowedLink: Codable, Sendable, Equatable {
     let old: String
     let new: String
+    let kem: String
 }
 
 /// A responder awaiting `hs.fin` (its export, base64) and when it began; the inner id of the `hs.init` it answers and the

@@ -524,11 +524,20 @@ extension VaultDevice {
         }
     }
 
+    /// An `identity.rotate` (§3.4): its `rotations` (the links before `rotation`, S8; an empty list reads as absent) and
+    /// `rotation` are resolved as a rekey's links are, from the stored ik. The last of `rotations` must be `rotation`
+    /// itself, else it is refused and nothing moves.
     func followRotation(_ o: JsonObject) throws {
         let r = try Rotation.parse(try o.obj("rotation"))
+        var chain = [r]
+        if let arr = try o.optArray("rotations"), !arr.isEmpty {
+            guard arr.count <= 32 else { throw CryptoError.format("rotations") }
+            chain = try arr.map { try Rotation.parse(try $0.asObject()) }
+            guard chain.last?.marshal() == r.marshal() else { throw CryptoError.format("rotations") }
+        }
         try mem.withLock {
             guard st.vault != nil else { return }
-            adoptVaultLinksLocked(try resolveVaultLinksLocked([r]))
+            adoptVaultLinksLocked(try resolveVaultLinksLocked(chain))
         }
     }
 

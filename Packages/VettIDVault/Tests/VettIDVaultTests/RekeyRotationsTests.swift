@@ -177,61 +177,137 @@ extension VaultDeviceTests {
         try await expectConfirm(v, r2.epoch)
     }
 
-    /// The vector's cases with a state to start from (`known`): the device is seeded with what the file says it followed, and
-    /// the verdict and the refusal are the file's. `identity_rotate.json` is the one VettIDCrypto checks (SOURCE.md there).
-    @Test func theVectorsCasesWithKnownLinksGiveTheFilesVerdicts() async throws {
+    private struct VectorCase {
+        let c: JsonObject
+        let name: String
+        let start: String
+        let links: [Rotation]
+        let known: [Rotation]
+    }
+
+    private func vectorCases(_ names: [String]) throws -> (cases: [VectorCase], kems: [String: String]) {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("VettIDCrypto/Tests/VettIDCryptoTests/Resources/vectors/identity_rotate.json")
         let doc = try StrictJson.parseObject(Array(try Data(contentsOf: url)))
-        let keys = try doc.array("keys").map { try $0.asObject() }
-        let cases = try doc.array("cases").map { try $0.asObject() }
-        let names = ["missed_links", "back_to_earlier_key", "unfollowed_leading_links", "conflict_after_known", "conflict"]
-        for name in names {
-            let c = try #require(try cases.first { try $0.string("name") == name })
-            let (d, _) = try await pairedDevice()
-            let start = try c.string("start_ik_b64")
-            let kemB64 = try #require(try keys.first { try $0.string("ik_b64") == start }).string("kem_b64")
-            let known = try (c.optArray("known") ?? []).map { try Rotation.parse(try $0.asObject()) }
-            d.mem.withLock {
-                d.st.vault?.ik = start
-                d.st.vault?.kem = kemB64
-                d.st.vault?.followedLinks = known.map { FollowedLink(old: Base64s.encodeStd($0.oldIk), new: Base64s.encodeStd($0.newIk)) }
-                d.st.vault?.leftKeys = known.map { Base64s.encodeStd($0.oldIk) }
+        var kems: [String: String] = [:]
+        for k in try doc.array("keys") {
+            let o = try k.asObject()
+            kems[try o.string("ik_b64")] = try o.string("kem_b64")
+        }
+        let all = try doc.array("cases").map { try $0.asObject() }
+        let cases = try names.map { name -> VectorCase in
+            let c = try #require(try all.first { try $0.string("name") == name })
+            func rots(_ k: String) throws -> [Rotation] { try (c.optArray(k) ?? []).map { try Rotation.parse(try $0.asObject()) } }
+            return VectorCase(c: c, name: name, start: try c.string("start_ik_b64"), links: try rots("rotations"), known: try rots("known"))
+        }
+        return (cases, kems)
+    }
+
+    private func seeded(_ vc: VectorCase, _ kems: [String: String]) async throws -> VaultDevice {
+        let (d, _) = try await pairedDevice()
+        d.mem.withLock {
+            d.st.vault?.ik = vc.start
+            d.st.vault?.kem = kems[vc.start] ?? ""
+            d.st.vault?.followedLinks = vc.known.map {
+                FollowedLink(old: Base64s.encodeStd($0.oldIk), new: Base64s.encodeStd($0.newIk), kem: Base64s.encodeStd($0.newKem.bytes))
             }
-            let links = try (c.optArray("rotations") ?? []).map { try Rotation.parse(try $0.asObject()) }
+        }
+        return d
+    }
+
+    private static let vectorNames = ["missed_links", "back_to_earlier_key", "unfollowed_leading_links", "conflict_after_known", "conflict"]
+    private static let vectorWhy = ["back_to_earlier_key": "rollback", "unfollowed_leading_links": "rotation chain", "conflict_after_known": "second successor"]
+
+    /// The vector's cases with a state to start from (`known`): the device is seeded with what the file says it followed, and
+    /// the verdict and the refusal are the file's. `identity_rotate.json` is the one VettIDCrypto checks (SOURCE.md there).
+    @Test func theVectorsCasesWithKnownLinksGiveTheFilesVerdicts() async throws {
+        let (cases, kems) = try vectorCases(Self.vectorNames)
+        for vc in cases {
+            let (c, name, start, links) = (vc.c, vc.name, vc.start, vc.links)
+            let d = try await seeded(vc, kems)
             if try c.bool("valid") {
                 let r = try d.mem.withLock { try d.resolveVaultLinksLocked(links) }
                 #expect(Base64s.encodeStd(r.ik) == (try c.string("final_ik_b64")), "\(name)")
                 #expect(r.kem.map { Base64s.encodeStd($0.bytes) } == (try c.string("final_kem_b64")), "\(name)")
                 continue
             }
-            let library = try c.string("refusal") == "library"
-            let kind: CryptoError.Kind = library ? .signature : .protocolViolation
+            let kind: CryptoError.Kind = try c.string("refusal") == "library" ? .signature : .protocolViolation
             if name == "conflict" {
                 // Follow the first statement, then the second successor of key 0 arrives.
                 try d.mem.withLock { d.adoptVaultLinksLocked(try d.resolveVaultLinksLocked(links)) }
                 let second = try Rotation.parse(try c.obj("second_statement"))
                 expectKind(kind, "second successor") { _ = try d.mem.withLock { try d.resolveVaultLinksLocked([second]) } }
             } else {
-                let why = ["back_to_earlier_key": "rollback", "unfollowed_leading_links": "rotation chain", "conflict_after_known": "second successor"]
-                expectKind(kind, try #require(why[name])) { _ = try d.mem.withLock { try d.resolveVaultLinksLocked(links) } }
+                expectKind(kind, try #require(Self.vectorWhy[name])) { _ = try d.mem.withLock { try d.resolveVaultLinksLocked(links) } }
             }
-            #expect(try d.mem.withLock { try d.st.vault.map { $0.ik } } == (name == "conflict" ? Base64s.encodeStd(links[0].newIk) : start), "\(name): no key moved")
+            let moved = try d.mem.withLock { try d.st.vault.map { $0.ik } }
+            #expect(moved == (name == "conflict" ? Base64s.encodeStd(links[0].newIk) : start), "\(name): no key moved")
         }
     }
 
-    /// The cap on the pairs kept never lets a key the device left come back.
-    @Test func aKeyLeftIsRefusedAfterMoreFollowsThanThePairsKept() async throws {
+    /// The same cases through an `identity.rotate` that carries them: `rotation` is the last statement, `rotations` all.
+    @Test func theVectorsCasesThroughAnIdentityRotateGiveTheSameVerdicts() async throws {
+        let (cases, kems) = try vectorCases(Self.vectorNames)
+        for vc in cases {
+            let (c, name) = (vc.c, vc.name)
+            let d = try await seeded(vc, kems)
+            func body(_ chain: [Rotation]) throws -> JsonObject {
+                let last = try #require(chain.last).marshal()
+                return try StrictJson.parseObject(Array(#"{"rotation":\#(last),"rotations":[\#(chain.map { $0.marshal() }.joined(separator: ","))]}"#.utf8))
+            }
+            if try c.bool("valid") {
+                try d.followRotation(try body(vc.links))
+                #expect(d.mem.withLock { d.st.vault?.ik } == (try c.string("final_ik_b64")), "\(name)")
+                #expect(d.mem.withLock { d.st.vault?.kem } == (try c.string("final_kem_b64")), "\(name)")
+                continue
+            }
+            if name == "conflict" {
+                try d.followRotation(try body(vc.links))
+                let second = try Rotation.parse(try c.obj("second_statement"))
+                #expect(throws: CryptoError.self, "\(name)") { try d.followRotation(try body([second])) }
+                #expect(d.mem.withLock { d.st.vault?.ik } == Base64s.encodeStd(vc.links[0].newIk), "\(name): no key moved")
+            } else {
+                #expect(throws: CryptoError.self, "\(name)") { try d.followRotation(try body(vc.links)) }
+                #expect(d.mem.withLock { d.st.vault?.ik } == vc.start, "\(name): no key moved")
+            }
+        }
+    }
+
+    @Test func anIdentityRotateCarriesTheLinksOfOneTheDeviceMissed() async throws {
+        let (d, v) = try await pairedDevice()
+        let (k1, k2, k3) = (try NextKey(), try NextKey(), try NextKey())
+        let (l01, l12, l23) = (try link(v.ik, k1), try link(k1.ik, k2), try link(k2.ik, k3))
+        func msg(_ last: Rotation, _ all: [Rotation]) throws -> RelayMessage {
+            try v.seal("identity.rotate", #"{"rotation":\#(last.marshal()),"rotations":[\#(all.map { $0.marshal() }.joined(separator: ","))]}"#)
+        }
+        // The first identity.rotate (0 to 1) never came; the next carries both links.
+        try await d.handle(try msg(l12, [l01, l12]))
+        #expect(try d.vaultIdentityKey() == k2.ik.publicKey)
+        // The last of rotations must be rotation: refused, nothing moves.
+        try await d.handle(try msg(l23, [l12, l01]))
+        try await d.handle(try msg(l01, [l01, l12, l23]))
+        try await d.handle(try msg(l23, [l12]))
+        #expect(try d.vaultIdentityKey() == k2.ik.publicKey)
+        // A repeat of what was followed changes nothing; an empty list reads as absent.
+        try await d.handle(try msg(l12, [l01, l12]))
+        #expect(try d.vaultIdentityKey() == k2.ik.publicKey)
+        try await d.handle(try msg(l23, []))
+        #expect(try d.vaultIdentityKey() == k3.ik.publicKey)
+        #expect(d.mem.withLock { d.st.vault?.followedLinks?.count } == 3)
+    }
+
+    /// The record is uncapped: a key left never comes back, however many follows came after.
+    @Test func aKeyLeftIsRefusedAfterManyFollows() async throws {
         let (d, v) = try await pairedDevice()
         var old = v.ik
-        for _ in 0..<(VaultDevice.maxFollowedLinks + 2) {
+        for _ in 0..<70 {
             let next = try NextKey()
             let l = try link(old, next)
             try d.mem.withLock { d.adoptVaultLinksLocked(try d.resolveVaultLinksLocked([l])) }
             old = next.ik
         }
-        #expect(d.mem.withLock { d.st.vault?.followedLinks?.count } == VaultDevice.maxFollowedLinks)
+        #expect(d.mem.withLock { d.st.vault?.followedLinks?.count } == 70)
         let back = try Rotation.create(old: old, new: v.ik, newKem: v.kem.publicKey)
         expectKind(.protocolViolation, "rollback") { _ = try d.mem.withLock { try d.resolveVaultLinksLocked([back]) } }
     }
