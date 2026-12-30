@@ -41,12 +41,9 @@ extension VaultDevice {
         for l in links {
             if let p = previousNew, p != l.oldIk { throw CryptoError.signature("rotation chain") }
             previousNew = l.newIk
-            let old = Self.b64(l.oldIk), new = Self.b64(l.newIk)
+            let (old, new) = (Self.b64(l.oldIk), Self.b64(l.newIk))
             if fresh.isEmpty {
-                if followed.contains(FollowedLink(old: old, new: new)) { continue }
-                if followed.contains(where: { $0.old == old }) { throw CryptoError.protocolViolation("second successor") }
-                if l.newIk == stored { continue }
-                guard l.oldIk == stored else { throw CryptoError.signature("rotation chain") }
+                if try Self.alreadyFollowed(l, stored: stored, followed) { continue }
             } else if followed.contains(where: { $0.old == old }) {
                 throw CryptoError.protocolViolation("second successor")
             }
@@ -55,6 +52,18 @@ extension VaultDevice {
             left.insert(old)
         }
         return ResolvedLinks(ik: fresh.last?.newIk ?? stored, kem: fresh.last?.newKem, fresh: fresh)
+    }
+
+    /// Whether a leading link was followed before and is skipped: it is one the device followed, or it leads to the `ik` the
+    /// device holds. One from a key the device left to another successor is refused; so is a first link that does not start
+    /// at the stored `ik`.
+    private static func alreadyFollowed(_ l: Rotation, stored: [UInt8], _ followed: [FollowedLink]) throws -> Bool {
+        let (old, new) = (b64(l.oldIk), b64(l.newIk))
+        if followed.contains(FollowedLink(old: old, new: new)) { return true }
+        if followed.contains(where: { $0.old == old }) { throw CryptoError.protocolViolation("second successor") }
+        if l.newIk == stored { return true }
+        guard l.oldIk == stored else { throw CryptoError.signature("rotation chain") }
+        return false
     }
 
     /// Takes over [r]: the vault's `ik` and KEM key move, its links are remembered, and every answer awaiting `hs.fin` that

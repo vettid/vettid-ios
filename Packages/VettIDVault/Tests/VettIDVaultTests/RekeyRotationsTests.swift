@@ -163,3 +163,5 @@ extension VaultDeviceTests {
         try await expectConfirm(v, r2.epoch)
     }
 }
+
+// swiftlint:enable line_length
