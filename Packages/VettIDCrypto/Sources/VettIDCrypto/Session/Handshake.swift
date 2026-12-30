@@ -497,6 +497,10 @@ public final class Responder: @unchecked Sendable {
         self.nR = nR
     }
 
+    /// The identity key sig_I of this handshake's `hs.fin` is verified under (the `hs.init`'s `from.ik`): the key an answer is
+    /// pinned to (§3.4.1 "A device or agent and its vault's links").
+    public var pinnedIk: [UInt8] { verifyIk }
+
     /// (recipient_kid, sender_kid) that hs.fin carries, for routing.
     public var kids: (recipient: Kid, sender: Kid) { (sched.kidI2R, sched.kidR2I) }
 

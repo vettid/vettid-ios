@@ -371,11 +371,22 @@ extension VaultDevice {
             let v = try requireVault()
             let pi = try PendingInit.openRekey(raw, current: ep, now: t)
             noteKeyTimeLocked(pi.inner.ts) // its ts passed checkTime; the keys' clock only
+            // §3.4.1 S8: the links of the rekey lead from the vault's stored ik (links already followed are skipped) to the
+            // key it signs with; nothing moves unless the whole `hs.init` is accepted.
+            var resolved: ResolvedLinks?
             let (resp, env) = try pi.respond(ResponderConfig(
                 identity: secrets.identity, pinnedSuite: v.suite, policy: .vaultToDevice, collectSender: sender,
                 recordRelayKey: try Base64s.decodeStd(v.relayPk), knownInitiatorIk: try Base64s.decodeStd(v.ik), now: t,
-                features: DeviceFeatures.all
+                features: DeviceFeatures.all,
+                rekeyChain: { links in
+                    let r = try self.resolveVaultLinksLocked(links)
+                    resolved = r
+                    return (r.ik, r.kem)
+                }
             ))
+            // Followed when answered (§3.4.1 "A device or agent and its vault's links"), in this write; the `hs.fin` applies
+            // nothing more.
+            if let resolved { adoptVaultLinksLocked(resolved, keeping: resp) }
             awaiting.append(Awaiting(resp: resp, createdMs: Self.ms(t), initID: initID, respBytes: env))
             unsavedResps.insert(ObjectIdentifier(resp))
             pruneAwaiting(t)
@@ -516,10 +527,8 @@ extension VaultDevice {
     func followRotation(_ o: JsonObject) throws {
         let r = try Rotation.parse(try o.obj("rotation"))
         try mem.withLock {
-            guard let v = st.vault else { return }
-            let (finalIk, kem) = try Rotation.resolveChain(try Base64s.decodeStd(v.ik), [r])
-            st.vault?.ik = Base64s.encodeStd(finalIk)
-            if let kem { st.vault?.kem = Base64s.encodeStd(kem.bytes) }
+            guard st.vault != nil else { return }
+            adoptVaultLinksLocked(try resolveVaultLinksLocked([r]))
         }
     }
 
