@@ -12,7 +12,7 @@ enum PinStrings {
     }
 
     static var securityCredentialBody: String {
-        String(localized: "settings_security_credential_body", defaultValue: "Password, rotation, backup, unlock window", bundle: .module)
+        String(localized: "settings_security_credential_body", defaultValue: "Password, keys, backup, unlock window", bundle: .module)
     }
 
     static var pinTitle: String {

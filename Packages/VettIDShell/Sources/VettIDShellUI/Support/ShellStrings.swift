@@ -81,17 +81,20 @@ enum ShellStrings {
         String(localized: "relay_refused_action", defaultValue: "Replace your vault's keys", bundle: .module)
     }
 
-    /// (Release R, ANDROID-PLAN "Transfer") The offer to rotate after a PIN or password change.
+    /// (Release R, ANDROID-PLAN "Transfer") The offer to replace the vault's keys after a PIN or password change.
     static var rotateOffer: String {
         String(
             localized: "rotate_offer",
-            defaultValue: "You can now rotate your vault's keys: every older copy of your credential stops working.",
+            defaultValue: """
+                Also replace your vault's keys? So an older copy of your vault, opened with your old PIN or password, \
+                can't be used to reach your connections. Your connections are told about your new keys.
+                """,
             bundle: .module
         )
     }
 
     static var rotateOfferAction: String {
-        String(localized: "rotate_offer_action", defaultValue: "Rotate now", bundle: .module)
+        String(localized: "rotate_offer_action", defaultValue: "Replace keys", bundle: .module)
     }
 
     static func drawerVersion(_ a0: String, _ a1: Int) -> String {

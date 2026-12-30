@@ -102,8 +102,8 @@ import VettIDVault
         #expect(ShellStrings.accountSharedProfile == "Shared profile")
         #expect(ShellStrings.accountSharedProfileBody == "Display name and what your connections see")
         #expect(ShellStrings.alarmBanner == "Your credential was presented by another device")
-        #expect(ShellStrings.rotateOffer == "You can now rotate your vault's keys: every older copy of your credential stops working.")
-        #expect(ShellStrings.rotateOfferAction == "Rotate now")
+        #expect(ShellStrings.rotateOffer.hasPrefix("Also replace your vault's keys? So an older copy of your vault"))
+        #expect(ShellStrings.rotateOfferAction == "Replace keys")
     }
 
     /// The lasting notice of a refused relay key (VAULT-MESSAGING 0.84.0 §3.4; NEW texts, for the owner's approval): its

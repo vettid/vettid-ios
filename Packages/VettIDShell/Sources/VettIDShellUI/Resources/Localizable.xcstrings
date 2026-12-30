@@ -887,7 +887,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "You can now rotate your vault's keys: every older copy of your credential stops working."
+            "value": "Also replace your vault's keys? So an older copy of your vault, opened with your old PIN or password, can't be used to reach your connections. Your connections are told about your new keys."
           }
         }
       }
@@ -898,7 +898,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Rotate now"
+            "value": "Replace keys"
           }
         }
       }

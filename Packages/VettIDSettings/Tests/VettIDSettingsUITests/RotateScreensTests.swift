@@ -14,7 +14,7 @@ import VettIDUI
 @MainActor
 @Suite struct RotateScreensTests {
     @Test func theTextsAreAndroids() {
-        #expect(CredentialStrings.rotate == "Rotate the credential key" && CredentialStrings.rotateSubmit == "Rotate now")
+        #expect(CredentialStrings.rotate == "Replace your vault's keys" && CredentialStrings.rotateSubmit == "Replace keys")
         #expect(CredentialStrings.alarmBody("Oct 4, 2026 at 12:00 PM", CredentialStrings.alarmPresenterOther)
             == "At Oct 4, 2026 at 12:00 PM, another device presented a copy of your Protean Credential. Your vault refused it and "
             + "froze credential use. Messaging, connections and your other items keep working.")
