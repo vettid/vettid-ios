@@ -16,6 +16,9 @@ extension VaultDevice {
         let kem: KemPublicKey?
         /// The links not followed before, in order.
         let fresh: [Rotation]
+        /// Every link was followed before, and the last of them ends at an earlier key than the one the device holds: the
+        /// chain is a late copy (§3.4.1: skipped links lead up to the key held).
+        var endsEarlier = false
     }
 
     private static func b64(_ b: [UInt8]) -> String { Base64s.encodeStd(b) }
@@ -45,14 +48,16 @@ extension VaultDevice {
             left.insert(old)
         }
         let kem = try fresh.last?.newKem ?? KemPublicKey.parse(try Base64s.decodeStd(v.kem))
-        return ResolvedLinks(ik: fresh.last?.newIk ?? stored, kem: kem, fresh: fresh)
+        let earlier = fresh.isEmpty && links.last?.newIk != stored
+        return ResolvedLinks(ik: fresh.last?.newIk ?? stored, kem: kem, fresh: fresh, endsEarlier: earlier)
     }
 
     /// A leading link: true when the device followed it (it is skipped); one from a key the device left to another successor
     /// is refused, and so is a first link that does not start at the stored `ik`.
     private static func followedBefore(_ l: Rotation, stored: [UInt8], _ followed: [FollowedLink], _ left: Set<String>) throws -> Bool {
         let old = b64(l.oldIk)
-        if followed.contains(where: { $0.old == old && $0.new == b64(l.newIk) }) { return true }
+        // Recorded when old_ik, new_ik and new_kem are all the same (§3.4); another KEM key is a second successor.
+        if followed.contains(where: { $0.old == old && $0.new == b64(l.newIk) && $0.kem == b64(l.newKem.bytes) }) { return true }
         if left.contains(old) { throw CryptoError.protocolViolation("second successor") }
         guard l.oldIk == stored else { throw CryptoError.signature("rotation chain") }
         return false

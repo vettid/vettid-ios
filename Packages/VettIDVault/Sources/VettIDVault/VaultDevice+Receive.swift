@@ -71,6 +71,10 @@ extension VaultDevice {
     /// A failed handling is undone: its message ids are forgotten, the entries it queued are taken out (and are no longer in
     /// flight: their deposit was dropped with the handling's work after the lock), the standing token it minted is forgotten
     /// (the redelivery issues one), and the rekey responders it made are dropped (their `hs.resp` never went out).
+    ///
+    /// Not undone: the vault's keys a rekey's links moved (``adoptVaultLinksLocked(_:keeping:)``). After a failed save the
+    /// followed key may stay in memory without the answer until the next save; the text allows it (a device may follow
+    /// without answering, §3.4.1 "A device or agent and its vault's links"), and the redelivered `hs.init` is answered.
     private func forgetHandling(_ before: HandlingStart) {
         mem.withLock {
             st.seen = before.seen
@@ -380,6 +384,8 @@ extension VaultDevice {
                 features: DeviceFeatures.all,
                 rekeyChain: { links in
                     let r = try self.resolveVaultLinksLocked(links)
+                    // Links all followed before must lead up to the key held: another `from.ik` is refused.
+                    if r.endsEarlier { throw CryptoError.protocolViolation("identity") }
                     resolved = r
                     return (r.ik, r.kem)
                 }
@@ -424,6 +430,9 @@ extension VaultDevice {
     /// and only the re-sending stops (saved; no second, different `hs.resp`; at worst the responder waits out
     /// ``handshakeTTL``). A responder restored from the file counts as attempted: its first deposit may have happened
     /// before the restart, so a refusal then leaves it until ``handshakeTTL`` too.
+    ///
+    /// An `hs.resp` being handed to the relay while the vault's `ik` moves is harmless: its answer is dropped with the move
+    /// (``adoptVaultLinksLocked(_:keeping:)``), so its `hs.fin` finds nothing.
     func depositResp(_ v: VaultRecord, _ r: Responder, since mark: Int? = nil) async {
         let id = ObjectIdentifier(r)
         if Task.isCancelled { return }
@@ -537,7 +546,10 @@ extension VaultDevice {
         }
         try mem.withLock {
             guard st.vault != nil else { return }
-            adoptVaultLinksLocked(try resolveVaultLinksLocked(chain))
+            let r = try resolveVaultLinksLocked(chain)
+            // A notice whose links were all followed and end at an earlier key is a late copy: ignored, nothing moves.
+            if r.endsEarlier { return }
+            adoptVaultLinksLocked(r)
         }
     }
 

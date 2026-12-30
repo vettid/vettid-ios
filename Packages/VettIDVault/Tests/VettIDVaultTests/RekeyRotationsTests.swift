@@ -11,18 +11,18 @@ import VettIDRelay
 /// `hs.init` is answered, and every answer pinned to another `ik` is dropped in the same write.
 extension VaultDeviceTests {
     /// A vault key after the fake vault's own: identity and KEM keys.
-    private struct NextKey {
+    struct NextKey {
         let ik = Ed25519PrivateKey.generate()
         let kem: KemPrivateKey
         init() throws { kem = try KemPrivateKey.generate() }
     }
 
-    private func link(_ old: Ed25519PrivateKey, _ new: NextKey) throws -> Rotation {
+    func link(_ old: Ed25519PrivateKey, _ new: NextKey) throws -> Rotation {
         try Rotation.create(old: old, new: new.ik, newKem: new.kem.publicKey)
     }
 
     /// The vault's rekey `hs.init` under its new keys, with [links].
-    private func rekey(_ v: FakeVault, _ d: VaultDevice, as key: NextKey, links: [Rotation], kem: KemPublicKey? = nil) throws -> Initiator {
+    func rekey(_ v: FakeVault, _ d: VaultDevice, as key: NextKey, links: [Rotation], kem: KemPublicKey? = nil) throws -> Initiator {
         try Initiator.create(InitiatorConfig(
             purpose: .rekey, ctx: "", identity: key.ik, staticKem: kem ?? key.kem.publicKey, relay: v.principal.relay, rotations: links,
             responderIk: d.identityKey, responderEk: nil, responderRelayKey: d.relayAddr.pk, current: v.keyring.current(),
@@ -30,11 +30,11 @@ extension VaultDeviceTests {
         ))
     }
 
-    private func rotate(_ v: FakeVault, _ l: Rotation) throws -> RelayMessage {
+    func rotate(_ v: FakeVault, _ l: Rotation) throws -> RelayMessage {
         try v.seal("identity.rotate", #"{"rotation":\#(l.marshal())}"#)
     }
 
-    private func finish(_ ini: Initiator, _ v: FakeVault, _ d: VaultDevice) async throws {
+    func finish(_ ini: Initiator, _ v: FakeVault, _ d: VaultDevice) async throws {
         let res = try ini.handleResp(try await relay.nextDeposit().payload, collectSender: d.relayAddr.pk, now: Date())
         v.keyring.activate(res.epoch, now: Date())
         try await d.handle(v.msg(res.fin))
@@ -106,7 +106,7 @@ extension VaultDeviceTests {
         #expect(try d.vaultIdentityKey() == k2.ik.publicKey)
     }
 
-    private func expectKind(_ kind: CryptoError.Kind, _ what: String, _ body: () throws -> Void) {
+    func expectKind(_ kind: CryptoError.Kind, _ what: String, _ body: () throws -> Void) {
         do {
             try body()
             Issue.record("\(what): nothing thrown")
