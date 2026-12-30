@@ -106,6 +106,17 @@ extension VaultDeviceTests {
         #expect(try d.vaultIdentityKey() == k2.ik.publicKey)
     }
 
+    private func expectKind(_ kind: CryptoError.Kind, _ what: String, _ body: () throws -> Void) {
+        do {
+            try body()
+            Issue.record("\(what): nothing thrown")
+        } catch let e as CryptoError {
+            #expect(e.kind == kind && "\(e)".contains(what), "\(what): \(e)")
+        } catch {
+            Issue.record("\(what): \(error)")
+        }
+    }
+
     @Test func aSecondDifferentSuccessorOfAKeyTheDeviceLeftIsRefused() async throws {
         let store = InMemoryDeviceStateStore()
         let (d, v) = try await pairedDevice(store: store)
@@ -118,6 +129,9 @@ extension VaultDeviceTests {
         #expect(await relay.noDeposit(within: 0.2))
         try await d.handle(try rotate(v, try link(v.ik, other)))
         #expect(try d.vaultIdentityKey() == stored)
+        // Refused as a second successor, and as nothing else.
+        let second = try link(v.ik, other)
+        expectKind(.protocolViolation, "second successor") { _ = try d.mem.withLock { try d.resolveVaultLinksLocked([second]) } }
         // Never back to a key already left.
         let back = try Rotation.create(old: k1.ik, new: v.ik, newKem: v.kem.publicKey)
         try await d.handle(try rotate(v, back))
@@ -161,6 +175,79 @@ extension VaultDeviceTests {
         v.keyring.activate(r2.epoch, now: Date())
         try await d.handle(v.msg(r2.fin))
         try await expectConfirm(v, r2.epoch)
+    }
+
+    /// The vector's cases with a state to start from (`known`): the device is seeded with what the file says it followed, and
+    /// the verdict and the refusal are the file's. `identity_rotate.json` is the one VettIDCrypto checks (SOURCE.md there).
+    @Test func theVectorsCasesWithKnownLinksGiveTheFilesVerdicts() async throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("VettIDCrypto/Tests/VettIDCryptoTests/Resources/vectors/identity_rotate.json")
+        let doc = try StrictJson.parseObject(Array(try Data(contentsOf: url)))
+        let keys = try doc.array("keys").map { try $0.asObject() }
+        let cases = try doc.array("cases").map { try $0.asObject() }
+        let names = ["missed_links", "back_to_earlier_key", "unfollowed_leading_links", "conflict_after_known", "conflict"]
+        for name in names {
+            let c = try #require(try cases.first { try $0.string("name") == name })
+            let (d, _) = try await pairedDevice()
+            let start = try c.string("start_ik_b64")
+            let kemB64 = try #require(try keys.first { try $0.string("ik_b64") == start }).string("kem_b64")
+            let known = try (c.optArray("known") ?? []).map { try Rotation.parse(try $0.asObject()) }
+            d.mem.withLock {
+                d.st.vault?.ik = start
+                d.st.vault?.kem = kemB64
+                d.st.vault?.followedLinks = known.map { FollowedLink(old: Base64s.encodeStd($0.oldIk), new: Base64s.encodeStd($0.newIk)) }
+                d.st.vault?.leftKeys = known.map { Base64s.encodeStd($0.oldIk) }
+            }
+            let links = try (c.optArray("rotations") ?? []).map { try Rotation.parse(try $0.asObject()) }
+            if try c.bool("valid") {
+                let r = try d.mem.withLock { try d.resolveVaultLinksLocked(links) }
+                #expect(Base64s.encodeStd(r.ik) == (try c.string("final_ik_b64")), "\(name)")
+                #expect(r.kem.map { Base64s.encodeStd($0.bytes) } == (try c.string("final_kem_b64")), "\(name)")
+                continue
+            }
+            let library = try c.string("refusal") == "library"
+            let kind: CryptoError.Kind = library ? .signature : .protocolViolation
+            if name == "conflict" {
+                // Follow the first statement, then the second successor of key 0 arrives.
+                try d.mem.withLock { d.adoptVaultLinksLocked(try d.resolveVaultLinksLocked(links)) }
+                let second = try Rotation.parse(try c.obj("second_statement"))
+                expectKind(kind, "second successor") { _ = try d.mem.withLock { try d.resolveVaultLinksLocked([second]) } }
+            } else {
+                let why = ["back_to_earlier_key": "rollback", "unfollowed_leading_links": "rotation chain", "conflict_after_known": "second successor"]
+                expectKind(kind, try #require(why[name])) { _ = try d.mem.withLock { try d.resolveVaultLinksLocked(links) } }
+            }
+            #expect(try d.mem.withLock { try d.st.vault.map { $0.ik } } == (name == "conflict" ? Base64s.encodeStd(links[0].newIk) : start), "\(name): no key moved")
+        }
+    }
+
+    /// The cap on the pairs kept never lets a key the device left come back.
+    @Test func aKeyLeftIsRefusedAfterMoreFollowsThanThePairsKept() async throws {
+        let (d, v) = try await pairedDevice()
+        var old = v.ik
+        for _ in 0..<(VaultDevice.maxFollowedLinks + 2) {
+            let next = try NextKey()
+            let l = try link(old, next)
+            try d.mem.withLock { d.adoptVaultLinksLocked(try d.resolveVaultLinksLocked([l])) }
+            old = next.ik
+        }
+        #expect(d.mem.withLock { d.st.vault?.followedLinks?.count } == VaultDevice.maxFollowedLinks)
+        let back = try Rotation.create(old: old, new: v.ik, newKem: v.kem.publicKey)
+        expectKind(.protocolViolation, "rollback") { _ = try d.mem.withLock { try d.resolveVaultLinksLocked([back]) } }
+    }
+
+    /// Every link already followed: no key moves, and the rekey's from.kem is still compared, with the stored one.
+    @Test func aRekeyOfLinksAllFollowedMustCarryTheStoredKem() async throws {
+        let (d, v) = try await pairedDevice()
+        let (k1, other) = (try NextKey(), try NextKey())
+        let l01 = try link(v.ik, k1)
+        try await d.handle(try rotate(v, l01))
+        let bad = try rekey(v, d, as: k1, links: [l01], kem: other.kem.publicKey)
+        try await d.handle(v.msg(bad.envelope))
+        #expect(await relay.noDeposit(within: 0.2))
+        let good = try rekey(v, d, as: k1, links: [l01])
+        try await d.handle(v.msg(good.envelope))
+        try await finish(good, v, d)
     }
 }
 

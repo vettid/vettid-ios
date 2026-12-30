@@ -90,6 +90,8 @@ struct VaultRecord: Codable, Sendable {
     /// (VAULT-MESSAGING §3.4.1 "A device or agent and its vault's links"), and a second, different successor of a key it
     /// left is refused. Optional, as a state written before has none.
     var followedLinks: [FollowedLink]?
+    /// Every identity key of the vault this device followed it away from (base64), uncapped: such a key never comes back.
+    var leftKeys: [String]?
 }
 
 /// One link of the vault's identity followed: `old` to `new`, both standard base64.
