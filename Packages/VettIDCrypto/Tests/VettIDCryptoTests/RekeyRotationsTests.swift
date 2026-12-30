@@ -5,6 +5,8 @@ import Testing
 /// A vault's rekey of this device carries its identity links (VAULT-MESSAGING §6.2, §3.4.1 S8), built from the shared
 /// vector `identity_rotate.json` (§3.4, §3.4.1).
 struct RekeyRotationsTests {
+    private static func text(_ b: [UInt8]) -> String { String(bytes: b, encoding: .utf8) ?? "" }
+    private func text(_ b: [UInt8]) -> String { Self.text(b) }
     private let now = Date(timeIntervalSince1970: 1_790_856_000)
 
     /// The vector's key `i`: identity and KEM keys from the seeds the file gives.
@@ -24,7 +26,8 @@ struct RekeyRotationsTests {
 
     private func principal(_ kem: KemPublicKey, ik: [UInt8]) throws -> Principal {
         let s = Ed25519PrivateKey.generate()
-        return Principal(ik: ik, kem: kem, relay: RelayAddr(url: "https://relay.vettid.org", mailbox: Mailbox.id(s.publicKey), pk: s.publicKey))
+        let relay = RelayAddr(url: "https://relay.vettid.org", mailbox: Mailbox.id(s.publicKey), pk: s.publicKey)
+        return Principal(ik: ik, kem: kem, relay: relay)
     }
 
     /// The marshaled body of an `hs.init` of [purpose] carrying [links].
@@ -35,8 +38,8 @@ struct RekeyRotationsTests {
             purpose: .reconnect, ctx: "ctx", from: try principal(kem, ik: ik), eph: try KemPrivateKey.generate().publicKey,
             token: tok, reconnectToken: tok, rotations: links
         )
-        let text = String(decoding: try init0.marshal(), as: UTF8.self)
-        let renamed = text.replacingOccurrences(of: #""purpose":"reconnect""#, with: #""purpose":"\#(purpose.rawValue)""#)
+        let marshaled = text(try init0.marshal())
+        let renamed = marshaled.replacingOccurrences(of: #""purpose":"reconnect""#, with: #""purpose":"\#(purpose.rawValue)""#)
         return Array(renamed.utf8)
     }
 
@@ -82,16 +85,16 @@ struct RekeyRotationsTests {
         let tooMany = chain32 + [try Self.links("single")[0]]
         // Our own marshal refuses 33 links; a vault's body that has them is built by hand and refused at the parse.
         expectCrypto(.format) { _ = try body(.rekey, tooMany, kem: k1.kem.publicKey, ik: k1.ik.publicKey) }
-        let ok = String(decoding: try body(.rekey, chain32, kem: k1.kem.publicKey, ik: k1.ik.publicKey), as: UTF8.self)
-        let link = String(decoding: try Self.links("single")[0].marshal().utf8.map { $0 }, as: UTF8.self)
+        let ok = text(try body(.rekey, chain32, kem: k1.kem.publicKey, ik: k1.ik.publicKey))
+        let link = try Self.links("single")[0].marshal()
         let many = ok.replacingOccurrences(of: #""rotations":["#, with: #""rotations":["# + link + ",")
         expectCrypto(.format) { _ = try HsInit.parse(Array(many.utf8)) }
         // An empty array: absent, and marshaled as absent.
-        let text = String(decoding: try body(.rekey, [], kem: k1.kem.publicKey, ik: k1.ik.publicKey), as: UTF8.self)
-        let empty = text.replacingOccurrences(of: #""suites":"#, with: #""rotations":[],"suites":"#)
+        let base = text(try body(.rekey, [], kem: k1.kem.publicKey, ik: k1.ik.publicKey))
+        let empty = base.replacingOccurrences(of: #""suites":"#, with: #""rotations":[],"suites":"#)
         let parsed = try HsInit.parse(Array(empty.utf8))
         #expect(parsed.rotations.isEmpty)
-        #expect(!String(decoding: try parsed.marshal(), as: UTF8.self).contains("rotations"))
+        #expect(!text(try parsed.marshal()).contains("rotations"))
         // Any other purpose with an empty array is refused as before.
         let conn = empty.replacingOccurrences(of: #""purpose":"rekey""#, with: #""purpose":"app""#)
         expectCrypto(.format) { _ = try HsInit.parse(Array(conn.utf8)) }
@@ -103,7 +106,9 @@ struct RekeyRotationsTests {
         let ik: Ed25519PrivateKey
         let kem: KemPrivateKey
         let relaySigner = Ed25519PrivateKey.generate()
-        var relay: RelayAddr { RelayAddr(url: "https://relay.vettid.org", mailbox: Mailbox.id(relaySigner.publicKey), pk: relaySigner.publicKey) }
+        var relay: RelayAddr {
+            RelayAddr(url: "https://relay.vettid.org", mailbox: Mailbox.id(relaySigner.publicKey), pk: relaySigner.publicKey)
+        }
     }
 
     private let policy = Policy.vaultToDevice
@@ -145,12 +150,11 @@ struct RekeyRotationsTests {
                 current: ve, policy: policy, now: now
             )
         )
-        let (r, resp) = try PendingInit.openRekey(i.envelope, current: de, now: now).respond(
-            ResponderConfig(
-                identity: device.ik, policy: policy, collectSender: vault.relaySigner.publicKey,
-                recordRelayKey: vault.relaySigner.publicKey, knownInitiatorIk: known, now: now, rekeyChain: chain
-            )
+        let cfg = ResponderConfig(
+            identity: device.ik, policy: policy, collectSender: vault.relaySigner.publicKey,
+            recordRelayKey: vault.relaySigner.publicKey, knownInitiatorIk: known, now: now, rekeyChain: chain
         )
+        let (r, resp) = try PendingInit.openRekey(i.envelope, current: de, now: now).respond(cfg)
         // hs.fin is signed under the new ik, and the device checks it under that key.
         let res = try i.handleResp(resp, collectSender: device.relaySigner.publicKey, now: now)
         _ = try r.handleFin(res.fin, collectSender: vault.relaySigner.publicKey, now: now)

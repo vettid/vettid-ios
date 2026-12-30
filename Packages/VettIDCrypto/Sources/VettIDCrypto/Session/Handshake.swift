@@ -294,10 +294,9 @@ public struct ResponderConfig {
     public let now: Date?
     /// (0.86.0, §5.3) The inner `features` list hs.resp carries; nil: none.
     public let features: [String]?
-    /// A rekey's `rotations` (§3.4.1 S8), resolved by the caller from what it keeps of the peer (§3.4.1 "A device or agent
-    /// and its vault's links"): the identity they lead to and, when a link was followed, the KEM key of the last one. It
-    /// must change nothing: the caller keeps what it resolved only if ``PendingInit/respond(_:)`` returns. Nil: the chain
-    /// is resolved from ``knownInitiatorIk`` with ``Rotation/resolveChain(_:_:)``.
+    /// A rekey's `rotations` (§3.4.1 S8) resolved by the caller: the identity they lead to and the last link's KEM key.
+    /// It changes nothing; the caller keeps its result only if ``PendingInit/respond(_:)`` returns. Nil: resolved from
+    /// ``knownInitiatorIk`` with ``Rotation/resolveChain(_:_:)``.
     public let rekeyChain: (([Rotation]) throws -> (ik: [UInt8], kem: KemPublicKey?))?
 
     public init(
@@ -409,8 +408,7 @@ public final class PendingInit: @unchecked Sendable {
         switch body.purpose {
         case .rekey:
             guard Ed25519.equalPublic(cfg.collectSender, cfg.recordRelayKey) else { throw CryptoError.protocolViolation("relay sender") }
-            // §3.4.1 S8: the links a rekey carries lead from the identity on record to from.ik (none: it is that identity).
-            // A link that does not verify, a chain that does not start there, or another final key: refused, no key moves.
+            // §3.4.1 S8: the links lead from the identity on record to from.ik (none: it is that identity).
             let resolved: (ik: [UInt8], kem: KemPublicKey?)
             if let chain = cfg.rekeyChain {
                 resolved = try chain(body.rotations)
@@ -608,4 +606,4 @@ public final class Responder: @unchecked Sendable {
             epochID: try o.base64("epoch_id", Suite.epochIDSize)
         )
     }
-}
+} // swiftlint:disable:this file_length
