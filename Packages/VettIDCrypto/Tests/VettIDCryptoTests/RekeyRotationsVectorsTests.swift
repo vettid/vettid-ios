@@ -2,7 +2,8 @@ import Foundation
 import Testing
 @testable import VettIDCrypto
 
-/// vettid-vault's `rekey_rotations.json` (VAULT-MESSAGING §6.5, §3.4.1 S8 and "A device or agent and its vault's links"):
+/// vettid-vault's `rekey_rotations.json` (VAULT-MESSAGING §6.5, §3.4.1 S8 and "A device or agent and its vault's
+/// links"):
 /// the vault's rekey of `handshake.json`'s session after its identity key changed, answered as the app does, byte for byte.
 /// The refused cases get no answer. A chain that returns to a left key is accepted here, as the file says
 /// (`library_valid`); VettIDVault's device refuses it (`RekeyRotationsVectorsTests` there).
@@ -20,7 +21,9 @@ struct RekeyRotationsVectorsTests {
     /// The app's side of `handshake.json`'s epoch: it was the initiator there.
     private func epoch() throws -> Epoch {
         let paired = try Timestamps.parseMillis(try hs.sub("inputs").str("ts"))
-        let sc = try Schedule.derive(ks: try hs.hex("K_s_hex"), ke: try hs.hex("K_e_hex"), th1: try hs.hex("th1_hex"), th: try hs.hex("th_hex"))
+        let sc = try Schedule.derive(
+            ks: try hs.hex("K_s_hex"), ke: try hs.hex("K_e_hex"), th1: try hs.hex("th1_hex"), th: try hs.hex("th_hex")
+        )
         return Epoch.from(sc, role: .initiator, suite: 2, policy: .vaultToDevice, now: paired)
     }
 
@@ -38,7 +41,13 @@ struct RekeyRotationsVectorsTests {
         }
     }
 
-    private func answer(_ c: JsonObject) throws -> (responder: Responder, resp: [UInt8], name: String) {
+    private struct Answer {
+        let responder: Responder
+        let resp: [UInt8]
+        let name: String
+    }
+
+    private func answer(_ c: JsonObject) throws -> Answer {
         let d = VectorDoc(o: c)
         let inp = try d.sub("inputs")
         let name = try c.string("name")
@@ -58,16 +67,20 @@ struct RekeyRotationsVectorsTests {
             rekeyChain: chain(stored: stored, known: try links(c, "responder_known"))
         )
         let (responder, resp) = try deterministic(try inp.hex("resp_encapsulation_randomness_hex")) { try pending.respond(cfg) }
-        return (responder, resp, name)
+        return Answer(responder: responder, resp: resp, name: name)
     }
 
     @Test func theCasesThatCompleteGiveTheVectorsBytesAndKeys() throws {
         let valid = try cases.filter { try $0.bool("valid") }
-        #expect(try valid.map { try $0.string("name") } == ["init_one_link", "init_two_links", "init_followed_then_new", "resp_one_link", "init_all_followed"])
+        #expect(
+            try valid.map { try $0.string("name") }
+                == ["init_one_link", "init_two_links", "init_followed_then_new", "resp_one_link", "init_all_followed"]
+        )
         let vaultRelay = try keys.sub("vault").b64("relay_pk_b64")
         for c in valid {
             let d = VectorDoc(o: c)
-            let (responder, resp, name) = try answer(c)
+            let a = try answer(c)
+            let (responder, resp, name) = (a.responder, a.resp, a.name)
             #expect(resp == (try d.b64("hs_resp_envelope_b64")), "\(name) hs.resp")
             if name != "resp_one_link" {
                 // The key hs.fin is verified under is the one the links reach (the answer is pinned to from.ik).
@@ -94,7 +107,8 @@ struct RekeyRotationsVectorsTests {
             "init_old_ik_without_links": .protocolViolation
         ]
         #expect(try refused.map { try $0.string("name") }
-            == ["init_broken_chain", "init_back_to_left_key", "init_from_ik_not_last", "init_from_kem_not_last", "init_old_ik_without_links"])
+            == ["init_broken_chain", "init_back_to_left_key", "init_from_ik_not_last", "init_from_kem_not_last",
+                "init_old_ik_without_links"])
         for c in refused {
             let name = try c.string("name")
             if try c.bool("library_valid") {
