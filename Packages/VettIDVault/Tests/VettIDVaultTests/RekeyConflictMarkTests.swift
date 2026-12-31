@@ -161,4 +161,19 @@ extension VaultDeviceTests {
         #expect(await relay.noDeposit(within: 0.2))
         #expect(record(d)?.rekeyRefusedMs != nil)
     }
+
+    /// The KEM key counts only when the rekey carries links (VAULT-MESSAGING §3.4: when `rotations` is non-empty, `from.kem` must
+    /// equal the chain's final `new_kem`): with none, the known ik and another KEM key is answered, and no clock starts.
+    @Test func aRekeyWithNoLinksAndAnotherKemKeyIsAnswered() async throws {
+        let (d, v) = try await pairedDevice()
+        let other = try NextKey()
+        let ini = try Initiator.create(InitiatorConfig(
+            purpose: .rekey, ctx: "", identity: v.ik, staticKem: other.kem.publicKey, relay: v.principal.relay,
+            responderIk: d.identityKey, responderEk: nil, responderRelayKey: d.relayAddr.pk, current: v.keyring.current(),
+            policy: .vaultToDevice, now: nil
+        ))
+        try await d.handle(v.msg(ini.envelope))
+        _ = try await relay.nextDeposit() // hs.resp
+        #expect(record(d)?.rekeyRefusedMs == nil)
+    }
 }
