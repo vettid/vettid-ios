@@ -52,7 +52,8 @@ stop-and-report item, never a skip.
   d2a7c02f45f0c652d3564aceb8a0a5fed7321fb9. `RekeyRotationsTests.swift` builds a vault's rekey from its keys and statements.
 - `rekey_rotations.json` (vettid-vault #452, VAULT-MESSAGING §6.5 and §3.4.1 S8 and "A device or agent and its vault's links"):
   copied 2026-12-31 from commit 4eeb1894ff6c9c4eb05577d64bcab2d32d164701 (`main`, the merge of #452, also the last commit
-  touching it). `RekeyRotationsVectorsTests.swift` answers its nine `init_*` cases and `resp_one_link` byte for byte;
+  touching it). `RekeyRotationsVectorsTests.swift` answers its five completing cases byte for byte and refuses the five
+  others (`hs.fin` is checked, not produced);
   VettIDVault's `RekeyRotationsVectorsTests.swift` runs the nine `init_*` cases through the device. `handshake.json`,
   `keys.json` and `identity_rotate.json` are unchanged at that commit (same hashes).
 - Each later PR adds the files it checks.
