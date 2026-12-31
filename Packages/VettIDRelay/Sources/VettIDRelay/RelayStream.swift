@@ -330,6 +330,9 @@ public struct MailboxCollector: Sendable {
     /// Called, with the round's send time on ``uptime``, after a long-poll round that was handed fewer messages than it asked for, each handled and acked: the mailbox was
     /// read to its end (a full batch may hide more). A WebSocket stream never says so (chosen; not in the spec).
     let onDrained: @Sendable (TimeInterval) -> Void
+    /// Called with a stream frame's `msg_id` and true when it is received, and with false once it was handled and acked: one
+    /// that is left unacked (``LeaveUnacked``) stays leased at the relay and is never closed.
+    let onLeased: @Sendable (String, Bool) -> Void
 
     public init(
         source: MailboxSource,
@@ -344,7 +347,8 @@ public struct MailboxCollector: Sendable {
         onRecovered: @escaping @Sendable () -> Void = {},
         onFailed: @escaping @Sendable (Error, Bool) -> Void = { _, _ in },
         onSent: @escaping @Sendable (TimeInterval?) -> Void = { _ in },
-        onDrained: @escaping @Sendable (TimeInterval) -> Void = { _ in }
+        onDrained: @escaping @Sendable (TimeInterval) -> Void = { _ in },
+        onLeased: @escaping @Sendable (String, Bool) -> Void = { _, _ in }
     ) {
         self.source = source
         self.mode = mode
@@ -359,6 +363,7 @@ public struct MailboxCollector: Sendable {
         self.onFailed = onFailed
         self.onSent = onSent
         self.onDrained = onDrained
+        self.onLeased = onLeased
     }
 
     /// Seconds since an arbitrary start, the phone's sleep included (`CLOCK_MONOTONIC`): the default ``uptime``.
@@ -527,8 +532,10 @@ public struct MailboxCollector: Sendable {
         for try await m in s.messages {
             onSent(nil)
             handed.set()
+            onLeased(m.msgID, true)
             guard try await handled(m, handle) else { continue }
             if !(await s.ack(m.msgID)) { try await source.ack(m.msgID) }
+            onLeased(m.msgID, false)
         }
     }
 

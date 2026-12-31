@@ -276,6 +276,43 @@ extension VaultDeviceTests {
         #expect(try #require(vault(d)?.rekeyRefusedMs) <= started + 1000)
     }
 
+    // MARK: the WebSocket probe
+
+    /// (Chosen; not in the spec.) A phone that streams never gets a short batch; once the unconfirmed clock is at a day and nothing
+    /// has marked the mailbox read to its end, one `wait=0` collect is made, when no stream message is unacked.
+    @Test func theProbeIsMadeOnlyForAStreamingPhoneWithADayOfRefusedRekeysAndNothingRead() async throws {
+        let clock = Box(Date()), up = Box<TimeInterval>(1000)
+        let store = InMemoryDeviceStateStore()
+        let cfg = DeviceConfig(
+            name: "phone", relayURL: relay.baseURL, transport: HTTPTransport(session: relay.server.session, sleep: { _ in }),
+            store: store, enrolledAttestation: .skipForTests, now: { clock.value }, collectMode: .webSocket, requestTimeout: 5, uptime: { up.value }
+        )
+        let (d, v) = try await pairedDevice(store: store, cfg: cfg)
+        let a = Aged(device: d, vault: v, clock: clock, store: store)
+        // No refused rekey: no probe. A long-poll phone: none either.
+        #expect(d.keysProbeDelay() == nil)
+        try await refuseOne(a)
+        let delay = try #require(d.keysProbeDelay())
+        #expect(delay > 23.9 * 3600 && delay <= 24 * 3600)
+        clock.value = clock.value.addingTimeInterval(25 * 3600)
+        #expect(d.keysProbeDelay() == 0)
+        let poller = try await aged()
+        try await refuseOne(poller)
+        poller.clock.value = poller.clock.value.addingTimeInterval(25 * 3600)
+        #expect(poller.device.keysProbeDelay() == nil)
+        // A stream message still unacked: the probe is not made as a proof, and does not count.
+        d.keysProbe.leased("01A", true)
+        #expect(await d.probeKeysDrained() == false)
+        #expect(d.vaultKeysNotice == nil)
+        // Handled and acked: its short batch counts.
+        relay.serveMailbox = true
+        d.keysProbe.leased("01A", false)
+        #expect(await d.probeKeysDrained() == true)
+        #expect(d.vaultKeysNotice == VaultKeysNotice.unconfirmed)
+        // Read to its end already: no probe is due.
+        #expect(d.keysProbeDelay() == nil)
+    }
+
     // MARK: a late hs.init that carries its links
 
     /// A late `hs.init` from a former key carrying links all followed before (`[K0 -> K1]`, the phone being at K2) counts as no

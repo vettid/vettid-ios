@@ -177,7 +177,7 @@ public final class VaultDevice: @unchecked Sendable {
     var pairingHeldFin: String?
     var pairingHeldEmitted = false
     let countedBroadcast = Broadcast<String>()
-    let reconnectBroadcast = Broadcast<Int>(), keysNoticeBroadcast = Broadcast<Void>() // the latter: ``keysNoticeTicks()``
+    let reconnectBroadcast = Broadcast<Int>(), keysNoticeBroadcast = Broadcast<Void>(), keysProbe = KeysProbe()
     /// How many times the collection came back (``relayReconnects()``).
     var reconnects = 0, collectCuts: (count: Int, sent: CollectSent?) = (0, nil), collectStreaming = false
     /// When the latest cut was noticed (uptime).
@@ -419,7 +419,7 @@ public final class VaultDevice: @unchecked Sendable {
             stopped = false
             if collector != nil, collectEnded == nil { return nil }
             collectEnded = nil
-            (collectRound, collectedAll, collectUnsure) = (collectRound + 1, false, cfg.uptime()) // begun again: nothing read yet
+            (collectRound, collectedAll, collectUnsure) = (collectRound + 1, false, cfg.uptime()); keysProbe.reset() // begun again
             return (collectRound, stops)
         }
         guard let (round, mark) = begin else { return }
@@ -457,7 +457,7 @@ public final class VaultDevice: @unchecked Sendable {
             collector = task
             return false
         }
-        if cancel { task.cancel() }
+        if cancel { task.cancel() } else { scheduleKeysProbe() }
     }
 
     /// A collect round succeeded after failed ones: the relay connection is back.
@@ -492,7 +492,7 @@ public final class VaultDevice: @unchecked Sendable {
             defer { (collector, collectSince, collectRound, collectStreaming) = (nil, nil, collectRound + 1, false) }
             return collector
         }
-        task?.cancel()
+        (task?.cancel(), keysProbe.cancel())
     }
 
     /// One long-poll round (tests and background refreshes).

@@ -26,6 +26,7 @@ extension VaultDevice {
         // answers to every other request. They are this call's own.
         await after.run()
         keysNoticeBroadcast.emit(())
+        scheduleKeysProbe()
     }
 
     private func handleLocked(_ m: RelayMessage) async throws {
