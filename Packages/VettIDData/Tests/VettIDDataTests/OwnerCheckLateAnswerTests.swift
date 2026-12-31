@@ -331,7 +331,7 @@ import VettIDVault
         #expect(await eventually { fake.statusCalls == 3 })
         old.open()
         let r = try await read.value
-        #expect(!r.fresh && m.estimate == 8)
+        #expect(!r.fresh && m.estimate == 7, "the failure spent its try at once")
         followUp.open()
         #expect(try await check.value == .badPin(checksLeft: 7, estimated: false))
     }

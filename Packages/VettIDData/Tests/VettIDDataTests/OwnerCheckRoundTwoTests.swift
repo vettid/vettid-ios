@@ -305,7 +305,7 @@ import VettIDVault
         m.countedEnded(type: "pin.change")
         gate.open()
         let r = try await read.value
-        #expect(r.fresh && m.ownerCheck?.waiting?.messages == 9)
+        #expect(!r.fresh && m.ownerCheck?.waiting?.messages == 9, "its state only: the count is the next read's")
         #expect(m.ownerCheck?.failures == 2 && m.estimate == 7)
     }
 
