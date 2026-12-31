@@ -244,7 +244,10 @@ import VettIDVault
         #expect(await eventually { service.heldAnswers >= 1 }, "held \(service.heldAnswers)")
         await m.listsRead?.value
         #expect(try await m.ownerChecks.check(pin: pin, password: password) == .passed)
+        let handled = m.ownerChecks.readsHandled
         service.releaseHeldAnswers()
+        // The released answer is handled before anything is asserted: a pass that never saw it would prove nothing.
+        #expect(await eventually { m.ownerChecks.readsHandled > handled }, "the released answer was handled")
         try await settled()
         #expect(m.ownerChecks.ownerCheck?.state == .ok, "a status answered before the check does not undo it")
         #expect(replays == expected, "\(replays)")
