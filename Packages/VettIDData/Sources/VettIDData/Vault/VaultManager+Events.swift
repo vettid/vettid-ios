@@ -55,6 +55,7 @@ extension VaultManager {
                     onEvent(m)
                 }
             },
+            followKeysNotice(s.device),
             Task { @MainActor [weak self] in
                 for await n in counts {
                     guard let self, let refusals else { return }
@@ -74,16 +75,6 @@ extension VaultManager {
                 credentialKeyChange = CredentialKeyChange(
                     seq: (credentialKeyChange?.seq ?? 0) + 1, fingerprint: seen.key.flatMap(CredentialKeyFingerprint.formatB64)
                 )
-            }
-        }
-    }
-
-    /// Notes when the device drops a message for its time (``timeDropAt``).
-    private func followTimeDrops(_ dropped: AsyncStream<String>) -> Task<Void, Never> {
-        Task { @MainActor [weak self] in
-            for await _ in dropped {
-                guard let self else { return }
-                timeDropAt = Date()
             }
         }
     }
@@ -347,6 +338,7 @@ extension VaultManager {
     func stopObserving() {
         for t in observers { t.cancel() }
         observers = []
+        vaultKeysNotice = nil
     }
 
     // swiftlint:disable cyclomatic_complexity

@@ -13,6 +13,7 @@ final class MoveFlags {
     @ObservationIgnored var runner: FinishMoveRunner?
     var changeCheck: ChangeCheck?
     var relayRefused = false // (0.84.0) the latest `vault.status` had `relay: "refused"`
+    var keysNotice: VaultKeysNotice? // (§3.4.1 rule C) the vault's keys: a conflict, or new keys that cannot be confirmed
     var rotateOffered = false // (release R) ``LocalAccount/rotateOffer``
     var movedIn = false
     var finishMovePending = false

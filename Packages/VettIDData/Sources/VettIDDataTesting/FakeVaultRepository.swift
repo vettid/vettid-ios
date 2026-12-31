@@ -3,6 +3,7 @@ import Observation
 import VettIDAltChan
 import VettIDAttestation
 import VettIDData
+import VettIDVault
 
 /// TEST ONLY. An in-memory account, vault and credential for view-model tests: every call is recorded in ``calls``;
 /// ``fail`` makes the next call of a name throw; the unlock outcomes are scripted in ``unlockResults``. Observable, as
@@ -141,6 +142,8 @@ public final class FakeVaultRepository: CustomStringConvertible {
     public var rotateOffered = false
     /// (0.84.0) The latest `vault.status` has `relay: "refused"`, set by a test.
     public var relayRefused = false
+    /// (VAULT-MESSAGING §3.4.1 rule C) The vault's keys notice, set by a test.
+    public var vaultKeysNotice: VaultKeysNotice?
     public var movedAway = false
     public var transferEnd: TransferEnd?
     /// The stored start of the transfer to this phone (``TransferInBackground/transferStartedAt``).

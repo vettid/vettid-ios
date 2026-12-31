@@ -16,6 +16,37 @@ extension VaultManager {
         set { moveFlags.relayRefused = newValue }
     }
 
+    /// What the member is told of the vault's keys (VAULT-MESSAGING §3.4.1 rule C, "A device or agent and its vault's links"):
+    /// a second successor of one of its keys (a conflict), or new keys this phone cannot confirm after a day. Read from the
+    /// device after each message and each collect that read the mailbox to its end.
+    public internal(set) var vaultKeysNotice: VaultKeysNotice? {
+        get { moveFlags.keysNotice }
+        set { if moveFlags.keysNotice != newValue { moveFlags.keysNotice = newValue } }
+    }
+
+    /// Notes when the device drops a message for its time (``timeDropAt``).
+    func followTimeDrops(_ dropped: AsyncStream<String>) -> Task<Void, Never> {
+        Task { @MainActor [weak self] in
+            for await _ in dropped {
+                guard let self else { return }
+                timeDropAt = Date()
+            }
+        }
+    }
+
+    /// Reads the device's notice about the vault's keys now and after each message and each collect that read the mailbox to
+    /// its end.
+    func followKeysNotice(_ device: VaultDevice) -> Task<Void, Never> {
+        vaultKeysNotice = device.vaultKeysNotice
+        let ticks = device.keysNoticeTicks()
+        return Task { @MainActor [weak self] in
+            for await _ in ticks {
+                guard let self else { return }
+                vaultKeysNotice = device.vaultKeysNotice
+            }
+        }
+    }
+
     /// A `vault.status` read begun: its number, and the count of clears (``forgetRelay()``) when it was sent.
     struct StatusStamp: Sendable, Equatable {
         let seq: Int
