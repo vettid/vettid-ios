@@ -32,8 +32,11 @@ extension VaultDevice {
     public var vaultKeysNotice: VaultKeysNotice? {
         mem.withLock {
             guard let v = st.vault else { return nil }
-            if v.keyConflict != nil { return .conflict }
-            return v.keysProved == true && v.rekeyRefusedMs != nil ? .unconfirmed : nil
+            let unconfirmed = v.keysProved == true && v.rekeyRefusedMs != nil
+            // While a replacement of the keys stands asked for, a conflict that still shows after the day of refused rekeys is up and
+            // proved is told as the unconfirmed keys: replacing them again cannot help a phone that cannot follow its own vault.
+            if v.keyConflict != nil { return unconfirmed && v.replacing == v.keyConflict ? .unconfirmed : .conflict }
+            return unconfirmed ? .unconfirmed : nil
         }
     }
 
@@ -54,37 +57,38 @@ extension VaultDevice {
     var drainAfter: TimeInterval { 300 + keysProbeBound }
 
     /// The `credential.rotate` [id] itself goes out, at [ts] (this phone's time): the conflict standing is stored as the one it is
-    /// asked for, with that time (an earlier unanswered request's time for the same conflict stays). The mark belongs to the real
-    /// send: a request that never goes out leaves none. A failed save never fails the replacement. (Chosen; not in the spec.)
+    /// asked for, with that time and the links seen at that moment (an earlier unanswered request's mark for the same conflict
+    /// stays). The mark belongs to the real send: a request that never goes out leaves none. A failed save never fails the
+    /// replacement. (Chosen; not in the spec.)
     public func keysReplaceSent(id: String, ts: Date) async {
         let at = Self.ms(ts)
         try? await withLockSaving {
             guard let standing = st.vault?.keyConflict else { return }
-            let (prior, priorMs) = (st.vault?.replacing, st.vault?.replacingMs)
-            replaceUndo.set(id, prior: prior, ms: priorMs)
-            st.vault?.replacing = standing
-            st.vault?.replacingMs = prior == standing ? min(priorMs ?? at, at) : at
+            let prior = ReplaceMark(conflict: st.vault?.replacing, ms: st.vault?.replacingMs, seen: st.vault?.replacingSeen)
+            replaceUndo.set(id, prior)
+            if prior.conflict == standing, let ms = prior.ms {
+                st.vault?.replacingMs = min(ms, at)
+            } else {
+                st.vault?.replacing = standing
+                st.vault?.replacingMs = at
+                let seen = (st.vault?.seenLinks ?? []).map { $0.old + ">" + $0.new }
+                st.vault?.replacingSeen = seen
+            }
         }
     }
 
-    /// The request [id]'s own answer: its `ok` ends the marked conflict (only that one; another said meanwhile stays, and the day of
-    /// refused rekeys runs on); a refusal, or a request that never went out, puts back the mark that stood before it (an earlier
-    /// request without an answer may have been carried out). A failure after the `ok` changes nothing. The conflict stays in
-    /// ``VaultRecord/shownConflicts``, so that the same second successor, refused again, does not raise it a second time.
+    /// The request [id]'s own answer. An `ok` ends nothing by itself: the mark stays, as with a lost answer, and the conflict ends
+    /// when the vault's own new link is followed (``adoptVaultLinksLocked(_:at:keeping:)``). A refusal, or a request that never went
+    /// out, puts back the mark that stood before it (an earlier request without an answer may have been carried out). The conflict
+    /// stays in ``VaultRecord/shownConflicts``, so that the same second successor, refused again, does not raise it a second time.
     public func keysReplaceAnswered(id: String, ok: Bool) async {
         let undo = replaceUndo.take(id)
+        guard !ok, let undo else { return }
         try? await withLockSaving {
-            if ok {
-                let (asked, standing) = (st.vault?.replacing, st.vault?.keyConflict)
-                if let asked, standing == asked { st.vault?.keyConflict = nil }
-                st.vault?.replacing = nil
-                st.vault?.replacingMs = nil
-            } else if let undo {
-                st.vault?.replacing = undo.prior
-                st.vault?.replacingMs = undo.ms
-            }
+            st.vault?.replacing = undo.conflict
+            st.vault?.replacingMs = undo.ms
+            st.vault?.replacingSeen = undo.seen
         }
-        if ok { keysNoticeBroadcast.emit(()) }
     }
 
     /// A tick each time ``vaultKeysNotice`` may have changed: after each message handled and each collect read to its end (the
@@ -219,8 +223,8 @@ extension VaultDevice {
 
     #if DEBUG
     /// For the tests of the layers above: a conflict is recorded as a second successor would, and the notice ticks.
-    public func recordKeyConflictForTesting() {
-        mem.withLock { st.vault?.keyConflict = KeyConflict(old: "a", first: "b", second: "c") }
+    public func recordKeyConflictForTesting() async {
+        try? await withLockSaving { st.vault?.keyConflict = KeyConflict(old: "a", first: "b", second: "c") }
         keysNoticeBroadcast.emit(())
     }
     #endif

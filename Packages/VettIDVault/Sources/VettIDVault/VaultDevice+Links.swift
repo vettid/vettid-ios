@@ -223,13 +223,17 @@ extension VaultDevice {
         })
         st.vault?.followedLinks = list
         st.vault?.ik = Self.b64(r.ik)
-        // A link of the vault followed from the key held ends the conflict a replacement was asked for, if its answer was lost, when the message is no older than the request (60 s
-        // allowed for the clocks): no copy
-        // with an older key can sign it (chosen; not in the spec).
+        // A link of the vault followed that was not seen when the replacement was asked for, from a message no older than the request
+        // (60 s allowed for the clocks), is the vault's own replacement: it ends the conflict the replacement was asked for, also when
+        // the answer was lost, after a restart too (chosen; not in the spec). A link only seen, not followed, ends nothing.
         let (asked, standing, since) = (st.vault?.replacing, st.vault?.keyConflict, st.vault?.replacingMs ?? 0)
-        if let asked, standing == asked, Self.ms(ts) + 60_000 > since {
+        let seenThen = Set(st.vault?.replacingSeen ?? [])
+        let isNew = r.fresh.contains { !seenThen.contains(Self.b64($0.oldIk) + ">" + Self.b64($0.newIk)) }
+        if let asked, standing == asked, isNew, Self.ms(ts) + 60_000 > since {
             st.vault?.keyConflict = nil
             st.vault?.replacing = nil
+            st.vault?.replacingMs = nil
+            st.vault?.replacingSeen = nil
         }
         if let kem = r.kem { st.vault?.kem = Self.b64(kem.bytes) }
         let gone = awaiting.filter { $0.resp !== keeping && $0.resp.pinnedIk != r.ik }

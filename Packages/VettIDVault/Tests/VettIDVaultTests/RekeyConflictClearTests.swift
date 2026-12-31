@@ -26,6 +26,14 @@ extension VaultDeviceTests {
         return Conflicted(device: d, vault: v, first: k1, second: k2)
     }
 
+    /// The replacement is asked and answered `ok`, and the vault's own new link from the key held follows, as it does seconds later.
+    private func replacedAndFollowed(_ c: Conflicted, held: NextKey? = nil, on d: VaultDevice? = nil) async throws {
+        let device = d ?? c.device
+        await device.keysReplaceSent(id: "r1", ts: Date())
+        await device.keysReplaceAnswered(id: "r1", ok: true)
+        try await device.handle(try rotate(c.vault, try link((held ?? c.first).ik, try NextKey())))
+    }
+
     @Test func aReplacementOfTheKeysFromThisPhoneClearsOnlyTheConflict() async throws {
         let (store, secrets) = (InMemoryDeviceStateStore(), try DeviceSecrets.generate())
         let c = try await conflicted(store, secrets)
@@ -37,6 +45,9 @@ extension VaultDeviceTests {
         #expect(refused != nil)
         await d.keysReplaceSent(id: "r1", ts: Date())
         await d.keysReplaceAnswered(id: "r1", ok: true)
+        // The `ok` ends nothing by itself; the vault's own link, followed after it, ends the conflict.
+        #expect(d.vaultKeysNotice == .conflict)
+        try await d.handle(try rotate(v, try link(c.first.ik, try NextKey())))
         #expect(record(d)?.keyConflict == nil && d.vaultKeysNotice == nil)
         #expect(record(d)?.rekeyRefusedMs == refused)
         // Kept across a restart.
@@ -50,8 +61,7 @@ extension VaultDeviceTests {
         let (store, secrets) = (InMemoryDeviceStateStore(), try DeviceSecrets.generate())
         let c = try await conflicted(store, secrets)
         let (d, v, k2) = (c.device, c.vault, c.second)
-        await d.keysReplaceSent(id: "r1", ts: Date())
-        await d.keysReplaceAnswered(id: "r1", ok: true)
+        try await replacedAndFollowed(c)
         // The same old and new key again (a fresh signature): refused, nothing raised.
         try await d.handle(try rotate(v, try link(v.ik, k2)))
         #expect(d.vaultKeysNotice == nil && record(d)?.keyConflict == nil)
@@ -107,7 +117,7 @@ extension VaultDeviceTests {
         #expect(c2.device.vaultKeysNotice == .conflict)
     }
 
-    /// A save that fails never fails the replacement: the marks are kept in memory and the conflict ends all the same.
+    /// A save that fails never fails the replacement: the marks are kept in memory and the vault's link ends the conflict all the same.
     @Test func aFailedSaveBetweenTheConflictAndTheAckDoesNotFailTheReplacement() async throws {
         let store = FlakyStore()
         let (d, v) = try await pairedDevice(store: store)
@@ -118,8 +128,11 @@ extension VaultDeviceTests {
         store.arm()
         await d.keysReplaceSent(id: "r1", ts: Date())
         await d.keysReplaceAnswered(id: "r1", ok: true)
-        #expect(d.vaultKeysNotice == nil)
         store.disarm()
+        // The marks are kept in memory: the vault's link then ends the conflict.
+        #expect(d.vaultKeysNotice == .conflict)
+        try await d.handle(try rotate(v, try link(k1.ik, try NextKey())))
+        #expect(d.vaultKeysNotice == nil)
     }
 
     // MARK: rule C over a whole message
@@ -129,8 +142,7 @@ extension VaultDeviceTests {
     @Test func aLinkWithABadSignatureBeforeAGoodOneStillFindsTheConflict() async throws {
         let c = try await conflicted(InMemoryDeviceStateStore(), try DeviceSecrets.generate())
         let (d, v) = (c.device, c.vault)
-        await d.keysReplaceSent(id: "r1", ts: Date())
-        await d.keysReplaceAnswered(id: "r1", ok: true) // k2's conflict said and cleared
+        try await replacedAndFollowed(c) // k2's conflict said and cleared
         let (k3, k4) = (try NextKey(), try NextKey())
         let bad = try corrupted(try link(v.ik, k3))
         let good = try link(v.ik, k4)
@@ -145,7 +157,8 @@ extension VaultDeviceTests {
         let k3 = try NextKey()
         try await d.handle(try rotate(v, try link(c.first.ik, k3))) // k1 -> k3 followed
         await d.keysReplaceSent(id: "r1", ts: Date())
-        await d.keysReplaceAnswered(id: "r1", ok: true) // (v.ik -> k2) said and cleared
+        await d.keysReplaceAnswered(id: "r1", ok: true)
+        try await d.handle(try rotate(v, try link(k3.ik, try NextKey()))) // the vault's own link: (v.ik -> k2) said and cleared
         let k4 = try NextKey()
         let again = try link(v.ik, c.second) // said before
         let other = try link(c.first.ik, k4) // a second successor of k1 (k3 was followed)

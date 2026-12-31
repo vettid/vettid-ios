@@ -114,6 +114,9 @@ struct VaultRecord: Codable, Sendable {
     /// When (ms, the time of the `credential.rotate` request that set ``replacing``) the replacement went out: a link of the vault
     /// ends the conflict only from a message whose `ts` is later, allowing 60 s for the clocks.
     var replacingMs: Int64?
+    /// The links seen (as `old>new`) when that request went out: a link followed that is not among them, from a message no older
+    /// than the request, is the vault's own replacement and ends the conflict. A link only seen, not followed, ends nothing.
+    var replacingSeen: [String]?
     /// When (ms, the `ts` of the message) the vault's keys last moved: a late `hs.init` under a former key made before it
     /// starts no clock.
     var keysMovedMs: Int64?

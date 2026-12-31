@@ -34,16 +34,17 @@ import VettIDVault
         #expect(m.vaultKeysNotice == want)
     }
 
-    /// A `credential.rotate` asked from this phone that succeeds ends the conflict warning (chosen; not in the spec); one that
-    /// fails (a wrong password) does not.
-    @Test func aSuccessfulRotateFromThisPhoneClearsTheConflictAndAFailedOneDoesNot() async throws {
+    /// A `credential.rotate` asked from this phone that succeeds ends nothing by itself (the vault's own new link, followed after it,
+    /// ends the conflict; chosen; not in the spec); one that fails (a wrong password) ends nothing.
+    @Test func aRotateFromThisPhoneEndsTheConflictOnlyWithTheVaultsOwnLink() async throws {
         defer { phone.close() }
         try await setUp()
         let device = try #require(m.session?.device)
-        device.recordKeyConflictForTesting()
+        await device.recordKeyConflictForTesting()
         try await waitFor(.conflict)
         await #expect(throws: (any Error).self) { try await m.rotate(password: "wrong") }
         #expect(m.vaultKeysNotice == .conflict)
+        // The `ok` ends nothing by itself; the vault's own `identity.rotate` that follows it does.
         try await m.rotate(password: password)
         try await waitFor(nil)
     }
@@ -53,7 +54,7 @@ import VettIDVault
         try await setUp()
         #expect(m.vaultKeysNotice == nil)
         let device = try #require(m.session?.device)
-        device.recordKeyConflictForTesting()
+        await device.recordKeyConflictForTesting()
         for _ in 0..<100 where m.vaultKeysNotice == nil { try await Task.sleep(nanoseconds: 20_000_000) }
         #expect(m.vaultKeysNotice == .conflict)
     }

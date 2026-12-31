@@ -102,14 +102,58 @@ extension VaultDeviceTests {
         #expect(d.vaultKeysNotice == nil)
     }
 
-    /// A failure after the `ok` (an acknowledgement refused) changes nothing: the `ok` already ended the conflict.
-    @Test func anOkEndsTheConflictWhateverFollows() async throws {
-        let d = try await conflicted().device
+    /// An `ok` ends nothing by itself: the mark stays, and a refusal for the same id afterwards puts nothing back.
+    @Test func anOkEndsNothingByItself() async throws {
+        let c = try await conflicted()
+        let d = c.device
         await d.keysReplaceSent(id: "r1", ts: Date())
         await d.keysReplaceAnswered(id: "r1", ok: true)
-        #expect(d.vaultKeysNotice == nil)
-        // A refusal for the same id afterwards (nothing to put back) changes nothing.
+        #expect(d.vaultKeysNotice == .conflict && record(d)?.replacing != nil)
         await d.keysReplaceAnswered(id: "r1", ok: false)
+        #expect(d.vaultKeysNotice == .conflict && record(d)?.replacing != nil)
+    }
+
+    /// The phone followed the copy's link first, so the vault's own is the conflict. An `ok` leaves it, and the phone cannot follow
+    /// its own vault: the day of refused rekeys, once proved, shows the unconfirmed keys instead of the conflict.
+    @Test func aConflictThatAnOkLeavesIsToldAsUnconfirmedOnceTheDayIsProved() async throws {
+        let clock = Box(Date())
+        let store = InMemoryDeviceStateStore()
+        let (d, v) = try await pairedDevice(store: store, cfg: config(store, now: { clock.value }))
+        let (kx, k1, k2) = (try NextKey(), try NextKey(), try NextKey())
+        let (l0x, l01, l12) = (try link(v.ik, kx), try link(v.ik, k1), try link(k1.ik, k2))
+        try await d.handle(try rotate(v, l0x)) // the copy's link, followed first
+        try await d.handle(try rotate(v, l01)) // the vault's own: the conflict
+        #expect(d.vaultKeysNotice == .conflict)
+        await d.keysReplaceSent(id: "r1", ts: Date())
+        await d.keysReplaceAnswered(id: "r1", ok: true)
+        #expect(d.vaultKeysNotice == .conflict)
+        // The vault's rekey with its whole chain is refused (the conflict is said already): the day starts.
+        try await d.handle(v.msg(try rekey(v, d, as: k2, links: [l01, l12]).envelope))
+        #expect(await relay.noDeposit(within: 0.2))
+        #expect(record(d)?.rekeyRefusedMs != nil)
+        clock.value = clock.value.addingTimeInterval(48 * 3600)
+        #expect(d.vaultKeysNotice == .conflict)
+        d.collectDrained(sentAt: .greatestFiniteMagnitude)
+        #expect(d.vaultKeysNotice == .unconfirmed && record(d)?.keyConflict != nil)
+    }
+
+    /// A link seen before the request and followed after it ends nothing; one that was not among the seen links does.
+    @Test func aLinkSeenBeforeTheRequestAndFollowedAfterItEndsNothing() async throws {
+        let (d, v) = try await pairedDevice()
+        let (k1, k2, k3) = (try NextKey(), try NextKey(), try NextKey())
+        let l01 = try link(v.ik, k1)
+        try await d.handle(try rotate(v, l01))
+        // The vault's link from k1 is seen (in a refused rekey), not followed; then a second successor of v.ik is the conflict.
+        let l12 = try link(k1.ik, k2)
+        try await d.handle(v.msg(try rekey(v, d, as: try NextKey(), links: [l01, l12]).envelope))
+        try await d.handle(try rotate(v, try link(v.ik, k3)))
+        #expect(d.vaultKeysNotice == .conflict)
+        #expect(record(d)?.seenLinks?.contains { $0.old == b64(k1.ik) && $0.new == b64(k2.ik) } == true)
+        await d.keysReplaceSent(id: "r1", ts: Date())
+        await d.keysReplaceAnswered(id: "r1", ok: true)
+        try await d.handle(try rotate(v, l12)) // seen before the request, followed after it
+        #expect(d.vaultKeysNotice == .conflict)
+        try await d.handle(try rotate(v, try link(k2.ik, try NextKey()))) // not seen then
         #expect(d.vaultKeysNotice == nil)
     }
 
