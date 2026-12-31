@@ -11,7 +11,7 @@ import Testing
         let start = try #require(text.range(of: "func checkOutcome("))
         let body = text[start.lowerBound...]
         let hook = try #require(body.range(of: "await beforeLearning?()"))
-        let send = try #require(body.range(of: "self.ops().check("))
+        let send = try #require(body.range(of: "try await o.check("))
         #expect(hook.lowerBound < send.lowerBound)
     }
 }

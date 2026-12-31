@@ -319,7 +319,9 @@ extension VaultDevice {
         default: break
         }
         if let re = inner.re {
-            if inner.status != Inner.statusOK, inner.error?.code == Self.codeOwnerCheckRequired { ownerCheckBroadcast.emit(inner.type) }
+            if inner.status != Inner.statusOK, inner.error?.code == Self.codeOwnerCheckRequired {
+                ownerCheckBroadcast.emit(OwnerCheckRefusal(type: inner.type, ts: inner.ts))
+            }
             mem.withLock { pending[re] }?.complete(inner)
         } else {
             publishOnce(VaultMessage(inner: inner))

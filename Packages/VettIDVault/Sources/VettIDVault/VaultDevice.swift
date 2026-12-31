@@ -169,7 +169,7 @@ public final class VaultDevice: @unchecked Sendable {
     var inboxWaiters: [OneShot<Bool>] = []
     let eventBroadcast = Broadcast<VaultMessage>()
     let timeDropBroadcast = Broadcast<String>()
-    let ownerCheckBroadcast = Broadcast<String>()
+    let ownerCheckBroadcast = Broadcast<OwnerCheckRefusal>()
     let refusalBroadcast = Broadcast<Int>(), keyBroadcast = Broadcast<CredentialKeySeen>()
     let sasBroadcast = Broadcast<String>()
     let pairingHeldBroadcast = Broadcast<Bool>()
@@ -279,8 +279,8 @@ public final class VaultDevice: @unchecked Sendable {
     /// The types of authenticated messages dropped for their time by this phone's clock (expired, or from the future).
     public func droppedForTime() -> AsyncStream<String> { timeDropBroadcast.stream() }
 
-    /// The types of requests the vault answered `owner_check_required` (§3.6.3, 0.13.0).
-    public func ownerCheckRequired() -> AsyncStream<String> { ownerCheckBroadcast.stream() }
+    /// The requests the vault answered `owner_check_required` (§3.6.3, 0.13.0), with the types and the answers' `ts`.
+    public func ownerCheckRequired() -> AsyncStream<OwnerCheckRefusal> { ownerCheckBroadcast.stream() }
 
     /// Each change of ``vaultRefusals``: a new count after a refusal, 0 when the vault spoke to this device or a sealed
     /// unlock result cleared it (vettid-android's `vaultRefusals` flow).

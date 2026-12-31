@@ -57,19 +57,25 @@ import VettIDVault
         #expect(m.ownerCheck?.state == .ok)
     }
 
-    /// The same for a check passed on another device (`sync.event{owner_check}`): every pass counts.
+    /// The same for a check passed on another device (`sync.event{owner_check}`): every pass counts. The slow read answers
+    /// `due`, as it read the state when it was asked.
     @Test func aHeldStatusReadBeforeAnotherDevicesPassIsDropped() async throws {
-        let ops = FakeOwnerCheckOps()
-        ops.status = #"{"state":"ok","deadline":"2026-10-07T11:00:00Z","interval_seconds":86400}"#
+        let fake = FakeOwnerCheckOps()
+        fake.status = #"{"state":"ok","deadline":"2026-10-07T11:00:00Z","interval_seconds":86400}"#
+        let late = OwnerCheckLateAnswerTests.LateOps(fake)
         let gate = Gate()
-        let m = managerWithASlowRead(ops, gate, slow: 2)
+        late.hold(2, gate)
+        late.hold(3, Gate())
+        let m = OwnerCheckManager(ops: { late }, load: { nil }, persist: { _ in }, now: { now })
         try await m.refreshOwnerCheck()
-        ops.status = #"{"state":"due","deadline":"2026-10-06T11:00:00Z","interval_seconds":86400,"hold":false}"#
+        fake.status = #"{"state":"due","deadline":"2026-10-06T11:00:00Z","interval_seconds":86400,"hold":false}"#
         let read = Task { try await m.readStatus() }
-        await Task.yield()
+        #expect(await eventually { fake.statusCalls == 2 })
         m.onEvent(event("sync.event", #"{"kind":"owner_check","deadline":"2026-10-07T13:00:00Z"}"#))
+        fake.status = #"{"state":"ok","deadline":"2026-10-07T13:00:00Z","interval_seconds":86400}"#
         gate.open()
         let r = try await read.value
+        // The due answer was not taken: the pass's state stands.
         #expect(!r.fresh)
         #expect(m.ownerCheck?.state == .ok && m.ownerCheck?.deadline == OwnerCheckManager.instant("2026-10-07T13:00:00Z"))
     }
@@ -155,7 +161,8 @@ import VettIDVault
         ops.status = #"{"state":"ok","deadline":"2026-10-07T12:00:00Z","interval_seconds":86400}"#
         gate.open()
         let r = try await older.value
-        #expect(!r.fresh)
+        // The newer read's view is the answer: it knew all that this one could.
+        #expect(r.fresh && r.view?.deadline == OwnerCheckManager.instant("2026-10-08T12:00:00Z"))
         #expect(m.ownerCheck?.deadline == OwnerCheckManager.instant("2026-10-08T12:00:00Z"))
         #expect(ops.statusCalls == 2)
     }

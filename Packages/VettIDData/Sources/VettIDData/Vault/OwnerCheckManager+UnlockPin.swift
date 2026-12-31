@@ -72,7 +72,10 @@ extension OwnerCheckManager {
     func afterCancelledRecovery(pin: String, password: String) async {
         markOpen()
         forgetEstimate()
+        // An answer to a check sent before a wipe, a lock made here or another unlock is dropped, as an unlock's own.
+        let unlock = unlockEpoch
         let r = await checkOutcome(pin: pin, password: password, holdOff: nil, forUnlock: true)
+        guard unlock == unlockEpoch else { return }
         if r != .passed {
             unlockCheckOutcome = r
             checkAfterCancel = true

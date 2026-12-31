@@ -28,6 +28,15 @@ extension OwnerCheckViewModel {
         }
     }
 
+    /// The count of an answer that is the app's estimate only (VAULT-MESSAGING 0.73.0 §3.6.5).
+    static func estimatedLeft(_ r: OwnerCheckOutcome) -> Int? {
+        switch r {
+        case .badPin(let left, let estimated), .badPassword(let left, let estimated): estimated ? left : nil
+        case .failed(_, _, let left): left
+        default: nil
+        }
+    }
+
     static func message(_ r: OwnerCheckOutcome) -> OwnerCheckMessage? {
         switch r {
         case .passed: nil
@@ -78,6 +87,7 @@ extension OwnerCheckViewModel {
         s.unlockedWrong = left
         s.unlockedOpen = keep && Self.isBackoff(r)
         s.message = left != nil ? nil : Self.message(after: r, probe)
+        s.estimatedLeft = Self.estimatedLeft(r)
         // The backoff's wait is in the change that says the check is back, so that the shell can carry its deadline to a
         // gated check taking this one's place (``OwnerCheckViewModel/onOut``); its countdown starts right after.
         if case .backoff(let wait) = r, wait > 0 { s.waitSeconds = wait }

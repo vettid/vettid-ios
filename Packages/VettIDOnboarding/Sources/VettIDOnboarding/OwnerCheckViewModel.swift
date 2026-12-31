@@ -94,7 +94,13 @@ public struct OwnerCheckScreenState: Equatable, Sendable, CustomStringConvertibl
     public static let maxPin = 32
 
     public var mode: OwnerCheckMode = .gated
-    public var view: OwnerCheckView?
+    public var view: OwnerCheckView? {
+        // A count the vault gave is the truth: an estimate stands only while the failures it was made on do.
+        didSet { if oldValue?.failures != view?.failures { estimatedLeft = nil } }
+    }
+    /// (VAULT-MESSAGING 0.73.0 §3.6.5) The tries left as the app estimates them after a check that got no answer or an
+    /// uncounted failure: the view's count is shown no higher than it (until the vault says a count).
+    public var estimatedLeft: Int?
     public var pin = ""
     public var password = ""
     public var holdOff: HoldOffChoice = .oneWeek
@@ -191,7 +197,9 @@ public struct OwnerCheckScreenState: Equatable, Sendable, CustomStringConvertibl
         if passedLockFailed { return nil }
         switch message {
         case .badPin(let left), .badPassword(let left): return left
-        default: return view.flatMap { $0.failures > 0 ? $0.checksLeft : nil }
+        default:
+            guard let shown = view.flatMap({ $0.failures > 0 ? $0.checksLeft : nil }) else { return nil }
+            return estimatedLeft.map { min(shown, $0) } ?? shown
         }
     }
 
