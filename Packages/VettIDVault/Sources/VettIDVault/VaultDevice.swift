@@ -190,7 +190,7 @@ public final class VaultDevice: @unchecked Sendable {
     var collectEnded: String?
     var collectSince: (at: Date, sent: CollectSent?)?, collectLastSent: CollectSent?, collectRound = 0, collectFresh = false
     /// The collection is a long poll while a call holds the background (``collectsLongPoll(_:)``).
-    var collectLongPoll = false, collectedAll = false, collectUnsure: TimeInterval = 0 // ``collectDrained(sentAt:)``
+    var collectLongPoll = false, collectUnsure: TimeInterval = 0 // the latter: ``keysJudged(sentAt:bound:)``
     /// When the collector's last request ended (uptime).
     var collectLastEnded: TimeInterval?
     var stopped = true
@@ -419,7 +419,7 @@ public final class VaultDevice: @unchecked Sendable {
             stopped = false
             if collector != nil, collectEnded == nil { return nil }
             collectEnded = nil
-            (collectRound, collectedAll, collectUnsure) = (collectRound + 1, false, cfg.uptime()); keysProbe.reset() // begun again
+            (collectRound, collectUnsure) = (collectRound + 1, cfg.uptime()); keysProbe.reset() // begun again
             return (collectRound, stops)
         }
         guard let (round, mark) = begin else { return }

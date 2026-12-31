@@ -219,6 +219,7 @@ extension VaultDevice {
                 activateRekeyLocked(fr.epoch, t)
                 // The vault's keys are confirmed again: the day-long warning's clock stops (§3.4.1).
                 st.vault?.rekeyRefusedMs = nil
+                st.vault?.keysProved = nil
                 awaiting.remove(at: i)
                 return true
             }
@@ -381,6 +382,7 @@ extension VaultDevice {
             noteKeyTimeLocked(pi.inner.ts) // its ts passed checkTime; the keys' clock only
             let (resp, env) = try respondToRekeyLocked(pi, v, sender: sender, t)
             awaiting.append(Awaiting(resp: resp, createdMs: Self.ms(t), initID: initID, respBytes: env))
+            st.vault?.keysProved = nil // the answer may be followed by its `hs.fin`: judged again after a day
             unsavedResps.insert(ObjectIdentifier(resp))
             pruneAwaiting(t)
             st.seenInner[initID] = Self.ms(max(t, inner.ts))

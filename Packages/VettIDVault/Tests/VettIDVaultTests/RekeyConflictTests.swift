@@ -13,7 +13,7 @@ import VettIDRelay
 extension VaultDeviceTests {
     private func b64(_ b: [UInt8]) -> String { Base64s.encodeStd(b) }
 
-    private func vault(_ d: VaultDevice) -> VaultRecord? { d.mem.withLock { d.st.vault } }
+    func vault(_ d: VaultDevice) -> VaultRecord? { d.mem.withLock { d.st.vault } }
 
     // MARK: a conflict
 
@@ -167,14 +167,14 @@ extension VaultDeviceTests {
 
     // MARK: the day-long warning
 
-    private struct Aged {
+    struct Aged {
         let device: VaultDevice
         let vault: FakeVault
         let clock: Box<Date>
         let store: InMemoryDeviceStateStore
     }
 
-    private func aged() async throws -> Aged {
+    func aged() async throws -> Aged {
         let clock = Box(Date())
         let store = InMemoryDeviceStateStore()
         let (d, v) = try await pairedDevice(store: store, cfg: config(store, now: { clock.value }))
@@ -182,62 +182,13 @@ extension VaultDeviceTests {
     }
 
     /// A rekey signed under a key the links do not lead to: refused for the vault's identity.
-    private func refuseOne(_ a: Aged) async throws {
+    func refuseOne(_ a: Aged) async throws {
         let (k1, k2) = (try NextKey(), try NextKey())
         try await a.device.handle(a.vault.msg(try rekey(a.vault, a.device, as: k2, links: [try link(a.vault.ik, k1)]).envelope))
         #expect(await relay.noDeposit(within: 0.2))
     }
 
-    @Test func newKeysThatCannotBeConfirmedWarnOnlyAfterADayAndACollectReadToItsEnd() async throws {
-        let a = try await aged()
-        let d = a.device
-        try await refuseOne(a)
-        #expect(vault(d)?.rekeyRefusedMs != nil)
-        // Not a day yet, and no collect has read the mailbox to its end.
-        a.clock.value = a.clock.value.addingTimeInterval(23 * 3600)
-        d.collectDrained(sentAt: .greatestFiniteMagnitude)
-        #expect(d.vaultKeysNotice == nil)
-        a.clock.value = a.clock.value.addingTimeInterval(2 * 3600)
-        #expect(d.vaultKeysNotice == .unconfirmed)
-        // The same device without that collect (a phone that was off for the day) says nothing.
-        let fresh = try await aged()
-        try await refuseOne(fresh)
-        fresh.clock.value = fresh.clock.value.addingTimeInterval(25 * 3600)
-        #expect(fresh.device.vaultKeysNotice == nil)
-        fresh.device.collectDrained(sentAt: .greatestFiniteMagnitude)
-        #expect(fresh.device.vaultKeysNotice == .unconfirmed)
-    }
-
-    /// A waiting answer under the current ik holds the warning off for a day at most (the desktop's `repairing`).
-    @Test func theDayLongWarningIsOffWhileARecentAnswerUnderTheCurrentIkWaits() async throws {
-        let a = try await aged()
-        let d = a.device
-        try await refuseOne(a)
-        // The vault's next rekey is answered (under the current ik) and waits for its hs.fin.
-        try await d.handle(a.vault.msg(try a.vault.rekey(d).envelope))
-        _ = try await relay.nextDeposit()
-        a.clock.value = a.clock.value.addingTimeInterval(25 * 3600)
-        d.collectDrained(sentAt: .greatestFiniteMagnitude)
-        func answerMade(hoursAgo: Double) {
-            d.mem.withLock {
-                let old = d.awaiting[0]
-                let at = Self.msOf(a.clock.value.addingTimeInterval(-hoursAgo * 3600))
-                d.awaiting[0] = VaultDevice.Awaiting(resp: old.resp, createdMs: at, initID: old.initID, respBytes: old.respBytes)
-            }
-        }
-        answerMade(hoursAgo: 1)
-        #expect(d.vaultKeysNotice == nil)
-        answerMade(hoursAgo: 23)
-        #expect(d.vaultKeysNotice == nil)
-        // An answer a day old and still waiting no longer holds it off.
-        answerMade(hoursAgo: 25)
-        #expect(d.vaultKeysNotice == .unconfirmed)
-        // With no answer waiting, it shows too.
-        d.mem.withLock { d.awaiting.removeAll() }
-        #expect(d.vaultKeysNotice == .unconfirmed)
-    }
-
-    private static func msOf(_ t: Date) -> Int64 { Int64((t.timeIntervalSince1970 * 1000).rounded(.down)) }
+    static func msOf(_ t: Date) -> Int64 { Int64((t.timeIntervalSince1970 * 1000).rounded(.down)) }
 
     @Test func anEstablishedRekeyEndsTheClock() async throws {
         let a = try await aged()
@@ -274,43 +225,6 @@ extension VaultDeviceTests {
         d.mem.withLock { d.st.vault?.rekeyRefusedMs = started + 10 * 24 * 3600 * 1000 }
         d.collectDrained(sentAt: .greatestFiniteMagnitude)
         #expect(try #require(vault(d)?.rekeyRefusedMs) <= started + 1000)
-    }
-
-    // MARK: the WebSocket probe
-
-    /// (Chosen; not in the spec.) A phone that streams never gets a short batch; once the unconfirmed clock is at a day and nothing
-    /// has marked the mailbox read to its end, one `wait=0` collect is made, when no stream message is unacked.
-    @Test func theProbeIsMadeOnlyForAStreamingPhoneWithADayOfRefusedRekeysAndNothingRead() async throws {
-        let clock = Box(Date()), up = Box<TimeInterval>(1000)
-        let store = InMemoryDeviceStateStore()
-        let cfg = DeviceConfig(
-            name: "phone", relayURL: relay.baseURL, transport: HTTPTransport(session: relay.server.session, sleep: { _ in }),
-            store: store, enrolledAttestation: .skipForTests, now: { clock.value }, collectMode: .webSocket, requestTimeout: 5, uptime: { up.value }
-        )
-        let (d, v) = try await pairedDevice(store: store, cfg: cfg)
-        let a = Aged(device: d, vault: v, clock: clock, store: store)
-        // No refused rekey: no probe. A long-poll phone: none either.
-        #expect(d.keysProbeDelay() == nil)
-        try await refuseOne(a)
-        let delay = try #require(d.keysProbeDelay())
-        #expect(delay > 23.9 * 3600 && delay <= 24 * 3600)
-        clock.value = clock.value.addingTimeInterval(25 * 3600)
-        #expect(d.keysProbeDelay() == 0)
-        let poller = try await aged()
-        try await refuseOne(poller)
-        poller.clock.value = poller.clock.value.addingTimeInterval(25 * 3600)
-        #expect(poller.device.keysProbeDelay() == nil)
-        // A stream message still unacked: the probe is not made as a proof, and does not count.
-        d.keysProbe.leased("01A", true)
-        #expect(await d.probeKeysDrained() == false)
-        #expect(d.vaultKeysNotice == nil)
-        // Handled and acked: its short batch counts.
-        relay.serveMailbox = true
-        d.keysProbe.leased("01A", false)
-        #expect(await d.probeKeysDrained() == true)
-        #expect(d.vaultKeysNotice == VaultKeysNotice.unconfirmed)
-        // Read to its end already: no probe is due.
-        #expect(d.keysProbeDelay() == nil)
     }
 
     // MARK: a late hs.init that carries its links
@@ -392,49 +306,6 @@ extension VaultDeviceTests {
         #expect(VaultDevice.pruneSeen([l("C", "D"), l("B", "C"), l("A", "B")], stored: "A", followed: []) == [l("A", "B"), l("B", "C"), l("C", "D")])
         // A link of a key that is nowhere on the way stays out.
         #expect(VaultDevice.pruneSeen([l("B", "C"), l("Q", "R")], stored: "A", followed: []).isEmpty)
-    }
-
-    // MARK: read to its end
-
-    /// A short batch counts only when its round was sent at least `drainAfter` after the collection started and after the last
-    /// failed or cut collect; a collection begun again (a resume) starts over (RELAY-PROTOCOL §6.3 "A short batch").
-    @Test func aShortBatchCountsOnlyAfterTheWindowAndAResumeStartsOver() async throws {
-        let up = Box<TimeInterval>(1000)
-        let store = InMemoryDeviceStateStore()
-        let (d, _) = try await pairedDevice(store: store, cfg: config(store, uptime: { up.value }))
-        let window = d.drainAfter
-        #expect(window == 300 + 60 + d.collectorWait + 5)
-        d.start()
-        d.stop()
-        // Right after the start: nothing.
-        d.collectDrained(sentAt: up.value + 10)
-        #expect(!d.mem.withLock { d.collectedAll })
-        d.collectDrained(sentAt: up.value + window)
-        #expect(d.mem.withLock { d.collectedAll })
-        // A resume: reset, and the window counts from it.
-        up.value += 5000
-        d.start()
-        d.stop()
-        #expect(!d.mem.withLock { d.collectedAll })
-        d.collectDrained(sentAt: up.value + window - 1)
-        #expect(!d.mem.withLock { d.collectedAll })
-        d.collectDrained(sentAt: up.value + window)
-        #expect(d.mem.withLock { d.collectedAll })
-    }
-
-    @Test func aFailedCollectDelaysTheProofByTheWindow() async throws {
-        let up = Box<TimeInterval>(1000)
-        let store = InMemoryDeviceStateStore()
-        let (d, _) = try await pairedDevice(store: store, cfg: config(store, uptime: { up.value }))
-        let window = d.drainAfter
-        d.start()
-        d.stop()
-        up.value += 5000
-        d.collectorFailed(RelayError(status: 503, code: RelayError.internalError), of: d.mem.withLock { d.collectRound })
-        d.collectDrained(sentAt: up.value + 100)
-        #expect(!d.mem.withLock { d.collectedAll })
-        d.collectDrained(sentAt: up.value + window)
-        #expect(d.mem.withLock { d.collectedAll })
     }
 }
 

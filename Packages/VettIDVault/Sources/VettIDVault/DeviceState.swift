@@ -103,6 +103,14 @@ struct VaultRecord: Codable, Sendable {
     /// When (ms, this phone's clock) a rekey of the vault was first refused for its identity or its links, with none
     /// established since: the clock of the day-long warning (§3.4.1). Cleared by an established rekey.
     var rekeyRefusedMs: Int64?
+    /// The warning of new keys this phone cannot confirm was judged true (a `wait=0` collect, or a short batch, read the mailbox to
+    /// its end after the day) and is shown from now on, also at the next opening. Cleared with ``rekeyRefusedMs``, and when an
+    /// answer to a rekey starts to wait for its `hs.fin` (it may come: judged again after a day). (Chosen; not in the spec.)
+    var keysProved: Bool?
+    /// The conflict a replacement of the vault's keys was asked for, stored before the request goes out: the replacement's `ok`
+    /// ends only that conflict, and so does a link of the vault followed from the key held when its answer was lost. Taken away
+    /// when the vault refuses the replacement. (Chosen; not in the spec.)
+    var replacing: KeyConflict?
     /// When (ms, the `ts` of the message) the vault's keys last moved: a late `hs.init` under a former key made before it
     /// starts no clock.
     var keysMovedMs: Int64?

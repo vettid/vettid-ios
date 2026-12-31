@@ -27,33 +27,58 @@ extension VaultDevice {
     /// settle by itself (the desktop's `VAULT_KEYS_STALE_AFTER`).
     static let keysUnconfirmedAfter: TimeInterval = 24 * 3600
 
-    /// The lasting warning about the vault's keys, if any. Judged by the clock now: a caller asks again from time to time.
+    /// The lasting warning about the vault's keys, if any: the conflict, else the unconfirmed keys once they were judged (stored,
+    /// so that it is shown at the next opening too).
     public var vaultKeysNotice: VaultKeysNotice? {
-        let nowMs = Self.ms(now())
-        return mem.withLock {
+        mem.withLock {
             guard let v = st.vault else { return nil }
             if v.keyConflict != nil { return .conflict }
-            guard collectedAll, let since = v.rekeyRefusedMs, Double(nowMs - since) / 1000 >= Self.keysUnconfirmedAfter else { return nil }
-            // An answer under the current key, less than a day old, waits for its `hs.fin`: the rekey that fixes it may be about
-            // to be established.
-            let recent = { (a: Awaiting) in Double(nowMs - a.createdMs) / 1000 < Self.keysUnconfirmedAfter }
-            if let ik = try? Base64s.decodeStd(v.ik), awaiting.contains(where: { $0.resp.pinnedIk == ik && recent($0) }) { return nil }
-            return .unconfirmed
+            return v.keysProved == true && v.rekeyRefusedMs != nil ? .unconfirmed : nil
         }
     }
 
-    /// The visibility timeout the relay is taken to use (60 s at vettid-relay) plus the look an empty answer to a waiting collect
-    /// may rest on (up to 5 minutes), the longest `wait` and 5 s: how long after an attempt that failed or went unanswered
-    /// (or after the collection started) a short batch proves the mailbox drained.
-    var drainAfter: TimeInterval { 300 + 60 + cfg.pollWait + 5 }
+    /// When (ms, this phone's clock) the answers waiting under the vault's current key stop holding the warning off: each waits
+    /// for its `hs.fin` for a day at most (the desktop's `repairing`). Callers hold ``mem``.
+    func keysWaiverEndsMs() -> Int64? {
+        guard let ik = try? Base64s.decodeStd(st.vault?.ik ?? "") else { return nil }
+        return awaiting.filter { $0.resp.pinnedIk == ik }.map { $0.createdMs + Int64(Self.keysUnconfirmedAfter * 1000) }.max()
+    }
 
-    /// A `credential.rotate` asked from this phone succeeded: the vault's keys were replaced, so the conflict warning ends (chosen;
-    /// not in the spec, which says nothing of when an app's warning ends). Only the conflict: the day of refused rekeys runs on
-    /// until a rekey is established. The conflict stays in ``VaultRecord/shownConflicts``, so that the same second successor,
-    /// refused again, does not raise it a second time.
-    public func keysReplaced() async {
+    /// The visibility timeout of the relay (60 s at vettid-relay), the longest `wait` and 5 s: how long after the stream opened or
+    /// the last cut or failed attempt a `wait=0` collect proves the mailbox read to its end, a relay always looking at `wait=0`
+    /// (RELAY-PROTOCOL §6.3 "A short batch"; chosen; not in the spec, the lead's bound).
+    var keysProbeBound: TimeInterval { 60 + cfg.pollWait + 5 }
+
+    /// As ``keysProbeBound`` plus the up to 5 minutes an empty answer to a waiting collect may rest on: the bound of a short batch
+    /// from a long poll (the desktop's `DRAIN_AFTER`).
+    var drainAfter: TimeInterval { 300 + keysProbeBound }
+
+    /// A replacement of the vault's keys (`credential.rotate`) is about to be asked from this phone: the conflict standing is
+    /// stored as the one it is asked for (chosen; not in the spec). A failed save never fails the replacement.
+    public func keysReplacing() async {
         guard mem.withLock({ st.vault?.keyConflict != nil }) else { return }
-        try? await withLockSaving { st.vault?.keyConflict = nil }
+        try? await withLockSaving {
+            let standing = st.vault?.keyConflict
+            st.vault?.replacing = standing
+        }
+    }
+
+    /// The vault refused the replacement: the mark is taken away.
+    public func keysReplaceRefused() async {
+        guard mem.withLock({ st.vault?.replacing != nil }) else { return }
+        try? await withLockSaving { st.vault?.replacing = nil }
+    }
+
+    /// A `credential.rotate` asked from this phone succeeded: the vault's keys were replaced, so the conflict it was asked for ends
+    /// (chosen; not in the spec, which says nothing of when an app's warning ends). Only that one: another said meanwhile stays,
+    /// and the day of refused rekeys runs on until a rekey is established. The conflict stays in ``VaultRecord/shownConflicts``, so
+    /// that the same second successor, refused again, does not raise it a second time.
+    public func keysReplaced() async {
+        try? await withLockSaving {
+            let (asked, standing) = (st.vault?.replacing, st.vault?.keyConflict)
+            if let asked, standing == asked { st.vault?.keyConflict = nil }
+            st.vault?.replacing = nil
+        }
         keysNoticeBroadcast.emit(())
     }
 
@@ -61,23 +86,32 @@ extension VaultDevice {
     /// warning of a day is a matter of time, and a collect comes at least every long poll).
     public func keysNoticeTicks() -> AsyncStream<Void> { keysNoticeBroadcast.stream() }
 
-    /// A long-poll round read the mailbox to its end (fewer messages than asked for, all handled): from now on the vault's
-    /// keys are judged. A refusal time ahead of this phone's clock (set back) is brought back to now, so it cannot hold the
-    /// warning off for good.
-    ///
-    /// Only a short batch whose round was sent at least ``drainAfter`` after the collection started, after the last collect
-    /// that failed or was cut (RELAY-PROTOCOL §6.3 "A short batch"; the desktop's `DRAIN_AFTER`) counts: an earlier lease may
-    /// hide a message the short batch is short without. [sentAt]: the round's send, on ``DeviceConfig/uptime``.
-    func collectDrained(sentAt: TimeInterval) {
+    /// A long-poll round read the mailbox to its end (fewer messages than asked for, all handled): the vault's keys are judged
+    /// when the round was sent at least ``drainAfter`` after the collection started and after the last collect that failed or was cut
+    /// (RELAY-PROTOCOL §6.3 "A short batch"; the desktop's `DRAIN_AFTER`). [sentAt]: the round's send, on ``DeviceConfig/uptime``.
+    func collectDrained(sentAt: TimeInterval) { keysJudged(sentAt: sentAt, bound: drainAfter) }
+
+    /// Judges the warning of new keys this phone cannot confirm after a collect read the mailbox to its end, sent at [sentAt] and
+    /// at least [bound] after the last attempt that failed or was cut: when the day since the first refusal is up and no answer
+    /// under the current key waits, it is stored as proved. A refusal time ahead of this phone's clock (set back) is brought back
+    /// to now, so it cannot hold the warning off for good.
+    func keysJudged(sentAt: TimeInterval, bound: TimeInterval) {
         let nowMs = Self.ms(now())
-        let after = drainAfter
-        let behind: Bool = mem.withLock {
-            if sentAt >= collectUnsure + after { collectedAll = true }
-            guard let t = st.vault?.rekeyRefusedMs, t > nowMs else { return false }
-            st.vault?.rekeyRefusedMs = nowMs
+        let changed: Bool = mem.withLock {
+            guard let t = st.vault?.rekeyRefusedMs else { return false }
+            var changed = false
+            if t > nowMs {
+                st.vault?.rekeyRefusedMs = nowMs
+                changed = true
+            }
+            let since = min(t, nowMs)
+            let waiver = keysWaiverEndsMs() ?? 0
+            guard sentAt >= collectUnsure + bound, Double(nowMs - since) / 1000 >= Self.keysUnconfirmedAfter, nowMs >= waiver,
+                  st.vault?.keysProved != true else { return changed }
+            st.vault?.keysProved = true
             return true
         }
-        if behind { Task { try? await withLockSaving {} } }
+        if changed { Task { try? await withLockSaving {} } }
         keysNoticeBroadcast.emit(())
     }
 
@@ -113,6 +147,7 @@ extension VaultDevice {
     /// follow the vault's keys). Callers hold ``mem``.
     func openRekeyLocked(_ raw: [UInt8], _ ep: Epoch, _ t: Date) throws -> PendingInit {
         do { return try PendingInit.openRekey(raw, current: ep, now: t) } catch let e as CryptoError {
+            // Crypto tells every fault of the member (a wrong type, a non-object, a missing field) as this one.
             if e == .format("rotations") { startRekeyRefusedLocked(t) }
             throw e
         }
@@ -135,21 +170,23 @@ extension VaultDevice {
                 rekeyChain: { links in
                     chainJudged = true
                     if links.isEmpty { return (try Base64s.decodeStd(v.ik), nil) }
+                    let r: ResolvedLinks
                     do {
                         let verdict = try self.judgeLinksLocked(links, follow: true)
                         if let e = verdict.error { throw e }
                         // Links all followed before count as none: they lead to the key held, and another `from.ik` is refused
                         // outside, as a rekey with no links is (a late one under a former key starts no clock).
-                        guard let r = verdict.resolved else { throw CryptoError.protocolViolation("identity") }
-                        // Links all followed that end at an earlier key than the one held are no chain to the key held: the
-                        // `hs.init` is refused whoever signs it, with the refusal made outside this closure (no key matches).
-                        if r.endsEarlier { return ([UInt8](repeating: 0, count: 32), nil) }
-                        (judged, resolved) = (verdict, r)
-                        return (r.ik, r.kem)
+                        guard let found = verdict.resolved else { throw CryptoError.protocolViolation("identity") }
+                        (judged, resolved, r) = (verdict, found, found)
                     } catch {
                         chainRefused = true
                         throw error
                     }
+                    // Links all followed that end at an earlier key than the one held are no chain to the key held: the `hs.init` is
+                    // refused for the identity, whoever signs it, outside the `do` (it is no fault of the links: a late copy of a
+                    // former key starts no clock).
+                    if r.endsEarlier { throw CryptoError.protocolViolation("identity") }
+                    return (r.ik, r.kem)
                 }
             ))
         } catch let e as CryptoError {

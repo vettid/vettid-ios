@@ -46,39 +46,50 @@ final class KeysProbe: @unchecked Sendable {
 final class SentBox: @unchecked Sendable { var sent: TimeInterval? }
 
 extension VaultDevice {
+    /// A stream session ended, however it did (a normal close, an error, an ack that threw): what it leased and did not ack may stay
+    /// hidden at the relay, so nothing counts as read to its end for the bound again, and the leases it had open are forgotten.
+    func streamEnded() {
+        keysProbe.reset()
+        let up = cfg.uptime()
+        mem.withLock { collectUnsure = up }
+    }
+
     /// How long from now the probe may be made, or nil when it is not due at all: only for a WebSocket collection, with the
-    /// unconfirmed clock running and nothing marking the mailbox as read to its end yet. The later of the day since the first
-    /// refusal and ``drainAfter`` since the stream opened (or was last cut or failed).
+    /// unconfirmed clock running and the warning not yet proved. The latest of the day since the first refusal, the end of the
+    /// waiver of a waiting answer and ``keysProbeBound`` since the stream opened or was last cut or failed (the long poll judges by
+    /// its own short batches, ``collectDrained(sentAt:)``).
     func keysProbeDelay() -> TimeInterval? {
         let nowT = now().timeIntervalSince1970
         let up = cfg.uptime()
         return mem.withLock {
-            guard cfg.collectMode == .webSocket, !collectLongPoll, !collectedAll,
+            guard cfg.collectMode == .webSocket, !collectLongPoll, st.vault?.keysProved != true,
                   let since = st.vault?.rekeyRefusedMs else { return nil }
             let day = Double(since) / 1000 + Self.keysUnconfirmedAfter - nowT
-            return max(day, collectUnsure + drainAfter - up, 0)
+            let waiver = keysWaiverEndsMs().map { Double($0) / 1000 - nowT } ?? 0
+            return max(day, waiver, collectUnsure + keysProbeBound - up, 0)
         }
     }
 
-    /// Schedules the one check, when the unconfirmed clock's day is up (not every few minutes); one that did not count (a stream
-    /// message still unacked) is tried again a day later.
-    func scheduleKeysProbe(after override: TimeInterval? = nil) {
+    /// Schedules the one look, when it is due (the day is up and the bound since the stream opened or was cut is over; not before,
+    /// not every few minutes). [retry]: the last look proved nothing (failed, a full batch, a lease open): the next is no sooner
+    /// than the bound from now.
+    func scheduleKeysProbe(retry: Bool = false) {
         guard let due = keysProbeDelay(), mem.withLock({ !stopped && collector != nil }) else { return }
-        let delay = max(due, override ?? 0)
+        let delay = retry ? max(due, keysProbeBound) : due
         _ = keysProbe.schedule { [weak self] in
             Task { [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(delay * 1e9))
                 guard !Task.isCancelled, let self else { return }
-                let counted = await probeKeysDrained()
+                let proved = await probeKeysDrained()
                 keysProbe.done()
-                if !counted { scheduleKeysProbe(after: Self.keysUnconfirmedAfter) }
+                if !proved { scheduleKeysProbe(retry: true) }
             }
         }
     }
 
     /// The probe: one long-poll collect with `wait=0`, its messages handled and acked; a short batch with every message handled and
-    /// acked counts as read to its end. Made only in the state ``keysProbeDelay()`` describes, once it is due, and only while
-    /// no stream message is unhandled or unacked. Says whether it counted.
+    /// acked, when no stream message is unhandled or unacked (it is leased and hidden), judges the warning. Made only in the state
+    /// ``keysProbeDelay()`` describes, once it is due. A failed probe sets the bound's start again. Says whether it proved.
     @discardableResult
     func probeKeysDrained() async -> Bool {
         guard let wait = keysProbeDelay(), wait <= 0, keysProbe.idle else { return false }
@@ -86,10 +97,14 @@ extension VaultDevice {
         let collector = MailboxCollector(
             source: RelayMailbox(client: own, transport: cfg.transport), wait: 0, uptime: cfg.uptime, onDrained: { short.sent = $0 }
         )
-        do { _ = try await collector.pollOnce { m in try await self.handle(m) } } catch { return false }
+        do { _ = try await collector.pollOnce { m in try await self.handle(m) } } catch {
+            let up = cfg.uptime()
+            mem.withLock { collectUnsure = up }
+            return false
+        }
         // A message of the stream may have arrived while the probe ran: it is leased, and the batch proves nothing then.
         guard let sentAt = short.sent, keysProbe.idle else { return false }
-        collectDrained(sentAt: sentAt)
-        return mem.withLock { collectedAll }
+        keysJudged(sentAt: sentAt, bound: keysProbeBound)
+        return mem.withLock { st.vault?.keysProved == true }
     }
 }

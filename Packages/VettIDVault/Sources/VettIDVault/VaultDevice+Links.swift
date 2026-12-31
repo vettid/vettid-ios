@@ -57,13 +57,13 @@ extension VaultDevice {
             return LinkVerdict(error: .format("rotations"), seen: kept)
         }
         // 1. Rule C.
-        let found = Self.ruleC(links, stored: stored, followed: followed, kept: kept)
+        let found = Self.ruleC(links, stored: stored, followed: followed, kept: kept, said: v.shownConflicts ?? [])
         let (added, fault, conflict) = (found.added, found.fault, found.conflict)
         let candidates = kept + added
         let refused: (CryptoError) -> LinkVerdict = {
             LinkVerdict(error: $0, conflict: conflict, seen: Self.pruneSeen(candidates, stored: stored, followed: followed))
         }
-        if conflict != nil { return refused(.protocolViolation("second successor")) }
+        if conflict != nil || found.said { return refused(.protocolViolation("second successor")) }
         if let fault { return refused(fault) }
         if !follow { return LinkVerdict(seen: Self.pruneSeen(candidates, stored: stored, followed: followed)) }
         // 3. Following.
@@ -78,7 +78,10 @@ extension VaultDevice {
     private struct RuleC {
         let added: [FollowedLink]
         let fault: CryptoError?
+        /// The first second successor not said to the member before: judging stopped there.
         let conflict: KeyConflict?
+        /// A second successor that was said before was found (judging went on past it); the message is refused all the same.
+        var said = false
     }
 
     /// Rule C over every link that verifies, in order: a link from one of the vault's keys (the one held, those followed and the
@@ -86,12 +89,13 @@ extension VaultDevice {
     /// stays, this one is refused; judging stops); one with no successor yet is kept as seen while there is a place. A link
     /// from any other key is neither. The first fault of a link that does not verify is returned too.
     private static func ruleC(
-        _ links: [Rotation], stored: String, followed: [FollowedLink], kept: [FollowedLink]
+        _ links: [Rotation], stored: String, followed: [FollowedLink], kept: [FollowedLink], said shown: [KeyConflict]
     ) -> RuleC {
         var ours = Set([stored] + followed.flatMap { [$0.old, $0.new] } + kept.map(\.new))
         var successors = (followed + kept).map { ($0.old, $0.new) }
         var added: [FollowedLink] = []
         var fault: CryptoError?
+        var said = false
         for l in links {
             do { try l.verify() } catch {
                 fault = fault ?? (error as? CryptoError ?? .signature("rotation"))
@@ -101,7 +105,12 @@ extension VaultDevice {
             guard ours.contains(e.old) else { continue }
             if let first = successors.first(where: { $0.0 == e.old }) {
                 if first.1 != e.new {
-                    return RuleC(added: added, fault: fault, conflict: KeyConflict(old: e.old, first: first.1, second: e.new))
+                    // One said already (and cleared) is passed: a different one further on is still looked for.
+                    if shown.contains(where: { $0.old == e.old && $0.second == e.new }) {
+                        said = true
+                        continue
+                    }
+                    return RuleC(added: added, fault: fault, conflict: KeyConflict(old: e.old, first: first.1, second: e.new), said: said)
                 }
             } else if kept.count + added.count < maxSeenLinks {
                 successors.append((e.old, e.new))
@@ -109,7 +118,7 @@ extension VaultDevice {
                 ours.insert(e.new)
             }
         }
-        return RuleC(added: added, fault: fault, conflict: nil)
+        return RuleC(added: added, fault: fault, conflict: nil, said: said)
     }
 
     private func followVerdict(_ links: [Rotation], _ v: VaultRecord, _ candidates: [FollowedLink]) throws -> LinkVerdict {
@@ -205,6 +214,13 @@ extension VaultDevice {
         })
         st.vault?.followedLinks = list
         st.vault?.ik = Self.b64(r.ik)
+        // A link of the vault followed from the key held ends the conflict a replacement was asked for, if its answer was lost: no copy
+        // with an older key can sign it (chosen; not in the spec).
+        let (asked, standing) = (st.vault?.replacing, st.vault?.keyConflict)
+        if let asked, standing == asked {
+            st.vault?.keyConflict = nil
+            st.vault?.replacing = nil
+        }
         if let kem = r.kem { st.vault?.kem = Self.b64(kem.bytes) }
         let gone = awaiting.filter { $0.resp !== keeping && $0.resp.pinnedIk != r.ik }
         for a in gone {

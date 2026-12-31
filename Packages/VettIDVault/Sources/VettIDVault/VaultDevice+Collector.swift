@@ -20,7 +20,8 @@ extension VaultDevice {
             onFailed: { [weak self] e, handed in self?.collectorFailed(e, handed: handed, of: round) },
             onSent: { [weak self] wait in self?.collectorSent(of: round, wait: wait) },
             onDrained: { [weak self] sentAt in self?.collectDrained(sentAt: sentAt) },
-            onLeased: { [weak self] id, open in self?.keysProbe.leased(id, open) }
+            onLeased: { [weak self] id, open in self?.keysProbe.leased(id, open) },
+            onStreamEnd: { [weak self] in self?.streamEnded() }
         )
     }
 

@@ -27,11 +27,19 @@ extension VaultManager {
             let s = try await openSession()
             let api = try openApi(s)
             if alarm != nil { _ = await fetchedLatestBlob(api, s.device) }
+            // The conflict standing is stored as the one asked for before the request goes out (chosen; not in the spec); the vault
+            // refusing takes the mark away, a lost answer leaves it (a link of the vault followed later ends the conflict).
+            await s.device.keysReplacing()
             do {
-                try await api.credentialRotate(password: password)
-            } catch let e as VaultOpError where e.code == Self.codeRotationRequired || e.code == Self.codeCredentialFrozen {
-                guard await fetchedLatestBlob(api, s.device) else { throw e }
-                try await api.credentialRotate(password: password)
+                do {
+                    try await api.credentialRotate(password: password)
+                } catch let e as VaultOpError where e.code == Self.codeRotationRequired || e.code == Self.codeCredentialFrozen {
+                    guard await fetchedLatestBlob(api, s.device) else { throw e }
+                    try await api.credentialRotate(password: password)
+                }
+            } catch let e as VaultOpError {
+                await s.device.keysReplaceRefused()
+                throw e
             }
             // The vault's keys were replaced from this phone: a warning of a conflict of its keys ends.
             await s.device.keysReplaced()
