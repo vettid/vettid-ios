@@ -40,7 +40,9 @@ extension VaultDevice {
 
     private static func b64(_ b: [UInt8]) -> String { Base64s.encodeStd(b) }
 
-    private static func entry(_ l: Rotation) -> FollowedLink { FollowedLink(old: b64(l.oldIk), new: b64(l.newIk), kem: b64(l.newKem.bytes)) }
+    private static func entry(_ l: Rotation) -> FollowedLink {
+        FollowedLink(old: b64(l.oldIk), new: b64(l.newIk), kem: b64(l.newKem.bytes))
+    }
 
     /// Judges [links] of a message against the keys held (nothing changes): rule C first over every link that verifies, in
     /// order, whatever else is wrong with the message (a link that does not verify counts for nothing); then a link that does
@@ -55,29 +57,8 @@ extension VaultDevice {
             return LinkVerdict(error: .format("rotations"), seen: kept)
         }
         // 1. Rule C.
-        var ours = Set([stored] + followed.flatMap { [$0.old, $0.new] } + kept.map(\.new))
-        var successors = (followed + kept).map { ($0.old, $0.new) }
-        var added: [FollowedLink] = []
-        var fault: CryptoError?
-        var conflict: KeyConflict?
-        for l in links {
-            do { try l.verify() } catch {
-                fault = fault ?? (error as? CryptoError ?? .signature("rotation"))
-                continue
-            }
-            let e = Self.entry(l)
-            guard ours.contains(e.old) else { continue }
-            if let first = successors.first(where: { $0.0 == e.old }) {
-                if first.1 != e.new {
-                    conflict = KeyConflict(old: e.old, first: first.1, second: e.new)
-                    break
-                }
-            } else if kept.count + added.count < Self.maxSeenLinks {
-                successors.append((e.old, e.new))
-                added.append(e)
-                ours.insert(e.new)
-            }
-        }
+        let found = Self.ruleC(links, stored: stored, followed: followed, kept: kept)
+        let (added, fault, conflict) = (found.added, found.fault, found.conflict)
         let candidates = kept + added
         let refused: (CryptoError) -> LinkVerdict = {
             LinkVerdict(error: $0, conflict: conflict, seen: Self.pruneSeen(candidates, stored: stored, followed: followed))
@@ -91,6 +72,44 @@ extension VaultDevice {
         } catch let e as CryptoError {
             return refused(e)
         }
+    }
+
+    /// What rule C found: the links to keep as seen, the first fault of a link that does not verify, a second successor.
+    private struct RuleC {
+        let added: [FollowedLink]
+        let fault: CryptoError?
+        let conflict: KeyConflict?
+    }
+
+    /// Rule C over every link that verifies, in order: a link from one of the vault's keys (the one held, those followed and the
+    /// new key of each seen link kept) whose key already has another successor, followed or seen, is a conflict (the first
+    /// stays, this one is refused; judging stops); one with no successor yet is kept as seen while there is a place. A link
+    /// from any other key is neither. The first fault of a link that does not verify is returned too.
+    private static func ruleC(
+        _ links: [Rotation], stored: String, followed: [FollowedLink], kept: [FollowedLink]
+    ) -> RuleC {
+        var ours = Set([stored] + followed.flatMap { [$0.old, $0.new] } + kept.map(\.new))
+        var successors = (followed + kept).map { ($0.old, $0.new) }
+        var added: [FollowedLink] = []
+        var fault: CryptoError?
+        for l in links {
+            do { try l.verify() } catch {
+                fault = fault ?? (error as? CryptoError ?? .signature("rotation"))
+                continue
+            }
+            let e = entry(l)
+            guard ours.contains(e.old) else { continue }
+            if let first = successors.first(where: { $0.0 == e.old }) {
+                if first.1 != e.new {
+                    return RuleC(added: added, fault: fault, conflict: KeyConflict(old: e.old, first: first.1, second: e.new))
+                }
+            } else if kept.count + added.count < maxSeenLinks {
+                successors.append((e.old, e.new))
+                added.append(e)
+                ours.insert(e.new)
+            }
+        }
+        return RuleC(added: added, fault: fault, conflict: nil)
     }
 
     private func followVerdict(_ links: [Rotation], _ v: VaultRecord, _ candidates: [FollowedLink]) throws -> LinkVerdict {
@@ -142,7 +161,8 @@ extension VaultDevice {
             let before = kept.count
             for l in links {
                 if kept.count >= maxSeenLinks { return kept }
-                if followed.contains(where: { $0.old == l.old }) || kept.contains(where: { $0.old == l.old }) || !reached.contains(l.old) { continue }
+                let taken = followed.contains { $0.old == l.old } || kept.contains { $0.old == l.old }
+                if taken || !reached.contains(l.old) { continue }
                 kept.append(l)
                 reached.insert(l.new)
             }

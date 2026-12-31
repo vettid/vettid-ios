@@ -262,3 +262,4 @@ extension VaultDeviceTests {
         #expect(try #require(vault(d)?.rekeyRefusedMs) <= started + 1000)
     }
 }
+// swiftlint:enable line_length

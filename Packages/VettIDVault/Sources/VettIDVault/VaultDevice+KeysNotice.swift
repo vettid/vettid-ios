@@ -33,6 +33,10 @@ extension VaultDevice {
         }
     }
 
+    /// A tick each time ``vaultKeysNotice`` may have changed: after each message handled and each collect read to its end (the
+    /// warning of a day is a matter of time, and a collect comes at least every long poll).
+    public func keysNoticeTicks() -> AsyncStream<Void> { keysNoticeBroadcast.stream() }
+
     /// A long-poll round read the mailbox to its end (fewer messages than asked for, all handled): from now on the vault's
     /// keys are judged. A refusal time ahead of this phone's clock (set back) is brought back to now, so it cannot hold the
     /// warning off for good.
@@ -45,6 +49,7 @@ extension VaultDevice {
             return true
         }
         if behind { Task { try? await withLockSaving {} } }
+        keysNoticeBroadcast.emit(())
     }
 
     /// A rekey was refused for the vault's identity, or for `rotations` that cannot be read: the clock toward
@@ -71,5 +76,54 @@ extension VaultDevice {
         let former = from != v.ik && (v.followedLinks ?? []).contains { $0.old == from || $0.new == from }
         if !chainRefused, !movedKeys, late, former { return }
         startRekeyRefusedLocked(t)
+    }
+
+    /// Opens the vault's rekey `hs.init`; one whose `rotations` cannot be read starts the day-long clock (this device cannot
+    /// follow the vault's keys). Callers hold ``mem``.
+    func openRekeyLocked(_ raw: [UInt8], _ ep: Epoch, _ t: Date) throws -> PendingInit {
+        do { return try PendingInit.openRekey(raw, current: ep, now: t) } catch let e as CryptoError {
+            if e == .format("rotations") { startRekeyRefusedLocked(t) }
+            throw e
+        }
+    }
+
+    /// Answers the `hs.init` [pi] (§3.4.1 S8): its links lead from the stored `ik` (links already followed are skipped) to the
+    /// key it signs with. Followed when answered (§3.4.1 "A device or agent and its vault's links"), in this write, with what
+    /// rule C found; the `hs.fin` applies nothing more. Refused: nothing moves, what rule C found is kept and a refusal for
+    /// the vault's identity starts the clock (``refusedRekeyLocked(_:_:chainRefused:movedKeys:_:)``). Callers hold ``mem``.
+    func respondToRekeyLocked(_ pi: PendingInit, _ v: VaultRecord, sender: [UInt8], _ t: Date) throws -> (Responder, [UInt8]) {
+        var judged: LinkVerdict?
+        var resolved: ResolvedLinks?
+        var chainRefused = false
+        let answer: (Responder, [UInt8])
+        do {
+            answer = try pi.respond(ResponderConfig(
+                identity: secrets.identity, pinnedSuite: v.suite, policy: .vaultToDevice, collectSender: sender,
+                recordRelayKey: try Base64s.decodeStd(v.relayPk), knownInitiatorIk: try Base64s.decodeStd(v.ik), now: t,
+                features: DeviceFeatures.all,
+                rekeyChain: { links in
+                    if links.isEmpty { return (try Base64s.decodeStd(v.ik), nil) }
+                    do {
+                        let verdict = try self.judgeLinksLocked(links, follow: true)
+                        if let e = verdict.error { throw e }
+                        // Links all followed before must lead up to the key held: another `from.ik` is refused.
+                        guard let r = verdict.resolved, !r.endsEarlier else { throw CryptoError.protocolViolation("identity") }
+                        (judged, resolved) = (verdict, r)
+                        return (r.ik, r.kem)
+                    } catch {
+                        chainRefused = true
+                        throw error
+                    }
+                }
+            ))
+        } catch let e as CryptoError {
+            refusedRekeyLocked(e, pi, chainRefused: chainRefused, movedKeys: resolved?.fresh.isEmpty == false, t)
+            throw e
+        }
+        if let judged, let resolved {
+            recordLinksLocked(judged)
+            adoptVaultLinksLocked(resolved, at: pi.inner.ts, keeping: answer.0)
+        }
+        return answer
     }
 }

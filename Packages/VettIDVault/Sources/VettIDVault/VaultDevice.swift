@@ -177,7 +177,7 @@ public final class VaultDevice: @unchecked Sendable {
     var pairingHeldFin: String?
     var pairingHeldEmitted = false
     let countedBroadcast = Broadcast<String>()
-    let reconnectBroadcast = Broadcast<Int>()
+    let reconnectBroadcast = Broadcast<Int>(), keysNoticeBroadcast = Broadcast<Void>() // the latter: ``keysNoticeTicks()``
     /// How many times the collection came back (``relayReconnects()``).
     var reconnects = 0, collectCuts: (count: Int, sent: CollectSent?) = (0, nil), collectStreaming = false
     /// When the latest cut was noticed (uptime).
@@ -190,9 +190,7 @@ public final class VaultDevice: @unchecked Sendable {
     var collectEnded: String?
     var collectSince: (at: Date, sent: CollectSent?)?, collectLastSent: CollectSent?, collectRound = 0, collectFresh = false
     /// The collection is a long poll while a call holds the background (``collectsLongPoll(_:)``).
-    var collectLongPoll = false
-    /// A collect since this device started read the mailbox to its end and was handled (``collectDrained()``): never cleared.
-    var collectedAll = false
+    var collectLongPoll = false, collectedAll = false // the latter: ``collectDrained()``, never cleared
     /// When the collector's last request ended (uptime).
     var collectLastEnded: TimeInterval?
     var stopped = true

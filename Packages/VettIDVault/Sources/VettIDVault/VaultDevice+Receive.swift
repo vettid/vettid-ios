@@ -25,6 +25,7 @@ extension VaultDevice {
         // The replies to the vault go out after the lock: a relay that stalls holds up this message's ack, not the
         // answers to every other request. They are this call's own.
         await after.run()
+        keysNoticeBroadcast.emit(())
     }
 
     private func handleLocked(_ m: RelayMessage) async throws {
@@ -375,50 +376,9 @@ extension VaultDevice {
             // §6.3.1: a rekey under the confirmed epoch while it is not current is accepted as if current.
             guard keyring.current() === ep || isConfirmedLocked(ep) else { return nil }
             let v = try requireVault()
-            let pi: PendingInit
-            do { pi = try PendingInit.openRekey(raw, current: ep, now: t) } catch let e as CryptoError {
-                // Rotations that cannot be read: this device cannot follow the vault's keys (the day-long warning's clock).
-                if e == .format("rotations") { startRekeyRefusedLocked(t) }
-                throw e
-            }
+            let pi = try openRekeyLocked(raw, ep, t)
             noteKeyTimeLocked(pi.inner.ts) // its ts passed checkTime; the keys' clock only
-            // §3.4.1 S8: the links of the rekey lead from the vault's stored ik (links already followed are skipped) to the
-            // key it signs with; nothing moves unless the whole `hs.init` is accepted.
-            var judged: LinkVerdict?
-            var resolved: ResolvedLinks?
-            var chainRefused = false
-            let (resp, env): (Responder, [UInt8])
-            do {
-                (resp, env) = try pi.respond(ResponderConfig(
-                    identity: secrets.identity, pinnedSuite: v.suite, policy: .vaultToDevice, collectSender: sender,
-                    recordRelayKey: try Base64s.decodeStd(v.relayPk), knownInitiatorIk: try Base64s.decodeStd(v.ik), now: t,
-                    features: DeviceFeatures.all,
-                    rekeyChain: { links in
-                        if links.isEmpty { return (try Base64s.decodeStd(v.ik), nil) }
-                        do {
-                            let verdict = try self.judgeLinksLocked(links, follow: true)
-                            if let e = verdict.error { throw e }
-                            guard let r = verdict.resolved else { throw CryptoError.protocolViolation("identity") }
-                            // Links all followed before must lead up to the key held: another `from.ik` is refused.
-                            if r.endsEarlier { throw CryptoError.protocolViolation("identity") }
-                            (judged, resolved) = (verdict, r)
-                            return (r.ik, r.kem)
-                        } catch {
-                            chainRefused = true
-                            throw error
-                        }
-                    }
-                ))
-            } catch let e as CryptoError {
-                refusedRekeyLocked(e, pi, chainRefused: chainRefused, movedKeys: resolved?.fresh.isEmpty == false, t)
-                throw e
-            }
-            // Followed when answered (§3.4.1 "A device or agent and its vault's links"), in this write; the `hs.fin` applies
-            // nothing more. What rule C found is kept with it.
-            if let judged, let resolved {
-                recordLinksLocked(judged)
-                adoptVaultLinksLocked(resolved, at: pi.inner.ts, keeping: resp)
-            }
+            let (resp, env) = try respondToRekeyLocked(pi, v, sender: sender, t)
             awaiting.append(Awaiting(resp: resp, createdMs: Self.ms(t), initID: initID, respBytes: env))
             unsavedResps.insert(ObjectIdentifier(resp))
             pruneAwaiting(t)
