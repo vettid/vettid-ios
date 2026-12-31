@@ -189,9 +189,15 @@ private func optToken(_ o: JsonObject, _ name: String) throws -> String? {
 }
 
 private func parseRotations(_ o: JsonObject) throws -> [Rotation]? {
-    guard let arr = try o.optArray("rotations") else { return nil }
-    guard arr.count <= HsLimits.maxRotations else { throw CryptoError.format("rotations") }
-    return try arr.map { try Rotation.parse(try $0.asObject()) }
+    // Whatever is wrong with the member (not an array, an element that is no object, a missing or malformed field) is one error, so
+    // that a caller can tell unreadable `rotations` from any other fault of the message.
+    do {
+        guard let arr = try o.optArray("rotations") else { return nil }
+        guard arr.count <= HsLimits.maxRotations else { throw CryptoError.format("rotations") }
+        return try arr.map { try Rotation.parse(try $0.asObject()) }
+    } catch {
+        throw CryptoError.format("rotations")
+    }
 }
 
 private func marshalRotations(_ rs: [Rotation]) -> String { JsonBuilder.array(rs.map { $0.marshal() }) }

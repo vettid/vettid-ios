@@ -53,6 +53,24 @@ struct RekeyRotationsTests {
         #expect(parsed.rotations.count == 1)
     }
 
+    /// Whatever makes `rotations` unreadable (a wrong array type, an element that is no object, a missing field) is the one
+    /// `format("rotations")`; another fault of the message is not.
+    @Test func unreadableRotationsAreOneFormatError() throws {
+        let doc = try VectorDoc.load("identity_rotate.json")
+        let k1 = try Self.keys(doc, 1)
+        let good = text(try body(.rekey, try Self.links("single"), kem: k1.kem.publicKey, ik: k1.ik.publicKey))
+        let start = try #require(good.range(of: #""rotations":"#))
+        let head = String(good[..<start.lowerBound])
+        let tail = String(good[good.index(after: try #require(good[start.upperBound...].firstIndex(of: "]")))...])
+        for rotations in [#""x""#, "5", "[5]", "[null]", #"[{"v":1}]"#, "[{}]", "{}"] {
+            let b = Array((head + #""rotations":"# + rotations + tail).utf8)
+            #expect(throws: CryptoError.format("rotations")) { _ = try HsInit.parse(b) }
+        }
+        // Another fault is its own: an unknown purpose.
+        let other = Array(good.replacingOccurrences(of: #""purpose":"rekey""#, with: #""purpose":"nope""#).utf8)
+        do { _ = try HsInit.parse(other) } catch { #expect(error as? CryptoError != .format("rotations")) }
+    }
+
     @Test func rotationsAreForReconnectsAndRekeysOnly() throws {
         let doc = try VectorDoc.load("identity_rotate.json")
         let k1 = try Self.keys(doc, 1)
