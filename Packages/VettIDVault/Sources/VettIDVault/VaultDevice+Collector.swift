@@ -18,7 +18,8 @@ extension VaultDevice {
             onRequest: { [weak self] out in self?.collectorRequest(out, of: round) },
             onRecovered: { [weak self] in self?.relayCameBack() },
             onFailed: { [weak self] e, handed in self?.collectorFailed(e, handed: handed, of: round) },
-            onSent: { [weak self] wait in self?.collectorSent(of: round, wait: wait) }
+            onSent: { [weak self] wait in self?.collectorSent(of: round, wait: wait) },
+            onDrained: { [weak self] in self?.collectDrained() }
         )
     }
 

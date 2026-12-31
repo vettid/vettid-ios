@@ -90,6 +90,26 @@ struct VaultRecord: Codable, Sendable {
     /// that was left (VAULT-MESSAGING §3.4.1 "A device or agent and its vault's links"). Optional: a state written before has
     /// none.
     var followedLinks: [FollowedLink]?
+    /// Valid links of the vault's keys seen and not followed, at most one per old key and 32 in all (rule C, VAULT-MESSAGING
+    /// §3.4.1): a later link giving one of these keys another successor is a conflict once the key is the vault's.
+    var seenLinks: [FollowedLink]?
+    /// A second successor of one of the vault's keys (rule C, "Between a vault and its own device or agent"): two copies of
+    /// the vault are rotating. The first successor stays, the other was refused. Kept for as long as the record is.
+    var keyConflict: KeyConflict?
+    /// When (ms, this phone's clock) a rekey of the vault was first refused for its identity or its links, with none
+    /// established since: the clock of the day-long warning (§3.4.1). Cleared by an established rekey.
+    var rekeyRefusedMs: Int64?
+    /// When (ms, the `ts` of the message) the vault's keys last moved: a late `hs.init` under a former key made before it
+    /// starts no clock.
+    var keysMovedMs: Int64?
+}
+
+/// Two valid successors of one key of the vault's: the key, the successor recorded first (it stays) and the other (refused),
+/// standard base64.
+struct KeyConflict: Codable, Sendable, Equatable {
+    let old: String
+    let first: String
+    let second: String
 }
 
 /// One link of the vault's identity followed: its old and new `ik` and the KEM key it announced, standard base64.

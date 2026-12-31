@@ -191,6 +191,8 @@ public final class VaultDevice: @unchecked Sendable {
     var collectSince: (at: Date, sent: CollectSent?)?, collectLastSent: CollectSent?, collectRound = 0, collectFresh = false
     /// The collection is a long poll while a call holds the background (``collectsLongPoll(_:)``).
     var collectLongPoll = false
+    /// A collect since this device started read the mailbox to its end and was handled (``collectDrained()``): never cleared.
+    var collectedAll = false
     /// When the collector's last request ended (uptime).
     var collectLastEnded: TimeInterval?
     var stopped = true
