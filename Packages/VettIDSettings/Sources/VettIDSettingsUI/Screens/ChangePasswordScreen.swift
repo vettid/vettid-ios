@@ -16,6 +16,10 @@ public struct ChangePasswordActions {
     public var onSubmit: @MainActor (_ pin: String?) -> Void = { _ in }
     public var onForgetSecrets: @MainActor () -> Void = {}
     public var onBack: @MainActor () -> Void = {}
+    /// "Replace keys" of the one-time question after the change: opens the replacement of the vault's keys.
+    public var onReplaceKeys: @MainActor () -> Void = {}
+    /// "Not now", or the question closed any other way.
+    public var onNotNow: @MainActor () -> Void = {}
 
     public init() {}
 }
@@ -52,6 +56,12 @@ public struct ChangePasswordContent: View {
                 EmptyView()
             }
             .accessibilityIdentifier("change_password_done")
+            .confirmDialog(
+                isPresented: Binding(get: { state.askReplaceKeys }, set: { if !$0 { actions.onNotNow() } }),
+                title: CredentialStrings.replaceKeysTitle, message: CredentialStrings.replaceKeysBody,
+                confirmLabel: CredentialStrings.replaceKeysAction, dismissLabel: CredentialStrings.replaceKeysNotNow,
+                onConfirm: actions.onReplaceKeys
+            )
         } else {
             form
         }

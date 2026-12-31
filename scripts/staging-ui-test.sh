@@ -81,7 +81,7 @@
 #                                        member's own after joining a link (both members approve, VAULT-MESSAGING
 #                                        §6.4); prints "CONNECT_STATE: approved|not_approved|not_opened|missing" for
 #                                        each.
-#   testStagingRotate                    Settings -> Credential -> "Rotate the credential key" with the password (the
+#   testStagingRotate                    Settings -> Credential -> "Replace your vault's keys" with the password (the
 #                                        vault's keys rotate with it, VAULT-MESSAGING §3.5.5); prints
 #                                        "ROTATE_STATE: done|failed|none".
 #   testStagingSendAll                   to each connection of VETTID_STAGING_PEER_NAME ("Name=label;Name=label"),

@@ -93,7 +93,7 @@ enum DataStrings {
         String(
             localized: "data_failure_rotation_required",
             defaultValue: """
-                Your credential must be rotated before it can be used again.
+                Your vault's keys must be replaced before your credential can be used again.
                 """,
             bundle: .module
         )

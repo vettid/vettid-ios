@@ -262,7 +262,7 @@ enum CredentialStrings {
     }
 
     static var alarmCardRotate: String {
-        String(localized: "credential_alarm_card_rotate", defaultValue: "Rotate your credential to end the alert.", bundle: .module)
+        String(localized: "credential_alarm_card_rotate", defaultValue: "Replace your vault's keys to end the alert.", bundle: .module)
     }
 
     static var done: String {

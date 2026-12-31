@@ -79,7 +79,7 @@ public enum ShellRoute: Hashable, Sendable {
     case changePin(fromAttempts: Bool)
     case credential
     case changePassword
-    /// Credential → Rotate the credential key (VAULT-MESSAGING §3.5.5), also from the offer after a change.
+    /// Credential → Replace your vault's keys (VAULT-MESSAGING §3.5.5), also from the offer after a change.
     case rotate
     /// The clone alarm (VAULT-MESSAGING §3.5.9), from the Credential screen or the shell's banner.
     case alarm

@@ -108,19 +108,6 @@ enum ShellStrings {
         )
     }
 
-    /// (Release R, ANDROID-PLAN "Transfer") The offer to rotate after a PIN or password change.
-    static var rotateOffer: String {
-        String(
-            localized: "rotate_offer",
-            defaultValue: "You can now rotate your vault's keys: every older copy of your credential stops working.",
-            bundle: .module
-        )
-    }
-
-    static var rotateOfferAction: String {
-        String(localized: "rotate_offer_action", defaultValue: "Rotate now", bundle: .module)
-    }
-
     static func drawerVersion(_ a0: String, _ a1: Int) -> String {
         String(localized: "drawer_version", defaultValue: "VettID \(a0) (\(a1))", bundle: .module)
     }

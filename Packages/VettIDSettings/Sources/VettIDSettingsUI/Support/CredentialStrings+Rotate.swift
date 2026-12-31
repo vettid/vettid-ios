@@ -6,35 +6,55 @@ extension CredentialStrings {
     // MARK: - The rotation
 
     static var rotate: String {
-        String(localized: "credential_rotate", defaultValue: "Rotate the credential key", bundle: .module)
-    }
-
-    static var rotateSupporting: String {
-        String(localized: "credential_rotate_supporting", defaultValue: "Recommended at least once a year", bundle: .module)
+        String(localized: "credential_rotate", defaultValue: "Replace your vault's keys", bundle: .module)
     }
 
     static var rotateTitle: String {
-        String(localized: "credential_rotate_title", defaultValue: "Rotate your credential key", bundle: .module)
+        String(localized: "credential_rotate_title", defaultValue: "Replace your vault's keys", bundle: .module)
     }
 
     static var rotateBody: String {
         String(
             localized: "credential_rotate_body",
             defaultValue: """
-                Your vault makes a new credential key, re-keys every critical item and rotates its own identity keys. \
-                Connections that know your key receive a signed rotation statement. Every older copy of your credential \
-                stops working.
+                Replaces the keys your vault uses with your connections, so an older copy of your vault can't be used to reach \
+                them. Your connections are told about your new keys.
                 """,
             bundle: .module
         )
     }
 
     static var rotateSubmit: String {
-        String(localized: "credential_rotate_submit", defaultValue: "Rotate now", bundle: .module)
+        String(localized: "credential_rotate_submit", defaultValue: "Replace keys", bundle: .module)
     }
 
     static var rotateDone: String {
-        String(localized: "credential_rotate_done", defaultValue: "Your credential key was rotated.", bundle: .module)
+        String(localized: "credential_rotate_done", defaultValue: "Your vault's keys were replaced.", bundle: .module)
+    }
+
+    // MARK: - The question after a PIN or password change (IOS-PLAN §4.11; Android `core_ui_replace_keys_*`)
+
+    static var replaceKeysTitle: String {
+        String(localized: "credential_replace_keys_title", defaultValue: "Also replace your vault's keys?", bundle: .module)
+    }
+
+    static var replaceKeysBody: String {
+        String(
+            localized: "credential_replace_keys_body",
+            defaultValue: """
+                So an older copy of your vault, opened with your old PIN or password, can't be used to reach your \
+                connections. Your connections are told about your new keys.
+                """,
+            bundle: .module
+        )
+    }
+
+    static var replaceKeysAction: String {
+        String(localized: "credential_replace_keys_action", defaultValue: "Replace keys", bundle: .module)
+    }
+
+    static var replaceKeysNotNow: String {
+        String(localized: "credential_replace_keys_not_now", defaultValue: "Not now", bundle: .module)
     }
 
     // MARK: - The clone alarm
@@ -79,8 +99,8 @@ extension CredentialStrings {
         String(
             localized: "credential_alarm_mine_body",
             defaultValue: """
-                For example, you restored this phone from a backup. A rotation still follows, so that no second copy stays \
-                alive.
+                For example, you restored this phone from a backup. Your vault's keys are still replaced next, so that no second copy \
+                stays alive.
                 """,
             bundle: .module
         )
@@ -101,7 +121,7 @@ extension CredentialStrings {
     static var alarmConfirmBody: String {
         String(
             localized: "credential_alarm_confirm_body",
-            defaultValue: "Either way, you rotate your credential next. Every other copy stops working.",
+            defaultValue: "Either way, you replace your vault's keys next. Every other copy stops working.",
             bundle: .module
         )
     }
@@ -111,14 +131,14 @@ extension CredentialStrings {
     }
 
     static var alarmRotateTitle: String {
-        String(localized: "credential_alarm_rotate_title", defaultValue: "Rotate your credential", bundle: .module)
+        String(localized: "credential_alarm_rotate_title", defaultValue: "Replace your vault's keys", bundle: .module)
     }
 
     static var alarmRotateBody: String {
         String(
             localized: "credential_alarm_rotate_body",
             defaultValue: """
-                Enter your credential password to make a new credential key. Every other copy, including the one \
+                Enter your credential password to replace your vault's keys. Every other copy, including the one \
                 presented, stops working.
                 """,
             bundle: .module
@@ -133,7 +153,7 @@ extension CredentialStrings {
         String(
             localized: "credential_alarm_not_mine_advice",
             defaultValue: """
-                After the rotation, change your credential password and your vault PIN. If this phone is lost or \
+                After the keys are replaced, change your credential password and your vault PIN. If this phone is lost or \
                 compromised, start a recovery on the account site.
                 """,
             bundle: .module

@@ -13,7 +13,7 @@ public struct CredentialRouteLinks {
     public init() {}
 }
 
-/// Credential → Rotate the credential key with its view model, also opened by the offer after a PIN or password change.
+/// Credential → Replace your vault's keys with its view model.
 /// Mirrors vettid-android's `CredentialRotateRoute` destination.
 public struct RotateRoute: View {
     private let repo: any CredentialRepository

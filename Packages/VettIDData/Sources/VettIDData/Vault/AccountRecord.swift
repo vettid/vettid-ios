@@ -99,9 +99,6 @@ struct LocalAccount: Codable, Equatable, Sendable {
     var lastOpenedMs: Int64?
     /// The lock's own file (``LockRecordFile``) was written once: from then on a missing file says a lock is pending.
     var lockFileInUse = false
-    /// (Release R, ANDROID-PLAN "Transfer") The offer to rotate the vault's keys after a PIN or password change, until a
-    /// rotation or the member puts it away; kept so that a restart does not lose it.
-    var rotateOffer = false
     /// (Release R, §11.14.6) A `vault.recovery.open` the member API took got no answer (the relay, a timeout, the answer
     /// unreadable): the next answer says that the entry before it may have been right (``RecoveryOpenOutcome/afterUnanswered``).
     var recoveryOpenUnanswered = false
@@ -147,7 +144,6 @@ struct LocalAccount: Codable, Equatable, Sendable {
         case recoveryUnknownForMs = "recovery_unknown_for_ms"
         case lastOpenedMs = "last_opened_ms"
         case lockFileInUse = "lock_file_in_use"
-        case rotateOffer = "rotate_offer"
         case recoveryOpenUnanswered = "recovery_open_unanswered"
         case recoveryAttemptsUsed = "recovery_attempts_used"
         case deleting
@@ -193,7 +189,6 @@ struct LocalAccount: Codable, Equatable, Sendable {
         recoveryUnknownForMs = try c.decodeIfPresent(Int64.self, forKey: .recoveryUnknownForMs)
         lastOpenedMs = try c.decodeIfPresent(Int64.self, forKey: .lastOpenedMs)
         lockFileInUse = try c.decodeIfPresent(Bool.self, forKey: .lockFileInUse) ?? false
-        rotateOffer = try c.decodeIfPresent(Bool.self, forKey: .rotateOffer) ?? false
         recoveryOpenUnanswered = try c.decodeIfPresent(Bool.self, forKey: .recoveryOpenUnanswered) ?? false
         recoveryAttemptsUsed = try c.decodeIfPresent(Int.self, forKey: .recoveryAttemptsUsed)
         deleting = try c.decodeIfPresent(DeletingMarker.self, forKey: .deleting)

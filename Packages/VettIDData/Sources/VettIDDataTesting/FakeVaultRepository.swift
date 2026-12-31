@@ -139,7 +139,6 @@ public final class FakeVaultRepository: CustomStringConvertible {
     /// This phone holds a `user_guid` it can unlock with (``VaultRepository/userGuidUsable``); a test clears it.
     public var userGuidUsable = true
     public var movedBack = false
-    public var rotateOffered = false
     /// (0.84.0) The latest `vault.status` has `relay: "refused"`, set by a test.
     public var relayRefused = false
     /// (VAULT-MESSAGING §3.4.1 rule C) The vault's keys notice, set by a test.

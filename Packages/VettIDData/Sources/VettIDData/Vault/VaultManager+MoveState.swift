@@ -14,7 +14,6 @@ final class MoveFlags {
     var changeCheck: ChangeCheck?
     var relayRefused = false // (0.84.0) the latest `vault.status` had `relay: "refused"`
     var keysNotice: VaultKeysNotice? // (§3.4.1 rule C) the vault's keys: a conflict, or new keys that cannot be confirmed
-    var rotateOffered = false // (release R) ``LocalAccount/rotateOffer``
     var movedIn = false
     var finishMovePending = false
     var transferKeptSince: Date?
@@ -144,12 +143,6 @@ final class MoveBook {
 }
 
 extension VaultManager {
-    /// (Release R, ANDROID-PLAN "Transfer") The offer to rotate the vault's keys after a PIN or password change.
-    public internal(set) var rotateOffered: Bool {
-        get { moveFlags.rotateOffered }
-        set { moveFlags.rotateOffered = newValue }
-    }
-
     /// (VAULT-MESSAGING §11.14.9 "A lost answer") Where the decision of a change whose answer was lost stands. Every change
     /// of it moves ``finishMoveHold`` too (it is the hold's text: checking, or unreachable).
     public internal(set) var changeCheck: ChangeCheck? {
@@ -241,9 +234,8 @@ extension VaultManager {
         set { moveFlags.book.wipeMovedAway = newValue }
     }
 
-    /// The account record changed: what it says of the move and of the rotate offer reaches the observed properties.
+    /// The account record changed: what it says of the move reaches the observed properties.
     func recordChanged(_ a: LocalAccount) {
-        if rotateOffered != a.rotateOffer { rotateOffered = a.rotateOffer }
         if movedIn != a.movedIn { movedIn = a.movedIn }
         if finishMovePending != a.finishMovePending { finishMovePending = a.finishMovePending }
     }

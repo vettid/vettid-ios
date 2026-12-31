@@ -784,7 +784,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your credential must be rotated before it can be used again."
+            "value": "Your vault's keys must be replaced before your credential can be used again."
           }
         }
       }

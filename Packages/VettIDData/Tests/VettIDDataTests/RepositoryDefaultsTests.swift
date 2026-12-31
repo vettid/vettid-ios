@@ -93,7 +93,7 @@ import VettIDData
         #expect(!r.servicePaused && r.lockNotice == .none && r.pendingDeletion == nil)
         #expect(!r.usesPhoneSecret && !r.movedIn && r.recoveryOffered)
         #expect(r.transferKeptSince == nil && !r.finishMovePending && !r.finishingMove && r.finishMoveFailure == nil)
-        #expect(!r.movedBack && !r.rotateOffered && !r.movedAway)
+        #expect(!r.movedBack && !r.movedAway)
         #expect(r.recoveryAttemptsUsed == nil)
         #expect(try await !r.cancelDeletion())
         #expect(try await !r.recoveryOpened())
@@ -110,7 +110,6 @@ import VettIDData
         r.dismissLockNotice()
         r.acknowledgeFinishMoveFailure()
         r.acknowledgeMovedBack()
-        r.dismissRotateOffer()
         r.acknowledgeMovedAway()
         #expect(r.calls.isEmpty && r.phase == .locked)
     }

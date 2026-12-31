@@ -30,14 +30,12 @@ extension FakeVaultRepository: CredentialRepository {
     public func changePassword(_ password: String, newPassword: String, pin: String?) async throws {
         lastPasswordChangePin = phoneSecret ? pin : nil
         try await changePassword(password, newPassword: newPassword)
-        if phoneSecret { rotateOffered = true } // as the real one (ANDROID-PLAN "Transfer")
     }
 
     public func rotate(password: String) async throws {
         try call("rotate")
         lastPassword = password
         alarm = nil
-        rotateOffered = false
         unlockWindow = nil
     }
 
