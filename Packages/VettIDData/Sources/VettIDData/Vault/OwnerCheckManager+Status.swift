@@ -94,19 +94,19 @@ extension OwnerCheckManager {
         // A read sent later is shown and knew everything this one could: its view is the answer (a failed check's follow-up that
         // crossed a re-read still has its count).
         case .superseded: return (ownerCheck, true)
-        case .again:
-            if rereadOnce { return try await readStatus(starter: cleared) }
-            refreshQuietly()
-            return (ownerCheck, false)
+        case .again: return try await readAgain(cleared, once: rereadOnce)
         }
         let v = applied(st, state: state, verdict: verdict, seq: seq, noticesAtSend: noticesAtSend)
         // Only its state was shown (the count shown stays): the count is the next read's, within the caller's wait if it has one.
-        if verdict == .takeState {
-            if rereadOnce { return try await readStatus(starter: cleared) }
-            refreshQuietly()
-            return (ownerCheck ?? v, false)
-        }
+        if verdict == .takeState { return try await readAgain(cleared, once: rereadOnce) }
         return (ownerCheck ?? v, true)
+    }
+
+    /// The next read, inside the call ([once]) or started after it; not the answer of this call.
+    private func readAgain(_ cleared: Int, once: Bool) async throws -> (view: OwnerCheckView?, fresh: Bool) {
+        if once { return try await readStatus(starter: cleared) }
+        refreshQuietly()
+        return (ownerCheck, false)
     }
 
     /// Shows the answer [st] a read sent before gave, which the verdict took.
