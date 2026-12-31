@@ -13,13 +13,16 @@ extension OwnerCheckManager {
         "account.name.set", "vault.secret.renew", "credential.reset", "credential.create",
     ]
 
-    func failed(_ e: VaultFailure) async -> OwnerCheckOutcome {
+    /// [cleared]: ``clears`` when the check was sent. The failure of a check sent before a sign-out or a wipe has no effect on
+    /// the next session (it spends no try, reads nothing, marks nothing) and tells nothing a screen could show.
+    func failed(_ e: VaultFailure, cleared: Int) async -> OwnerCheckOutcome {
+        guard cleared == clears else { return .failed(.other, code: nil) }
         switch e.code {
         case Self.codeBadPin:
-            let (left, estimated) = await checksLeftAfterFailure()
+            guard let (left, estimated) = await checksLeftAfterFailure(cleared: cleared) else { return .failed(.other, code: nil) }
             return .badPin(checksLeft: left, estimated: estimated)
         case Self.codeBadPassword:
-            let (left, estimated) = await checksLeftAfterFailure()
+            guard let (left, estimated) = await checksLeftAfterFailure(cleared: cleared) else { return .failed(.other, code: nil) }
             return .badPassword(checksLeft: left, estimated: estimated)
         // A backoff's wait: the error body's `retry_after` (VAULT-MESSAGING 0.17.0 §3.6.1, §10.1); 0 from older vaults.
         case Self.codeBackoff: return .backoff(retryAfterSeconds: e.retryAfterSeconds)
@@ -33,7 +36,10 @@ extension OwnerCheckManager {
     /// A failed check counts (§3.6.4): `failures` is read again, for at most ``statusAfterFailure`` (the tenth locks the
     /// vault, and then nothing answers). The count, and whether it is only the app's estimate (``estimate``; VAULT-MESSAGING
     /// 0.73.0 §3.6.5): the read after the failure did not come. Only a count the vault gave is kept in the view and on disk.
-    func checksLeftAfterFailure() async -> (Int?, Bool) {
+    /// Nil: a sign-out or a wipe came meanwhile.
+    func checksLeftAfterFailure(cleared: Int) async -> (Int?, Bool)? {
+        // The failure is a change of the count: a read sent before it says less than the one sent now.
+        spends += 1
         let wait = KickableWait()
         let read = FreshStatus()
         Task { @MainActor [weak self] in
@@ -41,6 +47,7 @@ extension OwnerCheckManager {
             wait.kick()
         }
         await wait.wait(Self.statusAfterFailure, sleep: sleep)
+        guard cleared == clears else { return nil }
         if let after = read.view {
             // The tenth failure locks the vault (§3.6.4), whether or not `vault.locking` has arrived yet: the app says so at
             // once, from the vault's own count only (a count estimated here could show an open vault as locked).
@@ -55,11 +62,15 @@ extension OwnerCheckManager {
     /// the vault's state that started before is dropped.
     func forgetEstimate() {
         estimate = 0
+        spends += 1
         probeEpoch += 1
     }
 
     /// One try less in the estimate (never below 0); the new estimate.
     func spendEstimate() -> Int {
+        // A read sent before says a count that may not know of this try: it is dropped and read again (``readStatus()``).
+        spends += 1
+        triesSpent += 1
         estimate = max(estimate - 1, 0)
         return estimate
     }

@@ -527,7 +527,10 @@ final class StoredBytes {
         let m = manager(ops)
         try await m.refreshOwnerCheck()
         m.onEvent(event("sync.event", #"{"kind":"owner_check","deadline":"2026-10-07T13:00:00Z"}"#))
-        #expect(m.ownerCheck?.gated(now) == false && m.ownerCheck?.failures == 0)
+        // The failures read before stay on screen until the status, read after the pass, says the count.
+        #expect(m.ownerCheck?.gated(now) == false && m.ownerCheck?.failures == 2)
+        ops.status = #"{"state":"ok","deadline":"2026-10-07T13:00:00Z","interval_seconds":86400}"#
+        #expect(await eventually { m.ownerCheck?.failures == 0 })
     }
 }
 

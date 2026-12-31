@@ -17,10 +17,8 @@ extension VaultManager {
             quietOps: { VaultProfileOps(api: try quietApi(ref)) },
             // Memory only, like the snapshot (``OwnAccount``): dropped when the vault closed while the request was on its way.
             onRequest: { r, since in ref.manager?.keepNameRequest(r, since: since) },
-            checksLeft: {
-                try? await checks.refreshOwnerCheck()
-                return checks.ownerCheck?.checksLeft
-            },
+            // Only a count read just now (a dropped answer shows none, never one from before).
+            checksLeft: { await checks.freshChecksLeft() },
             mark: { ref.manager?.ownAccount.mark() ?? 0 },
             open: { ref.manager?.ownProfileOpen ?? false },
             notes: Self.failureNotes(ref)

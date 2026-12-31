@@ -68,9 +68,12 @@ import VettIDVault
         let read = Task { try await m.readStatus() }
         await Task.yield()
         m.onEvent(event("sync.event", #"{"kind":"owner_check","deadline":"2026-10-07T13:00:00Z"}"#))
+        // The read after the pass says the state after it.
+        ops.status = #"{"state":"ok","deadline":"2026-10-07T13:00:00Z","interval_seconds":86400}"#
         gate.open()
         let r = try await read.value
-        #expect(!r.fresh)
+        // The held answer was not taken: what it gives is the state after the pass (the event's own read).
+        #expect(r.view?.state == .ok)
         #expect(m.ownerCheck?.state == .ok && m.ownerCheck?.deadline == OwnerCheckManager.instant("2026-10-07T13:00:00Z"))
     }
 
@@ -155,7 +158,8 @@ import VettIDVault
         ops.status = #"{"state":"ok","deadline":"2026-10-07T12:00:00Z","interval_seconds":86400}"#
         gate.open()
         let r = try await older.value
-        #expect(!r.fresh)
+        // The newer read's view is the answer: it knew all that this one could.
+        #expect(r.fresh && r.view?.deadline == OwnerCheckManager.instant("2026-10-08T12:00:00Z"))
         #expect(m.ownerCheck?.deadline == OwnerCheckManager.instant("2026-10-08T12:00:00Z"))
         #expect(ops.statusCalls == 2)
     }
