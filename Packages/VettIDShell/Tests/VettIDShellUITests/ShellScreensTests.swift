@@ -143,7 +143,7 @@ import VettIDVault
         #expect(ShellStrings.vaultKeysConflictBody
             == "This phone was given two different new keys for your vault. Replace your vault's keys.")
         #expect(ShellStrings.vaultKeysUnconfirmedTitle == "This phone can't confirm your vault's new keys")
-        #expect(ShellStrings.vaultKeysUnconfirmedBody == "It may stop working. To fix this, replace your vault's keys.")
+        #expect(ShellStrings.vaultKeysUnconfirmedBody == "It may stop working. If it does, start a recovery on the account site.")
         for notice in [VaultKeysNotice.conflict, .unconfirmed] {
             #expect(height(VaultKeysNoticeBanner.banner(notice) {}) > 0)
             #expect(VaultKeysNoticeBanner.shown(notice, path: nil) && VaultKeysNoticeBanner.shown(notice, path: .credential))

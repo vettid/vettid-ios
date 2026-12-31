@@ -82,7 +82,8 @@ enum ShellStrings {
     }
 
     /// (VAULT-MESSAGING §3.4.1 rule C; NEW TEXTS, owner approval needed) The two lasting warnings about the vault's keys: the
-    /// desktop's texts of vettid-desktop#186 with the device and the way out changed for the phone. Each is one text, here.
+    /// desktop's texts of vettid-desktop#186 with the device changed for the phone; the unconfirmed one's remedy is the owner's (a
+    /// recovery, no button). Each is one text, here.
     static var vaultKeysConflictTitle: String {
         String(localized: "vault_keys_conflict_title", defaultValue: "Another copy of your vault may be in use", bundle: .module)
     }
@@ -102,7 +103,7 @@ enum ShellStrings {
     static var vaultKeysUnconfirmedBody: String {
         String(
             localized: "vault_keys_unconfirmed_body",
-            defaultValue: "It may stop working. To fix this, replace your vault's keys.",
+            defaultValue: "It may stop working. If it does, start a recovery on the account site.",
             bundle: .module
         )
     }

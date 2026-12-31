@@ -9,7 +9,8 @@ import VettIDVault
 /// the desktop shows them (vettid-desktop#186): a conflict (a second successor of one of the vault's keys: two copies of the
 /// vault are rotating; an urgent banner, never clears by itself) and new keys this phone cannot confirm after a day (an
 /// ordinary banner, gone when a rekey is established). If both apply, only the conflict shows. Neither can be dismissed. The
-/// action is the existing `credential.rotate` screen ("Replace your vault's keys"), as the relay-refused notice's. NEW TEXTS,
+/// conflict's action is the existing `credential.rotate` screen ("Replace your vault's keys"), as the relay-refused notice's;
+/// the other has no button (its remedy is a recovery on the account site). NEW TEXTS,
 /// owner approval needed (``ShellStrings``).
 enum VaultKeysNoticeBanner {
     /// Shown while the vault's keys say so, except on the screens where the member replaces the keys or changes the
@@ -37,7 +38,8 @@ enum VaultKeysNoticeBanner {
                 UrgentBanner(text(notice), actionLabel: ShellStrings.relayRefusedAction, action: onReplaceKeys)
                     .accessibilityIdentifier("vault_keys_conflict_notice")
             case .unconfirmed:
-                InfoBanner(text(notice), actionLabel: ShellStrings.relayRefusedAction, onAction: onReplaceKeys)
+                // No button: the remedy is a recovery on the account site, which the app cannot start.
+                InfoBanner(text(notice))
                     .accessibilityIdentifier("vault_keys_unconfirmed_notice")
             }
         }

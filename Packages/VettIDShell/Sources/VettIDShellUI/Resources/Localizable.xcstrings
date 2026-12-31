@@ -887,7 +887,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "It may stop working. To fix this, replace your vault's keys."
+            "value": "It may stop working. If it does, start a recovery on the account site."
           }
         }
       }
