@@ -46,6 +46,7 @@ let package = Package(
             dependencies: [
                 "VettIDShell",
                 .product(name: "VettIDData", package: "VettIDData"),
+                .product(name: "VettIDVault", package: "VettIDVault"),
                 .product(name: "VettIDOnboarding", package: "VettIDOnboarding"),
                 .product(name: "VettIDSettings", package: "VettIDSettings"),
                 .product(name: "VettIDConnections", package: "VettIDConnections"),

@@ -29,14 +29,14 @@ import VettIDVault
             .appendingPathComponent("Sources/VettIDShellUI/Resources/Localizable.xcstrings")
         let doc = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         let keys = try #require((doc["strings"] as? [String: Any])?.keys)
-        #expect(keys.count == 88)
+        #expect(keys.count == 92)
         let missing = "\u{0}missing"
         for key in keys {
             let text = Bundle.module.localizedString(forKey: key, value: missing, table: nil)
             #expect(!text.isEmpty && text != key && text != missing, "\(key)")
             let prefixes = [
                 "nav_", "drawer_", "account_", "owner_check_", "ownercheck_", "settings_", "ios_", "release_banner_", "credential_alarm_",
-                "relay_refused_", "root_",
+                "relay_refused_", "vault_keys_", "root_",
             ]
             #expect(prefixes.contains { key.hasPrefix($0) }, "\(key)")
         }
@@ -124,6 +124,35 @@ import VettIDVault
         #expect(!RelayRefusedNotice.shown(refused: repo.relayRefused, path: nil))
         // The shell renders with the notice.
         repo.relayRefused = true
+        let gate = OwnerCheckGate(gated: false, warning: false, holdOff: false, notices: [], presenceUnrecorded: false)
+        let shell = AppShell(
+            account: repo, vault: repo, ownerChecks: repo, credential: repo, profiles: repo, appLock: StillAppLock(),
+            model: ShellModel(account: repo, vault: repo, ownerChecks: repo), gate: gate, now: now,
+            version: AppVersion(name: "2.0.0", build: 1), installedFrom: .apple, promptReason: "Unlock VettID"
+        ) {}
+        #expect(height(shell) > 0)
+    }
+
+    /// The two lasting warnings about the vault's keys (VAULT-MESSAGING §3.4.1 rule C; the desktop's texts of vettid-desktop#186
+    /// with the device and the way out changed for the phone; NEW, for the owner's approval): shown while the device says so,
+    /// not over the screens that replace the keys, and the action opens the rotation.
+    @Test func theVaultKeysNoticesFollowTheDevice() {
+        #expect(ShellStrings.vaultKeysConflictTitle == "Another copy of your vault may be in use")
+        #expect(ShellStrings.vaultKeysConflictBody
+            == "This phone was given two different new keys for your vault. Replace your vault's keys.")
+        #expect(ShellStrings.vaultKeysUnconfirmedTitle == "This phone can't confirm your vault's new keys")
+        #expect(ShellStrings.vaultKeysUnconfirmedBody == "It may stop working. If it does, start a recovery on the account site.")
+        for notice in [VaultKeysNotice.conflict, .unconfirmed] {
+            #expect(height(VaultKeysNoticeBanner.banner(notice) {}) > 0)
+            #expect(VaultKeysNoticeBanner.shown(notice, path: nil) && VaultKeysNoticeBanner.shown(notice, path: .credential))
+            for route in [ShellRoute.rotate, .alarm, .newCredential, .changePassword] {
+                #expect(!VaultKeysNoticeBanner.shown(notice, path: route))
+            }
+        }
+        #expect(!VaultKeysNoticeBanner.shown(nil, path: nil))
+        let repo = FakeVaultRepository(.unlocked)
+        #expect(repo.vaultKeysNotice == nil)
+        repo.vaultKeysNotice = .conflict
         let gate = OwnerCheckGate(gated: false, warning: false, holdOff: false, notices: [], presenceUnrecorded: false)
         let shell = AppShell(
             account: repo, vault: repo, ownerChecks: repo, credential: repo, profiles: repo, appLock: StillAppLock(),

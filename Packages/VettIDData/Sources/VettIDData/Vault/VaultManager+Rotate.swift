@@ -26,6 +26,8 @@ extension VaultManager {
             let s = try await openSession()
             let api = try openApi(s)
             if alarm != nil { _ = await fetchedLatestBlob(api, s.device) }
+            // The conflict standing is marked as the one asked for when the request itself goes out, and settled at its own answer
+            // (``VaultApi/credentialRotate(password:)``; chosen; not in the spec).
             do {
                 try await api.credentialRotate(password: password)
             } catch let e as VaultOpError where e.code == Self.codeRotationRequired || e.code == Self.codeCredentialFrozen {

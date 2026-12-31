@@ -177,7 +177,7 @@ public final class VaultDevice: @unchecked Sendable {
     var pairingHeldFin: String?
     var pairingHeldEmitted = false
     let countedBroadcast = Broadcast<String>()
-    let reconnectBroadcast = Broadcast<Int>()
+    let reconnectBroadcast = Broadcast<Int>(), keysNoticeBroadcast = Broadcast<Void>(), keysProbe = KeysProbe(), replaceUndo = ReplaceUndo()
     /// How many times the collection came back (``relayReconnects()``).
     var reconnects = 0, collectCuts: (count: Int, sent: CollectSent?) = (0, nil), collectStreaming = false
     /// When the latest cut was noticed (uptime).
@@ -190,7 +190,7 @@ public final class VaultDevice: @unchecked Sendable {
     var collectEnded: String?
     var collectSince: (at: Date, sent: CollectSent?)?, collectLastSent: CollectSent?, collectRound = 0, collectFresh = false
     /// The collection is a long poll while a call holds the background (``collectsLongPoll(_:)``).
-    var collectLongPoll = false
+    var collectLongPoll = false, collectUnsure: TimeInterval = 0 // the latter: ``keysJudged(sentAt:bound:)``
     /// When the collector's last request ended (uptime).
     var collectLastEnded: TimeInterval?
     var stopped = true
@@ -419,7 +419,7 @@ public final class VaultDevice: @unchecked Sendable {
             stopped = false
             if collector != nil, collectEnded == nil { return nil }
             collectEnded = nil
-            collectRound += 1
+            (collectRound, collectUnsure) = (collectRound + 1, cfg.uptime()); keysProbe.reset() // begun again
             return (collectRound, stops)
         }
         guard let (round, mark) = begin else { return }
@@ -457,7 +457,7 @@ public final class VaultDevice: @unchecked Sendable {
             collector = task
             return false
         }
-        if cancel { task.cancel() }
+        if cancel { task.cancel() } else { scheduleKeysProbe() }
     }
 
     /// A collect round succeeded after failed ones: the relay connection is back.
@@ -487,12 +487,12 @@ public final class VaultDevice: @unchecked Sendable {
             if let out = collectSince {
                 collectCuts = (collectCuts.count + 1, collectStreaming ? (cfg.uptime(), 0) : out.sent)
                 collectCutNoticed = cfg.uptime()
-                collectLastEnded = cfg.uptime()
+                (collectLastEnded, collectUnsure) = (cfg.uptime(), cfg.uptime())
             }
             defer { (collector, collectSince, collectRound, collectStreaming) = (nil, nil, collectRound + 1, false) }
             return collector
         }
-        task?.cancel()
+        (task?.cancel(), keysProbe.cancel())
     }
 
     /// One long-poll round (tests and background refreshes).

@@ -219,8 +219,12 @@ extension VaultDeviceTests {
         #expect(try d.vaultIdentityKey() == k1.ik.publicKey)
         _ = try await relay.nextDeposit() // hs.confirm again, under the confirmed epoch
         let r2 = try second.handleResp(try await relay.nextDeposit().payload, collectSender: d.relayAddr.pk, now: Date())
+        let before = d.mem.withLock { d.keyring.current()?.ctx }
         try await d.handle(v.msg(r2.fin))
         #expect(try d.vaultIdentityKey() == k1.ik.publicKey)
+        // The `hs.fin` activates the new epoch, though the rekey came under the confirmed epoch that was not current.
+        #expect(before != r2.epoch.ctx)
+        #expect(d.mem.withLock { d.keyring.current()?.ctx } == r2.epoch.ctx)
     }
 
     // MARK: identity.rotate's rotations

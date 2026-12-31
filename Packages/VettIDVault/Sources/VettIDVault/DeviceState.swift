@@ -90,6 +90,49 @@ struct VaultRecord: Codable, Sendable {
     /// that was left (VAULT-MESSAGING §3.4.1 "A device or agent and its vault's links"). Optional: a state written before has
     /// none.
     var followedLinks: [FollowedLink]?
+    /// Valid links of the vault's keys seen and not followed, at most one per old key and 32 in all (rule C, VAULT-MESSAGING
+    /// §3.4.1): a later link giving one of these keys another successor is a conflict once the key is the vault's.
+    var seenLinks: [FollowedLink]?
+    /// A second successor of one of the vault's keys (rule C, "Between a vault and its own device or agent"): two copies of
+    /// the vault are rotating. The first successor stays, the other was refused. Kept for as long as the record is.
+    var keyConflict: KeyConflict?
+    /// The conflicts already shown to the member, durably (at most 32, the oldest dropped), by old key and second successor: after
+    /// the warning ended (the vault's own new link followed after a replacement of its keys from this phone), the same second
+    /// successor is still refused but does not raise it again; a different one does. (Chosen; not in the spec.)
+    var shownConflicts: [KeyConflict]?
+    /// When (ms, this phone's clock) a rekey of the vault was first refused for its identity or its links, with none
+    /// established since: the clock of the day-long warning (§3.4.1). Cleared by an established rekey.
+    var rekeyRefusedMs: Int64?
+    /// The warning of new keys this phone cannot confirm was judged true (a `wait=0` collect, or a short batch, read the mailbox to
+    /// its end after the day) and is shown from now on, also at the next opening. Cleared with ``rekeyRefusedMs``, and when an
+    /// answer to a rekey starts to wait for its `hs.fin` (it may come: judged again after a day). (Chosen; not in the spec.)
+    var keysProved: Bool?
+    /// The conflict a replacement of the vault's keys was asked for, stored when the `credential.rotate` request itself goes out.
+    /// Its `ok` ends nothing by itself: the mark stays, and the vault's own new link, followed after it (``replacingSeen``), ends
+    /// only that conflict, also when the answer was lost. Put back to the earlier mark when the vault refuses the request or it never
+    /// went out. (Chosen; not in the spec.)
+    var replacing: KeyConflict?
+    /// When (ms, the vault's time as this phone knows it, the keys' clock; this phone's less 5 minutes when it knows none) the
+    /// `credential.rotate` request that set ``replacing`` went out: a link of the vault ends the conflict only from a message whose
+    /// `ts` is later, allowing 60 s for the clocks.
+    var replacingMs: Int64?
+    /// The marked request got its `ok`: only then is a conflict that stays told as the unconfirmed keys, since a request that was
+    /// lost may never have been carried out, and replacing the keys still helps then.
+    var replacingOk: Bool?
+    /// The links seen (as `old>new`) when that request went out: a link followed that is not among them, from a message no older
+    /// than the request, is the vault's own replacement and ends the conflict. A link only seen, not followed, ends nothing.
+    var replacingSeen: [String]?
+    /// When (ms, the `ts` of the message) the vault's keys last moved: a late `hs.init` under a former key made before it
+    /// starts no clock.
+    var keysMovedMs: Int64?
+}
+
+/// Two valid successors of one key of the vault's: the key, the successor recorded first (it stays) and the other (refused),
+/// standard base64.
+struct KeyConflict: Codable, Sendable, Equatable {
+    let old: String
+    let first: String
+    let second: String
 }
 
 /// One link of the vault's identity followed: its old and new `ik` and the KEM key it announced, standard base64.

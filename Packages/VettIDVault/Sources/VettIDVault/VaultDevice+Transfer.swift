@@ -320,6 +320,7 @@ extension VaultDevice {
             // A stream's cut counts from now: it may have pushed, and leased, up to it.
             collectCuts = (collectCuts.count + 1, collectStreaming ? (now, 0) : collectSince?.sent)
             collectCutNoticed = now
+            collectUnsure = now
         }
     }
 

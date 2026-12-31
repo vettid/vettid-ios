@@ -25,6 +25,8 @@ extension VaultDevice {
         // The replies to the vault go out after the lock: a relay that stalls holds up this message's ack, not the
         // answers to every other request. They are this call's own.
         await after.run()
+        keysNoticeBroadcast.emit(())
+        scheduleKeysProbe()
     }
 
     private func handleLocked(_ m: RelayMessage) async throws {
@@ -215,6 +217,9 @@ extension VaultDevice {
                 }
                 // §6.3.1 "Responder": activated at the verified hs.fin, hs.confirm queued in the same write.
                 activateRekeyLocked(fr.epoch, t)
+                // The vault's keys are confirmed again: the day-long warning's clock stops (§3.4.1).
+                st.vault?.rekeyRefusedMs = nil
+                st.vault?.keysProved = nil
                 awaiting.remove(at: i)
                 return true
             }
@@ -310,7 +315,7 @@ extension VaultDevice {
             } else {
                 storeVaultToken(body)
             }
-        case "identity.rotate": try followRotation(body)
+        case "identity.rotate": try followRotation(body, at: inner.ts)
         default: break
         }
         if let re = inner.re {
@@ -371,29 +376,16 @@ extension VaultDevice {
                 return (a.resp, v)
             }
             // §6.3.1: a rekey under the confirmed epoch while it is not current is accepted as if current.
-            guard keyring.current() === ep || isConfirmedLocked(ep) else { return nil }
+            guard keyring.current() === ep || isConfirmedLocked(ep) else {
+                recordLinksOfOldEpochLocked(inner)
+                return nil
+            }
             let v = try requireVault()
-            let pi = try PendingInit.openRekey(raw, current: ep, now: t)
+            let pi = try openRekeyLocked(raw, ep, t)
             noteKeyTimeLocked(pi.inner.ts) // its ts passed checkTime; the keys' clock only
-            // §3.4.1 S8: the links of the rekey lead from the vault's stored ik (links already followed are skipped) to the
-            // key it signs with; nothing moves unless the whole `hs.init` is accepted.
-            var resolved: ResolvedLinks?
-            let (resp, env) = try pi.respond(ResponderConfig(
-                identity: secrets.identity, pinnedSuite: v.suite, policy: .vaultToDevice, collectSender: sender,
-                recordRelayKey: try Base64s.decodeStd(v.relayPk), knownInitiatorIk: try Base64s.decodeStd(v.ik), now: t,
-                features: DeviceFeatures.all,
-                rekeyChain: { links in
-                    let r = try self.resolveVaultLinksLocked(links)
-                    // Links all followed before must lead up to the key held: another `from.ik` is refused.
-                    if r.endsEarlier { throw CryptoError.protocolViolation("identity") }
-                    resolved = r
-                    return (r.ik, r.kem)
-                }
-            ))
-            // Followed when answered (§3.4.1 "A device or agent and its vault's links"), in this write; the `hs.fin` applies
-            // nothing more.
-            if let resolved { adoptVaultLinksLocked(resolved, keeping: resp) }
+            let (resp, env) = try respondToRekeyLocked(pi, v, sender: sender, t)
             awaiting.append(Awaiting(resp: resp, createdMs: Self.ms(t), initID: initID, respBytes: env))
+            st.vault?.keysProved = nil // the answer may be followed by its `hs.fin`: judged again after a day
             unsavedResps.insert(ObjectIdentifier(resp))
             pruneAwaiting(t)
             st.seenInner[initID] = Self.ms(max(t, inner.ts))
@@ -536,7 +528,7 @@ extension VaultDevice {
     /// An `identity.rotate` (§3.4): its `rotations` (the links before `rotation`, S8; an empty list reads as absent) and
     /// `rotation` are resolved as a rekey's links are, from the stored ik. The last of `rotations` must be `rotation`
     /// itself, else it is refused and nothing moves.
-    func followRotation(_ o: JsonObject) throws {
+    func followRotation(_ o: JsonObject, at ts: Date = Date()) throws {
         let r = try Rotation.parse(try o.obj("rotation"))
         var chain = [r]
         if let arr = try o.optArray("rotations"), !arr.isEmpty {
@@ -546,10 +538,13 @@ extension VaultDevice {
         }
         try mem.withLock {
             guard st.vault != nil else { return }
-            let r = try resolveVaultLinksLocked(chain)
+            // Rule C first, over every link that verifies; the seen links and a conflict are kept whatever comes of the notice.
+            let verdict = try judgeLinksLocked(chain, follow: true)
+            recordLinksLocked(verdict)
+            if let e = verdict.error { throw e }
             // A notice whose links were all followed and end at an earlier key is a late copy: ignored, nothing moves.
-            if r.endsEarlier { return }
-            adoptVaultLinksLocked(r)
+            guard let r = verdict.resolved, !r.endsEarlier else { return }
+            adoptVaultLinksLocked(r, at: ts)
         }
     }
 

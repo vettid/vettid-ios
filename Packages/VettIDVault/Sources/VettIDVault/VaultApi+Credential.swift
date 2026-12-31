@@ -78,7 +78,11 @@ extension VaultApi {
     /// tests the password alone, so a wrong one counts only in the password backoff (§3.6.1). Mirrors vettid-android
     /// `VaultApi.credentialRotate`.
     public func credentialRotate(password: String) async throws {
-        _ = try await credential.credOp(Self.typeRotate, [.string("password", password)])
+        // The mark of the conflict a replacement is asked for belongs to this request's real send and its own answer.
+        var options = CredOpOptions()
+        options.onSend = { [device] id, ts in await device.keysReplaceSent(id: id, ts: ts) }
+        options.onAnswer = { [device] id, ok in await device.keysReplaceAnswered(id: id, ok: ok) }
+        _ = try await credential.credOp(Self.typeRotate, [.string("password", password)], options)
     }
 
     public static let typeRotate = "credential.rotate"

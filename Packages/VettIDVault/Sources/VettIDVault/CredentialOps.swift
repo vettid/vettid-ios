@@ -245,11 +245,13 @@ struct CredentialOps: Sendable {
         await device.trackCredential(id, exp: exp)
         let r: VaultMessage
         do {
+            await options.onSend?(id, device.now())
             r = try await device.request(type, body: body, innerID: id, exp: exp)
         } catch let e as OutboxHeld {
             // (ANDROID-PLAN "While pending") Its first send held by the lock gate: nothing was sent, so it is not unsettled
             // and its UTK goes back to the pool; thrown as it is (not "unanswered").
             await device.settleCredential(id)
+            await options.onAnswer?(id, false)
             try? await device.returnUTK(utk)
             throw e
         } catch {
@@ -260,6 +262,7 @@ struct CredentialOps: Sendable {
         }
         // Its own `ok` decides before anything else is done with the answer (a blob that cannot be kept after it, or an
         // acknowledgement refused, does not undo it).
+        await options.onAnswer?(id, r.inner.status == Inner.statusOK)
         if r.inner.status == Inner.statusOK, let onOK { await onOK() }
         var a = Answered(body: try await answered(type, r), ts: r.ts)
         if let reply, let member = options.replyMember {
@@ -565,6 +568,11 @@ struct CredOpOptions: Sendable {
     /// Runs before each send of the operation (the first, and the one after `stale_credential`), outside the request: a
     /// transfer's approval renews the standing token it issued to the vault there (VAULT-MESSAGING §11.14.10).
     var beforeSend: (@Sendable () async -> Void)?
+    /// The request [id] itself goes out, at the time given (``VaultDevice/keysReplaceSent(id:ts:)``).
+    var onSend: (@Sendable (String, Date) async -> Void)?
+    /// The request [id]'s own answer: true for an `ok`; false for a refusal, or for a request held by the lock gate that never went
+    /// out. Not called when the answer is lost or when something fails after the `ok`.
+    var onAnswer: (@Sendable (String, Bool) async -> Void)?
 }
 
 /// A credential operation whose answer did not arrive once its request may have gone out (no answer to the automatic
