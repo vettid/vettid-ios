@@ -219,6 +219,9 @@ public struct ChangePasswordState: Equatable, Sendable, CustomStringConvertible,
     /// Clears the failure, except while its wait runs (the notice says why the send is held back).
     public mutating func clearError() { if !waiting { error = nil } }
     public var done = false
+    /// The one-time question after an applied change, shown over the success screen: "Also replace your vault's keys?"
+    /// (IOS-PLAN §4.11). Never stored: put away by ``ChangePasswordViewModel/putAwayReplaceKeys()``.
+    public var askReplaceKeys = false
     /// (VAULT-MESSAGING §11.14.9 "A lost answer") The last change got no answer and is being decided
     /// (``ChangeCheck/Status/checking``, ``ChangeCheck/Status/unreachable``), or was decided as not applied
     /// (``ChangeCheck/Status/notApplied``). No failure is shown meanwhile, and the new password is kept.
@@ -254,6 +257,9 @@ public final class ChangePasswordViewModel {
     @ObservationIgnored private let followers = TaskBag()
 
     @ObservationIgnored private let waits: WaitRegistry
+    /// This screen sent the change it follows: only then the question about the keys (a change found being decided when the
+    /// screen opened is a later start's).
+    @ObservationIgnored private var sentHere = false
 
     /// [waits]: where a wait the vault asked for is kept, so that it outlives this screen.
     public init(repo: any CredentialRepository, vault: any VaultRepository, waits: WaitRegistry = WaitRegistry()) {
@@ -288,6 +294,7 @@ public final class ChangePasswordViewModel {
         case .applied:
             state = ChangePasswordState(askPin: state.askPin)
             state.done = true
+            state.askReplaceKeys = sentHere
         case .notApplied:
             state.check = .notApplied
         case .refused(let kind, let code, let wait):
@@ -329,6 +336,9 @@ public final class ChangePasswordViewModel {
         state.mismatch = false
     }
 
+    /// "Not now", or "Replace keys" (the screen opens the replacement): the question is put away; nothing is stored.
+    public func putAwayReplaceKeys() { state.askReplaceKeys = false }
+
     /// Leaving the screen, or the app leaving the foreground: nothing typed stays. A change on its way stays busy.
     public func forgetSecrets() {
         guard !state.done else { return }
@@ -369,6 +379,7 @@ public final class ChangePasswordViewModel {
     }
 
     private func send(_ s: ChangePasswordState) {
+        sentHere = true
         state.busy = true
         state.error = nil
         state.check = nil
@@ -385,6 +396,7 @@ public final class ChangePasswordViewModel {
             guard let failure else {
                 state = ChangePasswordState(askPin: s.askPin)
                 state.done = true
+                state.askReplaceKeys = true
                 vault.acknowledgeChangeCheck()
                 return
             }

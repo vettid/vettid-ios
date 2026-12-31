@@ -15,7 +15,7 @@ public struct RotateActions {
     public init() {}
 }
 
-/// Credential → Replace your vault's keys (VAULT-MESSAGING §3.5.5), also opened from the offer after a PIN or password
+/// Credential → Replace your vault's keys (VAULT-MESSAGING §3.5.5), also opened from the question after a PIN or password
 /// change: the credential password, then "Replace keys". Mirrors vettid-android `RotateContent`.
 public struct RotateContent: View {
     @Environment(\.vettIDTimeScale) private var timeScale

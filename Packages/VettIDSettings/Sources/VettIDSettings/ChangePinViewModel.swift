@@ -36,6 +36,9 @@ public struct ChangePinState: Equatable, Sendable, CustomStringConvertible, Cust
     /// Clears the failure, except while its wait runs (the notice says why the send is held back).
     public mutating func clearError() { if !waiting { error = nil } }
     public var done = false
+    /// The one-time question after an applied change, shown over the success screen: "Also replace your vault's keys?"
+    /// (IOS-PLAN §4.11). Never stored: put away by ``ChangePinViewModel/putAwayReplaceKeys()``.
+    public var askReplaceKeys = false
     /// (Release R, VAULT-MESSAGING §11.14.9) `pin.change` is a credential operation: the password too, and the phone's next
     /// secret. Its answer gives the recovery 10 new attempts.
     public var withPassword = false
@@ -75,6 +78,9 @@ public final class ChangePinViewModel {
     @ObservationIgnored private let followers = TaskBag()
 
     @ObservationIgnored private let waits: WaitRegistry
+    /// This screen sent the change it follows: only then the question about the keys (a change found being decided when the
+    /// screen opened is a later start's).
+    @ObservationIgnored private var sentHere = false
 
     /// [waits]: where a wait the vault asked for is kept, so that it outlives this screen.
     public init(vault: any VaultRepository, fromAttempts: Bool = false, waits: WaitRegistry = WaitRegistry()) {
@@ -108,6 +114,7 @@ public final class ChangePinViewModel {
         case .applied:
             state = ChangePinState(withPassword: state.withPassword)
             state.done = true
+            state.askReplaceKeys = sentHere
         case .notApplied:
             state.check = .notApplied
         case .refused(let kind, let code, let wait):
@@ -209,6 +216,9 @@ public final class ChangePinViewModel {
         work.launch { _ = try? await vault.lockForUnlock() }
     }
 
+    /// "Not now", or "Replace keys" (the screen opens the replacement): the question is put away; nothing is stored.
+    public func putAwayReplaceKeys() { state.askReplaceKeys = false }
+
     /// Leaving the screen, or the app leaving the foreground: nothing typed stays. A change on its way stays busy (its
     /// answer still comes), so it cannot be sent twice.
     public func forgetSecrets() {
@@ -258,6 +268,7 @@ public final class ChangePinViewModel {
     }
 
     private func send(_ s: ChangePinState) {
+        sentHere = true
         state.busy = true
         state.clearError()
         state.check = nil
@@ -277,6 +288,7 @@ public final class ChangePinViewModel {
             guard let failed else {
                 state = ChangePinState(withPassword: s.withPassword)
                 state.done = true
+                state.askReplaceKeys = true
                 vault.acknowledgeChangeCheck()
                 return
             }

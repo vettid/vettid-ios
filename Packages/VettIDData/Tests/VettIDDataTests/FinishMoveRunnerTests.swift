@@ -18,7 +18,7 @@ import VettIDDataTesting
         var outcomes: [UnlockAttempt] = []
         var generation = 0
         var signedOut = false
-        var rotateOffered = false
+        var opened = false
         var takens: [Int?] = []
         var runner: FinishMoveRunner!
 
@@ -39,14 +39,14 @@ import VettIDDataTesting
                 generation: { [unowned self] in generation },
                 signedOut: { [unowned self] in signedOut },
                 onOutcome: { [unowned self] in outcomes.append($0) },
-                onOpened: { [unowned self] _ in rotateOffered = true }
+                onOpened: { [unowned self] _ in opened = true }
             )
         }
 
         /// [signedOut] false: the phone was set up again at once; only the generation tells.
         func wipe(signedOut: Bool = true) {
             generation += 1
-            rotateOffered = false
+            opened = false
             self.signedOut = signedOut
         }
     }
@@ -64,7 +64,7 @@ import VettIDDataTesting
         f.answer.complete(.success)
         #expect(try await f.runner.run(pin: "975310") == refused)
         #expect(f.locked == 0 && f.unlocks == 0, "neither locked nor unlocked")
-        #expect(f.outcomes == [refused] && f.runner.failure?.noUserGuid == true && !f.runner.finishing && !f.rotateOffered)
+        #expect(f.outcomes == [refused] && f.runner.failure?.noUserGuid == true && !f.runner.finishing && !f.opened)
     }
 
     @Test func aScreenThatGoesAwayStillGetsTheVaultOpened() async throws {
@@ -78,7 +78,7 @@ import VettIDDataTesting
         caller.cancel()
         f.answer.complete(.success)
         await f.clock.runCurrent()
-        #expect(f.outcomes == [.success] && f.runner.failure == nil && f.rotateOffered)
+        #expect(f.outcomes == [.success] && f.runner.failure == nil && f.opened)
     }
 
     @Test func aFailureIsShownEvenWhenTheScreenWentAway() async {
@@ -88,7 +88,7 @@ import VettIDDataTesting
         caller.cancel()
         f.answer.complete(.failed(.transferIncomplete, code: "transfer_incomplete"))
         await f.clock.runCurrent()
-        #expect(f.runner.failure?.kind == .transferIncomplete && !f.runner.finishing && !f.rotateOffered)
+        #expect(f.runner.failure?.kind == .transferIncomplete && !f.runner.finishing && !f.opened)
     }
 
     @Test func aWrongPinAndABackoffAreTheFailuresOfTheUnlockScreen() async throws {
@@ -124,7 +124,7 @@ import VettIDDataTesting
         let f = Fixture()
         f.answer.complete(.success)
         _ = try await f.runner.run(pin: "975310")
-        #expect(f.rotateOffered)
+        #expect(f.opened)
     }
 
     @Test func aSuccessThatAWipeOvertookOffersNothing() async throws {
@@ -135,7 +135,7 @@ import VettIDDataTesting
         f.wipe()
         f.answer.complete(.success)
         _ = try await caller.value
-        #expect(f.outcomes == [.success] && !f.rotateOffered)
+        #expect(f.outcomes == [.success] && !f.opened)
     }
 
     @Test func aSecondRunJoinsTheOneOnItsWay() async throws {
@@ -179,7 +179,7 @@ import VettIDDataTesting
         f.generation += 1 // the member locks while the unlock is on its way; the phone is not signed out
         f.answer.complete(.success)
         _ = try await caller.value
-        #expect(!f.signedOut && !f.rotateOffered)
+        #expect(!f.signedOut && !f.opened)
     }
 
     @Test func aForgottenVaultMeanwhileGetsNoOffer() async throws {
@@ -189,7 +189,7 @@ import VettIDDataTesting
         f.signedOut = true // forgotten: the generation is not moved by it, only the signed-out check tells
         f.answer.complete(.success)
         _ = try await caller.value
-        #expect(!f.rotateOffered)
+        #expect(!f.opened)
     }
 
     @Test func aWipeThenANewEnrolmentGetsNoOffer() async throws {
@@ -199,7 +199,7 @@ import VettIDDataTesting
         f.wipe(signedOut: false) // set up again before the unlock answers: only the generation guards
         f.answer.complete(.success)
         _ = try await caller.value
-        #expect(!f.rotateOffered)
+        #expect(!f.opened)
     }
 
     @Test func aRunAfterOneThatThrewRuns() async throws {

@@ -14,14 +14,13 @@ import VettIDDataTesting
     // MARK: - The rotation
 
     @Test func rotatesWithThePassword() async {
-        repo.rotateOffered = true
         let m = RotateViewModel(repo: repo)
         m.submit()
         #expect(!repo.calls.contains("rotate"), "nothing without the password")
         m.setPassword("pw")
         m.submit()
         await m.settle()
-        #expect(repo.lastPassword == "pw" && m.state.done && m.state.password.isEmpty && !repo.rotateOffered)
+        #expect(repo.lastPassword == "pw" && m.state.done && m.state.password.isEmpty)
     }
 
     @Test func aRefusalSaysWhyAndDropsThePassword() async {

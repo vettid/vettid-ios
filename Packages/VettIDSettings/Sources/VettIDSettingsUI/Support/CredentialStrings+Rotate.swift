@@ -9,10 +9,6 @@ extension CredentialStrings {
         String(localized: "credential_rotate", defaultValue: "Replace your vault's keys", bundle: .module)
     }
 
-    static var rotateSupporting: String {
-        String(localized: "credential_rotate_supporting", defaultValue: "Recommended at least once a year", bundle: .module)
-    }
-
     static var rotateTitle: String {
         String(localized: "credential_rotate_title", defaultValue: "Replace your vault's keys", bundle: .module)
     }
@@ -34,6 +30,31 @@ extension CredentialStrings {
 
     static var rotateDone: String {
         String(localized: "credential_rotate_done", defaultValue: "Your vault's keys were replaced.", bundle: .module)
+    }
+
+    // MARK: - The question after a PIN or password change (IOS-PLAN §4.11; Android `core_ui_replace_keys_*`)
+
+    static var replaceKeysTitle: String {
+        String(localized: "credential_replace_keys_title", defaultValue: "Also replace your vault's keys?", bundle: .module)
+    }
+
+    static var replaceKeysBody: String {
+        String(
+            localized: "credential_replace_keys_body",
+            defaultValue: """
+                So an older copy of your vault, opened with your old PIN or password, can't be used to reach your \
+                connections. Your connections are told about your new keys.
+                """,
+            bundle: .module
+        )
+    }
+
+    static var replaceKeysAction: String {
+        String(localized: "credential_replace_keys_action", defaultValue: "Replace keys", bundle: .module)
+    }
+
+    static var replaceKeysNotNow: String {
+        String(localized: "credential_replace_keys_not_now", defaultValue: "Not now", bundle: .module)
     }
 
     // MARK: - The clone alarm

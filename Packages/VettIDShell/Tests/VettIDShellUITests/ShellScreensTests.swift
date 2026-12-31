@@ -29,14 +29,14 @@ import VettIDVault
             .appendingPathComponent("Sources/VettIDShellUI/Resources/Localizable.xcstrings")
         let doc = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         let keys = try #require((doc["strings"] as? [String: Any])?.keys)
-        #expect(keys.count == 90)
+        #expect(keys.count == 88)
         let missing = "\u{0}missing"
         for key in keys {
             let text = Bundle.module.localizedString(forKey: key, value: missing, table: nil)
             #expect(!text.isEmpty && text != key && text != missing, "\(key)")
             let prefixes = [
                 "nav_", "drawer_", "account_", "owner_check_", "ownercheck_", "settings_", "ios_", "release_banner_", "credential_alarm_",
-                "rotate_offer", "relay_refused_", "root_",
+                "relay_refused_", "root_",
             ]
             #expect(prefixes.contains { key.hasPrefix($0) }, "\(key)")
         }
@@ -102,12 +102,6 @@ import VettIDVault
         #expect(ShellStrings.accountSharedProfile == "Shared profile")
         #expect(ShellStrings.accountSharedProfileBody == "Display name and what your connections see")
         #expect(ShellStrings.alarmBanner == "Your credential was presented by another device")
-        #expect(ShellStrings.rotateOffer == """
-            Replace your vault's keys? \
-            Replaces the keys your vault uses with your connections, so an older copy of your vault can't be used to reach them. \
-            Your connections are told about your new keys.
-            """)
-        #expect(ShellStrings.rotateOfferAction == "Replace keys")
     }
 
     /// The lasting notice of a refused relay key (VAULT-MESSAGING 0.84.0 §3.4; NEW texts, for the owner's approval): its

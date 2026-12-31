@@ -3804,6 +3804,50 @@
         }
       }
     },
+    "credential_replace_keys_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Also replace your vault's keys?"
+          }
+        }
+      }
+    },
+    "credential_replace_keys_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "So an older copy of your vault, opened with your old PIN or password, can't be used to reach your connections. Your connections are told about your new keys."
+          }
+        }
+      }
+    },
+    "credential_replace_keys_action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replace keys"
+          }
+        }
+      }
+    },
+    "credential_replace_keys_not_now": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not now"
+          }
+        }
+      }
+    },
     "credential_rotate": {
       "extractionState": "manual",
       "localizations": {
@@ -3811,17 +3855,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Replace your vault's keys"
-          }
-        }
-      }
-    },
-    "credential_rotate_supporting": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recommended at least once a year"
           }
         }
       }

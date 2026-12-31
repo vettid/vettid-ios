@@ -293,4 +293,48 @@ import VettIDDataTesting
         m.forgetSecrets()
         #expect(m.state == ChangePinState(withPassword: true))
     }
+
+    // MARK: - The question about the vault's keys (IOS-PLAN §4.11)
+
+    /// An applied change asks once, over the success screen; "Not now" (or "Replace keys") puts it away and stores nothing.
+    @Test func anAppliedChangeAsksOnceAboutTheKeys() async {
+        let m = ChangePinViewModel(vault: repo)
+        await send(m)
+        #expect(m.state.done && m.state.askReplaceKeys)
+        m.putAwayReplaceKeys()
+        #expect(m.state.done && !m.state.askReplaceKeys)
+        #expect(!repo.calls.contains("rotate"), "nothing is sent by putting it away")
+        // A screen opened later (after a restart) does not ask.
+        #expect(!ChangePinViewModel(vault: repo).state.askReplaceKeys)
+    }
+
+    /// A lost answer settled "went through" while this screen is open is an applied change: it asks too.
+    @Test func aLostAnswerSettledAppliedWhileOnTheScreenAsks() async {
+        repo.fail["changePin"] = FakeVaultRepository.failure(.changeUnresolved, code: VaultManager.codeChangeUnresolved)
+        repo.changeCheck = ChangeCheck(.pin, .checking)
+        let m = ChangePinViewModel(vault: repo)
+        await send(m)
+        #expect(!m.state.askReplaceKeys)
+        repo.changeCheck = ChangeCheck(.pin, .applied)
+        #expect(await until { m.state.done })
+        #expect(m.state.askReplaceKeys)
+    }
+
+    /// Not a change found being decided when the screen opened (a later start), nor one settled in the background.
+    @Test func noQuestionAfterASettlementThisScreenDidNotSend() async {
+        repo.changeCheck = ChangeCheck(.pin, .checking)
+        let m = ChangePinViewModel(vault: repo)
+        #expect(m.state.check == .checking)
+        repo.changeCheck = ChangeCheck(.pin, .applied)
+        #expect(await until { m.state.done })
+        #expect(!m.state.askReplaceKeys)
+    }
+
+    /// A refused or not-applied change asks nothing.
+    @Test func aRefusedChangeAsksNothing() async {
+        repo.fail["changePin"] = FakeVaultRepository.failure(.badPin, code: "bad_pin")
+        let m = ChangePinViewModel(vault: repo)
+        await send(m)
+        #expect(!m.state.done && !m.state.askReplaceKeys)
+    }
 }

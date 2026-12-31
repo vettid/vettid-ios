@@ -376,12 +376,18 @@ public struct ChangePinRoute: View {
     private let vault: any VaultRepository
     private let fromAttempts: Bool
     private let onClose: @MainActor () -> Void
+    private let onReplaceKeys: @MainActor () -> Void
     @State private var model: ChangePinViewModel?
 
-    public init(vault: any VaultRepository, fromAttempts: Bool = false, onClose: @escaping @MainActor () -> Void) {
+    /// [onReplaceKeys]: "Replace keys" of the question after the change (it opens the replacement of the vault's keys).
+    public init(
+        vault: any VaultRepository, fromAttempts: Bool = false, onClose: @escaping @MainActor () -> Void,
+        onReplaceKeys: @escaping @MainActor () -> Void = {}
+    ) {
         self.vault = vault
         self.fromAttempts = fromAttempts
         self.onClose = onClose
+        self.onReplaceKeys = onReplaceKeys
     }
 
     public var body: some View {
@@ -402,6 +408,11 @@ public struct ChangePinRoute: View {
         a.onStepBack = { m?.back() }
         a.onForgetSecrets = { m?.forgetSecrets() }
         a.onClose = onClose
+        a.onReplaceKeys = { [onReplaceKeys] in
+            m?.putAwayReplaceKeys()
+            onReplaceKeys()
+        }
+        a.onNotNow = { m?.putAwayReplaceKeys() }
         a.onLockAndUnlock = { m?.lockAndUnlock() }
         a.offersLockAndUnlock = m?.offersLockAndUnlock ?? false
         return a
@@ -469,12 +480,18 @@ public struct ChangePasswordRoute: View {
     private let repo: any CredentialRepository
     private let vault: any VaultRepository
     private let onBack: @MainActor () -> Void
+    private let onReplaceKeys: @MainActor () -> Void
     @State private var model: ChangePasswordViewModel?
 
-    public init(repo: any CredentialRepository, vault: any VaultRepository, onBack: @escaping @MainActor () -> Void) {
+    /// [onReplaceKeys]: "Replace keys" of the question after the change (it opens the replacement of the vault's keys).
+    public init(
+        repo: any CredentialRepository, vault: any VaultRepository, onBack: @escaping @MainActor () -> Void,
+        onReplaceKeys: @escaping @MainActor () -> Void = {}
+    ) {
         self.repo = repo
         self.vault = vault
         self.onBack = onBack
+        self.onReplaceKeys = onReplaceKeys
     }
 
     public var body: some View {
@@ -494,6 +511,11 @@ public struct ChangePasswordRoute: View {
         }
         a.onForgetSecrets = { m?.forgetSecrets() }
         a.onBack = onBack
+        a.onReplaceKeys = { [onReplaceKeys] in
+            m?.putAwayReplaceKeys()
+            onReplaceKeys()
+        }
+        a.onNotNow = { m?.putAwayReplaceKeys() }
         return a
     }
 }

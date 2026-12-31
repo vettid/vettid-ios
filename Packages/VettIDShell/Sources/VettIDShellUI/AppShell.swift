@@ -215,16 +215,6 @@ public struct AppShell: View {
         }
     }
 
-    /// (Release R, ANDROID-PLAN "Transfer") The offer to rotate the vault's keys after a PIN or password change: it stays
-    /// until a rotation succeeds or the member puts it away, and is hidden on the rotation screen.
-    @ViewBuilder private var rotateOffer: some View {
-        if vault.rotateOffered, model.path.last != .rotate {
-            InfoBanner(ShellStrings.rotateOffer, actionLabel: ShellStrings.rotateOfferAction,
-                       onAction: { model.push(.rotate) }, onDismiss: { vault.dismissRotateOffer() })
-            .accessibilityIdentifier("rotate_offer")
-        }
-    }
-
     public var body: some View {
         ZStack {
             DrawerContainer(isOpen: $model.drawerOpen) {
@@ -248,7 +238,6 @@ public struct AppShell: View {
                         }
                         changeCheckNotice
                         renewPrompt
-                        rotateOffer
                     }
                     NavigationStack(path: $model.path) {
                         root
@@ -421,7 +410,7 @@ public struct AppShell: View {
     @ViewBuilder private func securityDetail(_ route: ShellRoute) -> some View {
         switch route {
         case .changePin(let fromAttempts):
-            ChangePinRoute(vault: vault, fromAttempts: fromAttempts) { model.pop() }
+            ChangePinRoute(vault: vault, fromAttempts: fromAttempts, onClose: { model.pop() }, onReplaceKeys: { model.push(.rotate) })
         case .newPhoneSecret:
             NewPhoneSecretRoute(vault: vault) { model.pop() }
         case .transferOut:
@@ -490,7 +479,7 @@ public struct AppShell: View {
     @ViewBuilder private func credentialDetail(_ route: ShellRoute) -> some View {
         switch route {
         case .changePassword:
-            ChangePasswordRoute(repo: credential, vault: vault) { model.pop() }
+            ChangePasswordRoute(repo: credential, vault: vault, onBack: { model.pop() }, onReplaceKeys: { model.push(.rotate) })
         case .rotate:
             RotateRoute(repo: credential) { model.pop() }
         case .alarm:

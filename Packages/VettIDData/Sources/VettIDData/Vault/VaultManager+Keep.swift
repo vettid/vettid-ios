@@ -217,12 +217,7 @@ extension VaultManager {
             // Every lock and every wipe moves one of the two.
             generation: { (ref.manager?.lockGeneration ?? 0) + (ref.manager?.record.generation ?? 0) },
             signedOut: { ref.manager?.phase == .signedOut },
-            onOutcome: { r in if r == .success { ref.manager?.finishMoveRunner.clearFailure() } },
-            // Not after a lock, a reset or a wipe: the rotate offer is the record of the phone that is open now.
-            onOpened: { _ in
-                guard let m = ref.manager else { return }
-                m.setRotateOffer(true, since: m.record.generation)
-            }
+            onOutcome: { r in if r == .success { ref.manager?.finishMoveRunner.clearFailure() } }
         )
     }
 

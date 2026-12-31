@@ -81,24 +81,6 @@ enum ShellStrings {
         String(localized: "relay_refused_action", defaultValue: "Replace your vault's keys", bundle: .module)
     }
 
-    /// (chosen; not in the spec) The banner text is "Replace your vault's keys? " and Android's `credential_rotate_body`: the
-    /// offer also shows after finishing a move and stays for days, so Android's dialog text about an old PIN or password
-    /// would not fit. (Release R, ANDROID-PLAN "Transfer") The offer to replace the vault's keys after a PIN or password change.
-    static var rotateOffer: String {
-        String(
-            localized: "rotate_offer",
-            defaultValue: """
-                Replace your vault's keys? Replaces the keys your vault uses with your connections, so an older copy of your \
-                vault can't be used to reach them. Your connections are told about your new keys.
-                """,
-            bundle: .module
-        )
-    }
-
-    static var rotateOfferAction: String {
-        String(localized: "rotate_offer_action", defaultValue: "Replace keys", bundle: .module)
-    }
-
     static func drawerVersion(_ a0: String, _ a1: Int) -> String {
         String(localized: "drawer_version", defaultValue: "VettID \(a0) (\(a1))", bundle: .module)
     }

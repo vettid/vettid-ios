@@ -104,6 +104,18 @@ import VettIDVault
         #expect(!encoded.contains("snapshot") && !encoded.contains("name_request"))
     }
 
+    /// A record stored before the offer to replace the vault's keys was removed still holds its `rotate_offer` field: it
+    /// loads, the field is ignored, and the next write drops it.
+    @Test func aRecordWithTheRemovedRotateOfferFieldStillLoads() throws {
+        let json = #"{"user_guid":"u","vault_id":"v","email_hint":"a","rotate_offer":true,"moved_in":true}"#
+        try store().save(Array(json.utf8))
+        let r = AccountRecord(store: store())
+        try r.load()
+        #expect(r.value.userGuid == "u" && r.value.vaultID == "v" && r.value.movedIn)
+        _ = try r.update(since: r.generation) { $0.movedIn = false }
+        #expect(try !written().contains("rotate_offer"))
+    }
+
     /// A record that does not parse, or cannot be read while the iPhone is locked, is never "no account".
     @Test func anUnreadableRecordIsNotEmpty() throws {
         try store().save(Array("not json".utf8))
