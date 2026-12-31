@@ -24,6 +24,25 @@ extension OwnerCheckManager {
         case again
     }
 
+    /// A check passed on another device at [ts]. One from before the newest `vault.held` or refusal (messages come in no order)
+    /// ended an earlier hold: the pass is known, and what is shown stays until the status is read. One at the same time ends it.
+    /// The event may be older than a try spent here since: it gives none back, in the estimate or on screen (the failures stay),
+    /// until the status, read after it, says the count.
+    func passedElsewhere(at ts: Date, deadline: Date?) {
+        notePass(at: ts)
+        if ownerCheck != nil, ![heldTs, refusedAt].contains(where: { $0.map { $0 > ts } == true }) {
+            update(pass: .elsewhere) { v in
+                v.state = .ok
+                v.deadline = deadline
+                v.waiting = nil
+                v.idleLockAt = nil
+            }
+        }
+    }
+
+    /// Whether the newest read applied whole knew every pass, gate and spent try there is.
+    var appliedIsCurrent: Bool { appliedKnew == StatusKnown(passes: checkPasses, gates: gates, spends: spends) }
+
     /// An answer is dropped when it was asked for before
     /// - a check that passed since, here or on another device, whatever it says (it tells the state the pass ended);
     /// - the vault said it is held or due, if it says the check is not due (judged by what the vault said, not by this phone's
@@ -81,6 +100,12 @@ extension OwnerCheckManager {
             return (ownerCheck, false)
         }
         let v = applied(st, state: state, verdict: verdict, seq: seq, noticesAtSend: noticesAtSend)
+        // Only its state was shown (the count shown stays): the count is the next read's, within the caller's wait if it has one.
+        if verdict == .takeState {
+            if rereadOnce { return try await readStatus(starter: cleared) }
+            refreshQuietly()
+            return (ownerCheck ?? v, false)
+        }
         return (ownerCheck ?? v, true)
     }
 
@@ -109,9 +134,8 @@ extension OwnerCheckManager {
         }
         readsApplied = seq
         if verdict == .takeState {
-            // The count it says may not know of a try spent since: the count shown stays, and the status is read again.
+            // The count it says may not know of a try spent since: the count shown stays.
             if let shown = ownerCheck { v.failures = shown.failures }
-            refreshQuietly()
         } else {
             appliedKnew = StatusKnown(passes: checkPasses, gates: gates, spends: spends)
             estimate = max(OwnerCheckView.maxFailures - (st.failures ?? 0), 0)

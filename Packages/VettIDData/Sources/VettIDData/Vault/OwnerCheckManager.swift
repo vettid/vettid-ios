@@ -79,6 +79,8 @@ public final class OwnerCheckManager: OwnerCheckRepository {
     /// estimate. A read answering after one of them is judged by what the vault said (``StatusKnown``, §3.6.5).
     @ObservationIgnored var gates = 0
     @ObservationIgnored var heldNotices = 0
+    /// When the newest `owner_check_required` was answered, on the vault's clock (nil: none known).
+    @ObservationIgnored var refusedAt: Date?
     @ObservationIgnored var spends = 0
     @ObservationIgnored var triesSpent = 0
     @ObservationIgnored var readsHandled = 0
@@ -241,15 +243,7 @@ public final class OwnerCheckManager: OwnerCheckRepository {
                 checkPassedForIdleLock()
                 // Without a new deadline the passed one is not kept: the pass ends the gate, and the status says the next.
                 let deadline = Self.instant(VaultJSON.string(m.object, "deadline"))
-                notePass(at: m.ts)
-                // The event may be older than a try spent here since: it gives none back, in the estimate or on screen (the
-                // failures stay), until the status, read after it, says the count.
-                update(pass: .elsewhere) { v in
-                    v.state = .ok
-                    v.deadline = deadline
-                    v.waiting = nil
-                    v.idleLockAt = nil
-                }
+                passedElsewhere(at: m.ts, deadline: deadline)
                 refreshQuietly()
             case "settings.changed": refreshQuietly()
             default: break
@@ -307,6 +301,7 @@ public final class OwnerCheckManager: OwnerCheckRepository {
         // The vault said it is past its deadline: a read of the state sent before, that says open, is stale, whether or not
         // held is shown already. It carries no counts and no deadline: nothing of it is merged into a later answer.
         gates += 1
+        if let answeredAt { refusedAt = max(refusedAt ?? answeredAt, answeredAt) }
         if ownerCheck == nil || ownerCheck?.state == .ok {
             var v = ownerCheck ?? Self.unknownHeld()
             v.state = v.holdOff(now()) ? .due : .held
@@ -320,7 +315,7 @@ public final class OwnerCheckManager: OwnerCheckRepository {
 
     /// A check passed, here or on another device (an unlock's own included): ``readStatus()`` drops the answers sent before
     /// it. [at]: when, on the vault's clock (nil: not known).
-    private func notePass(at: Date?) {
+    func notePass(at: Date?) {
         checkPasses += 1
         if let at, passedAt.map({ at > $0 }) != false { passedAt = at }
     }
@@ -525,6 +520,7 @@ public final class OwnerCheckManager: OwnerCheckRepository {
         unlockCheckOutcome = nil
         notices = []
         heldTs = nil
+        refusedAt = nil
         passedAt = nil
         presenceUnrecorded = false
         presenceCheckAt = nil
@@ -541,7 +537,7 @@ public final class OwnerCheckManager: OwnerCheckRepository {
 
     private static func unknownHeld() -> OwnerCheckView { OwnerCheckView(state: .held, deadline: nil) }
 
-    private func update(pass: OwnerCheckPass? = nil, _ f: (inout OwnerCheckView) -> Void) {
+    func update(pass: OwnerCheckPass? = nil, _ f: (inout OwnerCheckView) -> Void) {
         guard var v = ownerCheck else { return }
         f(&v)
         set(v, pass: pass)
