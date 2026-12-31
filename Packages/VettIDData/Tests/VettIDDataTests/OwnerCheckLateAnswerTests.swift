@@ -20,6 +20,8 @@ import VettIDVault
         private let lock = NSLock()
         private var gates: [Int: Gate] = [:]
         private var reads = 0
+        private var settingsGate: Gate?
+        private var settingsReadsValue = 0
 
         init(_ inner: FakeOwnerCheckOps) { self.inner = inner }
 
@@ -40,7 +42,19 @@ import VettIDVault
             try await inner.check(pin: pin, password: password, hold: hold, holdOffUntil: holdOffUntil)
         }
 
-        func settingsGet() async throws -> VaultSettings { try await inner.settingsGet() }
+        /// The next `settings.get` answers when [gate] opens; how many were asked.
+        func holdSettings(_ gate: Gate) { lock.withLock { settingsGate = gate } }
+        var settingsReads: Int { lock.withLock { settingsReadsValue } }
+
+        func settingsGet() async throws -> VaultSettings {
+            let gate = lock.withLock {
+                settingsReadsValue += 1
+                return settingsGate
+            }
+            let answer = try await inner.settingsGet()
+            if let gate { await gate.wait() }
+            return answer
+        }
 
         func settingsSet(version: UInt64, set: [(key: String, json: String)]) async throws {
             try await inner.settingsSet(version: version, set: set)
@@ -167,13 +181,17 @@ import VettIDVault
     @Test func theHoldTurnedOnAfterAWipeIsNotPutOnTheNextView() async throws {
         let fake = FakeOwnerCheckOps()
         fake.status = #"{"state":"ok","deadline":"2026-10-07T11:00:00Z","interval_seconds":86400,"hold":false}"#
-        let gate = Gate()
-        let m = manager(LateOps(fake), gate: gate, gateAt: 2)
+        let late = LateOps(fake)
+        let m = manager(late)
         try await m.refreshOwnerCheck()
+        let gate = Gate()
+        late.holdSettings(gate)
         let on = Task { try await m.turnHoldOn() }
-        await Task.yield()
+        #expect(await eventually { late.settingsReads == 1 })
         m.clear()
         try await m.refreshOwnerCheck()
+        // The read that follows the setting finds no status: only the guard keeps the old session's hold off the view.
+        fake.status = nil
         gate.open()
         try await on.value
         #expect(m.ownerCheck?.hold == false)
