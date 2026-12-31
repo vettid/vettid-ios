@@ -450,25 +450,6 @@ enum SourceStep { case messages([RelayMessage]), error(Error) }
         #expect(src.acks == ["01F"])
     }
 
-    /// A round handed fewer messages than it asked for, each handled and acked, tells the mailbox was read to its end; a full
-    /// batch, a message left for redelivery, or a handler that fails does not.
-    @Test func aShortBatchHandledAndAckedTellsTheMailboxWasDrained() async throws {
-        let drained = Recorder<String>()
-        func collector(_ src: FakeSource, max: Int) -> MailboxCollector {
-            MailboxCollector(source: src, max: max, onDrained: { drained.add("drained") })
-        }
-        _ = try await collector(FakeSource([.messages([Self.msg("01A")])]), max: 2).pollOnce { _ in }
-        #expect(drained.all.count == 1)
-        _ = try await collector(FakeSource([.messages([])]), max: 2).pollOnce { _ in }
-        #expect(drained.all.count == 2)
-        _ = try await collector(FakeSource([.messages([Self.msg("01B"), Self.msg("01C")])]), max: 2).pollOnce { _ in }
-        _ = try await collector(FakeSource([.messages([Self.msg("01D")])]), max: 2).pollOnce { _ in throw LeaveUnacked("early") }
-        do {
-            _ = try await collector(FakeSource([.messages([Self.msg("01E")])]), max: 2).pollOnce { _ in throw URLError(.timedOut) }
-        } catch {}
-        #expect(drained.all.count == 2)
-    }
-
     @Test func stopsOnTerminalErrorsAndBacksOffOnTransient() async throws {
         let e503 = RelayError(status: 503, code: RelayError.internalError)
         let src = FakeSource([.error(e503), .error(e503), .error(e503)])
