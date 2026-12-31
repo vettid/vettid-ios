@@ -327,6 +327,9 @@ public struct MailboxCollector: Sendable {
     /// stream opens and as each frame is pushed (a stream may push, and lease, at any time while it is open, RELAY-PROTOCOL
     /// §6.4).
     let onSent: @Sendable (TimeInterval?) -> Void
+    /// Called after a long-poll round that was handed fewer messages than it asked for, each handled and acked: the mailbox was
+    /// read to its end (a full batch may hide more). A WebSocket stream never says so (chosen; not in the spec).
+    let onDrained: @Sendable () -> Void
 
     public init(
         source: MailboxSource,
@@ -340,7 +343,8 @@ public struct MailboxCollector: Sendable {
         onRequest: @escaping @Sendable (Bool) -> Void = { _ in },
         onRecovered: @escaping @Sendable () -> Void = {},
         onFailed: @escaping @Sendable (Error, Bool) -> Void = { _, _ in },
-        onSent: @escaping @Sendable (TimeInterval?) -> Void = { _ in }
+        onSent: @escaping @Sendable (TimeInterval?) -> Void = { _ in },
+        onDrained: @escaping @Sendable () -> Void = {}
     ) {
         self.source = source
         self.mode = mode
@@ -354,6 +358,7 @@ public struct MailboxCollector: Sendable {
         self.onRecovered = onRecovered
         self.onFailed = onFailed
         self.onSent = onSent
+        self.onDrained = onDrained
     }
 
     /// Seconds since an arbitrary start, the phone's sleep included (`CLOCK_MONOTONIC`): the default ``uptime``.
@@ -506,7 +511,11 @@ public struct MailboxCollector: Sendable {
     private func poll(_ handle: @Sendable (RelayMessage) async throws -> Void, _ handed: Handed) async throws -> Int {
         let msgs = try await source.collect(wait: wait, max: pollMax, sent: { [onSent, wait] in onSent(wait) })
         if !msgs.isEmpty { handed.set() }
-        for m in msgs where try await handled(m, handle) { try await source.ack(m.msgID) }
+        var all = true
+        for m in msgs {
+            if try await handled(m, handle) { try await source.ack(m.msgID) } else { all = false }
+        }
+        if all, msgs.count < pollMax { onDrained() }
         return msgs.count
     }
 
