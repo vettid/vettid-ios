@@ -50,6 +50,11 @@ stop-and-report item, never a skip.
 - `identity_rotate.json` (vettid-vault #449, `identity.rotate` statements and chains, VAULT-MESSAGING §3.4 and §3.4.1):
   copied 2026-12-30 from commit 4eef99f0277df513c358b7b107901d27c4d9fbf2 (`main`), last commit touching it
   d2a7c02f45f0c652d3564aceb8a0a5fed7321fb9. `RekeyRotationsTests.swift` builds a vault's rekey from its keys and statements.
+- `rekey_rotations.json` (vettid-vault #452, VAULT-MESSAGING §6.5 and §3.4.1 S8 and "A device or agent and its vault's links"):
+  copied 2026-12-31 from commit 4eeb1894ff6c9c4eb05577d64bcab2d32d164701 (`main`, the merge of #452, also the last commit
+  touching it). `RekeyRotationsVectorsTests.swift` answers its nine `init_*` cases and `resp_one_link` byte for byte;
+  VettIDVault's `RekeyRotationsVectorsTests.swift` runs the nine `init_*` cases through the device. `handshake.json`,
+  `keys.json` and `identity_rotate.json` are unchanged at that commit (same hashes).
 - Each later PR adds the files it checks.
 
 To refresh: copy the files again from a newer vettid-vault commit, update the commits
@@ -71,6 +76,7 @@ ba91cf51827fec81dfa900192b1da068d3db4786d3be999e899d12cf47537aff  identity_rotat
 6d7be9ba65f8426070ee54f0ea6ed84fed1e49c54eb31e09a1e177d3d5286d2f  invite.json
 568c65595189051a6297653511acb27c88fed17257b985af070342d5bfc1660e  keys.json
 157f89fb392ffb74f5cc76671f19b011cf8edd048faecc2ebf3a3d4b948d5eb4  recovery.json
+1526cd629b38d1f32562734933f1d89b2af7bb4b3d07e9ce91c30caf3a3a7e77  rekey_rotations.json
 8944c466cd00ce5d606f310e954b8d13fdd4d65d598062b3ecc05de6d310ad6f  release.json
 0073c578252ba87960b74f6a1825b6dbb06f8762c77b7f8003d380b48c373905  unlock.json
 09540a0c78b03fb03cfdee762066a9f1171419d2958798b5b4cf054f7dda66a5  verdicts.json
