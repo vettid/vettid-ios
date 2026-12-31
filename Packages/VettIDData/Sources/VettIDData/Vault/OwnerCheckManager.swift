@@ -367,12 +367,14 @@ public final class OwnerCheckManager: OwnerCheckRepository {
         let token = await beforeLearning?() ?? .none
         var learnedWrite = false
         defer { learningEnded?(token, learnedWrite) }
-        // A sign-out or a wipe during the wait: this PIN and password go to no session that stands now. The session is resolved
-        // in the same step (``ops``'s call starts here, before anything else can run).
+        // A sign-out or a wipe during the wait: this PIN and password go to no session that stands now.
         guard cleared == clears else { return .failed(.other, code: nil) }
         do {
             let r = try await vault {
-                try await self.ops().check(
+                // Opening the session waits too: the PIN and password go only to the session of the one who sent them.
+                let o = try await self.ops()
+                guard cleared == self.clears else { throw VaultFailure(.other, code: "session_dropped") }
+                return try await o.check(
                     pin: pin, password: password, hold: holdOff == nil ? nil : false, holdOffUntil: until.map(Self.format)
                 )
             }
@@ -453,7 +455,7 @@ public final class OwnerCheckManager: OwnerCheckRepository {
         if idleLockSetting == nil { try? await refreshIdleLockSetting() }
         guard cleared == clears else { return }
         guard idleLockSetting != nil else { throw VaultFailure(.notSupported) }
-        try await setSetting(Self.keyIdle, String(seconds))
+        try await setSetting(Self.keyIdle, String(seconds), cleared: cleared)
         guard cleared == clears else { return }
         // What is in force is read after the write: a check that passed meanwhile put a longer value in force.
         guard let before = idleLockSetting else { return }
@@ -496,10 +498,14 @@ public final class OwnerCheckManager: OwnerCheckRepository {
         _ = try? await readStatus()
     }
 
-    private func setSetting(_ key: String, _ json: String) async throws {
+    /// [cleared]: the ``clears`` of the call that asked; a setting is written only to the session it was chosen in.
+    private func setSetting(_ key: String, _ json: String, cleared asked: Int? = nil) async throws {
+        let cleared = asked ?? clears
+        guard cleared == clears else { return }
         // `settings.set` carries no secret and sets the same value again: "Try again" on the root screen resends it.
         try await vault(resend: .setting(key: key, json: json)) {
             let o = try await self.ops()
+            guard cleared == self.clears else { return }
             let current = try await o.settingsGet()
             if current.values[key] != json { try await o.settingsSet(version: current.version, set: [(key, json)]) }
         }

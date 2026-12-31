@@ -49,6 +49,59 @@ import VettIDVault
         #expect(fake.checks.isEmpty)
     }
 
+    /// Opens the session after [held] opens, when set, as a session that is being opened does; counts the openings.
+    final class SlowSession {
+        var openings = 0
+        var held: Gate?
+    }
+
+    func manager(opening fake: FakeOwnerCheckOps, _ slow: SlowSession) -> OwnerCheckManager {
+        let now = now
+        let m = OwnerCheckManager(
+            ops: {
+                slow.openings += 1
+                if let g = slow.held { await g.wait() }
+                return fake
+            },
+            load: { nil }, persist: { _ in }, now: { now }, sleep: { _ in }, memberState: { nil }
+        )
+        m.loadIfNeeded()
+        return m
+    }
+
+    /// A check whose session is still being opened at a sign-out is not sent to the session that opens.
+    @Test func aCheckIsNotSentToASessionOpenedAfterASignOut() async throws {
+        let fake = FakeOwnerCheckOps()
+        let slow = SlowSession()
+        let gate = Gate()
+        slow.held = gate
+        let m = manager(opening: fake, slow)
+        let check = Task { try await m.check(pin: "975310", password: "pw") }
+        #expect(await eventually { slow.openings == 1 })
+        m.clear()
+        gate.open()
+        #expect(try await check.value == .failed(.other, code: nil))
+        #expect(fake.checks.isEmpty)
+    }
+
+    /// The idle lock's setting whose session is still being opened at a sign-out is written to no session.
+    @Test func theIdleLocksSettingIsNotWrittenToASessionOpenedAfterASignOut() async throws {
+        let fake = FakeOwnerCheckOps()
+        fake.settings = [OwnerCheckManager.keyIdle: "86400"]
+        let slow = SlowSession()
+        let m = manager(opening: fake, slow)
+        try await m.refreshIdleLockSetting()
+        let gate = Gate()
+        slow.held = gate
+        // the setting is known: the next opening is the write's
+        let set = Task { try await m.setIdleLockAfter(seconds: 3_600) }
+        #expect(await eventually { slow.openings == 2 })
+        m.clear()
+        gate.open()
+        try await set.value
+        #expect(fake.sets.isEmpty)
+    }
+
     /// A read nobody waits for, started before a sign-out, sends nothing after it.
     @Test func aQuietReadStartedBeforeASignOutSendsNothing() async throws {
         let fake = FakeOwnerCheckOps()
