@@ -887,7 +887,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Also replace your vault's keys? So an older copy of your vault, opened with your old PIN or password, can't be used to reach your connections. Your connections are told about your new keys."
+            "value": "Replace your vault's keys? Replaces the keys your vault uses with your connections, so an older copy of your vault can't be used to reach them. Your connections are told about your new keys."
           }
         }
       }

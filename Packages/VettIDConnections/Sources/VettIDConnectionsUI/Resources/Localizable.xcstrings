@@ -1382,7 +1382,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Identifies their vault, the one you compared the safety code with, not a person. It changes only when their vault rotates its key."
+            "value": "Identifies their vault, the one you compared the safety code with, not a person. It changes only when their vault replaces its keys."
           }
         }
       }

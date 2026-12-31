@@ -4618,7 +4618,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your connections see this fingerprint for your vault. It changes only when your vault rotates its key."
+            "value": "Your connections see this fingerprint for your vault. It changes only when your vault replaces its keys."
           }
         }
       }

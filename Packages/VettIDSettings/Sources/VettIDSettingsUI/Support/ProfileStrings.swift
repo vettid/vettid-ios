@@ -81,7 +81,7 @@ enum ProfileStrings {
         String(
             localized: "settings_profile_key_note",
             defaultValue: """
-                Your connections see this fingerprint for your vault. It changes only when your vault rotates its key.
+                Your connections see this fingerprint for your vault. It changes only when your vault replaces its keys.
                 """,
             bundle: .module
         )

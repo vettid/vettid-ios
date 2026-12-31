@@ -102,7 +102,11 @@ import VettIDVault
         #expect(ShellStrings.accountSharedProfile == "Shared profile")
         #expect(ShellStrings.accountSharedProfileBody == "Display name and what your connections see")
         #expect(ShellStrings.alarmBanner == "Your credential was presented by another device")
-        #expect(ShellStrings.rotateOffer.hasPrefix("Also replace your vault's keys? So an older copy of your vault"))
+        #expect(ShellStrings.rotateOffer == """
+            Replace your vault's keys? \
+            Replaces the keys your vault uses with your connections, so an older copy of your vault can't be used to reach them. \
+            Your connections are told about your new keys.
+            """)
         #expect(ShellStrings.rotateOfferAction == "Replace keys")
     }
 
