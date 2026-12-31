@@ -21,4 +21,20 @@ extension MailboxCollectorTests {
         } catch {}
         #expect(drained.all.count == 2)
     }
+
+    /// A stream message is reported as leased when it is taken (and, by a source that tells it, when it is read from the session),
+    /// closed when it is acked, left open when the handler leaves it unacked; the session's end is reported however it ends.
+    @Test func streamLeasesAreReportedAndTheSessionsEndToo() async throws {
+        let events = Recorder<String>()
+        let stream = FakeStream([Self.msg("01A"), Self.msg("01B")], end: RelayError(status: 404, code: RelayError.mailboxUnknown))
+        let src = FakeSource([], stream: stream)
+        let collector = MailboxCollector(
+            source: src, mode: .webSocket, sleep: { _ in },
+            onLeased: { events.add("\($1 ? "open" : "closed") \($0)") }, onStreamEnd: { events.add("end") }
+        )
+        await #expect(throws: RelayError(status: 404, code: RelayError.mailboxUnknown)) {
+            try await collector.run { m in if m.msgID == "01B" { throw LeaveUnacked("later") } }
+        }
+        #expect(events.all == ["open 01A", "closed 01A", "open 01B", "end"])
+    }
 }

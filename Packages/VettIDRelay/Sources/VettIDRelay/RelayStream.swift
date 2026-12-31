@@ -28,7 +28,9 @@ public final class RelayStream: CollectStream, @unchecked Sendable {
     public let messages: AsyncThrowingStream<RelayMessage, Error>
     private let task: URLSessionWebSocketTask
 
-    public init(session: URLSession, request: URLRequest) {
+    /// [received]: called with a frame's `msg_id` as it is read from the socket, before it waits in the buffer for the consumer: the
+    /// relay leased it then.
+    public init(session: URLSession, request: URLRequest, received: @escaping @Sendable (String) -> Void = { _ in }) {
         let task = session.webSocketTask(with: request)
         self.task = task
         let pings = PingState()
@@ -57,6 +59,7 @@ public final class RelayStream: CollectStream, @unchecked Sendable {
                     guard let text, let o = try? StrictJson.parseObject(Array(text.utf8)), let m = try? RelayMessage.parse(o) else {
                         continue
                     }
+                    received(m.msgID)
                     continuation.yield(m)
                 }
             }
@@ -233,9 +236,14 @@ public protocol MailboxSource: Sendable {
     func collect(wait: TimeInterval, max: Int, sent: @escaping @Sendable () -> Void) async throws -> [RelayMessage]
     func ack(_ msgID: String) async throws
     func openStream() throws -> CollectStream
+    /// As ``openStream()``, [received] called with each message's id when it is read from the session (the lease begins then),
+    /// not when the consumer takes it.
+    func openStream(received: @escaping @Sendable (String) -> Void) throws -> CollectStream
 }
 
 extension MailboxSource {
+    public func openStream(received: @escaping @Sendable (String) -> Void) throws -> CollectStream { try openStream() }
+
     /// A collect with no use for its send time.
     public func collect(wait: TimeInterval, max: Int) async throws -> [RelayMessage] {
         try await collect(wait: wait, max: max, sent: {})
@@ -262,8 +270,11 @@ public struct RelayMailbox: MailboxSource {
         try await client.collect(wait: wait, max: max, attempts: 1, sent: sent, fresh: fresh())
     }
     public func ack(_ msgID: String) async throws { try await client.ack(msgID) }
-    public func openStream() throws -> CollectStream {
-        RelayStream(session: transport.session, request: RelayClient.webSocket(transport.prepared(try client.streamRequest())))
+    public func openStream() throws -> CollectStream { try openStream(received: { _ in }) }
+    public func openStream(received: @escaping @Sendable (String) -> Void) throws -> CollectStream {
+        RelayStream(
+            session: transport.session, request: RelayClient.webSocket(transport.prepared(try client.streamRequest())), received: received
+        )
     }
 }
 
@@ -333,6 +344,9 @@ public struct MailboxCollector: Sendable {
     /// Called with a stream frame's `msg_id` and true when it is received, and with false once it was handled and acked: one
     /// that is left unacked (``LeaveUnacked``) stays leased at the relay and is never closed.
     let onLeased: @Sendable (String, Bool) -> Void
+    /// Called when a stream session ends, however it does (a normal close, an error, an ack that threw): what it leased and did not
+    /// ack may be hidden at the relay for its visibility timeout.
+    let onStreamEnd: @Sendable () -> Void
 
     public init(
         source: MailboxSource,
@@ -348,7 +362,8 @@ public struct MailboxCollector: Sendable {
         onFailed: @escaping @Sendable (Error, Bool) -> Void = { _, _ in },
         onSent: @escaping @Sendable (TimeInterval?) -> Void = { _ in },
         onDrained: @escaping @Sendable (TimeInterval) -> Void = { _ in },
-        onLeased: @escaping @Sendable (String, Bool) -> Void = { _, _ in }
+        onLeased: @escaping @Sendable (String, Bool) -> Void = { _, _ in },
+        onStreamEnd: @escaping @Sendable () -> Void = {}
     ) {
         self.source = source
         self.mode = mode
@@ -364,6 +379,7 @@ public struct MailboxCollector: Sendable {
         self.onSent = onSent
         self.onDrained = onDrained
         self.onLeased = onLeased
+        self.onStreamEnd = onStreamEnd
     }
 
     /// Seconds since an arbitrary start, the phone's sleep included (`CLOCK_MONOTONIC`): the default ``uptime``.
@@ -527,8 +543,11 @@ public struct MailboxCollector: Sendable {
 
     private func stream(_ handle: @Sendable (RelayMessage) async throws -> Void, _ handed: Handed) async throws {
         onSent(nil)
-        let s = try source.openStream()
-        defer { s.close() }
+        let s = try source.openStream(received: { [onLeased] in onLeased($0, true) })
+        defer {
+            s.close()
+            onStreamEnd()
+        }
         for try await m in s.messages {
             onSent(nil)
             handed.set()
