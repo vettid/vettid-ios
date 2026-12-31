@@ -42,7 +42,7 @@ extension OwnerCheckManager {
         // pass that comes meanwhile gives it back no more than any other.
         spends += 1
         triesSpent += 1
-        let (unlocks, passes, sentBefore) = (unlockEpoch, checkPasses, readsSent)
+        let (unlocks, passes, sentBefore) = (probeEpoch, checkPasses, readsSent)
         let wait = KickableWait()
         let read = FreshStatus()
         Task { @MainActor [weak self] in
@@ -51,8 +51,8 @@ extension OwnerCheckManager {
         }
         await wait.wait(Self.statusAfterFailure, sleep: sleep)
         guard cleared == clears else { return nil }
-        // An unlock or a pass meanwhile ended the lock the count would mark.
-        let quiet = unlocks == unlockEpoch && passes == checkPasses
+        // An unlock, a lock or a wipe, or a pass, meanwhile ended the lock the count would mark.
+        let quiet = unlocks == probeEpoch && passes == checkPasses
         // The count of this failure: its follow-up's, or that of a read sent after it that was applied meanwhile (a read again
         // after a dropped answer).
         if let after = read.view ?? (readsApplied > sentBefore ? ownerCheck : nil) {

@@ -1,4 +1,5 @@
 import Foundation
+import VettIDVault
 
 /// What the manager knew when a `vault.status` read was sent, or when the newest one applied was: the checks passed, the
 /// times the vault said it is held or due, and the changes to the tries.
@@ -79,6 +80,14 @@ extension OwnerCheckManager {
             refreshQuietly()
             return (ownerCheck, false)
         }
+        let v = applied(st, state: state, verdict: verdict, seq: seq, noticesAtSend: noticesAtSend)
+        return (ownerCheck ?? v, true)
+    }
+
+    /// Shows the answer [st] a read sent before gave, which the verdict took.
+    private func applied(
+        _ st: OwnerCheckStatus, state: OwnerCheckState, verdict: StatusVerdict, seq: Int, noticesAtSend: Int
+    ) -> OwnerCheckView {
         var v = OwnerCheckView(
             state: state,
             deadline: Self.instant(st.deadline),
@@ -91,9 +100,9 @@ extension OwnerCheckManager {
             // (Release L) As the vault computes it now; absent before L.
             idleLockAt: Self.instant(st.idleLockAt)
         )
-        // A `vault.held` that came since the read was sent is newer in all it says. (A refusal says none of it.)
-        // Its state is the answer's own (a notice may come with the hold off: `due`); the notice says the counts, the deadline and
-        // the idle lock's time.
+        // A `vault.held` that came since the read was sent is newer in all it says. (A refusal says none of it.) Its state is the
+        // answer's own (a notice may come with the hold off: `due`); the notice says the counts, the deadline and the idle lock's
+        // time.
         if heldNotices != noticesAtSend, let shown = ownerCheck {
             v = v.withNotice(shown)
             v.state = v.holdOff(now()) ? .due : .held
@@ -108,7 +117,7 @@ extension OwnerCheckManager {
             estimate = max(OwnerCheckView.maxFailures - (st.failures ?? 0), 0)
         }
         set(v)
-        return (ownerCheck ?? v, true)
+        return v
     }
 
     /// The checks left as a read sent now says them; nil when none could be shown (never a count from before).

@@ -288,3 +288,14 @@ public struct SyncEvent: Sendable {
     public let kind: String
     public let body: [UInt8]
 }
+
+/// A request the vault answered `owner_check_required` (§3.6.3): its type, and when the vault answered (the vault's clock).
+public struct OwnerCheckRefusal: Sendable, Equatable {
+    public let type: String
+    public let ts: Date
+
+    public init(type: String, ts: Date) {
+        self.type = type
+        self.ts = ts
+    }
+}
