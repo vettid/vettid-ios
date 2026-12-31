@@ -161,6 +161,9 @@ import VettIDUI
         var done = ChangePinState(withPassword: true)
         done.done = true
         states.append(done)
+        var asking = done
+        asking.askReplaceKeys = true
+        states.append(asking)
         var noGuid = ChangePinState()
         noGuid.noUserGuid = true
         states.append(noGuid)
@@ -221,13 +224,15 @@ import VettIDUI
         pw.error = .badPin
         var done = ChangePasswordState(askPin: true)
         done.done = true
+        var asking = done
+        asking.askReplaceKeys = true
         var lost = [ChangePasswordState]()
         for check in [ChangeCheck.Status.checking, .unreachable, .notApplied] {
             var l = ChangePasswordState(askPin: true)
             l.check = check
             lost.append(l)
         }
-        for s in [pw, done, ChangePasswordState()] + lost {
+        for s in [pw, done, asking, ChangePasswordState()] + lost {
             #expect(height(ChangePasswordContent(state: s)) > 0)
         }
         #expect(height(BackupOffSheet(onConfirm: {}, onDismiss: {})) > 0)

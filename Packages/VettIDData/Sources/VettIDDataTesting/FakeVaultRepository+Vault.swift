@@ -28,8 +28,6 @@ extension FakeVaultRepository: VaultRepository {
         movedBack = false
     }
 
-    public func dismissRotateOffer() { rotateOffered = false }
-
     public func waitForChangeCheck(_ waiter: AnyObject?) { changeCheckWaiter = waiter }
 
     public var changeCheckAwaited: Bool { changeCheckWaiter != nil }
@@ -185,7 +183,6 @@ extension FakeVaultRepository: VaultRepository {
         try call("changePin")
         lastPinChange = (pin, password)
         lastPin = newPin
-        rotateOffered = true // as the real one (ANDROID-PLAN "Transfer")
     }
 
     public func deleteVault(pin: String, password: String) async throws {

@@ -388,7 +388,7 @@ import VettIDDataTesting
         // The unlock proved both writes: nothing left to finish; the secret's pending record is the current one.
         #expect(!m.finishMovePending && !m.record.value.finishMovePending && m.finishMoveFailure == nil && !m.finishingMove)
         #expect(hasCurrentRecord && !pendingRecord)
-        #expect(m.rotateOffered && m.phase == .setup(.finishing))
+        #expect(m.phase == .setup(.finishing))
         // The member leaves the move: onboarding ends.
         try await m.finishSetup()
         #expect(m.phase == .unlocked && !m.movedIn)
@@ -401,7 +401,7 @@ import VettIDDataTesting
         service.unlockAnswers(.sealed("transfer_incomplete"))
         let r = try await m.finishMove(pin: pin)
         #expect(r == .failed(.transferIncomplete, code: "transfer_incomplete"))
-        #expect(m.finishMoveFailure?.kind == .transferIncomplete && m.finishMovePending && !m.rotateOffered)
+        #expect(m.finishMoveFailure?.kind == .transferIncomplete && m.finishMovePending)
         m.acknowledgeFinishMoveFailure()
         #expect(m.finishMoveFailure == nil)
         // It can be tried again, and finishes.
@@ -424,7 +424,7 @@ import VettIDDataTesting
         let screen = Task { try await m.finishMove(pin: pin) }
         screen.cancel()
         #expect(await eventually { !m.finishMovePending && !m.finishingMove })
-        #expect(m.finishMoveFailure == nil && m.rotateOffered && service.isOpen)
+        #expect(m.finishMoveFailure == nil && service.isOpen)
     }
 
     /// The lock and the unlock are inside the runner's own task: a caller cancelled right after the lock does not stop the
@@ -441,7 +441,7 @@ import VettIDDataTesting
         #expect(await eventually { service.unlocks.count == sent + 1 })
         service.releaseHeldUnlock()
         #expect(await eventually { !m.finishMovePending && !m.finishingMove })
-        #expect(m.finishMoveFailure == nil && service.isOpen && m.rotateOffered)
+        #expect(m.finishMoveFailure == nil && service.isOpen)
     }
 
     /// What ``finishingMove`` was at each change of the phase (read in the change's `willSet`, so before it happens).

@@ -206,7 +206,7 @@ struct CredentialRows: View {
             SettingsRow(CredentialStrings.changePassword, icon: .password, action: actions.changePassword)
                 .accessibilityIdentifier("change_password")
             SettingsDivider()
-            SettingsRow(CredentialStrings.rotate, icon: .sync, supporting: CredentialStrings.rotateSupporting, action: actions.rotate)
+            SettingsRow(CredentialStrings.rotate, icon: .sync, action: actions.rotate)
                 .accessibilityIdentifier("rotate_row")
             SettingsDivider()
             SettingsSwitchRow(

@@ -21,6 +21,10 @@ public struct ChangePinActions {
     public var onForgetSecrets: @MainActor () -> Void = {}
     /// Leaves the screen.
     public var onClose: @MainActor () -> Void = {}
+    /// "Replace keys" of the one-time question after the change: opens the replacement of the vault's keys.
+    public var onReplaceKeys: @MainActor () -> Void = {}
+    /// "Not now", or the question closed any other way.
+    public var onNotNow: @MainActor () -> Void = {}
     /// "Lock and unlock now" (VAULT-MESSAGING §11.14.9): shown when ``offersLockAndUnlock``.
     public var onLockAndUnlock: @MainActor () -> Void = {}
     /// Whether the PIN is uncertain or a new phone secret undecided, which a lock and unlock settles.
@@ -62,6 +66,12 @@ public struct ChangePinContent: View {
                 EmptyView()
             }
             .accessibilityIdentifier("change_pin_done")
+            .confirmDialog(
+                isPresented: Binding(get: { state.askReplaceKeys }, set: { if !$0 { actions.onNotNow() } }),
+                title: CredentialStrings.replaceKeysTitle, message: CredentialStrings.replaceKeysBody,
+                confirmLabel: CredentialStrings.replaceKeysAction, dismissLabel: CredentialStrings.replaceKeysNotNow,
+                onConfirm: actions.onReplaceKeys
+            )
         } else {
             form
         }

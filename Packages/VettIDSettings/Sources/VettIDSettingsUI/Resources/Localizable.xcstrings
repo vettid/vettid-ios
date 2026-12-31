@@ -161,7 +161,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Rotate your credential to end the alert."
+            "value": "Replace your vault's keys to end the alert."
           }
         }
       }
@@ -3381,7 +3381,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Password, rotation, backup, unlock window"
+            "value": "Password, keys, backup, unlock window"
           }
         }
       }
@@ -3804,24 +3804,57 @@
         }
       }
     },
+    "credential_replace_keys_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Also replace your vault's keys?"
+          }
+        }
+      }
+    },
+    "credential_replace_keys_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "So an older copy of your vault, opened with your old PIN or password, can't be used to reach your connections. Your connections are told about your new keys."
+          }
+        }
+      }
+    },
+    "credential_replace_keys_action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replace keys"
+          }
+        }
+      }
+    },
+    "credential_replace_keys_not_now": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not now"
+          }
+        }
+      }
+    },
     "credential_rotate": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Rotate the credential key"
-          }
-        }
-      }
-    },
-    "credential_rotate_supporting": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recommended at least once a year"
+            "value": "Replace your vault's keys"
           }
         }
       }
@@ -3832,7 +3865,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Rotate your credential key"
+            "value": "Replace your vault's keys"
           }
         }
       }
@@ -3843,7 +3876,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your vault makes a new credential key, re-keys every critical item and rotates its own identity keys. Connections that know your key receive a signed rotation statement. Every older copy of your credential stops working."
+            "value": "Replaces the keys your vault uses with your connections, so an older copy of your vault can't be used to reach them. Your connections are told about your new keys."
           }
         }
       }
@@ -3854,7 +3887,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Rotate now"
+            "value": "Replace keys"
           }
         }
       }
@@ -3865,7 +3898,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your credential key was rotated."
+            "value": "Your vault's keys were replaced."
           }
         }
       }
@@ -3953,7 +3986,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "For example, you restored this phone from a backup. A rotation still follows, so that no second copy stays alive."
+            "value": "For example, you restored this phone from a backup. Your vault's keys are still replaced next, so that no second copy stays alive."
           }
         }
       }
@@ -3997,7 +4030,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Either way, you rotate your credential next. Every other copy stops working."
+            "value": "Either way, you replace your vault's keys next. Every other copy stops working."
           }
         }
       }
@@ -4019,7 +4052,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Rotate your credential"
+            "value": "Replace your vault's keys"
           }
         }
       }
@@ -4030,7 +4063,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enter your credential password to make a new credential key. Every other copy, including the one presented, stops working."
+            "value": "Enter your credential password to replace your vault's keys. Every other copy, including the one presented, stops working."
           }
         }
       }
@@ -4052,7 +4085,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "After the rotation, change your credential password and your vault PIN. If this phone is lost or compromised, start a recovery on the account site."
+            "value": "After the keys are replaced, change your credential password and your vault PIN. If this phone is lost or compromised, start a recovery on the account site."
           }
         }
       }
@@ -4618,7 +4651,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your connections see this fingerprint for your vault. It changes only when your vault rotates its key."
+            "value": "Your connections see this fingerprint for your vault. It changes only when your vault replaces its keys."
           }
         }
       }

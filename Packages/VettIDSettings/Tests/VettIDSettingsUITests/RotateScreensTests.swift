@@ -13,8 +13,18 @@ import VettIDUI
 /// `NewCredentialContent`.
 @MainActor
 @Suite struct RotateScreensTests {
+    /// The question after a PIN or password change (IOS-PLAN §4.11, ANDROID-PLAN 0.1.88): Android's `core_ui_replace_keys_*`.
+    @Test func theQuestionAfterAChangeIsAndroids() {
+        #expect(CredentialStrings.replaceKeysTitle == "Also replace your vault's keys?")
+        #expect(
+            CredentialStrings.replaceKeysBody == "So an older copy of your vault, opened with your old PIN or password, can't be used "
+                + "to reach your connections. Your connections are told about your new keys."
+        )
+        #expect(CredentialStrings.replaceKeysAction == "Replace keys" && CredentialStrings.replaceKeysNotNow == "Not now")
+    }
+
     @Test func theTextsAreAndroids() {
-        #expect(CredentialStrings.rotate == "Rotate the credential key" && CredentialStrings.rotateSubmit == "Rotate now")
+        #expect(CredentialStrings.rotate == "Replace your vault's keys" && CredentialStrings.rotateSubmit == "Replace keys")
         #expect(CredentialStrings.alarmBody("Oct 4, 2026 at 12:00 PM", CredentialStrings.alarmPresenterOther)
             == "At Oct 4, 2026 at 12:00 PM, another device presented a copy of your Protean Credential. Your vault refused it and "
             + "froze credential use. Messaging, connections and your other items keep working.")

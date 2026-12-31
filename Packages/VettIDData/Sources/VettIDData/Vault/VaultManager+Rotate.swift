@@ -10,7 +10,7 @@ import VettIDVault
 // lock): refused at once while a change is unresolved. A new credential is sent and decided as a change is
 // (VAULT-MESSAGING 0.48.0 §11.14.9 "A lost answer to `credential.reset`", VaultManager+Reset.swift).
 extension VaultManager {
-    /// `credential.rotate` (§3.5.5): a new credential key with the password. On success the rotate offer is taken up, the
+    /// `credential.rotate` (§3.5.5): a new credential key with the password. On success the
     /// unlock window is over (the vault ends it) and a clone alarm is resolved (§3.5.9: the forced rotation). A wrong
     /// password counts only in the password backoff (§3.6.1).
     ///
@@ -23,7 +23,6 @@ extension VaultManager {
     public func rotate(password: String) async throws {
         try await guarded {
             try await decideFirst()
-            let rec = record.generation
             let s = try await openSession()
             let api = try openApi(s)
             if alarm != nil { _ = await fetchedLatestBlob(api, s.device) }
@@ -33,7 +32,6 @@ extension VaultManager {
                 guard await fetchedLatestBlob(api, s.device) else { throw e }
                 try await api.credentialRotate(password: password)
             }
-            setRotateOffer(false, since: rec)
             unlockWindow = nil
             // The vault resolves any open alarm with the rotation; its own word follows (`sync.event`, the version).
             alarm = nil
@@ -77,15 +75,6 @@ extension VaultManager {
             }
             if alarm?.alarmID == a.alarmID { alarm?.state = state ?? CredentialAlarm.stateRotationRequired }
         }
-    }
-
-    /// The member put the offer away; for whatever record is current.
-    public func dismissRotateOffer() { setRotateOffer(false, since: record.generation) }
-
-    /// The rotate offer, kept in the account record of [since] (a write for a record that was reset since is dropped). A
-    /// write that fails leaves the offer as it was (chosen; not in the spec).
-    func setRotateOffer(_ on: Bool, since: Int) {
-        _ = try? record.update(since: since) { $0.rotateOffer = on }
     }
 
     /// The alarm as `credential.version` shows it now (the `presenter` of the alert kept for the same alarm); unchanged

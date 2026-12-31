@@ -130,32 +130,18 @@ import VettIDVault
         #expect(service.rotations.isEmpty)
     }
 
-    // MARK: - The rotate offer
+    // MARK: - No offer is stored
 
-    /// A password change offers the rotation; the rotation takes the offer up. Kept in the account record.
-    @Test func aPasswordChangeOffersTheRotation() async throws {
+    /// A password change, a PIN change and a rotation store nothing about an offer to replace the vault's keys: the prompt
+    /// after a change is the change screen's, shown once and never kept (IOS-PLAN §4.11).
+    @Test func noOfferToReplaceTheKeysIsStored() async throws {
         defer { phone.close() }
         try await setUp()
-        #expect(!m.rotateOffered)
         try await m.changePassword(password, newPassword: newPassword, pin: pin)
-        #expect(m.rotateOffered && m.record.value.rotateOffer)
-        try await phone.restart()
-        try await m.refresh()
-        #expect(m.rotateOffered, "a restart keeps the offer")
+        try await m.changePin(pin: pin, newPin: "518293", password: newPassword)
         try await m.rotate(password: newPassword)
-        #expect(!m.rotateOffered && !m.record.value.rotateOffer)
-    }
-
-    /// A PIN change offers it too; putting it away ends it. A refused change offers nothing.
-    @Test func aPinChangeOffersTheRotationUntilItIsPutAway() async throws {
-        defer { phone.close() }
-        try await setUp()
-        #expect(await vaultFailure { try await m.changePin(pin: "999999", newPin: "518293", password: password) }?.kind == .badPin)
-        #expect(!m.rotateOffered)
-        try await m.changePin(pin: pin, newPin: "518293", password: password)
-        #expect(m.rotateOffered)
-        m.dismissRotateOffer()
-        #expect(!m.rotateOffered && !m.record.value.rotateOffer)
+        let stored = try #require(String(bytes: try JSONEncoder().encode(m.record.value), encoding: .utf8))
+        #expect(!stored.contains("rotate_offer"))
     }
 
     // MARK: - A new credential

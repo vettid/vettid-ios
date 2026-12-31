@@ -54,7 +54,7 @@ extension ConnectStrings {
             localized: "connections_detail_key_note",
             defaultValue: """
                 Identifies their vault, the one you compared the safety code with, not a person. It changes only when their \
-                vault rotates its key.
+                vault replaces its keys.
                 """,
             bundle: .module
         )

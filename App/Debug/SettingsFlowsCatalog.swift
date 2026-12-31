@@ -138,7 +138,10 @@ extension ShellCatalog {
         notChanged.check = .notApplied
         var done = ChangePinState(withPassword: true)
         done.done = true
+        var doneAsks = done
+        doneAsks.askReplaceKeys = true
         return [
+            Entry(id: "pin_done_asks", title: "Change PIN: done, asks about the keys", screen: .changePin(doneAsks)),
             Entry(id: "pin_checking", title: "Change PIN: no answer, checking", screen: .changePin(checking)),
             Entry(id: "pin_unreachable", title: "Change PIN: no answer, vault unreachable", screen: .changePin(unreachable)),
             Entry(id: "pin_not_changed", title: "Change PIN: not changed", screen: .changePin(notChanged)),
@@ -169,6 +172,8 @@ extension ShellCatalog {
         weak.rule = .common
         var done = ChangePasswordState(askPin: true)
         done.done = true
+        var doneAsks = done
+        doneAsks.askReplaceKeys = true
         let none = CredentialStatus(
             exists: false, version: nil, keyFingerprint: nil, updatedAt: nil, alarm: nil, backup: true, unlockTtlSeconds: 300,
             criticalItems: nil
@@ -189,6 +194,7 @@ extension ShellCatalog {
             Entry(id: "credential_none", title: "Credential: none yet", screen: .credential(CredentialState(loading: false, status: none))),
             Entry(id: "password", title: "Change password", screen: .changePassword(ChangePasswordState(askPin: true))),
             Entry(id: "password_weak", title: "Change password: a common password", screen: .changePassword(weak)),
+            Entry(id: "password_done_asks", title: "Change password: done, asks about the keys", screen: .changePassword(doneAsks)),
             Entry(id: "password_done", title: "Change password: done", screen: .changePassword(done)),
         ]
     }

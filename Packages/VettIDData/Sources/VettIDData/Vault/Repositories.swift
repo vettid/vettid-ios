@@ -257,12 +257,6 @@ public protocol VaultRepository:
 
     func acknowledgeMovedBack()
 
-    /// (Release R, ANDROID-PLAN "Transfer") After a transfer, a PIN change or a password change the app offers to rotate
-    /// the vault's keys (`credential.rotate`), until a rotation or ``dismissRotateOffer()``.
-    var rotateOffered: Bool { get }
-
-    func dismissRotateOffer()
-
     /// (Release R, §11.14.10) This old phone removed its keys at the end of a kept transfer (the new phone finished the
     /// move, or 7 days passed). Told once, in this process, until ``acknowledgeMovedAway()``.
     var movedAway: Bool { get }
@@ -377,8 +371,6 @@ public extension VaultRepository {
     func acknowledgeFinishMoveFailure() {}
     var movedBack: Bool { false }
     func acknowledgeMovedBack() {}
-    var rotateOffered: Bool { false }
-    func dismissRotateOffer() {}
     var movedAway: Bool { false }
     func acknowledgeMovedAway() {}
     var timeScale: UInt64 { 1 }

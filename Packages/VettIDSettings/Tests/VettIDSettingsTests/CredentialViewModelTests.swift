@@ -223,4 +223,46 @@ import VettIDDataTesting
         await m.settle()
         #expect(m.state.error == .badPin && !m.state.done && m.state.pin.isEmpty)
     }
+
+    // MARK: - The question about the vault's keys (IOS-PLAN §4.11)
+
+    /// An applied change asks once, over the success screen; "Not now" (or "Replace keys") puts it away and stores nothing.
+    @Test func anAppliedPasswordChangeAsksOnceAboutTheKeys() async {
+        repo.phoneSecret = true
+        let m = ChangePasswordViewModel(repo: repo, vault: repo)
+        await sendPassword(m)
+        #expect(m.state.done && m.state.askReplaceKeys)
+        m.putAwayReplaceKeys()
+        #expect(m.state.done && !m.state.askReplaceKeys)
+        #expect(!ChangePasswordViewModel(repo: repo, vault: repo).state.askReplaceKeys)
+    }
+
+    /// A lost answer settled "went through" while this screen is open asks; one found being decided at the screen's opening
+    /// (a later start) or settled in the background does not.
+    @Test func aSettledPasswordChangeAsksOnlyWhenThisScreenSentIt() async {
+        repo.phoneSecret = true
+        repo.fail["changePassword"] = FakeVaultRepository.failure(.changeUnresolved, code: VaultManager.codeChangeUnresolved)
+        repo.changeCheck = ChangeCheck(.password, .checking)
+        let sent = ChangePasswordViewModel(repo: repo, vault: repo)
+        await sendPassword(sent)
+        repo.changeCheck = ChangeCheck(.password, .applied)
+        #expect(await eventually { sent.state.done })
+        #expect(sent.state.askReplaceKeys)
+
+        let repo2 = FakeVaultRepository(.unlocked)
+        repo2.phoneSecret = true
+        repo2.changeCheck = ChangeCheck(.password, .checking)
+        let opened = ChangePasswordViewModel(repo: repo2, vault: repo2)
+        repo2.changeCheck = ChangeCheck(.password, .applied)
+        #expect(await eventually { opened.state.done })
+        #expect(!opened.state.askReplaceKeys)
+    }
+
+    @Test func aRefusedPasswordChangeAsksNothing() async {
+        repo.phoneSecret = true
+        repo.fail["changePassword"] = FakeVaultRepository.failure(.badPassword, code: "bad_password")
+        let m = ChangePasswordViewModel(repo: repo, vault: repo)
+        await sendPassword(m)
+        #expect(!m.state.done && !m.state.askReplaceKeys)
+    }
 }
