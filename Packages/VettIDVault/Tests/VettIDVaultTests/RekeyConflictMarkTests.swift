@@ -95,9 +95,10 @@ extension VaultDeviceTests {
         let (d, v, k1) = (c.device, c.vault, c.first)
         let at = Date()
         await d.keysReplaceSent(id: "r1", ts: at) // no answer
+        let marked = record(d)?.replacingMs
         await d.keysReplaceSent(id: "r2", ts: at.addingTimeInterval(5))
         await d.keysReplaceAnswered(id: "r2", ok: false)
-        #expect(record(d)?.replacing == record(d)?.keyConflict && record(d)?.replacingMs == Self.msOf(at))
+        #expect(record(d)?.replacing == record(d)?.keyConflict && record(d)?.replacingMs == marked && marked != nil)
         try await d.handle(try rotate(v, try link(k1.ik, try NextKey())))
         #expect(d.vaultKeysNotice == nil)
     }
@@ -157,20 +158,70 @@ extension VaultDeviceTests {
         #expect(d.vaultKeysNotice == nil)
     }
 
-    /// A link made before the request ends nothing; one after it (60 s allowed for the clocks) ends the conflict.
+    /// A link made before the request ends nothing; one after it (60 s allowed for the clocks) ends the conflict. The request is
+    /// stamped with the vault's time as the phone knows it (the keys' clock), the one the link's `ts` is on.
     @Test func aLinkMadeBeforeTheRequestEndsNothingAndOneAfterItDoes() async throws {
         let c = try await conflicted()
         let (d, v, k1) = (c.device, c.vault, c.first)
-        let k3 = try NextKey()
-        await d.keysReplaceSent(id: "r1", ts: Date().addingTimeInterval(120)) // the link's ts is 120 s before the request
-        try await d.handle(try rotate(v, try link(k1.ik, k3)))
+        // The vault's clock, as the keys show it, is 120 s ahead of the link's `ts`.
+        d.mem.withLock { d.noteKeyTimeLocked(Date().addingTimeInterval(120)) }
+        await d.keysReplaceSent(id: "r1", ts: Date())
+        try await d.handle(try rotate(v, try link(k1.ik, try NextKey())))
         #expect(d.vaultKeysNotice == .conflict && record(d)?.replacing != nil)
         // The same on the other side of the bound: 30 s before is within the 60 s.
         let c2 = try await conflicted()
         let (d2, v2, k1b) = (c2.device, c2.vault, c2.first)
-        await d2.keysReplaceSent(id: "r1", ts: Date().addingTimeInterval(30))
+        d2.mem.withLock { d2.noteKeyTimeLocked(Date().addingTimeInterval(30)) }
+        await d2.keysReplaceSent(id: "r1", ts: Date())
         try await d2.handle(try rotate(v2, try link(k1b.ik, try NextKey())))
         #expect(d2.vaultKeysNotice == nil)
+    }
+
+    /// A phone 3 minutes ahead of the vault: the mark is on the vault's clock, so its own link still ends the conflict.
+    @Test func aPhoneThreeMinutesAheadStillSeesTheVaultsLinkEndTheConflict() async throws {
+        let store = InMemoryDeviceStateStore()
+        let (d, v) = try await pairedDevice(store: store, cfg: config(store, now: { Date().addingTimeInterval(180) }))
+        let (k1, k2) = (try NextKey(), try NextKey())
+        try await d.handle(try rotate(v, try link(v.ik, k1)))
+        try await d.handle(try rotate(v, try link(v.ik, k2)))
+        #expect(d.vaultKeysNotice == .conflict)
+        await d.keysReplaceSent(id: "r1", ts: Date().addingTimeInterval(180))
+        await d.keysReplaceAnswered(id: "r1", ok: true)
+        try await d.handle(try rotate(v, try link(k1.ik, try NextKey())))
+        #expect(d.vaultKeysNotice == nil)
+    }
+
+    /// A conflict ended by a rekey's link (answered, and followed at the answer), not only by an `identity.rotate`.
+    @Test func aRekeysLinkEndsTheConflictToo() async throws {
+        let c = try await conflicted()
+        let (d, v, k1) = (c.device, c.vault, c.first)
+        await d.keysReplaceSent(id: "r1", ts: Date())
+        await d.keysReplaceAnswered(id: "r1", ok: true)
+        let k3 = try NextKey()
+        try await d.handle(v.msg(try rekey(v, d, as: k3, links: [try link(k1.ik, k3)]).envelope))
+        _ = try await relay.nextDeposit() // hs.resp
+        #expect(try d.vaultIdentityKey() == k3.ik.publicKey)
+        #expect(d.vaultKeysNotice == nil)
+    }
+
+    /// A request that was lost and never carried out leaves the conflict's text, though the day is proved; the `ok` turns it into the
+    /// unconfirmed keys.
+    @Test func anUnansweredRequestLeavesTheConflictTextEvenWithTheDayProved() async throws {
+        let clock = Box(Date())
+        let store = InMemoryDeviceStateStore()
+        let (d, v) = try await pairedDevice(store: store, cfg: config(store, now: { clock.value }))
+        let (kx, k1, k2) = (try NextKey(), try NextKey(), try NextKey())
+        let (l01, l12) = (try link(v.ik, k1), try link(k1.ik, k2))
+        try await d.handle(try rotate(v, try link(v.ik, kx)))
+        try await d.handle(try rotate(v, l01))
+        await d.keysReplaceSent(id: "r1", ts: Date()) // no answer
+        try await d.handle(v.msg(try rekey(v, d, as: k2, links: [l01, l12]).envelope))
+        #expect(record(d)?.rekeyRefusedMs != nil)
+        clock.value = clock.value.addingTimeInterval(48 * 3600)
+        d.collectDrained(sentAt: .greatestFiniteMagnitude)
+        #expect(record(d)?.keysProved == true && d.vaultKeysNotice == .conflict)
+        await d.keysReplaceAnswered(id: "r1", ok: true)
+        #expect(d.vaultKeysNotice == .unconfirmed)
     }
 
     // MARK: small

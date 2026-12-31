@@ -212,6 +212,34 @@ extension VaultDeviceTests {
         #expect(await d.probeKeysDrained() == true)
         #expect(d.vaultKeysNotice == .unconfirmed)
     }
+
+    /// The look's loop: woken early by a cut in the first 90 s, it waits the rest and not a full bound again, then looks and
+    /// proves; a look that proved nothing is tried again when the bound is over.
+    @Test func theProbeLoopWaitsTheRestAfterACutAndTriesAgainAfterTheBound() async throws {
+        let s = try await streaming()
+        let (d, up, clock) = (s.device, s.uptime, s.clock)
+        try await refuseOne(s.aged)
+        clock.value = clock.value.addingTimeInterval(25 * 3600)
+        d.streamEnded() // a cut: the look is 90 s away
+        let slept = Box<[TimeInterval]>([])
+        var woken = 0
+        await d.runKeysProbeLoop { wait in
+            slept.value.append(wait)
+            woken += 1
+            switch woken {
+            case 1:
+                up.value += 40 // woken with 50 s left: the rest, not 90 again
+                self.relay.serveMailbox = false
+            case 2:
+                up.value += 50 // the look fails (no mailbox): the bound starts again
+            default:
+                up.value += wait
+                self.relay.serveMailbox = true // the next look proves
+            }
+        }
+        #expect(slept.value == [90, 50, 90])
+        #expect(d.vaultKeysNotice == .unconfirmed)
+    }
 }
 
 // swiftlint:enable line_length

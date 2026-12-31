@@ -49,6 +49,22 @@ import VettIDVault
         try await waitFor(nil)
     }
 
+    /// A request the lock gate held never went out: it leaves no mark, so the conflict is not tied to it; once the gate admits it,
+    /// the request's real send marks it, and the vault's own link that follows ends the conflict.
+    @Test func aRequestTheLockGateHeldLeavesNoMark() async throws {
+        defer { phone.close() }
+        try await setUp()
+        let device = try #require(m.session?.device)
+        await device.recordKeyConflictForTesting()
+        try await waitFor(.conflict)
+        device.setFlushGate { false }
+        await #expect(throws: (any Error).self) { try await m.rotate(password: password) }
+        #expect(device.keysReplaceMarked == false && m.vaultKeysNotice == .conflict)
+        device.setFlushGate { true }
+        try await m.rotate(password: password)
+        try await waitFor(nil)
+    }
+
     @Test func theNoticeIsReadAgainWhenTheDeviceTicks() async throws {
         defer { phone.close() }
         try await setUp()

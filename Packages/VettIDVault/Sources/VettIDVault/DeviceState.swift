@@ -97,8 +97,8 @@ struct VaultRecord: Codable, Sendable {
     /// the vault are rotating. The first successor stays, the other was refused. Kept for as long as the record is.
     var keyConflict: KeyConflict?
     /// The conflicts already shown to the member, durably (at most 32, the oldest dropped), by old key and second successor: after
-    /// the warning was cleared by a replacement of the vault's keys from this phone, the same second successor is still refused
-    /// but does not raise it again; a different one does. (Chosen; not in the spec.)
+    /// the warning ended (the vault's own new link followed after a replacement of its keys from this phone), the same second
+    /// successor is still refused but does not raise it again; a different one does. (Chosen; not in the spec.)
     var shownConflicts: [KeyConflict]?
     /// When (ms, this phone's clock) a rekey of the vault was first refused for its identity or its links, with none
     /// established since: the clock of the day-long warning (§3.4.1). Cleared by an established rekey.
@@ -107,13 +107,18 @@ struct VaultRecord: Codable, Sendable {
     /// its end after the day) and is shown from now on, also at the next opening. Cleared with ``rekeyRefusedMs``, and when an
     /// answer to a rekey starts to wait for its `hs.fin` (it may come: judged again after a day). (Chosen; not in the spec.)
     var keysProved: Bool?
-    /// The conflict a replacement of the vault's keys was asked for, stored before the request goes out: the replacement's `ok`
-    /// ends only that conflict, and so does a link of the vault followed from the key held when its answer was lost. Taken away
-    /// when the vault refuses the replacement. (Chosen; not in the spec.)
+    /// The conflict a replacement of the vault's keys was asked for, stored when the `credential.rotate` request itself goes out.
+    /// Its `ok` ends nothing by itself: the mark stays, and the vault's own new link, followed after it (``replacingSeen``), ends
+    /// only that conflict, also when the answer was lost. Put back to the earlier mark when the vault refuses the request or it never
+    /// went out. (Chosen; not in the spec.)
     var replacing: KeyConflict?
-    /// When (ms, the time of the `credential.rotate` request that set ``replacing``) the replacement went out: a link of the vault
-    /// ends the conflict only from a message whose `ts` is later, allowing 60 s for the clocks.
+    /// When (ms, the vault's time as this phone knows it, the keys' clock; this phone's less 5 minutes when it knows none) the
+    /// `credential.rotate` request that set ``replacing`` went out: a link of the vault ends the conflict only from a message whose
+    /// `ts` is later, allowing 60 s for the clocks.
     var replacingMs: Int64?
+    /// The marked request got its `ok`: only then is a conflict that stays told as the unconfirmed keys, since a request that was
+    /// lost may never have been carried out, and replacing the keys still helps then.
+    var replacingOk: Bool?
     /// The links seen (as `old>new`) when that request went out: a link followed that is not among them, from a message no older
     /// than the request, is the vault's own replacement and ends the conflict. A link only seen, not followed, ends nothing.
     var replacingSeen: [String]?

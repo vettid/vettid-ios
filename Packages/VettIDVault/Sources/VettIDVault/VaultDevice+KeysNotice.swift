@@ -5,12 +5,17 @@ import VettIDCrypto
 /// mirroring the desktop: two lasting warnings, and only the conflict shows when both apply.
 public enum VaultKeysNotice: Sendable, Equatable {
     /// A second, different successor of one of the vault's keys arrived: two copies of the vault are rotating. The first
-    /// successor stays, the other was refused. Lasts for as long as the vault record does; only a new pairing (a recovery, a
-    /// new enrollment) ends it (chosen; not in the spec, which says nothing of when an app's warning ends).
+    /// successor stays, the other was refused. Ends only when the vault's own new link is followed after a replacement of its keys
+    /// from this phone (``VaultRecord/replacing``), or with a new pairing (chosen; not in the spec, which says nothing of when an
+    /// app's warning ends). While a replacement that got its `ok` stands and the day of refused rekeys is proved, it is told as
+    /// ``unconfirmed`` instead.
     case conflict
     /// The vault's rekeys have been refused for its identity (a link or signature that does not verify) for a day with none
-    /// established, and no answer under the current key is waiting for its `hs.fin`. Judged only after a collect read the mailbox
-    /// to its end. An established rekey ends it.
+    /// established, and no answer under the current key is waiting for its `hs.fin`. Judged once a collect read the mailbox to its
+    /// end (a short batch of the long poll, or a `wait=0` probe of the stream), and then stored. An established rekey ends it.
+    ///
+    /// Limits (chosen; not in the spec): the judgment can be wrong for up to about a minute while the long poll stands in for the
+    /// stream, or while a dead stream has not been noticed.
     case unconfirmed
 }
 
@@ -33,9 +38,11 @@ extension VaultDevice {
         mem.withLock {
             guard let v = st.vault else { return nil }
             let unconfirmed = v.keysProved == true && v.rekeyRefusedMs != nil
-            // While a replacement of the keys stands asked for, a conflict that still shows after the day of refused rekeys is up and
-            // proved is told as the unconfirmed keys: replacing them again cannot help a phone that cannot follow its own vault.
-            if v.keyConflict != nil { return unconfirmed && v.replacing == v.keyConflict ? .unconfirmed : .conflict }
+            // While a replacement of the keys that got its `ok` stands, a conflict that still shows after the day of refused rekeys is
+            // up and proved is told as the unconfirmed keys: replacing them again cannot help a phone that cannot follow its own
+            // vault. A request that was lost may never have been carried out: the conflict's text stays then.
+            let answered = v.replacing == v.keyConflict && v.replacingOk == true
+            if v.keyConflict != nil { return unconfirmed && answered ? .unconfirmed : .conflict }
             return unconfirmed ? .unconfirmed : nil
         }
     }
@@ -56,39 +63,56 @@ extension VaultDevice {
     /// from a long poll (the desktop's `DRAIN_AFTER`).
     var drainAfter: TimeInterval { 300 + keysProbeBound }
 
-    /// The `credential.rotate` [id] itself goes out, at [ts] (this phone's time): the conflict standing is stored as the one it is
-    /// asked for, with that time and the links seen at that moment (an earlier unanswered request's mark for the same conflict
-    /// stays). The mark belongs to the real send: a request that never goes out leaves none. A failed save never fails the
+    /// The `credential.rotate` [id] itself goes out: the conflict standing is stored as the one it is asked for, with the vault's time
+    /// as this phone knows it (the keys' clock; the vault's `ts` of a link is on that clock) and the links seen at that moment (an
+    /// earlier unanswered request's mark for the same conflict stays). With no such time known, this phone's time less the 5 minutes
+    /// the vault accepts. The mark belongs to the real send: a request that never goes out leaves none. A failed save never fails the
     /// replacement. (Chosen; not in the spec.)
+    ///
+    /// Limit: a request that was never carried out, plus an older link of the vault that this phone never saw and that arrives in a
+    /// later rekey, ends the conflict.
     public func keysReplaceSent(id: String, ts: Date) async {
-        let at = Self.ms(ts)
         try? await withLockSaving {
             guard let standing = st.vault?.keyConflict else { return }
-            let prior = ReplaceMark(conflict: st.vault?.replacing, ms: st.vault?.replacingMs, seen: st.vault?.replacingSeen)
+            let at = Self.ms(keyClockLocked() ?? ts.addingTimeInterval(-300))
+            let prior = ReplaceMark(
+                conflict: st.vault?.replacing, ms: st.vault?.replacingMs, seen: st.vault?.replacingSeen, ok: st.vault?.replacingOk
+            )
             replaceUndo.set(id, prior)
             if prior.conflict == standing, let ms = prior.ms {
                 st.vault?.replacingMs = min(ms, at)
             } else {
+                let seen = (st.vault?.seenLinks ?? []).map { $0.old + ">" + $0.new }
                 st.vault?.replacing = standing
                 st.vault?.replacingMs = at
-                let seen = (st.vault?.seenLinks ?? []).map { $0.old + ">" + $0.new }
                 st.vault?.replacingSeen = seen
+                st.vault?.replacingOk = false
             }
         }
+        keysNoticeBroadcast.emit(())
     }
 
-    /// The request [id]'s own answer. An `ok` ends nothing by itself: the mark stays, as with a lost answer, and the conflict ends
-    /// when the vault's own new link is followed (``adoptVaultLinksLocked(_:at:keeping:)``). A refusal, or a request that never went
-    /// out, puts back the mark that stood before it (an earlier request without an answer may have been carried out). The conflict
-    /// stays in ``VaultRecord/shownConflicts``, so that the same second successor, refused again, does not raise it a second time.
+    /// Whether a replacement of the vault's keys is marked as asked for (a request that went out and was not refused).
+    public var keysReplaceMarked: Bool { mem.withLock { st.vault?.replacing != nil } }
+
+    /// The request [id]'s own answer. An `ok` ends nothing by itself: the mark stays, as with a lost answer, and it is kept that the
+    /// `ok` came; the conflict ends when the vault's own new link is followed (``adoptVaultLinksLocked(_:at:keeping:)``). A refusal,
+    /// or a request that never went out, puts back the mark that stood before it (an earlier request without an answer may have been
+    /// carried out). The conflict stays in ``VaultRecord/shownConflicts``, so that the same second successor, refused again, does not
+    /// raise it a second time.
     public func keysReplaceAnswered(id: String, ok: Bool) async {
         let undo = replaceUndo.take(id)
-        guard !ok, let undo else { return }
         try? await withLockSaving {
-            st.vault?.replacing = undo.conflict
-            st.vault?.replacingMs = undo.ms
-            st.vault?.replacingSeen = undo.seen
+            if ok {
+                if st.vault?.replacing != nil { st.vault?.replacingOk = true }
+            } else if let undo {
+                st.vault?.replacing = undo.conflict
+                st.vault?.replacingMs = undo.ms
+                st.vault?.replacingSeen = undo.seen
+                st.vault?.replacingOk = undo.ok
+            }
         }
+        keysNoticeBroadcast.emit(())
     }
 
     /// A tick each time ``vaultKeysNotice`` may have changed: after each message handled and each collect read to its end (the

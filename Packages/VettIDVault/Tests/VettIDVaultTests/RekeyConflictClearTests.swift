@@ -4,8 +4,8 @@ import VettIDCrypto
 import VettIDRelay
 @testable import VettIDVault
 
-/// When the warning of a conflict of the vault's keys ends (chosen; not in the spec): when a replacement of the vault's keys
-/// asked from this phone succeeded. The same second successor, refused again, does not raise it again, across restarts; a
+/// When the warning of a conflict of the vault's keys ends (chosen; not in the spec): when the vault's own new link is followed
+/// after a replacement of its keys asked from this phone (its `ok` ends nothing by itself). The same second successor, refused again, does not raise it again, across restarts; a
 /// different one does; the day of refused rekeys runs on.
 extension VaultDeviceTests {
     private func record(_ d: VaultDevice) -> VaultRecord? { d.mem.withLock { d.st.vault } }
@@ -79,7 +79,7 @@ extension VaultDeviceTests {
 
     // MARK: a conflict during a replacement, a lost answer, a failed save
 
-    /// The conflict a replacement was asked for is the only one its `ok` ends: one said while the replacement was out stays.
+    /// The conflict a replacement was asked for is the only one the vault's own link ends: one said while the replacement was out stays.
     @Test func aConflictSaidWhileAReplacementIsOutIsNotEndedByItsOk() async throws {
         let (d, v) = try await pairedDevice()
         await d.keysReplaceSent(id: "r1", ts: Date()) // none standing: nothing asked for

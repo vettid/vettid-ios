@@ -47,6 +47,7 @@ struct ReplaceMark {
     let conflict: KeyConflict?
     let ms: Int64?
     let seen: [String]?
+    let ok: Bool?
 }
 
 /// The marks that stood before each `credential.rotate` request that is out, to put back at its refusal (memory only).
@@ -86,20 +87,32 @@ extension VaultDevice {
         }
     }
 
-    /// Schedules the one look, when it is due (the day is up and the bound since the stream opened or was cut is over; not before,
-    /// not every few minutes). [retry]: the last look proved nothing (failed, a full batch, a lease open): the next is no sooner
-    /// than the bound from now.
-    func scheduleKeysProbe(retry: Bool = false) {
-        guard let due = keysProbeDelay(), mem.withLock({ !stopped && collector != nil }) else { return }
-        let delay = retry ? max(due, keysProbeBound) : due
+    /// Schedules the looks, when due (the day is up and the bound since the stream opened or was cut is over; not before, not every
+    /// few minutes): see ``runKeysProbeLoop(sleep:)``.
+    func scheduleKeysProbe() {
+        guard keysProbeDelay() != nil, mem.withLock({ !stopped && collector != nil }) else { return }
         _ = keysProbe.schedule { [weak self] in
             Task { [weak self] in
-                try? await Task.sleep(nanoseconds: UInt64(delay * 1e9))
-                guard !Task.isCancelled, let self else { return }
-                let proved = await probeKeysDrained()
-                keysProbe.done()
-                if !proved { scheduleKeysProbe(retry: true) }
+                await self?.runKeysProbeLoop { try? await Task.sleep(nanoseconds: UInt64($0 * 1e9)) }
+                self?.keysProbe.done()
             }
+        }
+    }
+
+    /// Waits until the look is due, makes it, and goes on until it proves or none is due. Woken with some time left (a cut in the
+    /// first 90 s moved the bound), it waits the rest, not a full bound again; a look that proved nothing (failed, a full batch, a
+    /// lease open) is tried again when the bound from now is over, not a day later. [sleep] is the wait, a seam for the tests.
+    func runKeysProbeLoop(sleep: (TimeInterval) async -> Void) async {
+        guard var wait = keysProbeDelay() else { return }
+        while true {
+            await sleep(wait)
+            guard !Task.isCancelled, let due = keysProbeDelay() else { return }
+            if due > 0 {
+                wait = due
+                continue
+            }
+            if await probeKeysDrained() { return }
+            wait = keysProbeBound
         }
     }
 
