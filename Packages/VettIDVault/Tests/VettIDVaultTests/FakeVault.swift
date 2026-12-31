@@ -238,7 +238,7 @@ final class Box<T: Sendable>: @unchecked Sendable {
 
 /// The fake vault's keys and session with the device (the responder side of the handshake, epochs, tokens).
 final class FakeVault: @unchecked Sendable {
-    let ik = Ed25519PrivateKey.generate()
+    let ik: Ed25519PrivateKey
     let kem: KemPrivateKey
     let relayKey = Ed25519PrivateKey.generate()
     let relayURL: String
@@ -248,8 +248,10 @@ final class FakeVault: @unchecked Sendable {
     var responder: Responder?
     var sender: String { RelayAuth.encodeKey(relayKey.publicKey) }
 
-    init(relayURL: String) throws {
-        kem = try KemPrivateKey.generate()
+    /// [keys]: the identity and KEM keys the vault has (a test with a vector's keys); fresh ones when nil.
+    init(relayURL: String, keys: (ik: Ed25519PrivateKey, kem: KemPrivateKey)? = nil) throws {
+        ik = keys?.ik ?? Ed25519PrivateKey.generate()
+        kem = try keys?.kem ?? KemPrivateKey.generate()
         self.relayURL = relayURL
         mailbox = Mailbox.id(relayKey.publicKey)
     }
