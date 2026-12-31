@@ -12,9 +12,10 @@ import VettIDRelay
 extension VaultDeviceTests {
     /// A vault key after the fake vault's own: identity and KEM keys.
     struct NextKey {
-        let ik = Ed25519PrivateKey.generate()
+        let ik: Ed25519PrivateKey
         let kem: KemPrivateKey
-        init() throws { kem = try KemPrivateKey.generate() }
+        init() throws { (ik, kem) = (Ed25519PrivateKey.generate(), try KemPrivateKey.generate()) }
+        init(ik: Ed25519PrivateKey, kem: KemPrivateKey) { (self.ik, self.kem) = (ik, kem) }
     }
 
     func link(_ old: Ed25519PrivateKey, _ new: NextKey) throws -> Rotation {

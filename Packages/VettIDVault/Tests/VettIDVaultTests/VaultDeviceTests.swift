@@ -27,10 +27,10 @@ import VettIDTesting
 
     /// Enrollment, the first handshake and device.paired: a device with a live session.
     func pairedDevice(
-        store: DeviceStateStore = InMemoryDeviceStateStore(), secrets: DeviceSecrets? = nil, cfg: DeviceConfig? = nil
+        store: DeviceStateStore = InMemoryDeviceStateStore(), secrets: DeviceSecrets? = nil, cfg: DeviceConfig? = nil, vaultKeys: (ik: Ed25519PrivateKey, kem: KemPrivateKey)? = nil
     ) async throws -> (VaultDevice, FakeVault) {
         let d = try await VaultDevice.create(cfg ?? config(store), secrets: try secrets ?? DeviceSecrets.generate())
-        let v = try FakeVault(relayURL: relay.baseURL)
+        let v = try FakeVault(relayURL: relay.baseURL, keys: vaultKeys)
         try await d.handle(try v.enrolled(d))
         try await d.awaitEnrolled(timeout: 1)
         #expect(d.vaultID == v.vaultID)
