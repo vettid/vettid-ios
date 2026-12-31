@@ -63,6 +63,9 @@ public final class OwnerCheckManager: OwnerCheckRepository {
     @ObservationIgnored public var onReplayDue: @MainActor (OwnerCheckPass, _ stateEnded: Bool) -> Void = { _, _ in }
     /// The checks counted in ``OwnerCheckView/passes``, and the one being set (``set(_:pass:)``).
     @ObservationIgnored private var passCount = 0
+    /// Every check passed, here or on another device (an unlock's own included): a `vault.status` read sent before the
+    /// latest pass says nothing of the state after it (``readStatus()``).
+    @ObservationIgnored private var checkPasses = 0
     @ObservationIgnored private var passing: OwnerCheckPass?
     public internal(set) var lockedByOwnerCheck = false
     /// (VAULT-MESSAGING 0.73.0 §3.6.5) ``lockedByOwnerCheck`` came from a read that found the vault locked without a known
@@ -223,6 +226,7 @@ public final class OwnerCheckManager: OwnerCheckRepository {
                 estimate = OwnerCheckView.maxFailures
                 // Without a new deadline the passed one is not kept: the pass ends the gate, and the status says the next.
                 let deadline = Self.instant(VaultJSON.string(m.object, "deadline"))
+                checkPasses += 1
                 update(pass: .elsewhere) { v in
                     v.state = .ok
                     v.deadline = deadline
@@ -316,13 +320,13 @@ public final class OwnerCheckManager: OwnerCheckRepository {
     func readStatus() async throws -> (view: OwnerCheckView?, fresh: Bool) {
         let since = mark()
         let cleared = clears
+        let passesAtSend = checkPasses
         let (st0, recovery) = try await vault { try await self.ops().statusAndRecovery() }
         // A wipe meanwhile: nothing of the old vault is kept.
         guard cleared == clears else { return (ownerCheck, false) }
         presenceFromStatus(recovery)
         onRecoveryStatus(recovery, since)
         guard let st = st0 else { return (ownerCheck, false) }
-        estimate = max(OwnerCheckView.maxFailures - (st.failures ?? 0), 0)
         let state: OwnerCheckState = switch st.state {
         case "held": .held
         case "due": .due
@@ -340,6 +344,11 @@ public final class OwnerCheckManager: OwnerCheckRepository {
             // (Release L) As the vault computes it now; absent before L.
             idleLockAt: Self.instant(st.idleLockAt)
         )
+        // Sent before a check that passed since: a held or due state it reads is the one the pass ended (and its count the
+        // failures before it), so it is dropped; the next read says the state after the pass. On the main actor nothing
+        // comes between this comparison and the publishing.
+        if checkPasses != passesAtSend && v.gated(now()) { return (ownerCheck, false) }
+        estimate = max(OwnerCheckView.maxFailures - (st.failures ?? 0), 0)
         set(v)
         return (v, true)
     }
@@ -363,6 +372,7 @@ public final class OwnerCheckManager: OwnerCheckRepository {
                 )
             }
             guard cleared == clears else { return .failed(.other, code: nil) }
+            checkPasses += 1
             markOpen()
             // A passed check ends the run of failures.
             estimate = OwnerCheckView.maxFailures
@@ -387,13 +397,6 @@ public final class OwnerCheckManager: OwnerCheckRepository {
         } catch {
             return .failed(.other, code: nil)
         }
-    }
-
-    private func clampHoldOff(_ until: Date) -> Date {
-        // At most 30 days ahead at the vault (§3.6.7): a small margin for the clocks of the phone and the enclave.
-        let max = now().addingTimeInterval(OwnerCheckView.maxHoldOff - Self.holdOffMargin)
-        let t = until > max ? max : until
-        return Date(timeIntervalSince1970: t.timeIntervalSince1970.rounded(.down))
     }
 
     public func setCheckInterval(seconds: Int64) async throws {
@@ -592,9 +595,5 @@ public final class OwnerCheckManager: OwnerCheckRepository {
     /// Runs [body] and turns every failure into a ``VaultFailure``.
     private func vault<T>(resend: Resend? = nil, _ body: () async throws -> T) async throws -> T {
         try await notes.run(resend: resend, body)
-    }
-
-    private static func counts(_ h: HeldCounts?) -> WaitingCounts? {
-        h.map { WaitingCounts(messages: $0.messages ?? 0, requests: $0.requests ?? 0, calls: $0.calls ?? 0, other: $0.other ?? 0) }
     }
 }
