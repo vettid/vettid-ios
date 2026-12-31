@@ -1,0 +1,164 @@
+import Foundation
+import Testing
+import VettIDCrypto
+import VettIDRelay
+@testable import VettIDVault
+
+/// What rule C finds in a rekey under an older epoch, in a message whatever its order, with the seen store full; the marks of a
+/// replacement of the vault's keys (VAULT-MESSAGING §3.4.1 rule C; the marks are chosen, not in the spec).
+extension VaultDeviceTests {
+    private func record(_ d: VaultDevice) -> VaultRecord? { d.mem.withLock { d.st.vault } }
+    private func b64(_ k: Ed25519PrivateKey) -> String { Base64s.encodeStd(k.publicKey) }
+
+    // MARK: an older epoch
+
+    /// A rekey under an epoch that is neither current nor confirmed is dropped, but a second successor in its links is recorded.
+    @Test func aSecondSuccessorInARekeyUnderAnOlderEpochIsRecorded() async throws {
+        let (d, v) = try await pairedDevice()
+        let (k1, k2) = (try NextKey(), try NextKey())
+        // The rekey is made under the first epoch, and arrives after two established rekeys: neither current nor confirmed.
+        let old = try Initiator.create(InitiatorConfig(
+            purpose: .rekey, ctx: "", identity: k2.ik, staticKem: k2.kem.publicKey, relay: v.principal.relay,
+            rotations: [try link(v.ik, k2)], responderIk: d.identityKey, responderEk: nil, responderRelayKey: d.relayAddr.pk,
+            current: try #require(v.keyring.current()), policy: .vaultToDevice, now: nil
+        ))
+        for _ in 0..<2 {
+            let ini = try v.rekey(d)
+            try await d.handle(v.msg(ini.envelope))
+            try await finish(ini, v, d)
+        }
+        try await d.handle(try rotate(v, try link(v.ik, k1)))
+        try await d.handle(v.msg(old.envelope))
+        #expect(record(d)?.keyConflict == KeyConflict(old: b64(v.ik), first: b64(k1.ik), second: b64(k2.ik)))
+        #expect(try d.vaultIdentityKey() == k1.ik.publicKey)
+    }
+
+    // MARK: the order of a message, and the store being full
+
+    @Test func aMessageWhoseLinksComeBeforeTheKeyTheyStartAtStillFindsTheConflict() async throws {
+        let (d, v) = try await pairedDevice()
+        let (k1, a, b) = (try NextKey(), try NextKey(), try NextKey())
+        let links = [try link(k1.ik, a), try link(k1.ik, b), try link(v.ik, k1)]
+        let verdict = try d.mem.withLock { try d.judgeLinksLocked(links, follow: false) }
+        #expect(verdict.conflict == KeyConflict(old: b64(k1.ik), first: b64(a.ik), second: b64(b.ik)))
+    }
+
+    @Test func twoSuccessorsAreAConflictWithTheSeenStoreFull() async throws {
+        let (d, v) = try await pairedDevice()
+        // 32 seen links from keys of the vault's chain fill the store.
+        var keys = [try NextKey()]
+        var chain = [try link(v.ik, keys[0])]
+        for i in 1..<32 {
+            keys.append(try NextKey())
+            chain.append(try link(keys[i - 1].ik, keys[i]))
+        }
+        try d.mem.withLock { d.recordLinksLocked(try d.judgeLinksLocked(chain, follow: false)) }
+        #expect(record(d)?.seenLinks?.count == 32)
+        let (x, y) = (try NextKey(), try NextKey())
+        let last = keys[31]
+        let verdict = try d.mem.withLock { try d.judgeLinksLocked([try link(last.ik, x), try link(last.ik, y)], follow: false) }
+        #expect(verdict.conflict?.second == Base64s.encodeStd(y.ik.publicKey) && verdict.seen.count == 32)
+    }
+
+    // MARK: the marks of a replacement
+
+    private struct Standing {
+        let device: VaultDevice
+        let vault: FakeVault
+        let first: NextKey
+    }
+
+    private func conflicted() async throws -> Standing {
+        let (d, v) = try await pairedDevice()
+        let (k1, k2) = (try NextKey(), try NextKey())
+        try await d.handle(try rotate(v, try link(v.ik, k1)))
+        try await d.handle(try rotate(v, try link(v.ik, k2)))
+        #expect(d.vaultKeysNotice == .conflict)
+        return Standing(device: d, vault: v, first: k1)
+    }
+
+    /// A request that never went out leaves no mark: its answer is "not sent", and a later link ends nothing.
+    @Test func aRequestHeldBeforeItWentOutLeavesNoMark() async throws {
+        let c = try await conflicted()
+        let (d, v, k1) = (c.device, c.vault, c.first)
+        // The mark is set only when the request itself goes out; one held by the gate is answered false at once.
+        await d.keysReplaceSent(id: "r1", ts: Date())
+        await d.keysReplaceAnswered(id: "r1", ok: false)
+        #expect(record(d)?.replacing == nil)
+        try await d.handle(try rotate(v, try link(k1.ik, try NextKey())))
+        #expect(d.vaultKeysNotice == .conflict)
+    }
+
+    /// A refusal puts back the mark that stood before: an earlier request without an answer may have been carried out.
+    @Test func aRefusalRestoresAnEarlierUnansweredRequestsMark() async throws {
+        let c = try await conflicted()
+        let (d, v, k1) = (c.device, c.vault, c.first)
+        let at = Date()
+        await d.keysReplaceSent(id: "r1", ts: at) // no answer
+        await d.keysReplaceSent(id: "r2", ts: at.addingTimeInterval(5))
+        await d.keysReplaceAnswered(id: "r2", ok: false)
+        #expect(record(d)?.replacing == record(d)?.keyConflict && record(d)?.replacingMs == Self.msOf(at))
+        try await d.handle(try rotate(v, try link(k1.ik, try NextKey())))
+        #expect(d.vaultKeysNotice == nil)
+    }
+
+    /// A failure after the `ok` (an acknowledgement refused) changes nothing: the `ok` already ended the conflict.
+    @Test func anOkEndsTheConflictWhateverFollows() async throws {
+        let d = try await conflicted().device
+        await d.keysReplaceSent(id: "r1", ts: Date())
+        await d.keysReplaceAnswered(id: "r1", ok: true)
+        #expect(d.vaultKeysNotice == nil)
+        // A refusal for the same id afterwards (nothing to put back) changes nothing.
+        await d.keysReplaceAnswered(id: "r1", ok: false)
+        #expect(d.vaultKeysNotice == nil)
+    }
+
+    /// A link made before the request ends nothing; one after it (60 s allowed for the clocks) ends the conflict.
+    @Test func aLinkMadeBeforeTheRequestEndsNothingAndOneAfterItDoes() async throws {
+        let c = try await conflicted()
+        let (d, v, k1) = (c.device, c.vault, c.first)
+        let k3 = try NextKey()
+        await d.keysReplaceSent(id: "r1", ts: Date().addingTimeInterval(120)) // the link's ts is 120 s before the request
+        try await d.handle(try rotate(v, try link(k1.ik, k3)))
+        #expect(d.vaultKeysNotice == .conflict && record(d)?.replacing != nil)
+        // The same on the other side of the bound: 30 s before is within the 60 s.
+        let c2 = try await conflicted()
+        let (d2, v2, k1b) = (c2.device, c2.vault, c2.first)
+        await d2.keysReplaceSent(id: "r1", ts: Date().addingTimeInterval(30))
+        try await d2.handle(try rotate(v2, try link(k1b.ik, try NextKey())))
+        #expect(d2.vaultKeysNotice == nil)
+    }
+
+    // MARK: small
+
+    /// The same millisecond as the keys' move is late.
+    @Test func aRekeyOfTheSameMillisecondAsTheKeysMoveIsLate() async throws {
+        let at = Date()
+        let (d, v) = try await pairedDevice()
+        let late = try v.rekey(d, at: at)
+        try await d.handle(try rotate(v, try link(v.ik, try NextKey())))
+        // The keys moved in the very millisecond of the hs.init's `ts`: it is late, and starts no clock.
+        d.mem.withLock { d.st.vault?.keysMovedMs = Self.msOf(at) }
+        try await d.handle(v.msg(late.envelope))
+        #expect(await relay.noDeposit(within: 0.2))
+        #expect(record(d)?.rekeyRefusedMs == nil)
+        // One millisecond earlier than the move: not late.
+        d.mem.withLock { d.st.vault?.keysMovedMs = Self.msOf(at) - 1 }
+        let later = try v.rekey(d, at: at.addingTimeInterval(0.01))
+        try await d.handle(v.msg(later.envelope))
+        #expect(await relay.noDeposit(within: 0.2))
+        #expect(record(d)?.rekeyRefusedMs != nil)
+    }
+
+    /// The same ik with another KEM key is refused for the identity and starts the day.
+    @Test func theSameIkWithAnotherKemKeyIsRefusedAndStartsTheDay() async throws {
+        let (d, v) = try await pairedDevice()
+        let k1 = try NextKey()
+        let l01 = try link(v.ik, k1)
+        try await d.handle(try rotate(v, l01))
+        #expect(record(d)?.rekeyRefusedMs == nil)
+        try await d.handle(v.msg(try rekey(v, d, as: k1, links: [l01], kem: try NextKey().kem.publicKey).envelope))
+        #expect(await relay.noDeposit(within: 0.2))
+        #expect(record(d)?.rekeyRefusedMs != nil)
+    }
+}

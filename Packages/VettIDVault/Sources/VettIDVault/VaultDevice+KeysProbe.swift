@@ -42,6 +42,15 @@ final class KeysProbe: @unchecked Sendable {
     func done() { lock.withLock { task = nil } }
 }
 
+/// The marks that stood before each `credential.rotate` request that is out, to put back at its refusal (memory only).
+final class ReplaceUndo: @unchecked Sendable {
+    private let lock = NSLock()
+    private var marks: [String: (prior: KeyConflict?, ms: Int64?)] = [:]
+
+    func set(_ id: String, prior: KeyConflict?, ms: Int64?) { lock.withLock { marks[id] = (prior, ms) } }
+    func take(_ id: String) -> (prior: KeyConflict?, ms: Int64?)? { lock.withLock { marks.removeValue(forKey: id) } }
+}
+
 /// The send time of the probe's round when it was a short batch handled and acked.
 final class SentBox: @unchecked Sendable { var sent: TimeInterval? }
 

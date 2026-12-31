@@ -376,7 +376,10 @@ extension VaultDevice {
                 return (a.resp, v)
             }
             // §6.3.1: a rekey under the confirmed epoch while it is not current is accepted as if current.
-            guard keyring.current() === ep || isConfirmedLocked(ep) else { return nil }
+            guard keyring.current() === ep || isConfirmedLocked(ep) else {
+                recordLinksOfOldEpochLocked(inner)
+                return nil
+            }
             let v = try requireVault()
             let pi = try openRekeyLocked(raw, ep, t)
             noteKeyTimeLocked(pi.inner.ts) // its ts passed checkTime; the keys' clock only

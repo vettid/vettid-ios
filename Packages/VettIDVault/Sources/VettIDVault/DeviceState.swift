@@ -111,6 +111,9 @@ struct VaultRecord: Codable, Sendable {
     /// ends only that conflict, and so does a link of the vault followed from the key held when its answer was lost. Taken away
     /// when the vault refuses the replacement. (Chosen; not in the spec.)
     var replacing: KeyConflict?
+    /// When (ms, the time of the `credential.rotate` request that set ``replacing``) the replacement went out: a link of the vault
+    /// ends the conflict only from a message whose `ts` is later, allowing 60 s for the clocks.
+    var replacingMs: Int64?
     /// When (ms, the `ts` of the message) the vault's keys last moved: a late `hs.init` under a former key made before it
     /// starts no clock.
     var keysMovedMs: Int64?

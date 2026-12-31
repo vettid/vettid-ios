@@ -177,7 +177,7 @@ public final class VaultDevice: @unchecked Sendable {
     var pairingHeldFin: String?
     var pairingHeldEmitted = false
     let countedBroadcast = Broadcast<String>()
-    let reconnectBroadcast = Broadcast<Int>(), keysNoticeBroadcast = Broadcast<Void>(), keysProbe = KeysProbe()
+    let reconnectBroadcast = Broadcast<Int>(), keysNoticeBroadcast = Broadcast<Void>(), keysProbe = KeysProbe(), replaceUndo = ReplaceUndo()
     /// How many times the collection came back (``relayReconnects()``).
     var reconnects = 0, collectCuts: (count: Int, sent: CollectSent?) = (0, nil), collectStreaming = false
     /// When the latest cut was noticed (uptime).

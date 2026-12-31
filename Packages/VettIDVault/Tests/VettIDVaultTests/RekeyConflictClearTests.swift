@@ -35,8 +35,8 @@ extension VaultDeviceTests {
         try await d.handle(v.msg(try rekey(v, d, as: k6, links: [try link(v.ik, k5)]).envelope))
         let refused = record(d)?.rekeyRefusedMs
         #expect(refused != nil)
-        await d.keysReplacing()
-        await d.keysReplaced()
+        await d.keysReplaceSent(id: "r1", ts: Date())
+        await d.keysReplaceAnswered(id: "r1", ok: true)
         #expect(record(d)?.keyConflict == nil && d.vaultKeysNotice == nil)
         #expect(record(d)?.rekeyRefusedMs == refused)
         // Kept across a restart.
@@ -50,8 +50,8 @@ extension VaultDeviceTests {
         let (store, secrets) = (InMemoryDeviceStateStore(), try DeviceSecrets.generate())
         let c = try await conflicted(store, secrets)
         let (d, v, k2) = (c.device, c.vault, c.second)
-        await d.keysReplacing()
-        await d.keysReplaced()
+        await d.keysReplaceSent(id: "r1", ts: Date())
+        await d.keysReplaceAnswered(id: "r1", ok: true)
         // The same old and new key again (a fresh signature): refused, nothing raised.
         try await d.handle(try rotate(v, try link(v.ik, k2)))
         #expect(d.vaultKeysNotice == nil && record(d)?.keyConflict == nil)
@@ -72,12 +72,12 @@ extension VaultDeviceTests {
     /// The conflict a replacement was asked for is the only one its `ok` ends: one said while the replacement was out stays.
     @Test func aConflictSaidWhileAReplacementIsOutIsNotEndedByItsOk() async throws {
         let (d, v) = try await pairedDevice()
-        await d.keysReplacing() // none standing: nothing asked for
+        await d.keysReplaceSent(id: "r1", ts: Date()) // none standing: nothing asked for
         let (k1, k2) = (try NextKey(), try NextKey())
         try await d.handle(try rotate(v, try link(v.ik, k1)))
         try await d.handle(try rotate(v, try link(v.ik, k2)))
         #expect(d.vaultKeysNotice == .conflict)
-        await d.keysReplaced()
+        await d.keysReplaceAnswered(id: "r1", ok: true)
         #expect(d.vaultKeysNotice == .conflict && record(d)?.keyConflict != nil)
     }
 
@@ -87,7 +87,7 @@ extension VaultDeviceTests {
         let (store, secrets) = (InMemoryDeviceStateStore(), try DeviceSecrets.generate())
         let c = try await conflicted(store, secrets)
         let (d, v) = (c.device, c.vault)
-        await d.keysReplacing()
+        await d.keysReplaceSent(id: "r1", ts: Date())
         #expect(record(d)?.replacing == record(d)?.keyConflict && record(d)?.replacing != nil)
         d.stop()
         let again = try #require(try VaultDevice.load(config(store), secrets: secrets))
@@ -100,8 +100,8 @@ extension VaultDeviceTests {
         // A refusal by the vault: the mark is gone, and the same link ends nothing.
         let (store2, secrets2) = (InMemoryDeviceStateStore(), try DeviceSecrets.generate())
         let c2 = try await conflicted(store2, secrets2)
-        await c2.device.keysReplacing()
-        await c2.device.keysReplaceRefused()
+        await c2.device.keysReplaceSent(id: "r1", ts: Date())
+        await c2.device.keysReplaceAnswered(id: "r1", ok: false)
         #expect(record(c2.device)?.replacing == nil)
         try await c2.device.handle(try rotate(c2.vault, try link(c2.first.ik, try NextKey())))
         #expect(c2.device.vaultKeysNotice == .conflict)
@@ -116,8 +116,8 @@ extension VaultDeviceTests {
         try await d.handle(try rotate(v, try link(v.ik, k2)))
         #expect(d.vaultKeysNotice == .conflict)
         store.arm()
-        await d.keysReplacing()
-        await d.keysReplaced()
+        await d.keysReplaceSent(id: "r1", ts: Date())
+        await d.keysReplaceAnswered(id: "r1", ok: true)
         #expect(d.vaultKeysNotice == nil)
         store.disarm()
     }
@@ -129,8 +129,8 @@ extension VaultDeviceTests {
     @Test func aLinkWithABadSignatureBeforeAGoodOneStillFindsTheConflict() async throws {
         let c = try await conflicted(InMemoryDeviceStateStore(), try DeviceSecrets.generate())
         let (d, v) = (c.device, c.vault)
-        await d.keysReplacing()
-        await d.keysReplaced() // k2's conflict said and cleared
+        await d.keysReplaceSent(id: "r1", ts: Date())
+        await d.keysReplaceAnswered(id: "r1", ok: true) // k2's conflict said and cleared
         let (k3, k4) = (try NextKey(), try NextKey())
         let bad = try corrupted(try link(v.ik, k3))
         let good = try link(v.ik, k4)
@@ -144,8 +144,8 @@ extension VaultDeviceTests {
         let (d, v) = (c.device, c.vault)
         let k3 = try NextKey()
         try await d.handle(try rotate(v, try link(c.first.ik, k3))) // k1 -> k3 followed
-        await d.keysReplacing()
-        await d.keysReplaced() // (v.ik -> k2) said and cleared
+        await d.keysReplaceSent(id: "r1", ts: Date())
+        await d.keysReplaceAnswered(id: "r1", ok: true) // (v.ik -> k2) said and cleared
         let k4 = try NextKey()
         let again = try link(v.ik, c.second) // said before
         let other = try link(c.first.ik, k4) // a second successor of k1 (k3 was followed)

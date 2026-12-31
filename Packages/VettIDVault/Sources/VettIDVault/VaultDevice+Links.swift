@@ -84,10 +84,12 @@ extension VaultDevice {
         var said = false
     }
 
-    /// Rule C over every link that verifies, in order: a link from one of the vault's keys (the one held, those followed and the
-    /// new key of each seen link kept) whose key already has another successor, followed or seen, is a conflict (the first
-    /// stays, this one is refused; judging stops); one with no successor yet is kept as seen while there is a place. A link
-    /// from any other key is neither. The first fault of a link that does not verify is returned too.
+    /// Rule C over every link that verifies: a link from one of the vault's keys (the one held, those followed and the new key of
+    /// each link seen or found) whose key already has another successor, followed, seen or found in this message, is a conflict
+    /// (the first stays, this one is refused; judging stops, unless it was said before); one with no successor yet is a successor
+    /// and is kept as seen while there is a place. A link from any other key is neither. The links are gone over again for as long as
+    /// one found a key of the vault's (the order of a message does not matter), and all the links of the message are compared,
+    /// kept or not: the cap of 32 limits only what is stored. The first fault of a link that does not verify is returned too.
     private static func ruleC(
         _ links: [Rotation], stored: String, followed: [FollowedLink], kept: [FollowedLink], said shown: [KeyConflict]
     ) -> RuleC {
@@ -96,26 +98,33 @@ extension VaultDevice {
         var added: [FollowedLink] = []
         var fault: CryptoError?
         var said = false
+        var valid: [FollowedLink] = []
         for l in links {
             do { try l.verify() } catch {
                 fault = fault ?? (error as? CryptoError ?? .signature("rotation"))
                 continue
             }
-            let e = entry(l)
-            guard ours.contains(e.old) else { continue }
-            if let first = successors.first(where: { $0.0 == e.old }) {
-                if first.1 != e.new {
+            valid.append(entry(l))
+        }
+        var passed = Set<Int>() // the links whose conflict was said before
+        var changed = true
+        while changed {
+            changed = false
+            for (i, e) in valid.enumerated() where ours.contains(e.old) && !passed.contains(i) {
+                if let first = successors.first(where: { $0.0 == e.old }) {
+                    guard first.1 != e.new else { continue }
                     // One said already (and cleared) is passed: a different one further on is still looked for.
                     if shown.contains(where: { $0.old == e.old && $0.second == e.new }) {
                         said = true
+                        passed.insert(i)
                         continue
                     }
                     return RuleC(added: added, fault: fault, conflict: KeyConflict(old: e.old, first: first.1, second: e.new), said: said)
                 }
-            } else if kept.count + added.count < maxSeenLinks {
                 successors.append((e.old, e.new))
-                added.append(e)
                 ours.insert(e.new)
+                if kept.count + added.count < maxSeenLinks { added.append(e) }
+                changed = true
             }
         }
         return RuleC(added: added, fault: fault, conflict: nil, said: said)
@@ -214,10 +223,11 @@ extension VaultDevice {
         })
         st.vault?.followedLinks = list
         st.vault?.ik = Self.b64(r.ik)
-        // A link of the vault followed from the key held ends the conflict a replacement was asked for, if its answer was lost: no copy
+        // A link of the vault followed from the key held ends the conflict a replacement was asked for, if its answer was lost, when the message is no older than the request (60 s
+        // allowed for the clocks): no copy
         // with an older key can sign it (chosen; not in the spec).
-        let (asked, standing) = (st.vault?.replacing, st.vault?.keyConflict)
-        if let asked, standing == asked {
+        let (asked, standing, since) = (st.vault?.replacing, st.vault?.keyConflict, st.vault?.replacingMs ?? 0)
+        if let asked, standing == asked, Self.ms(ts) + 60_000 > since {
             st.vault?.keyConflict = nil
             st.vault?.replacing = nil
         }

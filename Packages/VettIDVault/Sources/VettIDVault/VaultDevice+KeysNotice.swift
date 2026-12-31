@@ -53,33 +53,38 @@ extension VaultDevice {
     /// from a long poll (the desktop's `DRAIN_AFTER`).
     var drainAfter: TimeInterval { 300 + keysProbeBound }
 
-    /// A replacement of the vault's keys (`credential.rotate`) is about to be asked from this phone: the conflict standing is
-    /// stored as the one it is asked for (chosen; not in the spec). A failed save never fails the replacement.
-    public func keysReplacing() async {
-        guard mem.withLock({ st.vault?.keyConflict != nil }) else { return }
+    /// The `credential.rotate` [id] itself goes out, at [ts] (this phone's time): the conflict standing is stored as the one it is
+    /// asked for, with that time (an earlier unanswered request's time for the same conflict stays). The mark belongs to the real
+    /// send: a request that never goes out leaves none. A failed save never fails the replacement. (Chosen; not in the spec.)
+    public func keysReplaceSent(id: String, ts: Date) async {
+        let at = Self.ms(ts)
         try? await withLockSaving {
-            let standing = st.vault?.keyConflict
+            guard let standing = st.vault?.keyConflict else { return }
+            let (prior, priorMs) = (st.vault?.replacing, st.vault?.replacingMs)
+            replaceUndo.set(id, prior: prior, ms: priorMs)
             st.vault?.replacing = standing
+            st.vault?.replacingMs = prior == standing ? min(priorMs ?? at, at) : at
         }
     }
 
-    /// The vault refused the replacement: the mark is taken away.
-    public func keysReplaceRefused() async {
-        guard mem.withLock({ st.vault?.replacing != nil }) else { return }
-        try? await withLockSaving { st.vault?.replacing = nil }
-    }
-
-    /// A `credential.rotate` asked from this phone succeeded: the vault's keys were replaced, so the conflict it was asked for ends
-    /// (chosen; not in the spec, which says nothing of when an app's warning ends). Only that one: another said meanwhile stays,
-    /// and the day of refused rekeys runs on until a rekey is established. The conflict stays in ``VaultRecord/shownConflicts``, so
-    /// that the same second successor, refused again, does not raise it a second time.
-    public func keysReplaced() async {
+    /// The request [id]'s own answer: its `ok` ends the marked conflict (only that one; another said meanwhile stays, and the day of
+    /// refused rekeys runs on); a refusal, or a request that never went out, puts back the mark that stood before it (an earlier
+    /// request without an answer may have been carried out). A failure after the `ok` changes nothing. The conflict stays in
+    /// ``VaultRecord/shownConflicts``, so that the same second successor, refused again, does not raise it a second time.
+    public func keysReplaceAnswered(id: String, ok: Bool) async {
+        let undo = replaceUndo.take(id)
         try? await withLockSaving {
-            let (asked, standing) = (st.vault?.replacing, st.vault?.keyConflict)
-            if let asked, standing == asked { st.vault?.keyConflict = nil }
-            st.vault?.replacing = nil
+            if ok {
+                let (asked, standing) = (st.vault?.replacing, st.vault?.keyConflict)
+                if let asked, standing == asked { st.vault?.keyConflict = nil }
+                st.vault?.replacing = nil
+                st.vault?.replacingMs = nil
+            } else if let undo {
+                st.vault?.replacing = undo.prior
+                st.vault?.replacingMs = undo.ms
+            }
         }
-        keysNoticeBroadcast.emit(())
+        if ok { keysNoticeBroadcast.emit(()) }
     }
 
     /// A tick each time ``vaultKeysNotice`` may have changed: after each message handled and each collect read to its end (the
@@ -137,10 +142,20 @@ extension VaultDevice {
         }
         guard chainRefused || e == .protocolViolation("identity") else { return }
         let from = Base64s.encodeStd(pi.body.from.ik)
-        let late = v.keysMovedMs.map { Self.ms(pi.inner.ts) < $0 } ?? false
+        let late = v.keysMovedMs.map { Self.ms(pi.inner.ts) <= $0 } ?? false
         let former = from != v.ik && (v.followedLinks ?? []).contains { $0.old == from || $0.new == from }
         if !chainRefused, !movedKeys, late, former { return }
         startRekeyRefusedLocked(t)
+    }
+
+    /// A rekey `hs.init` under an epoch that is neither current nor confirmed is dropped, but its links are judged first, without
+    /// following them, and what rule C finds is kept (the seen links and a conflict): a second successor of one of the vault's
+    /// keys is a conflict whichever epoch carries it. There is no `rk` for such an epoch, so the body of the inner is parsed
+    /// directly, not opened as a rekey. Callers hold ``mem``.
+    func recordLinksOfOldEpochLocked(_ inner: Inner) {
+        guard inner.type == HsTypes.initType, let body = try? HsInit.parse(inner.body), body.purpose == .rekey,
+              !body.rotations.isEmpty, let verdict = try? judgeLinksLocked(body.rotations, follow: false) else { return }
+        recordLinksLocked(verdict)
     }
 
     /// Opens the vault's rekey `hs.init`; one whose `rotations` cannot be read starts the day-long clock (this device cannot

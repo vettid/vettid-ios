@@ -27,22 +27,14 @@ extension VaultManager {
             let s = try await openSession()
             let api = try openApi(s)
             if alarm != nil { _ = await fetchedLatestBlob(api, s.device) }
-            // The conflict standing is stored as the one asked for before the request goes out (chosen; not in the spec); the vault
-            // refusing takes the mark away, a lost answer leaves it (a link of the vault followed later ends the conflict).
-            await s.device.keysReplacing()
+            // The conflict standing is marked as the one asked for when the request itself goes out, and settled at its own answer
+            // (``VaultApi/credentialRotate(password:)``; chosen; not in the spec).
             do {
-                do {
-                    try await api.credentialRotate(password: password)
-                } catch let e as VaultOpError where e.code == Self.codeRotationRequired || e.code == Self.codeCredentialFrozen {
-                    guard await fetchedLatestBlob(api, s.device) else { throw e }
-                    try await api.credentialRotate(password: password)
-                }
-            } catch let e as VaultOpError {
-                await s.device.keysReplaceRefused()
-                throw e
+                try await api.credentialRotate(password: password)
+            } catch let e as VaultOpError where e.code == Self.codeRotationRequired || e.code == Self.codeCredentialFrozen {
+                guard await fetchedLatestBlob(api, s.device) else { throw e }
+                try await api.credentialRotate(password: password)
             }
-            // The vault's keys were replaced from this phone: a warning of a conflict of its keys ends.
-            await s.device.keysReplaced()
             setRotateOffer(false, since: rec)
             unlockWindow = nil
             // The vault resolves any open alarm with the rotation; its own word follows (`sync.event`, the version).
