@@ -15,6 +15,8 @@ extension OwnerCheckManager {
     enum StatusVerdict {
         /// Show it.
         case take
+        /// Show its state, and leave its count: it answers a gated vault, and only a try spent since may not be in its count.
+        case takeState
         /// Drop it: a read sent later is shown already and knew every pass, gate and spent try.
         case superseded
         /// Drop it, and read again: nothing says the state since.
@@ -25,13 +27,16 @@ extension OwnerCheckManager {
     /// - a check that passed since, here or on another device, whatever it says (it tells the state the pass ended);
     /// - the vault said it is held or due, if it says the check is not due (judged by what the vault said, not by this phone's
     ///   clock: a hold begins at the deadline, so an open answer that crosses a `vault.held` mostly comes after it);
-    /// - a try spent since, or a count begun anew: its count may not know of it;
+    /// - a try spent since, or a count begun anew: its count may not know of it (a held or due answer is shown all the same,
+    ///   with the count shown, and the count is read again);
     /// - a read shown that was sent later.
     func statusVerdict(seq: Int, sent: StatusKnown, gated: Bool) -> StatusVerdict {
         let now = StatusKnown(passes: checkPasses, gates: gates, spends: spends)
         let outdated = now.passes != sent.passes || now.spends != sent.spends || (now.gates != sent.gates && !gated)
         let older = seq < readsApplied
         if !outdated, !older { return .take }
+        // It answers held or due, and it knew every pass and every gate: only its count may lack a try spent since.
+        if gated, !older, now.passes == sent.passes, now.spends != sent.spends { return .takeState }
         return older && appliedKnew == now ? .superseded : .again
     }
 
@@ -40,9 +45,13 @@ extension OwnerCheckManager {
     /// passed, a try spent or a `vault.held` after the read was sent), or the vault sent no `owner_check`; the view is then the
     /// one held. An answer dropped for what happened since starts one more read, sent after
     /// it. A read that was answered is no failure, whatever became of its answer (a probe finds the vault open).
-    func readStatus() async throws -> (view: OwnerCheckView?, fresh: Bool) {
+    /// [starter]: the ``clears`` of whoever asked for the read (nil: now); after a sign-out or a wipe since, nothing is sent.
+    /// [rereadOnce]: an answer dropped for what happened since is read once more here (within the caller's wait), not only by
+    /// the read started after it; that second read is not repeated.
+    func readStatus(starter: Int? = nil, rereadOnce: Bool = false) async throws -> (view: OwnerCheckView?, fresh: Bool) {
         let since = mark()
-        let cleared = clears
+        let cleared = starter ?? clears
+        guard cleared == clears else { return (ownerCheck, false) }
         let sent = StatusKnown(passes: checkPasses, gates: gates, spends: spends)
         let noticesAtSend = heldNotices
         readsSent += 1
@@ -59,12 +68,14 @@ extension OwnerCheckManager {
         case "due": .due
         default: .ok
         }
-        switch statusVerdict(seq: seq, sent: sent, gated: state != .ok) {
-        case .take: break
+        let verdict = statusVerdict(seq: seq, sent: sent, gated: state != .ok)
+        switch verdict {
+        case .take, .takeState: break
         // A read sent later is shown and knew everything this one could: its view is the answer (a failed check's follow-up that
         // crossed a re-read still has its count).
         case .superseded: return (ownerCheck, true)
         case .again:
+            if rereadOnce { return try await readStatus(starter: cleared) }
             refreshQuietly()
             return (ownerCheck, false)
         }
@@ -81,27 +92,37 @@ extension OwnerCheckManager {
             idleLockAt: Self.instant(st.idleLockAt)
         )
         // A `vault.held` that came since the read was sent is newer in all it says. (A refusal says none of it.)
-        if heldNotices != noticesAtSend, let shown = ownerCheck { v = v.withNotice(shown) }
+        // Its state is the answer's own (a notice may come with the hold off: `due`); the notice says the counts, the deadline and
+        // the idle lock's time.
+        if heldNotices != noticesAtSend, let shown = ownerCheck {
+            v = v.withNotice(shown)
+            v.state = v.holdOff(now()) ? .due : .held
+        }
         readsApplied = seq
-        appliedKnew = StatusKnown(passes: checkPasses, gates: gates, spends: spends)
-        estimate = max(OwnerCheckView.maxFailures - (st.failures ?? 0), 0)
+        if verdict == .takeState {
+            // The count it says may not know of a try spent since: the count shown stays, and the status is read again.
+            if let shown = ownerCheck { v.failures = shown.failures }
+            refreshQuietly()
+        } else {
+            appliedKnew = StatusKnown(passes: checkPasses, gates: gates, spends: spends)
+            estimate = max(OwnerCheckView.maxFailures - (st.failures ?? 0), 0)
+        }
         set(v)
         return (ownerCheck ?? v, true)
     }
 
     /// The checks left as a read sent now says them; nil when none could be shown (never a count from before).
     func freshChecksLeft() async -> Int? {
-        guard let r = try? await readStatus(), r.fresh else { return nil }
+        guard let r = try? await readStatus(rereadOnce: true), r.fresh else { return nil }
         return r.view?.checksLeft
     }
 }
 
 extension OwnerCheckView {
-    /// This view of a held or due vault, with what [notice] (the view a later `vault.held` made) says newer: that it is held,
-    /// the counts, the deadline and the idle lock's time.
+    /// This view of a held or due vault, with what [notice] (the view a later `vault.held` made) says newer: the counts, the
+    /// deadline and the idle lock's time. (The state is the answer's own: the hold it says is on or off.)
     func withNotice(_ notice: OwnerCheckView) -> OwnerCheckView {
         var v = self
-        if notice.state == .held { v.state = .held }
         v.waiting = notice.waiting ?? waiting
         v.deadline = notice.deadline ?? deadline
         v.idleLockAt = notice.idleLockAt ?? idleLockAt

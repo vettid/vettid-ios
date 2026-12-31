@@ -297,8 +297,13 @@ public final class OwnerCheckManager: OwnerCheckRepository {
         set(v)
     }
 
-    /// A request was answered `owner_check_required` (§3.6.3): the vault is past its deadline.
-    func onRequired() {
+    /// A request was answered `owner_check_required` (§3.6.3): the vault is past its deadline. [answeredAt]: when the vault
+    /// answered, on its clock; one from before the latest pass says nothing of the state since.
+    func onRequired(answeredAt: Date? = nil) {
+        if let answeredAt, before(answeredAt) {
+            refreshQuietly()
+            return
+        }
         // The vault said it is past its deadline: a read of the state sent before, that says open, is stale, whether or not
         // held is shown already. It carries no counts and no deadline: nothing of it is merged into a later answer.
         gates += 1
@@ -343,8 +348,10 @@ public final class OwnerCheckManager: OwnerCheckRepository {
 
     public func refreshOwnerCheck() async throws { _ = try await readStatus() }
 
+    /// A read that nobody waits for. It takes the ``clears`` of whoever starts it: after a sign-out or a wipe it does nothing.
     func refreshQuietly() {
-        Task { [weak self] in _ = try? await self?.readStatus() }
+        let starter = clears
+        Task { [weak self] in _ = try? await self?.readStatus(starter: starter) }
     }
 
     public func check(pin: String, password: String, holdOff: HoldOff?) async throws -> OwnerCheckOutcome {
@@ -360,6 +367,9 @@ public final class OwnerCheckManager: OwnerCheckRepository {
         let token = await beforeLearning?() ?? .none
         var learnedWrite = false
         defer { learningEnded?(token, learnedWrite) }
+        // A sign-out or a wipe during the wait: this PIN and password go to no session that stands now. The session is resolved
+        // in the same step (``ops``'s call starts here, before anything else can run).
+        guard cleared == clears else { return .failed(.other, code: nil) }
         do {
             let r = try await vault {
                 try await self.ops().check(
@@ -391,6 +401,8 @@ public final class OwnerCheckManager: OwnerCheckRepository {
             ), pass: forUnlock ? nil : .here)
             onPassed()
             learnedWrite = true
+            // A try was spent while it was out: the failures it wrote are the vault's from before, the status says the count.
+            if triesSpent != spentAtSend { refreshQuietly() }
             return .passed
         } catch let e as VaultFailure {
             return await failed(e, cleared: cleared)
@@ -437,11 +449,14 @@ public final class OwnerCheckManager: OwnerCheckRepository {
 
     public func setIdleLockAfter(seconds: Int64) async throws {
         guard IdleLockSetting.choices.contains(seconds) else { throw VaultFailure(.other, code: "bad_request") }
-        if idleLockSetting == nil { try? await refreshIdleLockSetting() }
-        guard let before = idleLockSetting else { throw VaultFailure(.notSupported) }
         let cleared = clears
+        if idleLockSetting == nil { try? await refreshIdleLockSetting() }
+        guard cleared == clears else { return }
+        guard idleLockSetting != nil else { throw VaultFailure(.notSupported) }
         try await setSetting(Self.keyIdle, String(seconds))
         guard cleared == clears else { return }
+        // What is in force is read after the write: a check that passed meanwhile put a longer value in force.
+        guard let before = idleLockSetting else { return }
         // The vault keeps the lowest value since the last check (owner decision 2026-10-23): a longer one waits for it.
         let inForce = min(before.inForceSeconds, seconds)
         idleInForce = inForce < seconds ? inForce : nil

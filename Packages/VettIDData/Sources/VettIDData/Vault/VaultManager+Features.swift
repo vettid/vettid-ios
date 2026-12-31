@@ -7,6 +7,11 @@ extension VaultManager {
     /// The shared profile and the name change over this manager's session: the request kept with the account record it
     /// was sent for, the checks left read again after a wrong PIN or password. The profile's calls have the connections'
     /// session rules: nothing goes to a vault whose lock is pending, and a read nobody asked for never opens a session.
+    /// The count a wrong PIN or password in the profile's calls says: one read just then, or none (never a count from before).
+    static func checksLeftReader(_ checks: OwnerCheckManager) -> @MainActor () async -> Int? {
+        { await checks.freshChecksLeft() }
+    }
+
     static func profiles(_ ref: ManagerRef, checks: OwnerCheckManager, record rec: AccountRecord) -> ProfileManager {
         ProfileManager(
             ops: {
@@ -18,7 +23,7 @@ extension VaultManager {
             // Memory only, like the snapshot (``OwnAccount``): dropped when the vault closed while the request was on its way.
             onRequest: { r, since in ref.manager?.keepNameRequest(r, since: since) },
             // Only a count read just now (a dropped answer shows none, never one from before).
-            checksLeft: { await checks.freshChecksLeft() },
+            checksLeft: Self.checksLeftReader(checks),
             mark: { ref.manager?.ownAccount.mark() ?? 0 },
             open: { ref.manager?.ownProfileOpen ?? false },
             notes: Self.failureNotes(ref)

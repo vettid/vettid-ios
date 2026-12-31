@@ -44,9 +44,9 @@ extension VaultManager {
                 }
             },
             Task { @MainActor [weak self] in
-                for await _ in required {
+                for await refusal in required {
                     guard let self else { return }
-                    ownerChecks.onRequired()
+                    ownerChecks.onRequired(answeredAt: refusal.ts)
                 }
             },
             Task { @MainActor [weak self] in

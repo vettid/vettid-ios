@@ -226,7 +226,7 @@ import VettIDVault
         let fake = FakeOwnerCheckOps()
         fake.status = status(
             "due", deadline: "2026-10-06T10:00:00Z",
-            extra: #","hold":false,"waiting":{"messages":9},"idle_lock_at":"2026-10-06T10:30:00Z""#
+            extra: #","hold":true,"waiting":{"messages":9},"idle_lock_at":"2026-10-06T10:30:00Z""#
         )
         let late = LateOps(fake)
         let gate = Gate()
@@ -290,12 +290,12 @@ import VettIDVault
     /// An answer read before a spent try is dropped and read again: it must not give the try back.
     @Test func anAnswerReadBeforeASpentTryIsDropped() async throws {
         let fake = FakeOwnerCheckOps()
-        fake.status = status("held", failures: 2)
+        fake.status = status("ok", failures: 2)
         let late = LateOps(fake)
         let m = manager(late)
         try await m.refreshOwnerCheck()
         #expect(m.estimate == 8)
-        fake.status = status("held", failures: 1)
+        fake.status = status("ok", failures: 1)
         let gate = Gate()
         late.hold(2, gate)
         let again = Gate()
@@ -303,7 +303,7 @@ import VettIDVault
         let read = Task { try await m.readStatus() }
         #expect(await eventually { fake.statusCalls == 2 })
         m.countedEnded(type: "pin.change")
-        fake.status = status("held", failures: 3)
+        fake.status = status("ok", failures: 3)
         gate.open()
         let r = try await read.value
         #expect(!r.fresh && m.estimate == 7)
@@ -314,11 +314,11 @@ import VettIDVault
     /// A failed check is a spent try too: a read sent before it, answering before its own follow-up, is dropped.
     @Test func anAnswerReadBeforeAFailedCheckIsDropped() async throws {
         let fake = FakeOwnerCheckOps()
-        fake.status = status("held", failures: 2)
+        fake.status = status("ok", failures: 2)
         let late = LateOps(fake)
         let m = manager(late, sleep: OwnerCheckManagerTests.waitForStatus)
         try await m.refreshOwnerCheck()
-        fake.status = status("held", failures: 1)
+        fake.status = status("ok", failures: 1)
         let old = Gate()
         late.hold(2, old)
         let followUp = Gate()
@@ -326,7 +326,7 @@ import VettIDVault
         let read = Task { try await m.readStatus() }
         #expect(await eventually { fake.statusCalls == 2 })
         fake.checkError = ("bad_pin", 0)
-        fake.status = status("held", failures: 3)
+        fake.status = status("ok", failures: 3)
         let check = Task { try await m.check(pin: "975310", password: "pw") }
         #expect(await eventually { fake.statusCalls == 3 })
         old.open()
@@ -358,20 +358,40 @@ import VettIDVault
         #expect(await eventually { fake.statusCalls == 2 && m.estimate == 10 })
     }
 
-    /// A count for a name change is one read just then: a dropped answer gives none.
-    @Test func aDroppedAnswerGivesNoCountForANameChange() async throws {
+    /// A count for a name change is one read just then: a dropped answer is read once more inside the call; one that is dropped
+    /// again gives none.
+    @Test func aDroppedAnswerIsReadOnceMoreForANameChange() async throws {
         let fake = FakeOwnerCheckOps()
-        fake.status = status("held", failures: 4)
+        fake.status = status("ok", failures: 4)
         let late = LateOps(fake)
         let m = manager(late)
         #expect(await m.freshChecksLeft() == 6)
         let gate = Gate()
         late.hold(2, gate)
-        late.hold(3, Gate())
         let count = Task { await m.freshChecksLeft() }
         #expect(await eventually { fake.statusCalls == 2 })
         m.countedEnded(type: "pin.change")
+        fake.status = status("ok", failures: 5)
         gate.open()
+        #expect(await count.value == 5)
+        #expect(fake.statusCalls == 3)
+    }
+
+    @Test func anAnswerDroppedTwiceGivesNoCountForANameChange() async throws {
+        let fake = FakeOwnerCheckOps()
+        fake.status = status("ok", failures: 4)
+        let late = LateOps(fake)
+        let m = manager(late)
+        let (first, second) = (Gate(), Gate())
+        late.hold(1, first)
+        late.hold(2, second)
+        let count = Task { await m.freshChecksLeft() }
+        #expect(await eventually { fake.statusCalls == 1 })
+        m.countedEnded(type: "pin.change")
+        first.open()
+        #expect(await eventually { fake.statusCalls == 2 })
+        m.countedEnded(type: "pin.change")
+        second.open()
         #expect(await count.value == nil)
     }
 

@@ -38,24 +38,31 @@ extension OwnerCheckManager {
     /// 0.73.0 §3.6.5): the read after the failure did not come. Only a count the vault gave is kept in the view and on disk.
     /// Nil: a sign-out or a wipe came meanwhile.
     func checksLeftAfterFailure(cleared: Int) async -> (Int?, Bool)? {
-        // The failure is a change of the count: a read sent before it says less than the one sent now.
+        // The failure is a change of the count, and a try spent: a read sent before it says less than the one sent now, and a
+        // pass that comes meanwhile gives it back no more than any other.
         spends += 1
+        triesSpent += 1
+        let (unlocks, passes, sentBefore) = (unlockEpoch, checkPasses, readsSent)
         let wait = KickableWait()
         let read = FreshStatus()
         Task { @MainActor [weak self] in
-            if let r = try? await self?.readStatus(), r.fresh { read.view = r.view }
+            if let r = try? await self?.readStatus(starter: cleared, rereadOnce: true), r.fresh { read.view = r.view }
             wait.kick()
         }
         await wait.wait(Self.statusAfterFailure, sleep: sleep)
         guard cleared == clears else { return nil }
-        if let after = read.view {
+        // An unlock or a pass meanwhile ended the lock the count would mark.
+        let quiet = unlocks == unlockEpoch && passes == checkPasses
+        // The count of this failure: its follow-up's, or that of a read sent after it that was applied meanwhile (a read again
+        // after a dropped answer).
+        if let after = read.view ?? (readsApplied > sentBefore ? ownerCheck : nil) {
             // The tenth failure locks the vault (§3.6.4), whether or not `vault.locking` has arrived yet: the app says so at
             // once, from the vault's own count only (a count estimated here could show an open vault as locked).
-            // (chosen; not in the spec) Also when this answer is stale (a newer unlock cleared the flag): the vault did lock.
-            if after.checksLeft <= 0 { markLocked(causeKnown: true) }
+            // (chosen; not in the spec) Also when the read's answer is stale (a newer lock's flag): the vault did lock.
+            if after.checksLeft <= 0, quiet { markLocked(causeKnown: true) }
             return (after.checksLeft, false)
         }
-        return (spendEstimate(), true)
+        return (spendEstimate(counted: false), true)
     }
 
     /// (VAULT-MESSAGING 0.73.0 §3.6.5) An unlock or a start: a count is read next, and until then none is known; a read of
@@ -67,10 +74,11 @@ extension OwnerCheckManager {
     }
 
     /// One try less in the estimate (never below 0); the new estimate.
-    func spendEstimate() -> Int {
+    /// [counted]: the try is counted in ``triesSpent`` already (a failed check's).
+    func spendEstimate(counted: Bool = true) -> Int {
         // A read sent before says a count that may not know of this try: it is dropped and read again (``readStatus()``).
         spends += 1
-        triesSpent += 1
+        if counted { triesSpent += 1 }
         estimate = max(estimate - 1, 0)
         return estimate
     }
@@ -100,12 +108,13 @@ extension OwnerCheckManager {
 
     public func probeVault(lockCauseKnown: Bool) async -> VaultProbe {
         let started = probeEpoch
+        let starter = clears
         // An answer to `vault.status`, whatever it says of the check, means the vault is open (the relay is the vault's own
         // voice). As long as a failure waits for it.
         let wait = KickableWait()
         let read = FreshStatus()
         Task { @MainActor [weak self] in
-            if (try? await self?.readStatus()) != nil { read.answered = true }
+            if (try? await self?.readStatus(starter: starter)) != nil { read.answered = true }
             wait.kick()
         }
         await wait.wait(Self.statusAfterFailure, sleep: sleep)
