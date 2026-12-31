@@ -190,7 +190,7 @@ public final class VaultDevice: @unchecked Sendable {
     var collectEnded: String?
     var collectSince: (at: Date, sent: CollectSent?)?, collectLastSent: CollectSent?, collectRound = 0, collectFresh = false
     /// The collection is a long poll while a call holds the background (``collectsLongPoll(_:)``).
-    var collectLongPoll = false, collectedAll = false // the latter: ``collectDrained()``, never cleared
+    var collectLongPoll = false, collectedAll = false, collectUnsure: TimeInterval = 0 // ``collectDrained(sentAt:)``
     /// When the collector's last request ended (uptime).
     var collectLastEnded: TimeInterval?
     var stopped = true
@@ -419,7 +419,7 @@ public final class VaultDevice: @unchecked Sendable {
             stopped = false
             if collector != nil, collectEnded == nil { return nil }
             collectEnded = nil
-            collectRound += 1
+            (collectRound, collectedAll, collectUnsure) = (collectRound + 1, false, cfg.uptime()) // begun again: nothing read yet
             return (collectRound, stops)
         }
         guard let (round, mark) = begin else { return }
@@ -487,7 +487,7 @@ public final class VaultDevice: @unchecked Sendable {
             if let out = collectSince {
                 collectCuts = (collectCuts.count + 1, collectStreaming ? (cfg.uptime(), 0) : out.sent)
                 collectCutNoticed = cfg.uptime()
-                collectLastEnded = cfg.uptime()
+                (collectLastEnded, collectUnsure) = (cfg.uptime(), cfg.uptime())
             }
             defer { (collector, collectSince, collectRound, collectStreaming) = (nil, nil, collectRound + 1, false) }
             return collector

@@ -195,7 +195,7 @@ extension VaultDeviceTests {
         #expect(vault(d)?.rekeyRefusedMs != nil)
         // Not a day yet, and no collect has read the mailbox to its end.
         a.clock.value = a.clock.value.addingTimeInterval(23 * 3600)
-        d.collectDrained()
+        d.collectDrained(sentAt: .greatestFiniteMagnitude)
         #expect(d.vaultKeysNotice == nil)
         a.clock.value = a.clock.value.addingTimeInterval(2 * 3600)
         #expect(d.vaultKeysNotice == .unconfirmed)
@@ -204,26 +204,40 @@ extension VaultDeviceTests {
         try await refuseOne(fresh)
         fresh.clock.value = fresh.clock.value.addingTimeInterval(25 * 3600)
         #expect(fresh.device.vaultKeysNotice == nil)
-        fresh.device.collectDrained()
+        fresh.device.collectDrained(sentAt: .greatestFiniteMagnitude)
         #expect(fresh.device.vaultKeysNotice == .unconfirmed)
     }
 
-    @Test func theDayLongWarningIsOffWhileAnAnswerUnderTheCurrentIkWaits() async throws {
+    /// A waiting answer under the current ik holds the warning off for a day at most (the desktop's `repairing`).
+    @Test func theDayLongWarningIsOffWhileARecentAnswerUnderTheCurrentIkWaits() async throws {
         let a = try await aged()
         let d = a.device
         try await refuseOne(a)
         // The vault's next rekey is answered (under the current ik) and waits for its hs.fin.
-        let good = try a.vault.rekey(d)
-        try await d.handle(a.vault.msg(good.envelope))
+        try await d.handle(a.vault.msg(try a.vault.rekey(d).envelope))
         _ = try await relay.nextDeposit()
         a.clock.value = a.clock.value.addingTimeInterval(25 * 3600)
-        d.collectDrained()
-        #expect(d.mem.withLock { d.awaiting.count } == 1)
+        d.collectDrained(sentAt: .greatestFiniteMagnitude)
+        func answerMade(hoursAgo: Double) {
+            d.mem.withLock {
+                let old = d.awaiting[0]
+                let at = Self.msOf(a.clock.value.addingTimeInterval(-hoursAgo * 3600))
+                d.awaiting[0] = VaultDevice.Awaiting(resp: old.resp, createdMs: at, initID: old.initID, respBytes: old.respBytes)
+            }
+        }
+        answerMade(hoursAgo: 1)
         #expect(d.vaultKeysNotice == nil)
-        // With no answer waiting, it shows.
+        answerMade(hoursAgo: 23)
+        #expect(d.vaultKeysNotice == nil)
+        // An answer a day old and still waiting no longer holds it off.
+        answerMade(hoursAgo: 25)
+        #expect(d.vaultKeysNotice == .unconfirmed)
+        // With no answer waiting, it shows too.
         d.mem.withLock { d.awaiting.removeAll() }
         #expect(d.vaultKeysNotice == .unconfirmed)
     }
+
+    private static func msOf(_ t: Date) -> Int64 { Int64((t.timeIntervalSince1970 * 1000).rounded(.down)) }
 
     @Test func anEstablishedRekeyEndsTheClock() async throws {
         let a = try await aged()
@@ -234,7 +248,7 @@ extension VaultDeviceTests {
         try await finish(good, a.vault, d)
         #expect(vault(d)?.rekeyRefusedMs == nil)
         a.clock.value = a.clock.value.addingTimeInterval(48 * 3600)
-        d.collectDrained()
+        d.collectDrained(sentAt: .greatestFiniteMagnitude)
         #expect(d.vaultKeysNotice == nil)
     }
 
@@ -258,8 +272,133 @@ extension VaultDeviceTests {
         let started = try #require(vault(d)?.rekeyRefusedMs)
         // The clock set back: the time comes back to now at the next collect.
         d.mem.withLock { d.st.vault?.rekeyRefusedMs = started + 10 * 24 * 3600 * 1000 }
-        d.collectDrained()
+        d.collectDrained(sentAt: .greatestFiniteMagnitude)
         #expect(try #require(vault(d)?.rekeyRefusedMs) <= started + 1000)
     }
+
+    // MARK: a late hs.init that carries its links
+
+    /// A late `hs.init` from a former key carrying links all followed before (`[K0 -> K1]`, the phone being at K2) counts as no
+    /// links: no clock starts. One made after the keys moved does start it.
+    @Test func aLateRekeyCarryingItsFollowedLinksStartsNoClock() async throws {
+        let (d, v) = try await pairedDevice()
+        let (k1, k2) = (try NextKey(), try NextKey())
+        let (l01, l12) = (try link(v.ik, k1), try link(k1.ik, k2))
+        try await d.handle(try rotate(v, l01))
+        let late = try rekey(v, d, as: k1, links: [l01])
+        try await Task.sleep(nanoseconds: 1_200_000_000)
+        try await d.handle(try rotate(v, l12))
+        #expect(try d.vaultIdentityKey() == k2.ik.publicKey)
+        try await d.handle(v.msg(late.envelope))
+        #expect(await relay.noDeposit(within: 0.2))
+        #expect(vault(d)?.rekeyRefusedMs == nil && vault(d)?.keyConflict == nil)
+        // The same links, made after the move: a vault still at K1 that cannot be confirmed.
+        try await d.handle(v.msg(try rekey(v, d, as: k1, links: [l01]).envelope))
+        #expect(await relay.noDeposit(within: 0.2))
+        #expect(vault(d)?.rekeyRefusedMs != nil)
+    }
+
+    // MARK: seen links are recorded only after the checks that do not depend on them
+
+    @Test func aRekeyRefusedBeforeItsLinksWereJudgedRecordsNothing() async throws {
+        let (d, v) = try await pairedDevice()
+        let k1 = try NextKey()
+        let l01 = try link(v.ik, k1)
+        // Refused for its relay sender (from.relay is not the key the message came from): the links are not looked at.
+        let relayPk = Ed25519PrivateKey.generate().publicKey
+        let other = RelayAddr(url: v.relayURL, mailbox: Mailbox.id(relayPk), pk: relayPk)
+        let wrong = try Initiator.create(InitiatorConfig(
+            purpose: .rekey, ctx: "", identity: k1.ik, staticKem: k1.kem.publicKey, relay: other, rotations: [l01],
+            responderIk: d.identityKey, responderEk: nil, responderRelayKey: d.relayAddr.pk, current: v.keyring.current(),
+            policy: .vaultToDevice, now: nil
+        ))
+        try await d.handle(v.msg(wrong.envelope))
+        #expect(await relay.noDeposit(within: 0.2))
+        #expect((vault(d)?.seenLinks ?? []).isEmpty && vault(d)?.rekeyRefusedMs == nil)
+        // The same links in a rekey refused only after they were judged are seen.
+        try await d.handle(v.msg(try rekey(v, d, as: k1, links: [l01], kem: try NextKey().kem.publicKey).envelope))
+        #expect(vault(d)?.seenLinks?.count == 1)
+    }
+
+    // MARK: the seen links' rules
+
+    @Test func theSeenListHoldsAtMost32AndNoLaterLinkIsAdded() async throws {
+        let (d, v) = try await pairedDevice()
+        var keys = [try NextKey()]
+        var chain = [try link(v.ik, keys[0])]
+        for i in 1..<32 {
+            keys.append(try NextKey())
+            chain.append(try link(keys[i - 1].ik, keys[i]))
+        }
+        let next = try NextKey()
+        let more = try link(keys[31].ik, next)
+        try d.mem.withLock {
+            let first = try d.judgeLinksLocked(chain, follow: false)
+            #expect(first.error == nil && first.seen.count == 32)
+            d.recordLinksLocked(first)
+            // A 33rd, from a key reached only through the seen links, finds the list full.
+            let second = try d.judgeLinksLocked([more], follow: false)
+            #expect(second.seen.count == 32 && !second.seen.contains { $0.new == Base64s.encodeStd(next.ik.publicKey) })
+            // A different successor of a seen key is still a conflict.
+            let other = try d.judgeLinksLocked([try link(v.ik, try NextKey())], follow: false)
+            #expect(other.conflict?.first == Base64s.encodeStd(keys[0].ik.publicKey))
+        }
+    }
+
+    @Test func theSeenListKeepsOneLinkPerOldKeyAndReachesKeysOnlyThroughSeenLinks() {
+        func l(_ o: String, _ n: String) -> FollowedLink { FollowedLink(old: o, new: n, kem: "k\(n)") }
+        // One per old key, the first stays.
+        #expect(VaultDevice.pruneSeen([l("A", "B"), l("A", "C")], stored: "A", followed: []) == [l("A", "B")])
+        // None from a key that has a followed successor, and none from a key the vault does not hold.
+        #expect(VaultDevice.pruneSeen([l("A", "X"), l("Z", "Y")], stored: "B", followed: [l("A", "B")]).isEmpty)
+        // Reached only through a seen link, however the list is ordered.
+        #expect(VaultDevice.pruneSeen([l("C", "D"), l("B", "C"), l("A", "B")], stored: "A", followed: []) == [l("A", "B"), l("B", "C"), l("C", "D")])
+        // A link of a key that is nowhere on the way stays out.
+        #expect(VaultDevice.pruneSeen([l("B", "C"), l("Q", "R")], stored: "A", followed: []).isEmpty)
+    }
+
+    // MARK: read to its end
+
+    /// A short batch counts only when its round was sent at least `drainAfter` after the collection started and after the last
+    /// failed or cut collect; a collection begun again (a resume) starts over (RELAY-PROTOCOL §6.3 "A short batch").
+    @Test func aShortBatchCountsOnlyAfterTheWindowAndAResumeStartsOver() async throws {
+        let up = Box<TimeInterval>(1000)
+        let store = InMemoryDeviceStateStore()
+        let (d, _) = try await pairedDevice(store: store, cfg: config(store, uptime: { up.value }))
+        let window = d.drainAfter
+        #expect(window == 300 + 60 + d.collectorWait + 5)
+        d.start()
+        d.stop()
+        // Right after the start: nothing.
+        d.collectDrained(sentAt: up.value + 10)
+        #expect(!d.mem.withLock { d.collectedAll })
+        d.collectDrained(sentAt: up.value + window)
+        #expect(d.mem.withLock { d.collectedAll })
+        // A resume: reset, and the window counts from it.
+        up.value += 5000
+        d.start()
+        d.stop()
+        #expect(!d.mem.withLock { d.collectedAll })
+        d.collectDrained(sentAt: up.value + window - 1)
+        #expect(!d.mem.withLock { d.collectedAll })
+        d.collectDrained(sentAt: up.value + window)
+        #expect(d.mem.withLock { d.collectedAll })
+    }
+
+    @Test func aFailedCollectDelaysTheProofByTheWindow() async throws {
+        let up = Box<TimeInterval>(1000)
+        let store = InMemoryDeviceStateStore()
+        let (d, _) = try await pairedDevice(store: store, cfg: config(store, uptime: { up.value }))
+        let window = d.drainAfter
+        d.start()
+        d.stop()
+        up.value += 5000
+        d.collectorFailed(RelayError(status: 503, code: RelayError.internalError), of: d.mem.withLock { d.collectRound })
+        d.collectDrained(sentAt: up.value + 100)
+        #expect(!d.mem.withLock { d.collectedAll })
+        d.collectDrained(sentAt: up.value + window)
+        #expect(d.mem.withLock { d.collectedAll })
+    }
 }
+
 // swiftlint:enable line_length
