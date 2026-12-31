@@ -22,6 +22,10 @@ final class FakeOwnerCheckOps: OwnerCheckOps, @unchecked Sendable {
     private var settingsValue: [String: String] = [:]
     private var statusFailsValue = false
     private var checkUnansweredValue = false
+    private var statusCallsValue = 0
+
+    /// How many times `vault.status` was asked.
+    var statusCalls: Int { lock.withLock { statusCallsValue } }
 
     /// `vault.status` gets no answer (VAULT-MESSAGING 0.73.0 §3.6.5: the read after a failure did not come).
     var statusFails: Bool {
@@ -81,7 +85,10 @@ final class FakeOwnerCheckOps: OwnerCheckOps, @unchecked Sendable {
     var sets: [[String: String]] { lock.withLock { setsValue } }
 
     func statusAndRecovery() async throws -> (OwnerCheckStatus?, RecoveryStatus?) {
-        let (st, at, counter, fails) = lock.withLock { (statusJSON, presentRecordedAtValue, counterValue, statusFailsValue) }
+        let (st, at, counter, fails) = lock.withLock {
+            statusCallsValue += 1
+            return (statusJSON, presentRecordedAtValue, counterValue, statusFailsValue)
+        }
         if fails { throw VaultFailure(.noResponse) }
         let recovery = try VaultJSON.decode(RecoveryStatus.self, Array((#"{"state":"armed","counter":"\#(counter)""# + (at.map { #","present_recorded_at":"\#($0)""# } ?? "") + "}").utf8))
         return (try st.map { try VaultJSON.decode(OwnerCheckStatus.self, Array($0.utf8)) }, recovery)

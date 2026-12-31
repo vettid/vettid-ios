@@ -228,6 +228,31 @@ import VettIDVault
         #expect(replays == expected, "once")
     }
 
+    /// The unlock's own status read (`vault.status`, read as the vault opens) is slow: its answer, taken while the vault was
+    /// still held, reaches the phone after the separate check passed. It must not put the vault back to held (that would
+    /// drop the replay's window and the lists the check read).
+    @Test func aSlowStatusAnswerOfTheUnlockDoesNotEndTheReplayAfterTheCheck() async throws {
+        defer { phone.close() }
+        let id = try await connected()
+        service.advanceVaultClock(86_401)
+        try await m.ownerChecks.refreshOwnerCheck()
+        #expect(m.ownerChecks.ownerCheck?.state == .held)
+        try await m.lock()
+        let expected = try asksWhileHeld(id)
+        service.holdAnswers(to: "vault.status")
+        #expect(try await m.unlock(pin: pin) == .success)
+        #expect(await eventually { service.heldAnswers >= 1 }, "held \(service.heldAnswers)")
+        await m.listsRead?.value
+        #expect(try await m.ownerChecks.check(pin: pin, password: password) == .passed)
+        let handled = m.ownerChecks.readsHandled
+        service.releaseHeldAnswers()
+        // The released answer is handled before anything is asserted: a pass that never saw it would prove nothing.
+        #expect(await eventually { m.ownerChecks.readsHandled > handled }, "the released answer was handled")
+        try await settled()
+        #expect(m.ownerChecks.ownerCheck?.state == .ok, "a status answered before the check does not undo it")
+        #expect(replays == expected, "\(replays)")
+    }
+
     /// An unlock whose own check fails (a wrong password), then a separate passed check: that one replays.
     @Test func aPassedCheckAfterAnUnlocksFailedCheckReplays() async throws {
         defer { phone.close() }
