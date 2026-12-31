@@ -34,26 +34,25 @@ extension VaultDeviceTests {
         try await device.handle(try rotate(c.vault, try link((held ?? c.first).ik, try NextKey())))
     }
 
-    @Test func aReplacementOfTheKeysFromThisPhoneClearsOnlyTheConflict() async throws {
+    @Test func aReplacementOfTheKeysFromThisPhoneEndsTheConflictByTheVaultsLinkAndTheOkBeginsTheDayAnew() async throws {
         let (store, secrets) = (InMemoryDeviceStateStore(), try DeviceSecrets.generate())
         let c = try await conflicted(store, secrets)
         let (d, v) = (c.device, c.vault)
         // A day of refused rekeys is running too.
         let (k5, k6) = (try NextKey(), try NextKey())
         try await d.handle(v.msg(try rekey(v, d, as: k6, links: [try link(v.ik, k5)]).envelope))
-        let refused = record(d)?.rekeyRefusedMs
-        #expect(refused != nil)
+        #expect(record(d)?.rekeyRefusedMs != nil)
         await d.keysReplaceSent(id: "r1", ts: Date())
         await d.keysReplaceAnswered(id: "r1", ok: true)
         // The `ok` ends nothing by itself; the vault's own link, followed after it, ends the conflict.
         #expect(d.vaultKeysNotice == .conflict)
         try await d.handle(try rotate(v, try link(c.first.ik, try NextKey())))
         #expect(record(d)?.keyConflict == nil && d.vaultKeysNotice == nil)
-        #expect(record(d)?.rekeyRefusedMs == refused)
+        #expect(record(d)?.rekeyRefusedMs == nil) // the `ok` began the day anew
         // Kept across a restart.
         d.stop()
         let again = try #require(try VaultDevice.load(config(store), secrets: secrets))
-        #expect(record(again)?.keyConflict == nil && record(again)?.rekeyRefusedMs == refused)
+        #expect(record(again)?.keyConflict == nil && record(again)?.rekeyRefusedMs == nil)
         again.stop()
     }
 

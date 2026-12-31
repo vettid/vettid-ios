@@ -96,7 +96,7 @@ extension VaultDevice {
     public var keysReplaceMarked: Bool { mem.withLock { st.vault?.replacing != nil } }
 
     /// The request [id]'s own answer. An `ok` ends nothing by itself: the mark stays, as with a lost answer, and it is kept that the
-    /// `ok` came; the conflict ends when the vault's own new link is followed (``adoptVaultLinksLocked(_:at:keeping:)``). A refusal,
+    /// `ok` came and the day of refused rekeys begins anew; the conflict ends when the vault's own new link is followed (``adoptVaultLinksLocked(_:at:keeping:)``). A refusal,
     /// or a request that never went out, puts back the mark that stood before it (an earlier request without an answer may have been
     /// carried out). The conflict stays in ``VaultRecord/shownConflicts``, so that the same second successor, refused again, does not
     /// raise it a second time.
@@ -104,7 +104,14 @@ extension VaultDevice {
         let undo = replaceUndo.take(id)
         try? await withLockSaving {
             if ok {
-                if st.vault?.replacing != nil { st.vault?.replacingOk = true }
+                let (marked, standing, answered) = (st.vault?.replacing, st.vault?.keyConflict, st.vault?.replacingOk == true)
+                if marked != nil { st.vault?.replacingOk = true }
+                // The day begins anew at the first `ok` for the standing conflict: what was refused before the replacement says nothing
+                // about the new keys (chosen; not in the spec). Nothing still treats the old day as running (the probe's schedule reads it).
+                if let marked, marked == standing, !answered {
+                    st.vault?.rekeyRefusedMs = nil
+                    st.vault?.keysProved = nil
+                }
             } else if let undo {
                 st.vault?.replacing = undo.conflict
                 st.vault?.replacingMs = undo.ms

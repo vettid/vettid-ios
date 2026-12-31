@@ -220,8 +220,30 @@ extension VaultDeviceTests {
         clock.value = clock.value.addingTimeInterval(48 * 3600)
         d.collectDrained(sentAt: .greatestFiniteMagnitude)
         #expect(record(d)?.keysProved == true && d.vaultKeysNotice == .conflict)
+        // The `ok` begins the day anew: what was refused before says nothing about the new keys.
         await d.keysReplaceAnswered(id: "r1", ok: true)
-        #expect(d.vaultKeysNotice == .unconfirmed)
+        #expect(d.vaultKeysNotice == .conflict && record(d)?.rekeyRefusedMs == nil && record(d)?.keysProved == nil)
+    }
+
+    /// A proved day behind a conflict, then the `ok`: the conflict's text stays; then the vault's link: no notice at all.
+    @Test func aProvedDayBehindAConflictIsClearedByTheOkAndThenTheLinkEndsAll() async throws {
+        let clock = Box(Date())
+        let store = InMemoryDeviceStateStore()
+        let (d, v) = try await pairedDevice(store: store, cfg: config(store, now: { clock.value }))
+        let (k1, k2, k3) = (try NextKey(), try NextKey(), try NextKey())
+        try await d.handle(try rotate(v, try link(v.ik, k1)))
+        try await d.handle(try rotate(v, try link(v.ik, k2))) // the conflict
+        try await d.handle(v.msg(try rekey(v, d, as: try NextKey(), links: [try link(v.ik, try NextKey())]).envelope))
+        #expect(record(d)?.rekeyRefusedMs != nil)
+        clock.value = clock.value.addingTimeInterval(48 * 3600)
+        d.collectDrained(sentAt: .greatestFiniteMagnitude)
+        #expect(record(d)?.keysProved == true)
+        await d.keysReplaceSent(id: "r1", ts: clock.value)
+        #expect(d.vaultKeysNotice == .conflict) // no ok yet
+        await d.keysReplaceAnswered(id: "r1", ok: true)
+        #expect(d.vaultKeysNotice == .conflict && record(d)?.rekeyRefusedMs == nil && record(d)?.keysProved == nil)
+        try await d.handle(try rotate(v, try link(k1.ik, k3)))
+        #expect(d.vaultKeysNotice == nil)
     }
 
     // MARK: small
