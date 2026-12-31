@@ -174,7 +174,14 @@ extension VaultDevice {
     /// stays). Callers hold ``mem``.
     func recordLinksLocked(_ v: LinkVerdict) {
         st.vault?.seenLinks = v.seen
-        if let c = v.conflict, st.vault?.keyConflict == nil { st.vault?.keyConflict = c }
+        // The first conflict recorded stays; one already shown and cleared by a replacement of the vault's keys (same old key,
+        // same second successor) is refused all the same but raises nothing again (chosen; not in the spec).
+        guard let c = v.conflict, st.vault?.keyConflict == nil else { return }
+        var shown = st.vault?.shownConflicts ?? []
+        guard !shown.contains(where: { $0.old == c.old && $0.second == c.second }) else { return }
+        shown.append(c)
+        st.vault?.shownConflicts = Array(shown.suffix(32))
+        st.vault?.keyConflict = c
     }
 
     /// What [links] lead to, judged as above and changing nothing: the keys to take (every link followed before: the stored

@@ -96,6 +96,10 @@ struct VaultRecord: Codable, Sendable {
     /// A second successor of one of the vault's keys (rule C, "Between a vault and its own device or agent"): two copies of
     /// the vault are rotating. The first successor stays, the other was refused. Kept for as long as the record is.
     var keyConflict: KeyConflict?
+    /// The conflicts already shown to the member, durably (at most 32, the oldest dropped), by old key and second successor: after
+    /// the warning was cleared by a replacement of the vault's keys from this phone, the same second successor is still refused
+    /// but does not raise it again; a different one does. (Chosen; not in the spec.)
+    var shownConflicts: [KeyConflict]?
     /// When (ms, this phone's clock) a rekey of the vault was first refused for its identity or its links, with none
     /// established since: the clock of the day-long warning (§3.4.1). Cleared by an established rekey.
     var rekeyRefusedMs: Int64?

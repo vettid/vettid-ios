@@ -47,6 +47,16 @@ extension VaultDevice {
     /// (or after the collection started) a short batch proves the mailbox drained.
     var drainAfter: TimeInterval { 300 + 60 + cfg.pollWait + 5 }
 
+    /// A `credential.rotate` asked from this phone succeeded: the vault's keys were replaced, so the conflict warning ends (chosen;
+    /// not in the spec, which says nothing of when an app's warning ends). Only the conflict: the day of refused rekeys runs on
+    /// until a rekey is established. The conflict stays in ``VaultRecord/shownConflicts``, so that the same second successor,
+    /// refused again, does not raise it a second time.
+    public func keysReplaced() async {
+        guard mem.withLock({ st.vault?.keyConflict != nil }) else { return }
+        try? await withLockSaving { st.vault?.keyConflict = nil }
+        keysNoticeBroadcast.emit(())
+    }
+
     /// A tick each time ``vaultKeysNotice`` may have changed: after each message handled and each collect read to its end (the
     /// warning of a day is a matter of time, and a collect comes at least every long poll).
     public func keysNoticeTicks() -> AsyncStream<Void> { keysNoticeBroadcast.stream() }

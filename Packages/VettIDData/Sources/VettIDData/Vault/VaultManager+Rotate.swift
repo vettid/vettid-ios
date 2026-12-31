@@ -33,6 +33,8 @@ extension VaultManager {
                 guard await fetchedLatestBlob(api, s.device) else { throw e }
                 try await api.credentialRotate(password: password)
             }
+            // The vault's keys were replaced from this phone: a warning of a conflict of its keys ends.
+            await s.device.keysReplaced()
             setRotateOffer(false, since: rec)
             unlockWindow = nil
             // The vault resolves any open alarm with the rotation; its own word follows (`sync.event`, the version).
