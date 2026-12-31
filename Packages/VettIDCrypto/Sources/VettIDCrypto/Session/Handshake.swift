@@ -178,7 +178,7 @@ public final class Initiator: @unchecked Sendable {
         try Suite.checkChosen(resp.suite, offered: cfg.suites, pinned: cfg.pinnedSuite)
         var verifyIk = cfg.responderIk
         var newKem: KemPublicKey?
-        if cfg.purpose == .reconnect {
+        if cfg.purpose == .reconnect || cfg.purpose == .rekey {
             (verifyIk, newKem) = try Rotation.resolveChain(cfg.responderIk, resp.rotations)
         }
         guard let ks else { throw CryptoError.used("handshake") }
@@ -294,6 +294,10 @@ public struct ResponderConfig {
     public let now: Date?
     /// (0.86.0, §5.3) The inner `features` list hs.resp carries; nil: none.
     public let features: [String]?
+    /// A rekey's `rotations` (§3.4.1 S8) resolved by the caller: the identity they lead to and the last link's KEM key.
+    /// It changes nothing; the caller keeps its result only if ``PendingInit/respond(_:)`` returns. Nil: resolved from
+    /// ``knownInitiatorIk`` with ``Rotation/resolveChain(_:_:)``.
+    public let rekeyChain: (([Rotation]) throws -> (ik: [UInt8], kem: KemPublicKey?))?
 
     public init(
         identity: Ed25519PrivateKey,
@@ -308,7 +312,8 @@ public struct ResponderConfig {
         expectedCtx: String? = nil,
         id: String? = nil,
         now: Date? = nil,
-        features: [String]? = nil
+        features: [String]? = nil,
+        rekeyChain: (([Rotation]) throws -> (ik: [UInt8], kem: KemPublicKey?))? = nil
     ) {
         self.identity = identity
         self.token = token
@@ -323,6 +328,7 @@ public struct ResponderConfig {
         self.id = id
         self.now = now
         self.features = features
+        self.rekeyChain = rekeyChain
     }
 }
 
@@ -402,7 +408,16 @@ public final class PendingInit: @unchecked Sendable {
         switch body.purpose {
         case .rekey:
             guard Ed25519.equalPublic(cfg.collectSender, cfg.recordRelayKey) else { throw CryptoError.protocolViolation("relay sender") }
-            guard Ed25519.equalPublic(from.ik, cfg.knownInitiatorIk) else { throw CryptoError.protocolViolation("identity") }
+            // §3.4.1 S8: the links lead from the identity on record to from.ik (none: it is that identity).
+            let resolved: (ik: [UInt8], kem: KemPublicKey?)
+            if let chain = cfg.rekeyChain {
+                resolved = try chain(body.rotations)
+            } else {
+                guard let known = cfg.knownInitiatorIk else { throw CryptoError.protocolViolation("config") }
+                resolved = try Rotation.resolveChain(known, body.rotations)
+            }
+            guard Ed25519.equalPublic(from.ik, resolved.ik) else { throw CryptoError.protocolViolation("identity") }
+            if let kem = resolved.kem, kem != from.kem { throw CryptoError.protocolViolation("identity") }
         case .reconnect:
             guard cfg.expectedCtx != nil else { throw CryptoError.protocolViolation("config") }
             guard Ed25519.equalPublic(cfg.collectSender, cfg.recordRelayKey) else { throw CryptoError.protocolViolation("relay sender") }
@@ -481,6 +496,10 @@ public final class Responder: @unchecked Sendable {
         self.commit = commit
         self.nR = nR
     }
+
+    /// The identity key sig_I of this handshake's `hs.fin` is verified under (the `hs.init`'s `from.ik`): the key an answer is
+    /// pinned to (§3.4.1 "A device or agent and its vault's links").
+    public var pinnedIk: [UInt8] { verifyIk }
 
     /// (recipient_kid, sender_kid) that hs.fin carries, for routing.
     public var kids: (recipient: Kid, sender: Kid) { (sched.kidI2R, sched.kidR2I) }
@@ -591,4 +610,4 @@ public final class Responder: @unchecked Sendable {
             epochID: try o.base64("epoch_id", Suite.epochIDSize)
         )
     }
-}
+} // swiftlint:disable:this file_length

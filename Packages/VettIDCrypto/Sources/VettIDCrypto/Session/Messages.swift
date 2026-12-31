@@ -135,6 +135,13 @@ public enum Relay {
     }
 }
 
+extension Purpose {
+    /// `rotations` is used only for reconnects (§6.6) and rekeys (§3.4.1 S8), in `hs.init` and `hs.resp`; absent for every
+    /// other purpose (§6.2). An empty array reads as absent (chosen; not in the spec for a handshake, RK5 says so for an
+    /// update).
+    var carriesRotations: Bool { self == .reconnect || self == .rekey }
+}
+
 /// Field limits of the handshake bodies.
 enum HsLimits {
     static let maxCtxLength = 128
@@ -264,7 +271,7 @@ public final class HsInit: @unchecked Sendable {
         try checkTokenRule(rr, reconnectToken)
         try Suite.validateOffer(suites)
         if profile != nil, !(purpose.isPairing || purpose == .connection) { throw CryptoError.format("profile") }
-        if !rotations.isEmpty, purpose != .reconnect { throw CryptoError.format("rotations") }
+        if !rotations.isEmpty, !purpose.carriesRotations { throw CryptoError.format("rotations") }
         if rotations.count > HsLimits.maxRotations { throw CryptoError.format("rotations") }
         if deviceAttest != nil, purpose != .app { throw CryptoError.format("device_attest") }
         if let apiKey, purpose != .app || apiKey.isEmpty || apiKey.count > Self.maxAPIKey { throw CryptoError.format("api_key") }
@@ -308,7 +315,7 @@ public final class HsInit: @unchecked Sendable {
             return try StrictJson.compactObject(raw)
         }
         let rotations = try parseRotations(o)
-        if rotations != nil, purpose != .reconnect { throw CryptoError.format("rotations") }
+        if rotations != nil, !purpose.carriesRotations { throw CryptoError.format("rotations") }
         let parsed = HsInit(
             purpose: purpose,
             ctx: try o.string("ctx"),
@@ -353,7 +360,7 @@ public struct HsResp: Sendable {
         try checkTokenRule(tr, token)
         try checkTokenRule(rr, reconnectToken)
         guard (0...255).contains(suite), sig.count == Suite.ed25519SignatureSize else { throw CryptoError.format("hs.resp") }
-        if !rotations.isEmpty, p != .reconnect { throw CryptoError.format("rotations") }
+        if !rotations.isEmpty, !p.carriesRotations { throw CryptoError.format("rotations") }
         if rotations.count > HsLimits.maxRotations { throw CryptoError.format("rotations") }
         try checkSasField(p, sasNonce, "sas_nonce")
     }
@@ -373,7 +380,7 @@ public struct HsResp: Sendable {
     public static func parse(_ body: [UInt8], _ p: Purpose) throws -> HsResp {
         let o = try StrictJson.parseObject(body)
         let rotations = try parseRotations(o)
-        if rotations != nil, p != .reconnect { throw CryptoError.format("rotations") }
+        if rotations != nil, !p.carriesRotations { throw CryptoError.format("rotations") }
         let r = HsResp(
             token: try optToken(o, "token"),
             reconnectToken: try optToken(o, "reconnect_token"),

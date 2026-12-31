@@ -47,6 +47,9 @@ stop-and-report item, never a skip.
   `CallUpdateVectorsTests.swift` reads the `update` rows from the file and checks that they equal the values VAULT-MESSAGING
   0.98.0 §16 prints. The file carries no video direction key or frame key rows: those stay written into
   `CallForm2VectorsTests.swift` from the specification text (vettid/vettid.org commit 58df40c).
+- `identity_rotate.json` (vettid-vault #449, `identity.rotate` statements and chains, VAULT-MESSAGING §3.4 and §3.4.1):
+  copied 2026-12-30 from commit 4eef99f0277df513c358b7b107901d27c4d9fbf2 (`main`), last commit touching it
+  d2a7c02f45f0c652d3564aceb8a0a5fed7321fb9. `RekeyRotationsTests.swift` builds a vault's rekey from its keys and statements.
 - Each later PR adds the files it checks.
 
 To refresh: copy the files again from a newer vettid-vault commit, update the commits
@@ -64,6 +67,7 @@ eb5cda1bae3eadc90116f0eb615290701482fff8b03483cd5c288324cef5b496  connauth_docum
 8cbf6324c294e6c99011bd3bd5f875fcd329cbe7be1e354b7be06f3c03044827  envelope_session.json
 9b69503b507fd117ab3d6a66368cb60bb24e09286867921a6f473fb476fb0577  handshake.json
 08fa20d793577a27196f37e9fe5f5222bbcd90e5adabc015679be3d98b47b226  hpke.json
+ba91cf51827fec81dfa900192b1da068d3db4786d3be999e899d12cf47537aff  identity_rotate.json
 6d7be9ba65f8426070ee54f0ea6ed84fed1e49c54eb31e09a1e177d3d5286d2f  invite.json
 568c65595189051a6297653511acb27c88fed17257b985af070342d5bfc1660e  keys.json
 157f89fb392ffb74f5cc76671f19b011cf8edd048faecc2ebf3a3d4b948d5eb4  recovery.json

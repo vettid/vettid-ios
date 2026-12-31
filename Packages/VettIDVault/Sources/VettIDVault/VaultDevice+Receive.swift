@@ -71,6 +71,10 @@ extension VaultDevice {
     /// A failed handling is undone: its message ids are forgotten, the entries it queued are taken out (and are no longer in
     /// flight: their deposit was dropped with the handling's work after the lock), the standing token it minted is forgotten
     /// (the redelivery issues one), and the rekey responders it made are dropped (their `hs.resp` never went out).
+    ///
+    /// Not undone: the vault's keys a rekey's links moved (``adoptVaultLinksLocked(_:keeping:)``). After a failed save the
+    /// followed key may stay in memory without the answer until the next save; the text allows it (a device may follow
+    /// without answering, §3.4.1 "A device or agent and its vault's links"), and the redelivered `hs.init` is answered.
     private func forgetHandling(_ before: HandlingStart) {
         mem.withLock {
             st.seen = before.seen
@@ -371,11 +375,24 @@ extension VaultDevice {
             let v = try requireVault()
             let pi = try PendingInit.openRekey(raw, current: ep, now: t)
             noteKeyTimeLocked(pi.inner.ts) // its ts passed checkTime; the keys' clock only
+            // §3.4.1 S8: the links of the rekey lead from the vault's stored ik (links already followed are skipped) to the
+            // key it signs with; nothing moves unless the whole `hs.init` is accepted.
+            var resolved: ResolvedLinks?
             let (resp, env) = try pi.respond(ResponderConfig(
                 identity: secrets.identity, pinnedSuite: v.suite, policy: .vaultToDevice, collectSender: sender,
                 recordRelayKey: try Base64s.decodeStd(v.relayPk), knownInitiatorIk: try Base64s.decodeStd(v.ik), now: t,
-                features: DeviceFeatures.all
+                features: DeviceFeatures.all,
+                rekeyChain: { links in
+                    let r = try self.resolveVaultLinksLocked(links)
+                    // Links all followed before must lead up to the key held: another `from.ik` is refused.
+                    if r.endsEarlier { throw CryptoError.protocolViolation("identity") }
+                    resolved = r
+                    return (r.ik, r.kem)
+                }
             ))
+            // Followed when answered (§3.4.1 "A device or agent and its vault's links"), in this write; the `hs.fin` applies
+            // nothing more.
+            if let resolved { adoptVaultLinksLocked(resolved, keeping: resp) }
             awaiting.append(Awaiting(resp: resp, createdMs: Self.ms(t), initID: initID, respBytes: env))
             unsavedResps.insert(ObjectIdentifier(resp))
             pruneAwaiting(t)
@@ -413,6 +430,9 @@ extension VaultDevice {
     /// and only the re-sending stops (saved; no second, different `hs.resp`; at worst the responder waits out
     /// ``handshakeTTL``). A responder restored from the file counts as attempted: its first deposit may have happened
     /// before the restart, so a refusal then leaves it until ``handshakeTTL`` too.
+    ///
+    /// An `hs.resp` being handed to the relay while the vault's `ik` moves is harmless: its answer is dropped with the move
+    /// (``adoptVaultLinksLocked(_:keeping:)``), so its `hs.fin` finds nothing.
     func depositResp(_ v: VaultRecord, _ r: Responder, since mark: Int? = nil) async {
         let id = ObjectIdentifier(r)
         if Task.isCancelled { return }
@@ -513,13 +533,23 @@ extension VaultDevice {
         }
     }
 
+    /// An `identity.rotate` (§3.4): its `rotations` (the links before `rotation`, S8; an empty list reads as absent) and
+    /// `rotation` are resolved as a rekey's links are, from the stored ik. The last of `rotations` must be `rotation`
+    /// itself, else it is refused and nothing moves.
     func followRotation(_ o: JsonObject) throws {
         let r = try Rotation.parse(try o.obj("rotation"))
+        var chain = [r]
+        if let arr = try o.optArray("rotations"), !arr.isEmpty {
+            guard arr.count <= 32 else { throw CryptoError.format("rotations") }
+            chain = try arr.map { try Rotation.parse(try $0.asObject()) }
+            guard chain.last?.marshal() == r.marshal() else { throw CryptoError.format("rotations") }
+        }
         try mem.withLock {
-            guard let v = st.vault else { return }
-            let (finalIk, kem) = try Rotation.resolveChain(try Base64s.decodeStd(v.ik), [r])
-            st.vault?.ik = Base64s.encodeStd(finalIk)
-            if let kem { st.vault?.kem = Base64s.encodeStd(kem.bytes) }
+            guard st.vault != nil else { return }
+            let r = try resolveVaultLinksLocked(chain)
+            // A notice whose links were all followed and end at an earlier key is a late copy: ignored, nothing moves.
+            if r.endsEarlier { return }
+            adoptVaultLinksLocked(r)
         }
     }
 

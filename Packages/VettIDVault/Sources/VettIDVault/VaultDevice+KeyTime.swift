@@ -59,9 +59,14 @@ extension VaultDevice {
     /// The persisted rekeys awaiting `hs.fin`; one that does not restore is dropped. None is dropped by age here: the vault's
     /// time is not known at load, and a clock jumped ahead would end them for good; ``pruneAwaiting(_:)`` ends them once it is
     /// (``pruneTimeLocked(_:)``), after each message handled without an error.
+    ///
+    /// One pinned to an `ik` other than the vault's stored one is dropped here, before any of its bytes is sent again: a state
+    /// written before the `ik` moved with the answers dropped could hold both (§3.4.1 "A device or agent and its vault's
+    /// links").
     func restoreAwaiting() -> [Awaiting] {
-        (st.vault?.awaiting ?? []).compactMap { a in
-            guard let b = try? Base64s.decodeStd(a.state), let r = try? Responder.import(b) else { return nil }
+        let stored = st.vault.flatMap { try? Base64s.decodeStd($0.ik) }
+        return (st.vault?.awaiting ?? []).compactMap { a in
+            guard let b = try? Base64s.decodeStd(a.state), let r = try? Responder.import(b), r.pinnedIk == stored else { return nil }
             return Awaiting(
                 resp: r, createdMs: a.createdMs, initID: a.initId, respBytes: a.resp.flatMap { try? Base64s.decodeStd($0) },
                 attempted: true
