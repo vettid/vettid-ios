@@ -152,7 +152,7 @@ import VettIDVault
     @Test func aPassAfterAnAnsweredFailureWhileItWasOutReadsTheStatus() async throws {
         let fake = FakeOwnerCheckOps()
         fake.status = status("ok", failures: 1, deadline: "2026-10-07T11:00:00Z")
-        let m = manager(LateOps(fake))
+        let m = manager(LateOps(fake), sleep: OwnerCheckManagerTests.waitForStatus)
         fake.onCheck = { index in
             guard index == 1 else { return }
             fake.checkError = ("bad_pin", 0)
