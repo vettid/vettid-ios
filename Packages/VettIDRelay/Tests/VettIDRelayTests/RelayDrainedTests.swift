@@ -8,10 +8,10 @@ extension MailboxCollectorTests {
     @Test func aShortBatchHandledAndAckedTellsTheMailboxWasDrained() async throws {
         let drained = Recorder<String>()
         func collector(_ src: FakeSource, max: Int) -> MailboxCollector {
-            MailboxCollector(source: src, max: max, onDrained: { drained.add("drained") })
+            MailboxCollector(source: src, max: max, uptime: { 42 }, onDrained: { drained.add("drained at \($0)") })
         }
         _ = try await collector(FakeSource([.messages([Self.msg("01A")])]), max: 2).pollOnce { _ in }
-        #expect(drained.all.count == 1)
+        #expect(drained.all == ["drained at 42.0"])
         _ = try await collector(FakeSource([.messages([])]), max: 2).pollOnce { _ in }
         #expect(drained.all.count == 2)
         _ = try await collector(FakeSource([.messages([Self.msg("01B"), Self.msg("01C")])]), max: 2).pollOnce { _ in }

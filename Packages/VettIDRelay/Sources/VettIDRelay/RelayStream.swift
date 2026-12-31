@@ -327,9 +327,9 @@ public struct MailboxCollector: Sendable {
     /// stream opens and as each frame is pushed (a stream may push, and lease, at any time while it is open, RELAY-PROTOCOL
     /// §6.4).
     let onSent: @Sendable (TimeInterval?) -> Void
-    /// Called after a long-poll round that was handed fewer messages than it asked for, each handled and acked: the mailbox was
+    /// Called, with the round's send time on ``uptime``, after a long-poll round that was handed fewer messages than it asked for, each handled and acked: the mailbox was
     /// read to its end (a full batch may hide more). A WebSocket stream never says so (chosen; not in the spec).
-    let onDrained: @Sendable () -> Void
+    let onDrained: @Sendable (TimeInterval) -> Void
 
     public init(
         source: MailboxSource,
@@ -344,7 +344,7 @@ public struct MailboxCollector: Sendable {
         onRecovered: @escaping @Sendable () -> Void = {},
         onFailed: @escaping @Sendable (Error, Bool) -> Void = { _, _ in },
         onSent: @escaping @Sendable (TimeInterval?) -> Void = { _ in },
-        onDrained: @escaping @Sendable () -> Void = {}
+        onDrained: @escaping @Sendable (TimeInterval) -> Void = { _ in }
     ) {
         self.source = source
         self.mode = mode
@@ -509,13 +509,14 @@ public struct MailboxCollector: Sendable {
     }
 
     private func poll(_ handle: @Sendable (RelayMessage) async throws -> Void, _ handed: Handed) async throws -> Int {
+        let sentAt = uptime()
         let msgs = try await source.collect(wait: wait, max: pollMax, sent: { [onSent, wait] in onSent(wait) })
         if !msgs.isEmpty { handed.set() }
         var all = true
         for m in msgs {
             if try await handled(m, handle) { try await source.ack(m.msgID) } else { all = false }
         }
-        if all, msgs.count < pollMax { onDrained() }
+        if all, msgs.count < pollMax { onDrained(sentAt) }
         return msgs.count
     }
 
