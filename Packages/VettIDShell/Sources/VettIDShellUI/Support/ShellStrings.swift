@@ -81,6 +81,32 @@ enum ShellStrings {
         String(localized: "relay_refused_action", defaultValue: "Replace your vault's keys", bundle: .module)
     }
 
+    /// (VAULT-MESSAGING §3.4.1 rule C; NEW TEXTS, owner approval needed) The two lasting warnings about the vault's keys: the
+    /// desktop's texts of vettid-desktop#186 with the device and the way out changed for the phone. Each is one text, here.
+    static var vaultKeysConflictTitle: String {
+        String(localized: "vault_keys_conflict_title", defaultValue: "Another copy of your vault may be in use", bundle: .module)
+    }
+
+    static var vaultKeysConflictBody: String {
+        String(
+            localized: "vault_keys_conflict_body",
+            defaultValue: "This phone was given two different new keys for your vault. Replace your vault's keys.",
+            bundle: .module
+        )
+    }
+
+    static var vaultKeysUnconfirmedTitle: String {
+        String(localized: "vault_keys_unconfirmed_title", defaultValue: "This phone can't confirm your vault's new keys", bundle: .module)
+    }
+
+    static var vaultKeysUnconfirmedBody: String {
+        String(
+            localized: "vault_keys_unconfirmed_body",
+            defaultValue: "It may stop working. To fix this, replace your vault's keys.",
+            bundle: .module
+        )
+    }
+
     /// (Release R, ANDROID-PLAN "Transfer") The offer to rotate after a PIN or password change.
     static var rotateOffer: String {
         String(

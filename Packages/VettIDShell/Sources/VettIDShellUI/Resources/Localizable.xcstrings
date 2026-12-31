@@ -848,6 +848,50 @@
         }
       }
     },
+    "vault_keys_conflict_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another copy of your vault may be in use"
+          }
+        }
+      }
+    },
+    "vault_keys_conflict_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This phone was given two different new keys for your vault. Replace your vault's keys."
+          }
+        }
+      }
+    },
+    "vault_keys_unconfirmed_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This phone can't confirm your vault's new keys"
+          }
+        }
+      }
+    },
+    "vault_keys_unconfirmed_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It may stop working. To fix this, replace your vault's keys."
+          }
+        }
+      }
+    },
     "relay_refused_title": {
       "extractionState": "manual",
       "localizations": {

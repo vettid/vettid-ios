@@ -242,6 +242,7 @@ public struct AppShell: View {
                         arrivalBanner
                         alarmBanner
                         RelayRefusedBanner(vault: vault, model: model)
+                        VaultKeysNoticeView(vault: vault, model: model)
                         OwnerCheckBanners(gate: gate, now: now, model: model)
                         if let releaseUpdates, model.path.last != .releaseUpdate {
                             ReleaseUpdateBanner(updates: releaseUpdates) { model.push(.releaseUpdate) }
