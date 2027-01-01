@@ -132,10 +132,6 @@ import VettIDDataTesting
         await clock.runCurrent()
         #expect(vm.state.step == .showing && vm.state.secondsLeft == Self.codeSeconds)
         await clock.advance(seconds: Self.codeSeconds - 2)
-        // `advance` lets a fixed number of turns run after each wake; the last tick is waited for by its result, for up to
-        // 10 s of real time, so that a busy machine delaying it is not read as a wrong countdown.
-        let end = ContinuousClock.now + .seconds(10)
-        while vm.state.secondsLeft > 2, ContinuousClock.now < end { await Task.yield() }
         #expect(vm.state.step == .showing && (1...2).contains(vm.state.secondsLeft))
         await clock.advance(seconds: 3)
         #expect(vm.state.step == .expired && vm.state.secondsLeft == 0 && vm.state.offer == nil)
