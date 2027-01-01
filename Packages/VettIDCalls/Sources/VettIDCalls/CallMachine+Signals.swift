@@ -281,10 +281,13 @@ extension CallMachine {
     /// What the other side's (or this member's other device's) `call.end` means here. (VAULT-MESSAGING 0.100.26) The peer's
     /// `not_encrypted` is "couldn't be encrypted" in any phase; `failed` never is, while the call waits for its first decrypted
     /// frame too (this device's own 20 s rule says that). (0.100.27) While this device rings, a `not_encrypted` can come only
-    /// from this member's other device, whose Answer failed (the vault drops the peer's): this one stops ringing with no
-    /// "couldn't be encrypted" text, as for a call answered there.
+    /// from this member's other device, whose Answer failed (the vault drops the peer's): this one stops ringing with "no longer
+    /// available", not "answered elsewhere" (nobody did) and not "couldn't be encrypted" (nothing of this device's failed).
+    /// If two of the member's devices answer at once, the sibling's failed Answer can reach this one while it is still preparing
+    /// its own answer; this one then shows "couldn't be encrypted" (its member did tap Answer; keying on whether keys were set
+    /// could hide a real failure).
     private func ended(_ s: CallSession, _ reason: String) -> CallEnd {
-        if reason == CallReason.notEncrypted { return s.phase == .incoming ? .answeredElsewhere : .notEncrypted }
+        if reason == CallReason.notEncrypted { return s.phase == .incoming ? .unavailable : .notEncrypted }
         switch s.phase {
         case .incoming: return ringingHere[reason] ?? .missed
         case .starting, .calling, .ringing: return ringingThere[reason] ?? .failed

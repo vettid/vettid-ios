@@ -17,14 +17,14 @@ extension CallMachine {
         case .connection(let state): onConnection(s, state)
         case .cryptor(let direction, let state):
             if cryptorFailed(s, state) {
-                finish(s, .notEncrypted, CallReason.notEncrypted)
+                finish(s, .notEncrypted, wireReason(.notEncrypted, s))
             } else if direction == .receive, state == .ok, s.heldForDecrypt {
                 // The first frame decrypted: the caller holds the same keys. The member's own mute still applies.
                 s.heldForDecrypt = false
                 cancelTimer(s, .decrypt)
                 s.engine?.setHeld(false)
             }
-        case .videoCryptor(_, let state): if cryptorFailed(s, state) { finish(s, .notEncrypted, CallReason.notEncrypted) }
+        case .videoCryptor(_, let state): if cryptorFailed(s, state) { finish(s, .notEncrypted, wireReason(.notEncrypted, s)) }
         case .camera, .cameraFailed: onCameraEvent(s, e)
         case .failed: finish(s, .failed, CallReason.failed)
         }

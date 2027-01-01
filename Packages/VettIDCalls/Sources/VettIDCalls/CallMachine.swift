@@ -292,7 +292,7 @@ package final class CallMachine {
         case .answered(let seq): if let s, s.seq == seq { onAnswered(s) }
         case .remoteApplied(let seq): if let s, s.seq == seq { onRemoteApplied(s) }
         case .gathering(let seq): if let s, s.seq == seq, s.gathered == 0 { timer(s, .gather, timings.gather) }
-        case .failed(let seq, let reason): if let s, s.seq == seq, s.supersededBy == nil { finish(s, reason, wireReason(reason)) }
+        case .failed(let seq, let reason): if let s, s.seq == seq, s.supersededBy == nil { finish(s, reason, wireReason(reason, s)) }
         case .lost(let seq, let callId, let end): onLost(s, seq: seq, callId: callId, end: end)
         // After the start's own answer in the inbox (placed, refused, lost): whatever end that answer called for is counted in
         // ``pendingEnds`` by now. After a start that threw another error it comes before the lane's own failure, which owes no
@@ -357,6 +357,8 @@ package final class CallMachine {
             if e.suites.isEmpty { failure = .notEncrypted }
         } catch is MediaLoggingError {
             failure = .notEncrypted
+        } catch is MediaNotEncryptedError {
+            failure = .notEncrypted
         } catch {
             failure = .failed
         }
@@ -375,10 +377,15 @@ package final class CallMachine {
         return nil
     }
 
-    /// The `call.end` reason this device sends for its own failure [end] (VAULT-MESSAGING 0.100.26): `not_encrypted` only for
-    /// that. A caller's start that fails before its call has an id sends no reason from here (``finish(_:_:_:)``), so a caller
-    /// never sends `not_encrypted` before an answer (0.100.27).
-    func wireReason(_ end: CallEnd) -> String { end == .notEncrypted ? CallReason.notEncrypted : CallReason.failed }
+    /// The `call.end` reason this device sends for its own failure [end] of the call [s] (VAULT-MESSAGING 0.100.26):
+    /// `not_encrypted` only for that. Before an answer only the callee's device may send it (0.100.27: a caller's vault refuses
+    /// it silently, and the callee would ring on), so a caller whose call has no answer yet (its phase is still starting,
+    /// calling or ringing: taking the answer moves it on, before any work on the answer) sends `hangup`; its own screen still
+    /// shows the end. A caller's start that fails before its call has an id sends no reason from here (``finish(_:_:_:)``).
+    func wireReason(_ end: CallEnd, _ s: CallSession) -> String {
+        guard end == .notEncrypted else { return CallReason.failed }
+        return s.direction == .outgoing && !s.isAnswered ? CallReason.hangup : CallReason.notEncrypted
+    }
 
     /// Runs [body] to its end even if the calling task is cancelled meanwhile (once `call.start` may have left, its answer is
     /// needed to end the call; between the answer's return and the keys' hand-over a hang-up must not leave the keys with

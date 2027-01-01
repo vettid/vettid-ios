@@ -298,7 +298,7 @@ extension CallMachine {
         if let end = openEngine(s) {
             // openEngine sent nothing (the call is the offer's): the caller is told why, `not_encrypted` only for that
             // (VAULT-MESSAGING 0.100.27: sent instead of `call.answer` when this device cannot start encryption).
-            sendEnd(offer.callId, wireReason(end))
+            sendEnd(offer.callId, wireReason(end, s))
             return
         }
         guard let engine = s.engine else { return }

@@ -323,7 +323,7 @@ extension CallMachine {
 
     // MARK: what this call's tasks report
 
-    /// A `call.update` that this device's signalling refused as a security failure (no verified record of the call's connection)
+    /// A `call.update` that this device's signalling refused as a security failure (the connection's key is not the one shown)
     /// is not a lost reply: the call ends as the engine's own security failures do.
     func securityFailure(_ s: CallSession, _ result: Result<CallUpdateReply, any Error>) -> Bool {
         guard case .failure(let error) = result, error is CallSecurityError else { return false }

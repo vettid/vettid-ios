@@ -309,8 +309,8 @@ struct StartFailure: Error {}
             ("timeout", .missed), ("hangup", .missed), ("unavailable", .missed), ("answered_elsewhere", .answeredElsewhere),
             ("decline", .declinedHere), ("something_new", .missed), ("failed", .missed),
             // (VAULT-MESSAGING 0.100.27) Only this member's other device, whose Answer failed, can send it while this one rings:
-            // the ringing stops with no "couldn't be encrypted" text.
-            ("not_encrypted", .answeredElsewhere),
+            // the ringing stops with "no longer available", not "couldn't be encrypted" and not "answered elsewhere".
+            ("not_encrypted", .unavailable),
         ]
         let m = machine()
         for (n, (reason, end)) in expected.enumerated() {

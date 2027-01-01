@@ -146,7 +146,13 @@ final class FakeEngine: MediaEngine {
         return "v=0\r\ns=offer\r\nm=audio 9 X 111\r\n"
     }
 
-    func startGathering(servers: [CallWire.IceServer]) async throws { calls.append("startGathering(\(servers.count))") }
+    /// What `startGathering` does (it may throw, as an engine whose cryptors cannot be enabled does).
+    var onGathering: () throws -> Void = {}
+
+    func startGathering(servers: [CallWire.IceServer]) async throws {
+        calls.append("startGathering(\(servers.count))")
+        try onGathering()
+    }
 
     func acceptAnswer(sdp: String) async throws {
         calls.append("acceptAnswer")
@@ -334,6 +340,8 @@ class FakeSignalling: CallSignalling {
     private var startGateStream: AsyncStream<Void>?
     /// (C2) As if the vault were C2.
     var c2 = false
+    /// What `answer` throws, if set (the keys of the answer could not be made or handed over).
+    var answerFailure: (any Error)?
     var answerResult: () -> MediaKeys = { MediaKeys(suite: .aes128Gcm, send: filled(32, 1), receive: filled(32, 2),
             sendVideo: filled(32, 7), receiveVideo: filled(32, 8)) }
 
@@ -402,6 +410,7 @@ class FakeSignalling: CallSignalling {
 
     func answer(callId: String, sdp: String, suites: [MediaSuite]) async throws -> MediaKeys {
         sent.append("answer(\(callId))")
+        if let answerFailure { throw answerFailure }
         return answerResult()
     }
 

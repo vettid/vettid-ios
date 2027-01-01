@@ -22,6 +22,20 @@ import VettIDCrypto
         #expect(try keys.send() == expected, "and the keys were derived from the key before it was wiped")
     }
 
+    /// (VAULT-MESSAGING 0.100.27) Keys that cannot be derived are a ``CallMessageError`` (the signalling turns it into a call that
+    /// cannot be made secure, so the answer is `not_encrypted`), never a bare ``CryptoError``; the key is wiped all the same.
+    /// A call id that is empty, or a `k_call` of another size, is what makes the derivation fail.
+    @Test func keysThatCannotBeDerivedAreACallMessageError() throws {
+        let n = try CallMedia.Negotiated(chosen: .aes128Gcm, offered: [1])
+        var k = (0..<32).map { UInt8($0 + 1) }
+        #expect(throws: CallMessageError.self) { _ = try derivedKeys(&k, n, callId: "", caller: false) }
+        #expect(k.allSatisfy { $0 == 0 })
+        var short = [UInt8](repeating: 1, count: 16)
+        #expect(throws: CallMessageError.self) { _ = try derivedKeys(&short, n, callId: callId, caller: true) }
+        var full = (0..<32).map { UInt8($0 + 1) }
+        #expect(try derivedKeys(&full, n, callId: callId, caller: true).suite == .aes128Gcm)
+    }
+
     /// All four direction keys are made before `k_call` is wiped, and the two devices' views mirror each other.
     @Test func allFourDirectionKeysAreDerivedAndWiped() throws {
         let k = (0..<32).map { UInt8($0 + 1) }
