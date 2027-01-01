@@ -161,6 +161,21 @@ import Testing
         stuck.release.open()
     }
 
+    /// The order the old form of the test above could lose: the first notification's handoff completes before anyone looks at
+    /// its choice. The choice it made is then gone for good (an abandoned handoff that showed nothing releases it), so a
+    /// poll for it, however long, can never see it.
+    @Test func aChoiceReleasedByTheFirstHandoffIsGoneForGood() async throws {
+        let c = choices()
+        let reads = Reads(2)
+        let a = Task { await c.answer(Self.note(), blocked: { false }, active: { true }, posted: { reads.posted() }) }
+        defer { a.cancel() }
+        try await clock.waitForAsks(1, of: BannerChoices.wait)
+        clock.pass(BannerChoices.wait)
+        #expect(await a.value == .remove)
+        for _ in 0..<1_000 { await Task.yield() }
+        #expect(c.choices["auth:a1"] == nil, "released, and never made again")
+    }
+
     /// A count's notification showed its system banner, the count is then taken with its ask, and an update of the count is
     /// abandoned: the reservation moved with its delivered banner, and is kept.
     @Test func aDeliveredReservationMovesWithTheClaim() async {
