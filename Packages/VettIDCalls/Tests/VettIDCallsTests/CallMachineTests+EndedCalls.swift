@@ -248,6 +248,19 @@ extension CallMachineTests {
         #expect(signalling.sent.contains("end(\(pending), failed)"), "its engine failing: told as a failure")
         signalling.releaseStart()
         await runCurrent()
+
+        // (VAULT-MESSAGING 0.100.27) A caller never sends not_encrypted before an answer: a cryptor failing then hangs up.
+        signalling.sent.removeAll()
+        signalling.holdStart()
+        m.call("conn-1")
+        await runCurrent()
+        engines.last.emit(.cryptor(.send, .encryptionFailed))
+        await runCurrent()
+        #expect(try ended(m).reason == .notEncrypted)
+        #expect(signalling.sent.contains("end(\(pending), hangup)"))
+        #expect(!signalling.sent.contains { $0.hasSuffix("not_encrypted)") })
+        signalling.releaseStart()
+        await runCurrent()
     }
 
     /// The vault's own end for the call while its `call.start` is still out (the callee declined at once, say): the call ends

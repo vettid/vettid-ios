@@ -245,6 +245,8 @@ extension CallMachineTests {
             s.releaseStart()
             await runCurrent()
             guard case .ended = m.state else { throw WrongState(state: m.state) }
+            // (VAULT-MESSAGING 0.100.27) A caller never sends not_encrypted before an answer.
+            #expect(!s.sent.contains { $0.hasSuffix("not_encrypted)") })
             s.deliver(offer(glareId))
             await runCurrent()
             guard case .ended = m.state else { throw WrongState(state: m.state) }

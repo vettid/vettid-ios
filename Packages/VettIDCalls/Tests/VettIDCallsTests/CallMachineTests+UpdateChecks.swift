@@ -134,6 +134,7 @@ extension CallMachineTests {
         await networkChanged(paths)
         await advance(2001)
         #expect(try ended(m).reason == .notEncrypted)
+        #expect(signalling.sent.last?.hasSuffix(", not_encrypted)") == true, "VAULT-MESSAGING 0.100.26")
     }
 
     @Test func aSecurityRefusalOfAnAnswerEndsTheCallToo() async throws {
@@ -143,6 +144,7 @@ extension CallMachineTests {
         signalling.deliver(peer(.offer, 1))
         await runCurrent()
         #expect(try ended(m).reason == .notEncrypted)
+        #expect(signalling.sent.last?.hasSuffix(", not_encrypted)") == true, "VAULT-MESSAGING 0.100.26")
     }
 
     @Test func aChangeOfInterfaceOrGatewayOfTheSameKindOfNetworkIsAChange() async throws {

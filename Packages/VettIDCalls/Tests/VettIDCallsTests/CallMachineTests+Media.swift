@@ -45,6 +45,7 @@ extension CallMachineTests {
         #expect(try live(m).phase == .active)
         await advance(2)
         #expect(try ended(m).reason == .notEncrypted)
+        #expect(signalling.sent.last == "end(01JB2Z6V9K3M4N5P6Q7R8S9T70, not_encrypted)", "VAULT-MESSAGING 0.100.26")
         #expect(engines.last.holding)
 
         // The caller's call.end{not_encrypted} while this device is held (its wrong confirm): the same text.
