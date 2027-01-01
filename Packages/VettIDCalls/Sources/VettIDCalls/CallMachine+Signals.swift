@@ -30,7 +30,7 @@ extension CallMachine {
         case .ringing(let callId): if let s { onRinging(s, callId) }
         case .answer(let a): onAnswerEvent(s, a)
         case .answerRejected(let callId):
-            if let s, s.callId == callId, s.direction == .outgoing { finish(s, .notEncrypted, CallReason.failed) }
+            if let s, s.callId == callId, s.direction == .outgoing { finish(s, .notEncrypted, CallReason.notEncrypted) }
         case .ice(let callId, let candidates): if let s { onIceEvent(s, callId, candidates) }
         case .end(let callId, let reason, let supersededBy):
             if let s {
@@ -278,11 +278,13 @@ extension CallMachine {
         publish(s)
     }
 
-    /// What the other side's (or this member's other device's) `call.end` means here. (C2) The caller's `call.end{failed}` while
-    /// this device still holds its track for a first decrypted frame is the caller's wrong `confirm`: the same text as the 20 s
-    /// rule's, "couldn't be encrypted" (VAULT-MESSAGING "Key confirmation").
+    /// What the other side's (or this member's other device's) `call.end` means here. (VAULT-MESSAGING 0.100.26) The peer's
+    /// `not_encrypted` is "couldn't be encrypted" in any phase; `failed` never is, while the call waits for its first decrypted
+    /// frame too (this device's own 20 s rule says that). (0.100.27) While this device rings, a `not_encrypted` can come only
+    /// from this member's other device, whose Answer failed (the vault drops the peer's): this one stops ringing with no
+    /// "couldn't be encrypted" text, as for a call answered there.
     private func ended(_ s: CallSession, _ reason: String) -> CallEnd {
-        if s.heldForDecrypt && reason == CallReason.failed { return .notEncrypted }
+        if reason == CallReason.notEncrypted { return s.phase == .incoming ? .answeredElsewhere : .notEncrypted }
         switch s.phase {
         case .incoming: return ringingHere[reason] ?? .missed
         case .starting, .calling, .ringing: return ringingThere[reason] ?? .failed

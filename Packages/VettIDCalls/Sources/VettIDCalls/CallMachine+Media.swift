@@ -17,14 +17,14 @@ extension CallMachine {
         case .connection(let state): onConnection(s, state)
         case .cryptor(let direction, let state):
             if cryptorFailed(s, state) {
-                finish(s, .notEncrypted, CallReason.failed)
+                finish(s, .notEncrypted, CallReason.notEncrypted)
             } else if direction == .receive, state == .ok, s.heldForDecrypt {
                 // The first frame decrypted: the caller holds the same keys. The member's own mute still applies.
                 s.heldForDecrypt = false
                 cancelTimer(s, .decrypt)
                 s.engine?.setHeld(false)
             }
-        case .videoCryptor(_, let state): if cryptorFailed(s, state) { finish(s, .notEncrypted, CallReason.failed) }
+        case .videoCryptor(_, let state): if cryptorFailed(s, state) { finish(s, .notEncrypted, CallReason.notEncrypted) }
         case .camera, .cameraFailed: onCameraEvent(s, e)
         case .failed: finish(s, .failed, CallReason.failed)
         }
@@ -93,7 +93,7 @@ extension CallMachine {
         case .ringIn: if s.phase == .incoming { finish(s, .missed, nil) }
         case .gather: if s.gathered == 0 { finish(s, .noAddress, CallReason.failed) }
         case .connect: if s.phase == .connecting { finish(s, .couldNotConnect, CallReason.failed) }
-        case .decrypt: if s.heldForDecrypt { finish(s, .notEncrypted, CallReason.failed) }
+        case .decrypt: if s.heldForDecrypt { finish(s, .notEncrypted, CallReason.notEncrypted) }
         case .iceFlush: flush(s)
         case .updateRollback: onRollbackOver(s)
         case .updateAnswerWait: onAnswerWaitOver(s)

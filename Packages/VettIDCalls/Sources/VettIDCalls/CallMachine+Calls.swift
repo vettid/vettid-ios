@@ -36,7 +36,7 @@ extension CallMachine {
         // The media asked for (the camera question is answered already).
         s.update.media = video ? .video : .audio
         publish(s)
-        guard openEngine(s), let engine = s.engine else { return }
+        guard openEngine(s) == nil, let engine = s.engine else { return }
         // What this start offers (form 1: suite 1). The engine's cryptors are made for its first suite, the only one the call can
         // use: an answer that names another is refused by the engine, never remade for.
         let offered = signalling.offerable(engine.suites)
@@ -295,8 +295,10 @@ extension CallMachine {
         s.phase = .connecting
         s.answeredAtMs = clock.elapsedMs()
         publish(s)
-        guard openEngine(s) else {
-            sendEnd(offer.callId, CallReason.failed)
+        if let end = openEngine(s) {
+            // openEngine sent nothing (the call is the offer's): the caller is told why, `not_encrypted` only for that
+            // (VAULT-MESSAGING 0.100.27: sent instead of `call.answer` when this device cannot start encryption).
+            sendEnd(offer.callId, wireReason(end))
             return
         }
         guard let engine = s.engine else { return }

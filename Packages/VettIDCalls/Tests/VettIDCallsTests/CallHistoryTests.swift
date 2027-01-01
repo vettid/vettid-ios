@@ -31,6 +31,7 @@ import Testing
         #expect(outcome(record(state: "ended", reason: "timeout")) == .notAnswered)
         #expect(outcome(record(state: "ended", reason: "hangup")) == .notAnswered)
         #expect(outcome(record(state: "ended", reason: "failed")) == .failed)
+        #expect(outcome(record(state: "ended", reason: "not_encrypted")) == .failed)
         #expect(outcome(record(state: "ended", reason: "unavailable")) == .failed)
         #expect(outcome(record(state: "ended", reason: "answered_elsewhere")) == .failed)
         #expect(outcome(record(state: "ended", reason: nil)) == .failed)
@@ -40,6 +41,8 @@ import Testing
     @Test func anIncomingCallEndsAsItsReasonSays() {
         #expect(outcome(record(direction: "in", state: "ended", reason: "decline")) == .declinedHere)
         #expect(outcome(record(direction: "in", state: "ended", reason: "failed")) == .failed)
+        // (VAULT-MESSAGING 0.100.27) This member's Answer that could not start encryption: no missed call.
+        #expect(outcome(record(direction: "in", state: "ended", reason: "not_encrypted")) == .failed)
         #expect(outcome(record(direction: "in", state: "ended", reason: "timeout")) == .missed)
         #expect(outcome(record(direction: "in", state: "ended", reason: "hangup")) == .missed)
         #expect(outcome(record(direction: "in", state: "ended", reason: "busy")) == .missed)

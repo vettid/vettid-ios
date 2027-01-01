@@ -122,7 +122,7 @@ extension CallMachineTests {
             #expect(await waitFor { isEnded(q.caller) && isEnded(q.callee) })
             #expect(try ended(q.caller).reason == .notEncrypted)
             #expect(q.callerEngines.last.suite == nil)
-            #expect(try ended(q.callee).reason == .failed, "the callee is told")
+            #expect(try ended(q.callee).reason == .notEncrypted, "the callee is told why")
         }
     }
 

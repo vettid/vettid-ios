@@ -211,6 +211,8 @@ struct StartFailure: Error {}
         let expected: [(String, CallEnd)] = [
             ("decline", .declined), ("busy", .busy), ("unavailable", .unavailable), ("failed", .failed), ("hangup", .peerHungUp),
             ("timeout", .noAnswer),
+            // (VAULT-MESSAGING 0.100.27) The callee's Answer that could not start encryption.
+            ("not_encrypted", .notEncrypted),
         ]
         let m = machine()
         for (reason, end) in expected {
@@ -305,7 +307,10 @@ struct StartFailure: Error {}
     @Test func theEndingsOfARingingIncomingCall() async throws {
         let expected: [(String, CallEnd)] = [
             ("timeout", .missed), ("hangup", .missed), ("unavailable", .missed), ("answered_elsewhere", .answeredElsewhere),
-            ("decline", .declinedHere), ("something_new", .missed),
+            ("decline", .declinedHere), ("something_new", .missed), ("failed", .missed),
+            // (VAULT-MESSAGING 0.100.27) Only this member's other device, whose Answer failed, can send it while this one rings:
+            // the ringing stops with no "couldn't be encrypted" text.
+            ("not_encrypted", .answeredElsewhere),
         ]
         let m = machine()
         for (n, (reason, end)) in expected.enumerated() {
@@ -318,6 +323,33 @@ struct StartFailure: Error {}
             await runCurrent()
             #expect(try ended(m).reason == end, "\(reason)")
             #expect(signalling.sent.isEmpty)
+        }
+    }
+
+    @Test func aPeersEndOnceAnsweredSaysCouldntBeEncryptedOnlyForNotEncrypted() async throws {
+        // (VAULT-MESSAGING 0.100.26) In any phase after the answer: `not_encrypted` is that text, `failed` never is.
+        let m = machine()
+        for (n, (reason, end)) in [("not_encrypted", CallEnd.notEncrypted), ("failed", .failed)].enumerated() {
+            for connected in [false, true] {
+                m.dismiss()
+                let id = String(format: "01JB2Z6V9K3M4N5P6Q7R8S%04d", n * 2 + (connected ? 1 : 0))
+                signalling.deliver(offer(id))
+                await runCurrent()
+                m.answer()
+                await runCurrent()
+                if connected {
+                    engines.last.emit(.connection(.connected))
+                    await runCurrent()
+                    #expect(try live(m).phase == .active)
+                } else {
+                    #expect(try live(m).phase == .connecting)
+                }
+                signalling.sent.removeAll()
+                signalling.deliver(.end(callId: id, reason: reason))
+                await runCurrent()
+                #expect(try ended(m).reason == end, "\(reason), connected: \(connected)")
+                #expect(noEnd(signalling), "nothing is sent back")
+            }
         }
     }
 

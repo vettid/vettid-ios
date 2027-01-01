@@ -119,7 +119,7 @@ enum CallHistoryRows {
         switch reason {
         case CallReason.decline: .declinedHere
         case CallReason.answeredElsewhere: nil
-        case CallReason.failed: .failed
+        case CallReason.failed, CallReason.notEncrypted: .failed
         default: .missed
         }
     }

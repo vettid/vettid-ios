@@ -327,7 +327,7 @@ extension CallMachine {
     /// is not a lost reply: the call ends as the engine's own security failures do.
     func securityFailure(_ s: CallSession, _ result: Result<CallUpdateReply, any Error>) -> Bool {
         guard case .failure(let error) = result, error is CallSecurityError else { return false }
-        finish(s, .notEncrypted, CallReason.failed)
+        finish(s, .notEncrypted, CallReason.notEncrypted)
         return true
     }
 

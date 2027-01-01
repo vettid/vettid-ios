@@ -534,7 +534,7 @@ extension CallMachineTests {
         #expect(try live(m).phase == .active)
         e.videoStreams = 2
         await advance(2000)
-        #expect(try ended(m).reason == .notEncrypted && signalling.sent.contains("end(\(callId), failed)"))
+        #expect(try ended(m).reason == .notEncrypted && signalling.sent.contains("end(\(callId), not_encrypted)"))
     }
 
     @Test func aVideoCryptorFailureEndsTheCallLikeAnAudioOne() async throws {
@@ -551,7 +551,7 @@ extension CallMachineTests {
             e.emit(.videoCryptor(.receive, state))
             await runCurrent()
             #expect(try ended(m).reason == .notEncrypted, "\(state)")
-            #expect(s.sent.contains("end(\(callId), failed)"))
+            #expect(s.sent.contains("end(\(callId), not_encrypted)"))
         }
         // A missing key counts once the keys are set and the call is active; `ok` and `new` never.
         let s = FakeSignalling()

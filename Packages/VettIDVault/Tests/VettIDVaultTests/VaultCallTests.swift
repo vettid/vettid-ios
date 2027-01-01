@@ -376,6 +376,7 @@ extension VaultDeviceTests {
         #expect(await relay.noDeposit(within: 0.3), "only the hang-ups were sent again")
         // A reason that is none of §10.10's is refused, whatever else is true.
         await #expect(throws: CallMessageError.self) { try await api.callEnd(callId, reason: "bored") }
+        #expect(CallReason.all.contains("not_encrypted"), "VAULT-MESSAGING 0.100.26")
         for reason in CallReason.all.sorted() {
             try await api.callEnd(callId, reason: reason)
             let e = try v.open(try await relay.nextDeposit().payload)
