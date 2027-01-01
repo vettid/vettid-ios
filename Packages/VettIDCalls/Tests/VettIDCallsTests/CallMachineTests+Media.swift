@@ -325,18 +325,24 @@ extension CallMachineTests {
         // (VAULT-MESSAGING 0.100.27) Answered, and this device cannot start encryption: `call.end{not_encrypted}` instead of
         // `call.answer`. Any other failure of the stack stays `failed`.
         struct Broken: Error {}
-        let cases: [(any Error, CallEnd, String)] = [
-            (MediaLoggingError("debug output is enabled"), .notEncrypted, "not_encrypted"), (Broken(), .failed, "failed"),
+        struct Case {
+            let error: any Error
+            let end: CallEnd
+            let reason: String
+        }
+        let cases = [
+            Case(error: MediaLoggingError("debug output is enabled"), end: .notEncrypted, reason: "not_encrypted"),
+            Case(error: Broken(), end: .failed, reason: "failed"),
         ]
-        for (error, end, reason) in cases {
+        for c in cases {
             let other = FakeSignalling()
-            let m = machine(other, FakeEngines(make: { throw error }))
+            let m = machine(other, FakeEngines(make: { throw c.error }))
             other.deliver(offer())
             await runCurrent()
             m.answer()
             await runCurrent()
-            #expect(try ended(m).reason == end)
-            #expect(other.sent == ["ringing(\(callId))", "end(\(callId), \(reason))"])
+            #expect(try ended(m).reason == c.end)
+            #expect(other.sent == ["ringing(\(callId))", "end(\(callId), \(c.reason))"])
         }
         // A stack with no suite cannot encrypt either.
         let other = FakeSignalling()
