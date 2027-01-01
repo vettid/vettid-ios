@@ -45,18 +45,30 @@ extension CallMachineTests {
         #expect(try live(m).phase == .active)
         await advance(2)
         #expect(try ended(m).reason == .notEncrypted)
+        #expect(signalling.sent.last == "end(01JB2Z6V9K3M4N5P6Q7R8S9T70, not_encrypted)", "VAULT-MESSAGING 0.100.26")
         #expect(engines.last.holding)
 
-        // The caller's call.end{failed} while this device is held (its wrong confirm): the same text.
+        // The caller's call.end{not_encrypted} while this device is held (its wrong confirm): the same text.
         m.dismiss()
         signalling.deliver(offer("01JB2Z6V9K3M4N5P6Q7R8S9T72", formTwo: true))
         await runCurrent()
         m.answer()
         await runCurrent()
         #expect(try live(m).formTwo, "a form 2 call says so")
-        signalling.deliver(.end(callId: "01JB2Z6V9K3M4N5P6Q7R8S9T72", reason: CallReason.failed))
+        signalling.deliver(.end(callId: "01JB2Z6V9K3M4N5P6Q7R8S9T72", reason: CallReason.notEncrypted))
         await runCurrent()
         #expect(try ended(m).reason == .notEncrypted)
+
+        // (VAULT-MESSAGING 0.100.26) The caller's call.end{failed} while held says only that the call failed.
+        m.dismiss()
+        signalling.deliver(offer("01JB2Z6V9K3M4N5P6Q7R8S9T73", formTwo: true))
+        await runCurrent()
+        m.answer()
+        await runCurrent()
+        #expect(try live(m).formTwo)
+        signalling.deliver(.end(callId: "01JB2Z6V9K3M4N5P6Q7R8S9T73", reason: CallReason.failed))
+        await runCurrent()
+        #expect(try ended(m).reason == .failed)
 
         // A form 1 offer (an S10 peer), even on a C2 vault: nothing held.
         m.dismiss()
@@ -141,7 +153,7 @@ extension CallMachineTests {
             await runCurrent()
             #expect(try ended(m).reason == .notEncrypted, "\(state)")
             // Ended, not repaired: the key is not set a second time.
-            #expect(signalling.sent == ["end(\(callId), failed)"])
+            #expect(signalling.sent == ["end(\(callId), not_encrypted)"])
             #expect(engine.calls.filter { $0 == "setKeys" }.count == 1)
             #expect(engine.closed)
         }
@@ -161,7 +173,7 @@ extension CallMachineTests {
         signalling.deliver(answerEvent().0)
         await runCurrent()
         #expect(try ended(m).reason == .notEncrypted)
-        #expect(signalling.sent.last == "end(\(callId), failed)")
+        #expect(signalling.sent.last == "end(\(callId), not_encrypted)")
         #expect(strict.last.closed)
 
         let other = FakeSignalling()
@@ -171,7 +183,7 @@ extension CallMachineTests {
         callee.answer()
         await runCurrent()
         #expect(try ended(callee).reason == .notEncrypted)
-        #expect(other.sent == ["ringing(\(callId))", "end(\(callId), failed)"])
+        #expect(other.sent == ["ringing(\(callId))", "end(\(callId), not_encrypted)"])
         #expect(!strict.last.calls.contains("setKeys"), "no key was ever set")
     }
 
@@ -189,7 +201,7 @@ extension CallMachineTests {
         engine.streams = 2
         await advance(1_001)
         #expect(try ended(m).reason == .notEncrypted)
-        #expect(signalling.sent.last == "end(\(callId), failed)")
+        #expect(signalling.sent.last == "end(\(callId), not_encrypted)")
         #expect(engine.closed)
     }
 
@@ -273,7 +285,7 @@ extension CallMachineTests {
         signalling.deliver(.answerRejected(callId: callId))
         await runCurrent()
         #expect(try ended(m).reason == .notEncrypted)
-        #expect(signalling.sent.last == "end(\(callId), failed)")
+        #expect(signalling.sent.last == "end(\(callId), not_encrypted)")
         #expect(engines.last.calls.allSatisfy { $0 != "setKeys" && $0 != "acceptAnswer" })
     }
 
@@ -306,7 +318,41 @@ extension CallMachineTests {
         other.deliver(answerEvent().0)
         await runCurrent()
         #expect(try ended(m2).reason == .notEncrypted)
-        #expect(other.sent.last == "end(\(callId), failed)")
+        #expect(other.sent.last == "end(\(callId), not_encrypted)")
+    }
+
+    @Test func anAnswerWhoseMediaStackCannotBeUsedTellsTheCallerWhy() async throws {
+        // (VAULT-MESSAGING 0.100.27) Answered, and this device cannot start encryption: `call.end{not_encrypted}` instead of
+        // `call.answer`. Any other failure of the stack stays `failed`.
+        struct Broken: Error {}
+        struct Case {
+            let error: any Error
+            let end: CallEnd
+            let reason: String
+        }
+        let cases = [
+            Case(error: MediaLoggingError("debug output is enabled"), end: .notEncrypted, reason: "not_encrypted"),
+            Case(error: Broken(), end: .failed, reason: "failed"),
+        ]
+        for c in cases {
+            let other = FakeSignalling()
+            let m = machine(other, FakeEngines(make: { throw c.error }))
+            other.deliver(offer())
+            await runCurrent()
+            m.answer()
+            await runCurrent()
+            #expect(try ended(m).reason == c.end)
+            #expect(other.sent == ["ringing(\(callId))", "end(\(callId), \(c.reason))"])
+        }
+        // A stack with no suite cannot encrypt either.
+        let other = FakeSignalling()
+        let m = machine(other, FakeEngines(make: { FakeEngine(suites: []) }))
+        other.deliver(offer())
+        await runCurrent()
+        m.answer()
+        await runCurrent()
+        #expect(try ended(m).reason == .notEncrypted)
+        #expect(other.sent == ["ringing(\(callId))", "end(\(callId), not_encrypted)"])
     }
 
     @Test func lockingTheVaultEndsTheCall() async throws {

@@ -94,14 +94,14 @@ struct EngineRulesTests {
         // Wrong sizes and equal keys are refused, and wiped.
         let short = SecretBytes([UInt8](repeating: 1, count: 16))
         let full = SecretBytes(randomKey())
-        await #expect(throws: MediaEngineError.self) {
+        await #expect(throws: MediaNotEncryptedError.self) {
             try await engine.core.onQueue { core in try core.takeKeys(.aes256Gcm, send: short, receive: full) }
         }
         #expect(short.isWiped && full.isWiped)
         let same = randomKey()
         let one = SecretBytes(same)
         let two = SecretBytes(same)
-        await #expect(throws: MediaEngineError.self) {
+        await #expect(throws: MediaNotEncryptedError.self) {
             try await engine.core.onQueue { core in try core.takeKeys(.aes256Gcm, send: one, receive: two) }
         }
         #expect(one.isWiped && two.isWiped)
@@ -118,7 +118,7 @@ struct EngineRulesTests {
         engine.core.receiveState.value = .ok
         send = randomKey()
         receive = randomKey()
-        await #expect(throws: MediaEngineError.self) { try await engine.setKeys(.aes128Gcm, send: &send, receive: &receive) }
+        await #expect(throws: MediaNotEncryptedError.self) { try await engine.setKeys(.aes128Gcm, send: &send, receive: &receive) }
         #expect(send.allSatisfy { $0 == 0 } && receive.allSatisfy { $0 == 0 })
         engine.close()
     }

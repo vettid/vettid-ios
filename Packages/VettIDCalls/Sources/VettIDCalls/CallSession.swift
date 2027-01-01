@@ -91,6 +91,9 @@ final class CallSession {
     var activeSince: Date?
     var reconnecting = false
     var keysSet = false
+    /// Whether the call is answered: always for an incoming one (this device answered it); for an outgoing one from the moment its
+    /// answer is taken (phase ``CallPhase/connecting``, before any work on the answer), not while it is starting, calling or ringing.
+    var isAnswered: Bool { direction == .incoming || !(phase == .starting || phase == .calling || phase == .ringing) }
     /// The `a=ice-ufrag` of the remote description the call began with: a peer offer with the same one is not a restart.
     var remoteUfrag: String?
 

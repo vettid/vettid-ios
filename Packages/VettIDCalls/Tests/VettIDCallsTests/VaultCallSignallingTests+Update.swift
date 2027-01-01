@@ -96,14 +96,28 @@ extension VaultCallSignallingTests {
         let reply = try await s.update(callId: callId, seq: 2, role: .offer, media: "video", sdp: "v=0", innerID: "id-1")
         #expect(reply == CallUpdateReply(exp: at(30_000), now: at(0)))
         #expect(gateway.asked == ["update(\(callId), 2, offer, video, ik 32, caller, id-1)"])
-        // Not a call this device is in, or a vault's refusal: told as it is.
-        await #expect(throws: CallSecurityError.self) {
+        // Not a call this device is in, or a vault's refusal: told as it is (the first is an ordinary error, no security failure).
+        await #expect(throws: CallMessageError.self) {
             _ = try await s.update(callId: "other", seq: 1, role: .offer, media: "video", sdp: "v=0", innerID: nil)
         }
         gateway.updateResult = .failure(CallUpdateRefused.badRequest(highest: 4))
         await #expect(throws: CallUpdateRefused.badRequest(highest: 4)) {
             _ = try await s.update(callId: callId, seq: 1, role: .offer, media: "video", sdp: "v=0", innerID: nil)
         }
+    }
+
+    /// (VAULT-MESSAGING 0.100.26) A call or a connection this device does not know is no reason to say the call could not be
+    /// encrypted: an ordinary error, read as a request with no reply. Only a key that is not the one shown is a security failure.
+    @Test func anUpdateForACallOrConnectionNotKnownIsNoSecurityFailure() async throws {
+        let s = try await activeAsCaller()
+        identities["conn-1"] = nil
+        do {
+            _ = try await s.update(callId: callId, seq: 1, role: .offer, media: "video", sdp: "v=0", innerID: nil)
+            Issue.record("an update for a connection not known went out")
+        } catch let error {
+            #expect(error is CallMessageError && !(error is CallSecurityError), "\(error)")
+        }
+        #expect(gateway.asked.isEmpty)
     }
 
     @Test func noUpdateGoesOutWithAKeyThatIsNotTheOneShown() async throws {

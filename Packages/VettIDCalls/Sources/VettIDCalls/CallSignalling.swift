@@ -261,8 +261,8 @@ package protocol CallSignalling: AnyObject {
     func keepalive(callId: String) async throws
 
     /// (C4) `call.update` for the active call [callId]: this device's offer or answer, signed and sent (VAULT-MESSAGING §10.10
-    /// "Changing a call"). Throws ``CallUpdateRefused`` for the vault's refusals, ``CallSecurityError`` for a call or a
-    /// connection it holds no verified record of, or another error. [innerID]: the retransmission of the same request.
+    /// "Changing a call"). Throws ``CallUpdateRefused`` for the vault's refusals, ``CallSecurityError`` for a connection whose
+    /// key is not the one shown, or another error (no active call, a connection not known: no reply, never "not encrypted"). [innerID]: the retransmission of the same request.
     func update( // swiftlint:disable:this function_parameter_count
         callId: String, seq: Int, role: CallUpdateRole, media: String, sdp: String, innerID: String?
     ) async throws -> CallUpdateReply

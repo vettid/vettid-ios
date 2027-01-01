@@ -92,7 +92,7 @@ extension WebRtcMediaCore {
     /// Frame cryptors on the video sender and receiver of [transceiver], enabled at once, under the participants `send-video` and
     /// `receive-video` of the call's key provider (whose keys come from ``takeKeys``). Never disabled while the section exists.
     func encryptVideo(_ transceiver: RTCRtpTransceiver) throws {
-        guard let keys = provider else { throw MediaEngineError("no key provider yet") }
+        guard let keys = provider else { throw MediaNotEncryptedError("no key provider yet") }
         videoSenderCryptor = nil
         videoReceiverCryptor = nil
         videoSenderId = transceiver.sender.senderId
@@ -111,13 +111,13 @@ extension WebRtcMediaCore {
         ), let receiver = RTCFrameCryptor(
             factory: WebRtcRuntime.factory(), rtpReceiver: transceiver.receiver, participantId: Self.receiveVideoId, algorithm: .aesGcm,
             keyProvider: keys
-        ) else { throw MediaEngineError("the video frame encryption could not be made") }
+        ) else { throw MediaNotEncryptedError("the video frame encryption could not be made") }
         sender.delegate = sendObserver
         sender.enabled = !faults.sendUnencrypted
-        guard sender.enabled || faults.sendUnencrypted else { throw MediaEngineError("the video sender's frame encryption is off") }
+        guard sender.enabled || faults.sendUnencrypted else { throw MediaNotEncryptedError("the video sender's frame encryption is off") }
         receiver.delegate = receiveObserver
         receiver.enabled = true
-        guard receiver.enabled else { throw MediaEngineError("the video receiver's frame encryption is off") }
+        guard receiver.enabled else { throw MediaNotEncryptedError("the video receiver's frame encryption is off") }
         videoSendObserver = sendObserver
         videoReceiveObserver = receiveObserver
         videoSenderCryptor = sender

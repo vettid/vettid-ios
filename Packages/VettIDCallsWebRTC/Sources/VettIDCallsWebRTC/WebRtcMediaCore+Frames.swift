@@ -11,7 +11,7 @@ extension WebRtcMediaCore {
     /// receiver plays nothing. Made when the SDP is made and before any SDP is applied, and never remade by ``setKeys``.
     func encrypt(_ transceiver: RTCRtpTransceiver, suite: MediaSuite) throws {
         guard suite.frameCipher == .aesGcm, WebRtcMediaEngine.supportedSuites.contains(suite) else {
-            throw MediaEngineError("suite \(suite.id)")
+            throw MediaNotEncryptedError("suite \(suite.id)")
         }
         senderCryptor = nil
         receiverCryptor = nil
@@ -33,13 +33,13 @@ extension WebRtcMediaCore {
         ), let receiver = RTCFrameCryptor(
             factory: WebRtcRuntime.factory(), rtpReceiver: transceiver.receiver, participantId: Self.receiveId, algorithm: .aesGcm,
             keyProvider: keys
-        ) else { throw MediaEngineError("the frame encryption could not be made") }
+        ) else { throw MediaNotEncryptedError("the frame encryption could not be made") }
         sender.delegate = sendObserver
         sender.enabled = !faults.sendUnencrypted
-        guard sender.enabled || faults.sendUnencrypted else { throw MediaEngineError("the sender's frame encryption is off") }
+        guard sender.enabled || faults.sendUnencrypted else { throw MediaNotEncryptedError("the sender's frame encryption is off") }
         receiver.delegate = receiveObserver
         receiver.enabled = true
-        guard receiver.enabled else { throw MediaEngineError("the receiver's frame encryption is off") }
+        guard receiver.enabled else { throw MediaNotEncryptedError("the receiver's frame encryption is off") }
         senderObserver = sendObserver
         receiverObserver = receiveObserver
         senderCryptor = sender
@@ -62,17 +62,17 @@ extension WebRtcMediaCore {
             receiveVideo.wipe()
         }
         try MediaLogGuard.check(switches)
-        guard let made = installed, let keys = provider else { throw MediaEngineError("no media yet") }
+        guard let made = installed, let keys = provider else { throw MediaNotEncryptedError("no media yet") }
         guard suite == made else {
             throw MediaNotEncryptedError("keys for suite \(suite.id), cryptors made for suite \(made.id)")
         }
         // A key set after a decryption failure would make the receiver try again: it plays nothing from now on instead. Sticky:
         // the state may have moved on by the time of the next key.
-        guard !everFailed.value else { throw MediaEngineError("keys after a decryption failure") }
+        guard !everFailed.value else { throw MediaNotEncryptedError("keys after a decryption failure") }
         // Four direction keys of 32 bytes, all different: audio and video never share a GCM key (VAULT-MESSAGING "Video frames").
         let all = [send, receive, sendVideo, receiveVideo]
         guard all.allSatisfy({ $0.count == Self.directionKeySize }), Set(all.map(\.data)).count == all.count else {
-            throw MediaEngineError("the call's keys are not four different 32-byte keys")
+            throw MediaNotEncryptedError("the call's keys are not four different 32-byte keys")
         }
         if faults.wrongSendKey {
             send.invert()

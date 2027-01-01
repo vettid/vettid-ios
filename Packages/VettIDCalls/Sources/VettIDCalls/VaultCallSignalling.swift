@@ -253,7 +253,7 @@ package final class VaultCallSignalling: CallSignalling {
         return placed.remove(at: i).call
     }
 
-    /// Rule 3: copies for the engine (which wipes them), and the originals destroyed here.
+    /// Rule 3: copies for the engine (which wipes them), and the originals destroyed here. A failure is a ``CallSecurityError``.
     private func handOver(_ keys: CallKeys) throws -> MediaKeys {
         defer { keys.destroy() }
         var copies: [[UInt8]] = []
@@ -264,7 +264,8 @@ package final class VaultCallSignalling: CallSignalling {
             copies.append(try keys.receiveVideo())
         } catch {
             for i in copies.indices { Bytes.wipe(&copies[i]) }
-            throw error
+            // Keys that cannot be handed to the engine are a call that cannot be encrypted (VAULT-MESSAGING 0.100.27).
+            throw CallSecurityError("key hand-over")
         }
         return MediaKeys(suite: keys.suite, send: copies[0], receive: copies[1], sendVideo: copies[2], receiveVideo: copies[3])
     }
@@ -344,14 +345,14 @@ package final class VaultCallSignalling: CallSignalling {
         callId: String, seq: Int, role: CallUpdateRole, media: String, sdp: String, innerID: String?
     ) async throws -> CallUpdateReply {
         guard let call = activeCalls.first(where: { $0.callId == callId }) else {
-            throw CallSecurityError("no active call to update")
+            throw CallMessageError("no active call to update")
         }
         // A form 1 call has no `caller_ik` and `callee_ik` to sign under: the vault answers `bad_request` (§10.10 "Who may
         // send it"), so nothing is sent.
         guard call.formTwo else { throw CallUpdateRefused.formOneCall }
         let fingerprint: String
         do { fingerprint = try await identity(call.connectionId) } catch is CallMessageError {
-            throw CallSecurityError("the connection is not known")
+            throw CallMessageError("the connection is not known")
         }
         // The key the update's signature names the call's members by is the one the connection shows, read from one record.
         guard let key = await peerKey(call.connectionId), let shown = try? IkFingerprint.format(key),

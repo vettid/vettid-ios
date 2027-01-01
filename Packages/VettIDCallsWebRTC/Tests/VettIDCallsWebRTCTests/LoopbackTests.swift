@@ -80,7 +80,7 @@ struct LoopbackTests {
         #expect(!call.heardB.states(.receive).contains(.ok))
 
         var send = randomKey(), receive = randomKey()
-        await #expect(throws: MediaEngineError.self) { try await call.a.setKeys(.aes256Gcm, send: &send, receive: &receive) }
+        await #expect(throws: MediaNotEncryptedError.self) { try await call.a.setKeys(.aes256Gcm, send: &send, receive: &receive) }
         #expect(send.allSatisfy { $0 == 0 } && receive.allSatisfy { $0 == 0 })
     }
 

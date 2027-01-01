@@ -55,7 +55,10 @@ public enum CallReason {
     public static let answeredElsewhere = "answered_elsewhere"
     public static let unavailable = "unavailable"
     public static let failed = "failed"
-    public static let all: Set<String> = [hangup, decline, busy, timeout, answeredElsewhere, unavailable, failed]
+    /// (VAULT-MESSAGING 0.100.26) A call that could not be encrypted, sent only by a device (before an answer, only by the
+    /// callee's, 0.100.27); ``failed`` is every other failure.
+    public static let notEncrypted = "not_encrypted"
+    public static let all: Set<String> = [hangup, decline, busy, timeout, answeredElsewhere, unavailable, failed, notEncrypted]
 }
 
 /// A call message the device cannot use: a share or an ICE configuration that does not verify, or a malformed body.
@@ -117,6 +120,16 @@ func checked<T>(_ what: String, _ block: () throws -> T) throws -> T {
         return try block()
     } catch is CryptoError {
         throw CallMessageError(what)
+    }
+}
+
+/// The call's keys from [kCall] (wiped), as ``CallKeys/derive(_:_:callId:caller:)``; a ``CryptoError`` is a ``CallMessageError``, which
+/// the signalling turns into a call that cannot be made secure (so the answer is `not_encrypted`, VAULT-MESSAGING 0.100.27).
+func derivedKeys(_ kCall: inout [UInt8], _ negotiated: CallMedia.Negotiated, callId: String, caller: Bool) throws -> CallKeys {
+    do {
+        return try CallKeys.derive(&kCall, negotiated, callId: callId, caller: caller)
+    } catch is CryptoError {
+        throw CallMessageError("key derivation")
     }
 }
 
@@ -351,7 +364,7 @@ extension VaultApi {
             defer { Bytes.wipe(&kc) }
             return CallWire.confirm(kConfirm: kc, chosen: chosen.chosen.id, offered: chosen.offered, callId: call.callId, parties: p)
         }
-        let keys = try CallKeys.derive(&a.kCall, chosen, callId: call.callId, caller: false)
+        let keys = try derivedKeys(&a.kCall, chosen, callId: call.callId, caller: false)
         do {
             let shared = parties.map {
                 CallWire.answerMessage2(callId: call.callId, chosen: chosen.chosen.id, offered: chosen.offered, parties: $0, enc: a.enc)
@@ -395,7 +408,7 @@ extension VaultApi {
         defer { Bytes.wipe(&kCall) }
         return AcceptedCall(
             callId: call.callId, sdp: CallMedia.sdpWithoutSsrc(CallMedia.sdpWithout(sdp)),
-            keys: try CallKeys.derive(&kCall, chosen, callId: call.callId, caller: true),
+            keys: try derivedKeys(&kCall, chosen, callId: call.callId, caller: true),
             peerDeviceIk: try o.b64("device_ik", Suite.ed25519PublicSize)
         )
     }
@@ -437,7 +450,7 @@ extension VaultApi {
         call.destroy()
         return AcceptedCall(
             callId: call.callId, sdp: CallMedia.sdpWithoutSsrc(CallMedia.sdpWithout(sdp)),
-            keys: try CallKeys.derive(&kCall, negotiated, callId: call.callId, caller: true),
+            keys: try derivedKeys(&kCall, negotiated, callId: call.callId, caller: true),
             peerDeviceIk: try o.b64("device_ik", Suite.ed25519PublicSize), formTwo: true
         )
     }

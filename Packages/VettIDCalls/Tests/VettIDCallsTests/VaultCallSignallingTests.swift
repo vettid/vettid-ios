@@ -292,6 +292,18 @@ final class FakeGateway: CallGateway {
         #expect(gateway.asked.filter { $0.hasPrefix("answer") }.count == 1)
     }
 
+    /// (VAULT-MESSAGING 0.100.27) Keys that cannot be handed over to the engine are a call that cannot be made secure.
+    @Test func keysThatCannotBeHandedOverAreASecurityFailure() async throws {
+        let s = await signalling()
+        gateway.incomingResult = { _ in try self.incomingCall() }
+        gateway.send(offerEvent())
+        await settle()
+        let broken = keys()
+        broken.destroy()
+        gateway.answerKeys = broken
+        await #expect(throws: CallSecurityError.self) { try await s.answer(callId: callId, sdp: "v=0", suites: [self.s1]) }
+    }
+
     @Test func anEngineThatCannotDoTheNegotiatedSuiteDoesNotAnswer() async throws {
         let s = await signalling(suites: [.aes256Gcm, s1])
         gateway.incomingResult = { _ in try self.incomingCall(chosen: .aes256Gcm, offered: [2, 1]) }
