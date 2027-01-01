@@ -8,6 +8,8 @@ public final class VirtualTime {
     private struct Sleeper {
         let id: Int
         let at: Int64
+        /// The task that sleeps, to tell when a woken one sleeps again.
+        let task: Int
         let c: CheckedContinuation<Void, any Error>
     }
 
@@ -73,12 +75,13 @@ public final class VirtualTime {
         }
         nextID += 1
         let id = nextID
+        let task = Self.currentTask()
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, any Error>) in
                 if Task.isCancelled {
                     c.resume(throwing: CancellationError())
                 } else {
-                    sleepers.append(Sleeper(id: id, at: time.value + ms, c: c))
+                    sleepers.append(Sleeper(id: id, at: time.value + ms, task: task, c: c))
                 }
             }
         } onCancel: {
@@ -89,6 +92,24 @@ public final class VirtualTime {
     private func cancel(_ id: Int) {
         guard let i = sleepers.firstIndex(where: { $0.id == id }) else { return }
         sleepers.remove(at: i).c.resume(throwing: CancellationError())
+    }
+
+    private static func currentTask() -> Int {
+        withUnsafeCurrentTask { $0.map { $0.hashValue } ?? 0 }
+    }
+
+    /// How many turns a woken task may take without sleeping again before it is taken as finished, or parked on something
+    /// other than this clock (a gate): the one place a count stands in for a condition, for a task that gives no sign.
+    private static let quietTurns = 2_000
+
+    /// Lets the task [sleeper] woke run until it sleeps on this clock again (a condition: however many turns that takes), or,
+    /// when it never does, until it has been quiet for ``quietTurns`` turns.
+    private func settle(after sleeper: Sleeper) async {
+        var turns = 0
+        while turns < Self.quietTurns, !sleepers.contains(where: { $0.task == sleeper.task }) {
+            await Task.yield()
+            turns += 1
+        }
     }
 
     /// Runs what is ready now (kotlinx `runCurrent`).
@@ -104,6 +125,7 @@ public final class VirtualTime {
             sleepers.removeAll { $0.id == next.id }
             time.value = next.at
             next.c.resume()
+            await settle(after: next)
             await runCurrent()
         }
         time.value = target

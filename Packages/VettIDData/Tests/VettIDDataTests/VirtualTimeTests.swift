@@ -8,7 +8,7 @@ import VettIDDataTesting
 @Suite struct VirtualTimeTests {
     final class Steps: @unchecked Sendable { var done = 0 }
 
-    /// A task woken by the clock takes 300 turns before it sleeps again: a count of 200 turns returns before its step is done.
+    /// A task woken by the clock takes 500 turns before it sleeps again: a count of 200 turns returns before its step is done.
     @Test func advanceWaitsForAWokenTaskToSleepAgain() async {
         let clock = VirtualTime()
         let sleep = clock.sleep
@@ -16,7 +16,7 @@ import VettIDDataTesting
         let task = Task { @MainActor in
             while !Task.isCancelled {
                 try? await sleep(.seconds(1))
-                for _ in 0..<300 { await Task.yield() }
+                for _ in 0..<500 { await Task.yield() }
                 steps.done += 1
             }
         }
