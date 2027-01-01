@@ -43,6 +43,13 @@ public final class VirtualTime {
         return sleepers.count { $0.at <= limit }
     }
 
+    /// Returns once a sleep due within [ms] is registered, however many turns that takes: a task that starts late (a hop before
+    /// its first sleep) has not slept yet when `advance` would look for it, and `advance` then finds nothing to wake. It never
+    /// times out: code under test that never sleeps hangs here, visibly.
+    public func untilSleeping(dueWithinMs ms: Int64 = 1_000) async {
+        while sleepers(dueWithinMs: ms) == 0 { await Task.yield() }
+    }
+
     /// The date at the virtual time (what a view model's `now` returns).
     public var now: @Sendable () -> Date {
         { [time, t0] in t0.addingTimeInterval(Double(time.value) / 1000) }
