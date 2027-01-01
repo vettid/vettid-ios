@@ -140,19 +140,25 @@ import Testing
     }
 
     /// A wait ran out (the system choice), another notification of the request then shows that system banner, and the first
-    /// is replaced before its handoff: a banner was shown for the choice, which is kept. Each wait is checked: past one that
-    /// failed, the test ends (its waits cancelled) instead of awaiting a sleep never passed.
+    /// is replaced before its handoff: a banner was shown for the choice, which is kept. The order is the test's own, not the
+    /// scheduler's: the wait ends inside one synchronous step of the test, and the other notification is answered in the next,
+    /// with no suspension between them where the first could hand over (its choice is undone by a handoff that shows nothing,
+    /// so it is there to be seen only until then).
     @Test func aBannerShownFromTheChoiceKeepsIt() async throws {
-        let c = choices()
+        let stuck = BannerChoicesWaitTests.StuckTimer()
+        let c = stuck.choices()
         let reads = Reads(2)
         let a = Task { await c.answer(Self.note(), blocked: { false }, active: { true }, posted: { reads.posted() }) }
         defer { a.cancel() }
-        try await clock.waitForAsks(1, of: BannerChoices.wait)
-        clock.pass(BannerChoices.wait)
-        try #require(await waitUntil { c.choices["auth:a1"] != nil }, "its wait ran out: the system choice")
-        #expect(await answerNow(c, Self.note()) == .usual, "its system banner")
+        try #require(await waitUntil { c.waitingKeys > 0 }, "its wait began")
+        stuck.instant.withLock { $0 = stuck.base.advanced(by: BannerChoices.wait) }
+        // The deadline passed: this ends the wait as a timeout, and the system choice is made, in this step.
+        #expect(c.choose("auth:a1", .inApp) == .system, "its wait ran out: the system choice")
+        // Answered on the main actor at once, with nothing to wait for: its system banner.
+        #expect(await answer(c, Self.note()) == .usual, "its system banner")
         #expect(await a.value == .remove)
         #expect(c.choices["auth:a1"] == .system)
+        stuck.release.open()
     }
 
     /// A count's notification showed its system banner, the count is then taken with its ask, and an update of the count is
