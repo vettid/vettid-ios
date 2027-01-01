@@ -15,7 +15,7 @@ extension CallMachineTests {
         struct Broken: Error {}
         struct Case {
             let name: String
-            let engine: (@MainActor () -> FakeEngine)?
+            let engine: (@MainActor () throws -> FakeEngine)?
             let keys: (any Error)?
             let end: CallEnd
             let reason: String
@@ -26,6 +26,8 @@ extension CallMachineTests {
                 e.onRemoteSdp = { throw MediaNotEncryptedError("the frame encryption could not be made") }
                 return e
             }, keys: nil, end: .notEncrypted, reason: "not_encrypted"),
+            Case(name: "engine refused at its making", engine: { throw MediaNotEncryptedError("no cryptors") }, keys: nil, end: .notEncrypted,
+                 reason: "not_encrypted"),
             Case(name: "key derivation or hand-over", engine: nil, keys: CallSecurityError("key hand-over"), end: .notEncrypted,
                  reason: "not_encrypted"),
             Case(name: "ordinary engine error", engine: {
@@ -39,7 +41,7 @@ extension CallMachineTests {
             let other = FakeSignalling()
             other.answerFailure = c.keys
             let make = c.engine
-            let m = machine(other, FakeEngines(make: { make?() ?? FakeEngine() }))
+            let m = machine(other, FakeEngines(make: { try make?() ?? FakeEngine() }))
             other.deliver(offer())
             await runCurrent()
             m.answer()
