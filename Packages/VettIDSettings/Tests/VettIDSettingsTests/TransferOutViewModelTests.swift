@@ -131,9 +131,13 @@ import VettIDDataTesting
         vm.create()
         await clock.runCurrent()
         #expect(vm.state.step == .showing && vm.state.secondsLeft == Self.codeSeconds)
+        // The ticker's first sleep comes a hop after its first reading: `advance` finds nothing to wake before it is there.
+        await clock.untilSleeping()
         await clock.advance(seconds: Self.codeSeconds - 2)
         #expect(vm.state.step == .showing && (1...2).contains(vm.state.secondsLeft))
         await clock.advance(seconds: 3)
+        // The last tick ends the ticker, which gives `advance` no sign to wait for.
+        while vm.state.step != .expired { await Task.yield() }
         #expect(vm.state.step == .expired && vm.state.secondsLeft == 0 && vm.state.offer == nil)
     }
 
